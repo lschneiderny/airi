@@ -18,6 +18,8 @@ export function listProviders() {
 
 export { portableProviderDefinitions }
 export * from './generation'
+export { listDiscoveredModels } from './model-catalog'
+export type { DiscoveredModel } from './model-catalog'
 export { createAnthropicMessagesFetch } from './providers/cloud/anthropic/messages-fetch'
 export type { AnthropicMessagesFetchOptions } from './providers/cloud/anthropic/messages-fetch'
 export { createWebSpeechAPIProvider, streamWebSpeechAPITranscription } from './providers/local/browser-web-speech-api'
@@ -26,5 +28,7 @@ export type { SherpawModelResource, SherpawTranscriptionHost } from './providers
 export * from './providers/local/sherpaw-transcription/models'
 export { joinTranscriptSegments } from './providers/local/sherpaw-transcription/transcript'
 export * from './providers/registry'
+export * from './reasoning'
 export * from './types'
 export * from './validators'
+export * from './xsai'

@@ -855,7 +855,9 @@ describe('live2D model settings', () => {
     const { screen, natural } = await renderNaturalEmotionStrength(pinia)
     const key = 'settings/live2d/natural'
     const love = screen.getByRole('slider', { name: t('settings.emotions.love') })
+    // The range fields of the page have an icon button with the same name. Only this one shows its text.
     const reset = screen.getByRole('button', { name: t('settings.natural.emotion-strength.reset'), exact: true })
+      .filter({ hasText: t('settings.natural.emotion-strength.reset') })
     await expect.element(love).toBeVisible()
     await expect.element(fieldOf(love).getByText('1.00×', { exact: true })).toBeVisible()
     await expect.element(reset).toBeDisabled()
@@ -991,7 +993,9 @@ describe('live2D model settings', () => {
     const { screen } = await renderNaturalEmotionStrength(createPinia())
     const emotions = ['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy']
     const sliders = emotions.map(emotion => screen.getByRole('slider', { name: t(`settings.emotions.${emotion}`) }))
+    // The range fields of the page have an icon button with the same name. Only this one shows its text.
     const reset = screen.getByRole('button', { name: t('settings.natural.emotion-strength.reset'), exact: true })
+      .filter({ hasText: t('settings.natural.emotion-strength.reset') })
     for (const control of [...sliders, reset]) {
       await expect.element(control).toBeVisible()
       const bounds = control.element().getBoundingClientRect()

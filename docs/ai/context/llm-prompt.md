@@ -72,7 +72,7 @@ any driver. The fixed stage contract retains its full ACT vocabulary.
 
 **Recipes.** A recipe reaches a turn in three ways, and none adds a segment or a model call of its own.
 
-- A keyword in the owner's message invokes it (`matchKeywordRecipes` in `packages/core-agent`). The runtime stores the skill text with the message and renders it into that user turn, for this reply and later ones.
+- A code word at the start of the owner's message, such as `/tidy`, invokes it (`commandRecipeOf` in `packages/core-agent`). One message invokes at most one recipe. The runtime stores the invocation with the message and renders it into that user turn, for this reply and later ones.
 - A decision recipe adds the judge tool (`createJudgeRecipeTool` in `packages/stage-ui/src/tools/judge-recipe.ts`) to the turn. The model picks an answer, and code (`judgeDecision`) chooses what follows: a reply, silence, a hint, or another recipe.
 - The use-recipe tool starts a recipe by name.
 

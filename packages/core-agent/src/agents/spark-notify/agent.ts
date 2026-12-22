@@ -1,6 +1,6 @@
 import type { ProtocolEvents } from '@proj-airi/plugin-protocol/types'
 import type { WebSocketEventOf } from '@proj-airi/server-sdk'
-import type { ToolChoice } from '@xsai/shared-chat'
+import type { ToolChoice } from '@xsai/text'
 
 import type { Turn } from '../../messages/types'
 import type { SparkNotifyCommandDraft } from './tools'
@@ -89,10 +89,7 @@ function forcedSparkCommandPolicy(): SparkNotifyRuntimePolicy {
     allowSparkCommand: true,
     supportsTools: true,
     waitForTools: true,
-    toolChoice: {
-      type: 'function',
-      function: { name: 'builtIn_sparkCommand' },
-    } satisfies ToolChoice,
+    toolChoice: { name: 'builtIn_sparkCommand' } satisfies ToolChoice,
     ignoreTextOutput: true,
   }
 }
@@ -225,7 +222,7 @@ export function createSparkNotifyAgent(options: CreateSparkNotifyAgentOptions): 
     }
 
     await emit({ type: 'messages-rendered', payload: { eventId: request.event.data.eventId, source: request.event.source, messageCount: turns.length } })
-    await emit({ type: 'tools-prepared', payload: { eventId: request.event.data.eventId, toolNames: tools.flatMap(tool => tool.function?.name ? [tool.function.name] : []), toolCount: tools.length, supportsTools: policy.supportsTools } })
+    await emit({ type: 'tools-prepared', payload: { eventId: request.event.data.eventId, toolNames: tools.map(tool => tool.name), toolCount: tools.length, supportsTools: policy.supportsTools } })
     await emit({ type: 'model-input', payload: { eventId: request.event.data.eventId, model: request.selectedChat.model, provider: request.selectedChat.providerId, supportsTools: policy.supportsTools, waitForTools: policy.waitForTools } })
 
     let reaction = ''

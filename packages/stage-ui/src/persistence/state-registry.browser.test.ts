@@ -21,13 +21,18 @@ import { useAiriCardStore } from '../stores/modules/airi-card'
 import { locationMatches, resetRegisteredState, stateRegistry, sweepLocations } from './state-registry'
 
 // Keep the model runtime outside this test. Creating the speech store needs no model download.
-vi.mock('../libs/inference/adapters/kokoro', () => ({
-  getKokoroAdapter: async () => ({
+vi.mock('../libs/inference/adapters/kokoro', () => {
+  // The runtime lists voices only from an adapter whose manifest names the loaded model.
+  const adapter = {
     state: 'ready',
-    loadModel: vi.fn(async () => undefined),
+    manifest: null as { quantization: string, device: string } | null,
+    loadModel: async (quantization: string, device: string) => {
+      adapter.manifest = { quantization, device }
+    },
     getVoices: () => ({}),
-  }),
-}))
+  }
+  return { getKokoroAdapter: async () => adapter }
+})
 
 interface ObservedWrite {
   entry: StorageEntry

@@ -7,6 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { createApp, defineComponent, h, nextTick, ref } from 'vue'
+import { createI18n } from 'vue-i18n'
 
 import { captionGetIsFollowingWindow } from '../shared/eventa'
 import { useChatFloatingClickThrough } from './composables/use-chat-floating-click-through'
@@ -114,7 +115,7 @@ async function mountCaption() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(Caption).use(pinia)
+  const app = createApp(Caption).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
   const capabilities = useHostCapabilitiesStore(pinia)
   app.mount(host)
   onTestFinished(() => {

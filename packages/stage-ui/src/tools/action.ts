@@ -1,8 +1,8 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import type { ToolSetHost } from './tool-set-registration'
 
-import { tool } from '@xsai/tool'
+import { tool } from '@xsai/text'
 import { z } from 'zod'
 
 import { createToolSetRegistration } from './tool-set-registration'
@@ -55,7 +55,7 @@ export interface ActionToolPort {
  * Returns:
  * - `perform_action`
  */
-export async function createActionTools(port: ActionToolPort): Promise<Tool[]> {
+export async function createActionTools(port: ActionToolPort): Promise<ExecutableTool[]> {
   const labels = port.exposed().map(entry => entry.label).filter(label => label !== STOP)
   if (labels.length === 0)
     throw new Error('The action tool needs at least one exposed action.')
@@ -64,9 +64,10 @@ export async function createActionTools(port: ActionToolPort): Promise<Tool[]> {
     action: z.enum([...labels, STOP]).describe('Label of an exposed action or dance, or "stop" to end the one playing.'),
   }).strict()
 
-  return [await tool({
+  return [tool({
     name: 'perform_action',
     description: 'Play one of the character\'s exposed full-body actions or dances by label, or "stop" to end the one playing. After an action she refuses another for about 15 seconds, after a dance for about a minute; she also refuses while asleep, while being moved, or while another action plays. A refusal says when to retry.',
+    strict: true,
     execute: async (input) => {
       const parsed = parameters.safeParse(input)
       if (!parsed.success) {
@@ -75,7 +76,7 @@ export async function createActionTools(port: ActionToolPort): Promise<Tool[]> {
       }
       return JSON.stringify(await port.perform(parsed.data.action === STOP ? null : parsed.data.action))
     },
-    parameters,
+    inputSchema: parameters,
   })]
 }
 

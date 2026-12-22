@@ -77,8 +77,8 @@ let disposeGodotViewErrorListener: (() => void) | undefined
 
 const usesGodotStage = computed(() => stageModelRenderer.value === 'godot')
 const godotToggleLabel = computed(() => usesGodotStage.value
-  ? 'Back to Built-in Stage'
-  : 'Switch to Godot Stage (Experimental)')
+  ? t('settings.godot.switch-back')
+  : t('settings.godot.switch-to'))
 const godotStatusMessage = computed(() => {
   if (godotStageError.value)
     return godotStageError.value

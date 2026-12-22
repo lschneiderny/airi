@@ -235,6 +235,7 @@ const { followTail } = useChatHistoryScroll({
   items: renderedItems,
   messages: renderMessages,
   getKey: getChatHistoryItemKey,
+  isOwn: message => message.role === 'user' && !message.notice,
   scrollToTail,
   cancelScrollToTail,
   tailInset,
@@ -245,6 +246,7 @@ const { followTail } = useChatHistoryScroll({
 useChatHistoryTopFade({
   container: chatHistoryRef,
   fadeRatio: topFadeRatio,
+  fadePixels: computed(() => props.headInset),
 })
 
 function emitCopyMessage(message: ChatHistoryItem, index: number) {

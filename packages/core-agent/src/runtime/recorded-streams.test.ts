@@ -8,6 +8,8 @@ import process from 'node:process'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 import { createAnthropicMessagesFetch } from '@proj-airi/provider-inference'
+import { tool } from '@xsai/text'
+import { chat } from '@xsai/text-chat'
 import { expect, it } from 'vitest'
 
 import { streamFrom } from './llm-service'
@@ -67,7 +69,18 @@ function wire(file: string) {
 
 /** The provider that a recording replays through. The key matters only while a file is recorded. */
 function chatCompletions(config: { baseURL: string, fetch: typeof globalThis.fetch, apiKey?: string, headers?: Record<string, string>, reasoningEffort?: 'none' | 'low' }): GenerationProvider {
-  return { generation: model => ({ protocol: 'chat-completions', config: { model, ...config } }) }
+  const { reasoningEffort, fetch, ...endpoint } = config
+  return {
+    generation: model => ({
+      protocol: 'chat-completions',
+      config: { model, baseURL: config.baseURL, ...(reasoningEffort ? { reasoningEffort } : {}) },
+      model: chat({
+        ...endpoint,
+        model,
+        fetch: async request => fetch(request.url, { method: request.method, headers: request.headers, body: await request.text(), signal: request.signal }),
+      }),
+    }),
+  }
 }
 
 const weatherQuestion: Conversation = { turns: [
@@ -75,15 +88,12 @@ const weatherQuestion: Conversation = { turns: [
   { type: 'user', id: 'user', content: [{ type: 'text', text: 'What is the weather in Paris right now?' }] },
 ] }
 
-const weatherTool = {
-  type: 'function' as const,
-  function: {
-    name: 'get_weather',
-    description: 'Reads the current weather of a city.',
-    parameters: { type: 'object' as const, properties: { city: { type: 'string' } }, required: ['city'] },
-  },
+const weatherTool = tool({
+  name: 'get_weather',
+  description: 'Reads the current weather of a city.',
+  inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
   execute: () => 'Sunny, 21 degrees Celsius.',
-}
+})
 
 /**
  * Runs one turn against a recording and returns what the runtime made of the provider's replies. A recorded turn is
@@ -131,7 +141,7 @@ function weatherCall(argumentsText: string) {
       arguments: argumentsText,
       execution: { status: 'succeeded', output: [{ type: 'text', text: 'Sunny, 21 degrees Celsius.' }] },
     }],
-    finishReason: 'tool_calls',
+    finishReason: 'tool-calls',
   }
 }
 
@@ -145,12 +155,12 @@ it('reads a turn with a tool call from Ollama', async () => {
   }))
 
   expect(turn.rounds).toEqual([
-    { ...weatherCall('{"city":"Paris"}'), usage: { inputTokens: 301, outputTokens: 78, totalTokens: 379 } },
+    { ...weatherCall('{"city":"Paris"}'), usage: { inputTokens: 301, outputTokens: 78, totalTokens: 379, cacheReadInputTokens: 0 } },
     {
       text: 'The weather in Paris right now is sunny with a temperature of 21 degrees Celsius.',
       toolCalls: [],
       finishReason: 'stop',
-      usage: { inputTokens: 403, outputTokens: 58, totalTokens: 461 },
+      usage: { inputTokens: 403, outputTokens: 58, totalTokens: 461, cacheReadInputTokens: 378 },
     },
   ])
   expect(turn.streamed.text).toBe('The weather in Paris right now is sunny with a temperature of 21 degrees Celsius.')
@@ -158,7 +168,7 @@ it('reads a turn with a tool call from Ollama', async () => {
     'The user is asking for the current weather in Paris. I need to use the get_weather tool to find out what the weather is currently in Paris. The tool requires a city parameter, and "Paris" should be provided as the city name.'
     + 'The weather tool returned information about Paris: "Sunny, 21 degrees Celsius." Now I need to answer the user\'s question in one short sentence as per the instructions.',
   )
-  expect(turn.usage).toEqual({ inputTokens: 704, outputTokens: 136, totalTokens: 840, source: 'reported' })
+  expect(turn.usage).toEqual({ inputTokens: 704, outputTokens: 136, totalTokens: 840, cacheReadInputTokens: 378, source: 'reported' })
 }, timeout)
 
 it('reads a reply that Ollama cut at the output token limit', async () => {
@@ -173,10 +183,10 @@ it('reads a reply that Ollama cut at the output token limit', async () => {
     text: '1\n2\n3\n4\n5\n6',
     toolCalls: [],
     finishReason: 'length',
-    usage: { inputTokens: 26, outputTokens: 12, totalTokens: 38 },
+    usage: { inputTokens: 26, outputTokens: 12, totalTokens: 38, cacheReadInputTokens: 0 },
   }])
   expect(turn.streamed.text).toBe('1\n2\n3\n4\n5\n6')
-  expect(turn.usage).toEqual({ inputTokens: 26, outputTokens: 12, totalTokens: 38, source: 'reported' })
+  expect(turn.usage).toEqual({ inputTokens: 26, outputTokens: 12, totalTokens: 38, cacheReadInputTokens: 0, source: 'reported' })
 }, timeout)
 
 // OpenCode Go sends the name of the tool and its arguments in separate chunks, and the last piece of the arguments
@@ -196,16 +206,16 @@ it('reads a turn with a tool call from OpenCode Go', async () => {
   }))
 
   expect(turn.rounds).toEqual([
-    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 189, outputTokens: 12, totalTokens: 201 } },
+    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 189, outputTokens: 12, totalTokens: 201, cacheReadInputTokens: 0, reasoningTokens: 0 } },
     {
       text: 'It\'s sunny in Paris right now, with a temperature of 21°C.',
       toolCalls: [],
       finishReason: 'stop',
-      usage: { inputTokens: 213, outputTokens: 18, totalTokens: 231 },
+      usage: { inputTokens: 213, outputTokens: 18, totalTokens: 231, cacheReadInputTokens: 0, reasoningTokens: 0 },
     },
   ])
   expect(turn.streamed).toEqual({ text: 'It\'s sunny in Paris right now, with a temperature of 21°C.', reasoning: '' })
-  expect(turn.usage).toEqual({ inputTokens: 402, outputTokens: 30, totalTokens: 432, source: 'reported' })
+  expect(turn.usage).toEqual({ inputTokens: 402, outputTokens: 30, totalTokens: 432, cacheReadInputTokens: 0, reasoningTokens: 0, source: 'reported' })
 }, timeout)
 
 // The file holds the exchanges of the native Messages API: named events, pings, and tool arguments as pieces of JSON.
@@ -221,14 +231,14 @@ it('reads a turn with a tool call from the Claude Messages API', async () => {
   }))
 
   expect(turn.rounds).toEqual([
-    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 412, outputTokens: 50, totalTokens: 462 } },
+    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 412, outputTokens: 50, totalTokens: 462, cacheReadInputTokens: 0 } },
     {
       text: 'It\'s sunny in Paris right now, at 21°C.',
       toolCalls: [],
       finishReason: 'stop',
-      usage: { inputTokens: 483, outputTokens: 20, totalTokens: 503 },
+      usage: { inputTokens: 483, outputTokens: 20, totalTokens: 503, cacheReadInputTokens: 0 },
     },
   ])
   expect(turn.streamed).toEqual({ text: 'It\'s sunny in Paris right now, at 21°C.', reasoning: '' })
-  expect(turn.usage).toEqual({ inputTokens: 895, outputTokens: 70, totalTokens: 965, source: 'reported' })
+  expect(turn.usage).toEqual({ inputTokens: 895, outputTokens: 70, totalTokens: 965, cacheReadInputTokens: 0, source: 'reported' })
 }, timeout)

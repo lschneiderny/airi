@@ -48,7 +48,7 @@ pnpm -F @proj-airi/provider-inference build
 
 ## Generation protocols
 
-OpenAI and OpenAI Compatible configurations accept `api: 'chat-completions' | 'responses'`. OpenAI defaults to `responses`. OpenAI Compatible defaults to `chat-completions`. Saved protocol choices take precedence. The provider settings page renders this field as an API protocol selector.
+OpenAI and OpenAI Compatible configurations accept `api: 'chat-completions' | 'responses'`. OpenAI defaults to `responses`. OpenAI Compatible defaults to `chat-completions`. Anthropic accepts `api: 'messages' | 'chat-completions'` and defaults to `messages`. Saved protocol choices take precedence. The provider settings page renders this field as an API protocol selector.
 
 `ProviderDefinition` owns configuration and instance creation. `getGenerationProvider(instance)` adapts SDK Chat instances at that boundary.
 `GenerationProvider.generation(model, options)` selects a protocol and returns its request configuration.
@@ -76,24 +76,13 @@ Search uses the configured OpenAI key and does not require an AIRI login or Tavi
 
 ## Anthropic Messages API
 
-The Anthropic provider's `api` setting selects the endpoint of its chat requests: `chat-completions`, Anthropic's OpenAI compatibility endpoint and the default, or `messages`, the native Messages API. Both speak the `chat-completions` generation protocol to core-agent, so the rest of AIRI sends the same requests either way.
+The Anthropic provider's `api` setting selects the endpoint of its chat requests: `messages`, the native Messages API and the default, or `chat-completions`, Anthropic's OpenAI compatibility endpoint. A saved choice stays.
 
-With `messages`, the provider's `fetch` is `createAnthropicMessagesFetch`. It translates each `POST <baseURL>chat/completions` into a native `/v1/messages` call through `@anthropic-ai/sdk` and translates the response or event stream back. Other requests, such as model listing, pass through. The translation follows the compatibility endpoint where AIRI depends on it:
+With `messages`, `createAnthropic` fits each request to the Claude catalog: the output limit, the thinking field, the sampling settings, and the tool choice of the model. It leaves out the thinking blocks of earlier turns. A call that Claude writes as text is sent again. The compatibility endpoint takes no thinking setting, so the provider offers no thinking choices with it.
 
-- Every system and developer message joins the top-level system prompt in order.
-- Fields that the compatibility endpoint ignores, such as `seed` and `response_format`, are dropped.
-- The API version is `2023-06-01`, whose sampling rules match the compatibility endpoint's; see `MESSAGES_API_VERSION`.
+The model list comes from the live endpoint, with vision, context length, and deprecation.
 
-It differs where the native API adds something:
-
-- It marks prompt cache breakpoints at the end of the system prompt, at the end of the history before the newest input, and at the end of a request that ends with tool results.
-- `reasoning_effort` sets `output_config.effort`, and `none` turns thinking off.
-- A request without `max_tokens` gets `DEFAULT_MAX_TOKENS`, because the Messages API requires one.
-- Tool calls arrive whole after the model stops. A response cut off by the output cap or refused carries none, so xsAI never runs a tool on partial input.
-- An API error comes back as an HTTP response with the API's status, headers, and body, and the SDK makes no retries, so core-agent's retry policy applies.
-- Audio input is refused.
-
-Choose `messages` for prompt caching and effort control, or for a proxy that serves only `/v1/messages`: the SDK appends `/v1/messages` to the base URL without its trailing `/v1`. Over 50 turns of the app's prompt, Claude Haiku 5.5 read 97% of its prompt tokens from the cache and cost 85% less on `messages`, but its first speech came about 75 ms later, so `chat-completions` stays the default. The [Anthropic Messages translator ADR](../../docs/ai/adr/2026-11-18-anthropic-messages-translator.md) has the numbers.
+`createAnthropicMessagesFetch` translates Chat Completions requests into Messages requests at the `fetch` boundary. No provider uses it.
 
 ## Model metadata
 
@@ -106,9 +95,21 @@ Upgrade the pinned model-bank dependency to refresh metadata.
 Currency and fixed, tiered, or lookup pricing remain intact. Catalog prices are advisory data, not Flux billing quotes.
 Reported search abilities do not select a native tool implementation.
 
-OpenAI reasoning controls use the exact model entry and effort levels from the pinned catalog.
-Unsupported effort values are omitted. In particular, models without a `none` effort keep their server default when reasoning is disabled.
 Generation validation uses the configured model before consulting the endpoint model list.
+
+## Thinking controls
+
+`capabilities.chat.reasoning.of(model, config)` returns the thinking choices of a model: effort levels, `disabled`, or `enabled`, with the default of the model.
+The provider reads the saved config. A protocol without thinking controls lists no choices, and a thinking mode of the provider names the default.
+`catalogReasoning` reads them from the pinned `@xsai-ext/providers-data` catalog. Its options add levels for budget models and choices for unlisted models.
+`resolveReasoning` maps a requested choice to one that the model accepts. `disabled` becomes the lowest level on a model that always thinks.
+A provider without `reasoning` sends requests without a thinking field.
+
+Claude gets levels on the Messages API, for a model with a default effort or with effort levels and no token budget in the catalog.
+A chosen level sends `output_config.effort` and adaptive thinking with `display: 'summarized'`. `disabled` sends `thinking: { type: 'disabled' }`.
+`fitRequest` applies the catalog entry of the model: the output limit, tools without `strict`, and the tool choices and sampling settings that the model accepts.
+A request leaves out the thinking of earlier turns, because the system prompt of AIRI changes between turns.
+A thinking block that fails the [prefix check](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks) inside a turn gets one retry with `drop_block`.
 
 ## OpenRouter speech
 

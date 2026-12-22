@@ -30,7 +30,7 @@ const rig: Record<string, Overrides> = {
 function execute(entry: { execute?: unknown } | undefined, input: unknown) {
   if (!entry?.execute)
     throw new Error('Expected the tool to define an execute function.')
-  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { messages: [], toolCallId: 'call-1' })
+  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { callId: 'call-1' })
 }
 
 const placement = { x: 0, y: 0, rotation: 0, scale: 1, flipX: false, anchor: { x: 0.5, y: 0.5 }, layer: { kind: 'front' as const } }
@@ -60,7 +60,7 @@ async function mount(curate = true, prepare?: (store: ReturnType<typeof useExpre
     clock: () => 10,
   })
   const tools = await createExpressionTools(createExpressionToolPort(conductor, store))
-  return { store, tools: new Map(tools.map(tool => [tool.function.name, tool])) }
+  return { store, tools: new Map(tools.map(tool => [tool.name, tool])) }
 }
 
 describe('expression tools', () => {
@@ -81,9 +81,9 @@ describe('expression tools', () => {
     const { tools } = await mount()
 
     expect([...tools.keys()].sort()).toEqual(['clear_expression', 'list_expressions', 'set_expression'])
-    const parameters = tools.get('set_expression')!.function.parameters as { properties: { expression: { enum: string[] } } }
+    const parameters = tools.get('set_expression')!.inputSchema.schema as { properties: { expression: { enum: string[] } } }
     expect(new Set(parameters.properties.expression.enum)).toEqual(new Set(['Anger', 'tear', 'game']))
-    expect(JSON.stringify([...tools.values()].map(tool => tool.function))).not.toMatch(/hat|watermark|smile|P-/)
+    expect(JSON.stringify([...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema })))).not.toMatch(/hat|watermark|smile|P-/)
   })
 
   it('lists a combo label in the schema enum and validates it', async () => {
@@ -92,18 +92,18 @@ describe('expression tools', () => {
       set: () => ({ success: true }),
       clear: () => ({ success: true }),
     }
-    const tools = new Map((await createExpressionTools(port)).map(item => [item.function.name, item]))
+    const tools = new Map((await createExpressionTools(port)).map(item => [item.name, item]))
 
-    const set = tools.get('set_expression')!.function
-    expect((set.parameters as { properties: { expression: { enum: string[] } } }).properties.expression.enum).toEqual(['smile', 'Pair'])
-    expect((await tools.get('set_expression')!.validate!({ expression: 'Pair' })).issues).toBeUndefined()
-    expect((await tools.get('set_expression')!.validate!({ expression: 'unknown' })).issues).toBeDefined()
+    const set = tools.get('set_expression')!
+    expect((set.inputSchema.schema as { properties: { expression: { enum: string[] } } }).properties.expression.enum).toEqual(['smile', 'Pair'])
+    expect((await tools.get('set_expression')!.inputSchema.validate!({ expression: 'Pair' })).issues).toBeUndefined()
+    expect((await tools.get('set_expression')!.inputSchema.validate!({ expression: 'unknown' })).issues).toBeDefined()
   })
 
   it('offers derived face, effect, and prop labels without any manual curation', async () => {
     const { tools } = await mount(false)
 
-    const parameters = tools.get('set_expression')!.function.parameters as { properties: { expression: { enum: string[] } } }
+    const parameters = tools.get('set_expression')!.inputSchema.schema as { properties: { expression: { enum: string[] } } }
     // Labels fall back to the file basename; outfit (hat) and system (watermark) stay hidden.
     expect(new Set(parameters.properties.expression.enum)).toEqual(new Set(['anger', 'tear', 'game', 'smile']))
   })
@@ -135,7 +135,7 @@ describe('expression tools', () => {
 
     expect(result).toEqual({ success: false, error: 'hold_seconds must be a number from 1 to 30.' })
     expect(store.leases.prop).toBeNull()
-    expect((await tools.get('set_expression')!.validate!({ expression: 'game', hold_seconds: holdSeconds })).issues).toBeDefined()
+    expect((await tools.get('set_expression')!.inputSchema.validate!({ expression: 'game', hold_seconds: holdSeconds })).issues).toBeDefined()
   })
 
   it('holds a prop for the requested seconds, then clears it on request', async () => {
@@ -184,7 +184,7 @@ describe('expression tools', () => {
       store.applySettingsCommand({ type: 'create-item', item: { assetId: 'asset-coat', label: `${injectedLabel} (coat)`, kind: 'outfit', mappings: [], exposedToLlm: true, placement } })
       store.setAvailableItemAssets(new Set(['asset-note', 'asset-coat']))
     })
-    expect(JSON.stringify([...hidden.tools.values()].map(tool => tool.function))).not.toContain(injectedLabel)
+    expect(JSON.stringify([...hidden.tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema })))).not.toContain(injectedLabel)
 
     setActivePinia(createPinia())
     let note = ''
@@ -192,7 +192,7 @@ describe('expression tools', () => {
       note = store.applySettingsCommand({ type: 'create-item', item: { assetId: 'asset-note', label: injectedLabel, kind: 'prop', mappings: [], exposedToLlm: true, placement } }) as string
       store.setAvailableItemAssets(new Set(['asset-note']))
     })
-    const parameters = exposed.tools.get('set_expression')!.function.parameters as { properties: { expression: { enum: string[] } } }
+    const parameters = exposed.tools.get('set_expression')!.inputSchema.schema as { properties: { expression: { enum: string[] } } }
     expect(parameters.properties.expression.enum).toContain(injectedLabel)
 
     const result = JSON.parse(await execute(exposed.tools.get('set_expression'), { expression: injectedLabel }))
@@ -212,11 +212,11 @@ describe('createExpressionToolRegistration', () => {
       clear: () => ({ success: true }),
     }
     const registration = createExpressionToolRegistration(tools, port)
-    const labelsOf = () => (tools.tools.find(tool => tool.id === 'expression:set_expression')?.function.parameters as { properties: { expression: { enum: string[] } } } | undefined)?.properties.expression.enum
+    const labelsOf = () => (tools.tools.find(tool => tool.id === 'expression:set_expression')?.inputSchema.schema as { properties: { expression: { enum: string[] } } } | undefined)?.properties.expression.enum
 
     await registration.sync(current)
     expect(tools.tools.map(tool => tool.id)).toEqual([...expressionToolIds])
-    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['set_expression', 'clear_expression', 'list_expressions'])
+    expect(tools.activeTools.map(tool => tool.name)).toEqual(['set_expression', 'clear_expression', 'list_expressions'])
     expect(labelsOf()).toEqual(['game'])
 
     current = [...current, { label: 'blush', kind: 'face' }]

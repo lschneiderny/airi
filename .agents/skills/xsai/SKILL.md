@@ -10,16 +10,19 @@ description: Use when editing existing xsai or @xsai integrations in AIRI provid
 - Use the project's existing schema library and configuration ownership.
 - Obtain endpoints, models, and credentials through the existing provider configuration or main-process transport.
 - Do not prescribe a new credential storage mechanism or hardcode secrets in examples.
-- Check installed types and official documentation before relying on version-sensitive API examples.
+- Check installed types and official documentation before relying on version-sensitive API examples. The installed xsAI is v1, so v0 examples do not apply.
 - Keep OpenAI-compatible integrations distinct from provider-specific APIs. Do not replace the provider layer as part of a local edit.
 
 ## Task References
 
-Read only the reference needed for the changed behavior:
+Read only the skill needed for the changed behavior:
 
-- [Recipes](references/recipes.md): minimal examples to adapt to existing provider wiring.
-- [Package selection](references/package-selection.md): existing granular and umbrella dependencies.
-- [Text and tools](references/text-stream-tools.md): text streaming and tool calls.
-- [Structured output](references/structured-output.md): schema-backed output and tools.
-- [Media and embeddings](references/media-and-embeddings.md): speech, transcription, images, and embeddings.
-- [Extensions](references/extensions.md): only when the task uses an extension.
+| Task | Skill |
+| --- | --- |
+| Text, tools, structured output, text events | `xsai-text` |
+| Speech and transcription | `xsai-audio` |
+| Classification, routing, rating with typed answers | `xsai-decide` |
+| Embedding vectors | `xsai-embed` |
+| Image generation | `xsai-image` |
+| Model lists | `xsai-model` |
+| Migrating from xsAI v0 to v1 | `xsai-migrate-v1` |

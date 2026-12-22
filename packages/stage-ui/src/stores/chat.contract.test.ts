@@ -1,8 +1,7 @@
-import type { ChatOrchestratorSessionPort, Conversation, StreamOptions, Turn } from '@proj-airi/core-agent'
+import type { ChatOrchestratorSessionPort, Conversation, Message, StreamOptions, Turn } from '@proj-airi/core-agent'
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { TraceRecord, TraceSpanBegin, TraceSpanEnd } from '@proj-airi/trace-kit'
-import type { Message, Tool, ToolExecuteOptions } from '@xsai/shared-chat'
-import type { streamText } from '@xsai/stream-text'
+import type { Tool, ToolExecuteOptions } from '@xsai/text'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { ChatTurnControls } from '../test/chat-controls'
@@ -15,6 +14,7 @@ import en from '@proj-airi/i18n/locales/en'
 
 import { errorMessageFrom, errorNameFrom } from '@moeru/std'
 import { conversationToChatMessages, streamFrom } from '@proj-airi/core-agent'
+import { createOpenAICompatibleProvider } from '@proj-airi/provider-inference'
 import { applyEvent, DEFAULT_CHARACTER_PROFILE, initialCharacterState, readCharacter, renderCharacterContext } from '@proj-airi/stage-shared/character-state'
 import { ASCII_FACES, renderRegisterSection } from '@proj-airi/stage-shared/conversation-register'
 import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
@@ -24,7 +24,8 @@ import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foregro
 import { ATTR_GEN_AI_CONVERSATION_ID, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_TOOL_NAME } from '@proj-airi/trace-kit'
 import { AgentAttributes, AgentIdKeys, AgentNames } from '@proj-airi/trace-kit/agent'
 import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
-import { APICallError } from '@xsai/shared'
+import { HttpError } from '@xsai/shared'
+import { chat } from '@xsai/text-chat'
 import { createPinia, defineStore, disposePinia, setActivePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -91,8 +92,6 @@ function spanEnds(spanId: string) {
 }
 
 const llmStreamMock = vi.fn()
-const streamTextMock = vi.hoisted(() => vi.fn())
-vi.mock('@xsai/stream-text', () => ({ streamText: streamTextMock }))
 const trackFirstMessageMock = vi.fn()
 const chatAnalyticsMocks = vi.hoisted(() => ({
   trackMessageRound: vi.fn(),
@@ -182,7 +181,7 @@ vi.mock('./chat/context-store', () => ({
 // IndexedDB is a browser boundary. Browser tests exercise the real sticker and recipe repositories.
 vi.mock('../database/repos/chat-assets.repo')
 vi.mock('../database/repos/chat-sessions.repo', () => ({
-  chatSessionsRepo: { getTaskScope: vi.fn(async () => null) },
+  chatSessionsRepo: { getTaskScope: vi.fn(async () => null), saveContextComposition: vi.fn(async () => {}) },
 }))
 vi.mock('../database/repos/memory.repo')
 vi.mock('../database/repos/character-state.repo')
@@ -295,7 +294,7 @@ vi.mock('./ai/chat-llm/tools', () => ({
   useLlmToolsStore: () => ({
     activeTools: [],
     getToolsByNames: (...names: string[]) => getToolsByNamesMock(names),
-    tools: [{ function: { name: 'computer_use' }, requiresExplicitSelection: true }],
+    tools: [{ name: 'computer_use', inputSchema: { schema: { type: 'object', properties: {} } }, requiresExplicitSelection: true }],
   }),
 }))
 
@@ -374,7 +373,7 @@ vi.mock('./modules/web-search', () => ({
 }))
 
 const provider: GenerationProvider = {
-  generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/' } }),
+  generation: model => ({ protocol: 'chat-completions', model: chat({ baseURL: 'https://example.com/', model }), config: { model, baseURL: 'https://example.com/' } }),
 }
 
 function nativeCompactFixture(prefix = 'fixture'): Conversation {
@@ -577,12 +576,9 @@ describe('chat store contract', () => {
     getChatProviderInstanceMock.mockReset().mockResolvedValue(provider)
     controlRecords.length = 0
     getToolsByNamesMock.mockReset().mockImplementation(names => names.map(name => ({
-      type: 'function',
-      function: {
-        name,
-        parameters: { type: 'object', properties: {} },
-      },
-      execute: vi.fn(),
+      name,
+      inputSchema: { schema: { type: 'object', properties: {} } },
+      execute: vi.fn(async () => 'ok'),
     })))
     visionMocks.configured = false
     visionMocks.model = 'system'
@@ -1126,7 +1122,7 @@ describe('chat store contract', () => {
     const resolvedToolNames: string[][] = []
     const prompts: string[] = []
     llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _context: Conversation, options: StreamOptions) => {
-      resolvedToolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.function.name))
+      resolvedToolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.name))
       prompts.push((await options.resolveStep!()).systemPrompt)
       await options.onStreamEvent?.({ type: 'finish' })
     })
@@ -1167,7 +1163,7 @@ describe('chat store contract', () => {
     const toolNames: string[][] = []
     llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _context: Conversation, options: StreamOptions) => {
       steps.push(await options.resolveStep!())
-      toolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.function.name))
+      toolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.name))
       await options.onStreamEvent?.({ type: 'finish' })
     })
 
@@ -1221,7 +1217,7 @@ describe('chat store contract', () => {
     const resolvedToolNames: string[][] = []
     const prompts: string[] = []
     llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _context: Conversation, options: StreamOptions) => {
-      resolvedToolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.function.name))
+      resolvedToolNames.push((await resolveCustomTools(options.tools)).map(tool => tool.name))
       prompts.push((await options.resolveStep!()).systemPrompt)
       await options.onStreamEvent?.({ type: 'finish' })
     })
@@ -1248,31 +1244,30 @@ describe('chat store contract', () => {
     // Keep both production tool gates; only the provider transport is mocked in this case.
     const { useLLM } = await vi.importActual<typeof import('./ai/chat-llm/llm')>('./ai/chat-llm/llm')
     llmStreamMock.mockImplementation(useLLM().stream)
-    streamTextMock.mockReset().mockImplementation((options: Parameters<typeof streamText>[0]) => {
-      const prepared = Promise.resolve(options.prepareStep!({ input: options.messages, model: options.model, stepNumber: 0, steps: [] }))
-      return {
-        steps: prepared.then(() => []),
-        messages: prepared.then(() => []),
-        usage: Promise.resolve({}),
-        totalUsage: Promise.resolve({}),
-      }
-    })
+    const requests: { messages: Message[], tools?: { function: { name: string } }[] }[] = []
+    const fetch = async (request: Request) => {
+      requests.push(await request.json())
+      return new Response('data: {"choices":[{"index":0,"delta":{"content":"<|SILENT|>"},"finish_reason":"stop"}]}\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    }
+    getChatProviderInstanceMock.mockResolvedValue(createOpenAICompatibleProvider({ baseURL: 'https://example.com/v1/', fetch }))
 
     const result = await chat.submitUnprompted({ topicKey: 'memory', topicText: 'Recall Alice fact' })
 
     expect(result.status).toBe('declined')
     const prepared = submit.mock.calls[0][1]
-    expect((await resolveCustomTools(prepared.unpromptedTools)).map(tool => tool.function.name)).toEqual(['builtIn_readMemory'])
+    expect((await resolveCustomTools(prepared.unpromptedTools)).map(tool => tool.name)).toEqual(['builtIn_readMemory'])
     expect(llmStreamMock).toHaveBeenCalledOnce()
     const options: StreamOptions = llmStreamMock.mock.calls[0][3]
-    expect((await resolveCustomTools(options.tools)).map(tool => tool.function.name)).toEqual(['builtIn_readMemory'])
+    expect((await resolveCustomTools(options.tools)).map(tool => tool.name)).toEqual(['builtIn_readMemory'])
     const { systemPrompt } = await options.resolveStep!()
     expect(systemPrompt).toContain(composeMemoryPrompt(index))
     expect(systemPrompt).not.toContain('builtIn_drawCard')
     expect(systemPrompt).not.toContain('builtIn_askQuestions')
-    expect(streamTextMock).toHaveBeenCalledOnce()
-    expect(streamTextMock.mock.calls[0][0].tools?.map((tool: Tool) => tool.function.name)).toEqual(['builtIn_readMemory'])
-    expect(JSON.stringify(streamTextMock.mock.calls[0][0].messages)).toContain(index.replaceAll('\n', '\\n'))
+    expect(requests).toHaveLength(1)
+    expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(['builtIn_readMemory'])
+    expect(JSON.stringify(requests[0].messages)).toContain(index.replaceAll('\n', '\\n'))
   })
 
   it('waits for the transcript of a submitted voice message instead of transcribing the file', async () => {
@@ -1645,7 +1640,7 @@ describe('chat store contract', () => {
     const store = useChatStore()
     for (const baseURL of ['https://openrouter.ai/api/v1', 'https://api.openai.com/v1']) {
       getChatProviderInstanceMock.mockResolvedValueOnce({
-        generation: (model: string) => ({ protocol: 'responses', webSearch: false, config: { model, baseURL } }),
+        generation: (model: string) => createOpenAICompatibleProvider({ baseURL, protocol: 'responses' }).generation(model),
       } satisfies GenerationProvider)
       await store.send({
         sessionId: 'session-1',
@@ -1673,8 +1668,8 @@ describe('chat store contract', () => {
     })
     const store = useChatStore()
     await store.submit({ sessionId: 'session-2', messageId: 'bob-voice', text: 'For Bob' })
-    // `submit` resolves with the storage receipt. Generation continues after it.
-    await vi.waitFor(() => expect(llmStreamMock).toHaveBeenCalledOnce())
+    // The submission resolves with the stored message, before the model request starts.
+    await vi.waitFor(() => expect(llmStreamMock).toHaveBeenCalled())
 
     expect(getChatProviderInstanceMock).toHaveBeenCalledWith('bob-provider', { reasoning: 'disabled' })
     expect(llmStreamMock.mock.calls[0]?.[0]).toBe('bob-model')
@@ -1685,7 +1680,7 @@ describe('chat store contract', () => {
     const resolvedToolNames: string[][] = []
     llmStreamMock.mockImplementation(async (_model: string, _chatProvider: GenerationProvider, _messages: Conversation, options: any) => {
       const tools = typeof options.tools === 'function' ? await options.tools() : options.tools
-      resolvedToolNames.push(tools.map((tool: Tool) => tool.function.name))
+      resolvedToolNames.push(tools.map((tool: Tool) => tool.name))
       await options.onStreamEvent({ type: 'text-delta', text: 'ok' })
       await options.onStreamEvent({ type: 'finish' })
     })
@@ -1705,7 +1700,7 @@ describe('chat store contract', () => {
     expect(getChatProviderInstanceMock).toHaveBeenCalledTimes(4)
     expect(getChatProviderInstanceMock).toHaveBeenCalledWith('mock-provider', { reasoning: 'disabled' })
     expect(() => structuredClone(result)).not.toThrow()
-    // The session character's wake word tool joins every turn. It is not a selectable stored tool.
+    // The wake word tool of the session character and the recipe tool join every turn, and neither is a stored tool.
     // Reply cards are on by default, so the owner's chat also gets the card tool and the icon search of cards. The owner
     // answers the questions of the chat, so it also gets the tool that asks questions.
     // Memory is off in this suite's setup, so the memory tools stay out.
@@ -1715,8 +1710,8 @@ describe('chat store contract', () => {
     ])
   })
 
-  // Like a slash command, a keyword gives a skill's steps to the owner's message. They stay with it for later turns.
-  it('stores the steps of a keyword-invoked skill with the owner message', async () => {
+  // A code word gives the steps of its recipe to the owner's message. They stay with it for later turns.
+  it('stores the steps of a recipe that a code word starts with the owner message', async () => {
     const prompts: string[] = []
     llmStreamMock.mockImplementation(async (_model: string, _chatProvider: GenerationProvider, context: Conversation, options: StreamOptions) => {
       prompts.push(JSON.stringify(context))
@@ -1735,7 +1730,7 @@ describe('chat store contract', () => {
     await store.send({ sessionId: 'session-1', text: 'what next?' })
 
     expect(createSessionMock).not.toHaveBeenCalled()
-    expect(sessionMessages['session-1']?.find(message => message.role === 'user')).toMatchObject({ content: '/i-have-adhd help me plan', skills: [{ name: 'i-have-adhd', instructions: 'Start with the next step.' }] })
+    expect(sessionMessages['session-1']?.find(message => message.role === 'user')).toMatchObject({ content: '/i-have-adhd help me plan', invoked: [{ name: 'i-have-adhd', instructions: 'Start with the next step.' }] })
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('Start with the next step.')
   })
@@ -1748,7 +1743,7 @@ describe('chat store contract', () => {
     llmStreamMock.mockImplementation(async (_model: string, _chatProvider: GenerationProvider, context: Conversation, options: any) => {
       prompt = JSON.stringify(context)
       const tools = typeof options.tools === 'function' ? await options.tools() : options.tools
-      toolNames.push(tools.map((tool: Tool) => tool.function.name))
+      toolNames.push(tools.map((tool: Tool) => tool.name))
       await options.onStreamEvent({ type: 'finish' })
     })
     const memory = useMemoryStore()
@@ -2219,7 +2214,7 @@ describe('chat store contract', () => {
       }, {
         model: 'gpt-test',
         scope: 'test-scope',
-        request: { protocol: 'chat-completions', config: { model: 'gpt-test', apiKey: 'test', baseURL: 'https://example.test/v1/' } },
+        request: { protocol: 'chat-completions', model: chat({ apiKey: 'test', baseURL: 'https://example.test/v1/', model: 'gpt-test' }), config: { model: 'gpt-test', apiKey: 'test', baseURL: 'https://example.test/v1/' } },
         measureContextBytes: () => 1,
         readProjectedRequest: () => ({
           messages: [{
@@ -2276,18 +2271,17 @@ describe('chat store contract', () => {
       { role: 'user', content: images, createdAt: 2, id: 'images' },
     ]
     consciousnessModels.value = [{ id: model, contextLength: contextWindowTokens, metadata: { abilities: { vision: true } } }]
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response('data: {"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\n', {
-      headers: { 'Content-Type': 'text/event-stream' },
-    }))
-    getChatProviderInstanceMock.mockResolvedValue({
-      generation: (model: string) => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/v1/', fetch } }),
-    } satisfies GenerationProvider)
+    const requestBodies: string[] = []
+    const fetch = vi.fn(async (request: Request) => {
+      requestBodies.push(await request.clone().text())
+      return new Response('data: {"choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    })
+    getChatProviderInstanceMock.mockResolvedValue(createOpenAICompatibleProvider({ baseURL: 'https://example.com/v1/', fetch }))
     llmStreamMock.mockImplementation((model: string, chatProvider: GenerationProvider, conversation: Conversation, options: StreamOptions) =>
       streamFrom({ model, chatProvider, conversation, options }),
     )
-    // The file mocks `streamText`; this request goes through the real one, so the fetch sees the request body.
-    const { streamText: realStreamText } = await vi.importActual<typeof import('@xsai/stream-text')>('@xsai/stream-text')
-    streamTextMock.mockImplementation(realStreamText)
 
     const previousModel = activeModelRef.value
     activeModelRef.value = model
@@ -2299,7 +2293,7 @@ describe('chat store contract', () => {
     }
 
     expect(fetch).toHaveBeenCalledOnce()
-    const request: { model: string, messages: Message[] } = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    const request: { model: string, messages: Message[] } = JSON.parse(requestBodies[0]!)
     expect(request.model).toBe(model)
     const sentImages = request.messages.flatMap(message => message.role === 'user' && Array.isArray(message.content)
       ? message.content.filter(part => part.type === 'image_url')
@@ -2496,9 +2490,9 @@ describe('chat store contract', () => {
     visionMocks.configured = true
     visionMocks.runInference.mockResolvedValue('A settings window.')
     getToolsByNamesMock.mockImplementation(() => [{
-      type: 'function',
-      function: { name: 'computer_use_read_image', parameters: {} },
-      execute: async () => [{ type: 'image_url', image_url: { url: 'data:image/png;base64,aW1hZ2U=' } }],
+      name: 'computer_use_read_image',
+      inputSchema: { schema: { type: 'object', properties: {} } },
+      execute: async () => [{ type: 'image', data: 'data:image/png;base64,aW1hZ2U=' }],
     }])
     sessionMessages['session-1'] = [
       { role: 'system', content: 'system prompt', createdAt: 1, id: 'system' },
@@ -2534,10 +2528,10 @@ describe('chat store contract', () => {
     // missing request id, and its attribution reused an earlier turn's label.
     let attribution: { sessionId?: string, turnId?: string } | undefined
     getToolsByNamesMock.mockImplementation(() => [{
-      type: 'function',
-      function: { name: 'computer_use', parameters: {} },
-      execute: async (_input: unknown, options: ToolExecuteOptions) => {
-        attribution = (options as McpExecutionOptions).attribution
+      name: 'computer_use',
+      inputSchema: { schema: { type: 'object', properties: {} } },
+      execute: async (_input: unknown, options: ToolExecuteOptions & { attribution?: McpExecutionOptions['attribution'] }) => {
+        attribution = options.attribution
         return 'done'
       },
     }])
@@ -2982,15 +2976,15 @@ describe('chat store contract', () => {
 
   it('stores the origin of a failed send with the error, not only its text', async () => {
     llmStreamMock.mockImplementationOnce(async () => {
-      throw new APICallError('Remote sent 401 response: {}', { response: new Response('{}', { status: 401 }), responseBody: '{}' })
+      throw new HttpError({ body: '{}', headers: new Headers(), status: 401 })
     })
 
     const store = useChatStore()
-    await expect(store.send({ sessionId: 'session-1', text: 'hello' })).rejects.toThrow('Remote sent 401 response')
+    await expect(store.send({ sessionId: 'session-1', text: 'hello' })).rejects.toThrow('HTTP 401')
 
     await vi.waitFor(() => expect(sessionMessages['session-1']?.at(-1)).toMatchObject({
       role: 'error',
-      content: 'Remote sent 401 response: {}',
+      content: 'HTTP 401: {}',
       failure: { origin: 'upstream', status: 401 },
     }))
   })

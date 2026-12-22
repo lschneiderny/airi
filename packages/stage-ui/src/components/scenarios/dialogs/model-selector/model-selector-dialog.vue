@@ -9,17 +9,20 @@ import ModelManager from './model-selector.vue'
 const props = defineProps<{
   selectedModel?: DisplayModel
 }>()
+
 const emits = defineEmits<{
   (e: 'pick', value: DisplayModel | undefined): void
 }>()
-const showDialog = defineModel('show', { type: Boolean, default: false, required: false })
+
 const { t } = useI18n()
+
+const showDialog = defineModel('show', { type: Boolean, default: false, required: false })
 </script>
 
 <template>
   <ResponsiveDialog
     v-model="showDialog"
-    :title="t('settings.model-select.select-model.title')"
+    :title="t('settings.model-select.select-model.dialog-title')"
     :description="t('settings.model-select.select-model.description')"
     size="5xl"
     lazy-portal

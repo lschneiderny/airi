@@ -1,7 +1,8 @@
 import type { PcmBlock } from '@proj-airi/pipelines-audio'
-import type { SpeechProvider } from '@xsai-ext/providers/utils'
+import type { SpeechProvider } from '@proj-airi/provider-inference'
 
-import { createSpeechProvider } from '@xsai-ext/providers/utils'
+import { createOpenAICompatibleProvider } from '@proj-airi/provider-inference'
+import { speech as speechModel } from '@xsai/audio'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, watch } from 'vue'
@@ -48,14 +49,14 @@ describe('speech store helpers', () => {
     const audio = new Uint8Array([1, 2, 3])
     const fetch = vi.fn(async () => new Response(audio))
     vi.stubGlobal('fetch', fetch)
-    const plain: SpeechProvider<string> = {
-      speech: model => ({ baseURL: 'https://speech.example.test/v1/', model }),
+    const plain: SpeechProvider = {
+      speech: model => speechModel({ baseURL: 'https://speech.example.test/v1/', model }),
     }
     const withOptions = {
-      speech: vi.fn((model: string, options?: { region: string }) => ({
+      speech: vi.fn((model: string, options?: Record<string, unknown>) => speechModel({
         baseURL: 'https://speech.example.test/v1/',
+        extraBody: options,
         model,
-        ...options,
       })),
     }
     const speech = useSpeechStore()
@@ -543,10 +544,10 @@ describe('openAI-compatible PCM speech', () => {
   })
 
   /** Creates the output of an OpenAI-compatible selection whose requests go to `fetch`. */
-  function createOpenAICompatibleOutput(config: Record<string, unknown>, fetch: (request: URL, init: RequestInit) => Promise<Response>) {
+  function createOpenAICompatibleOutput(config: Record<string, unknown>, fetch: (request: Request) => Promise<Response>) {
     const providers = useProviderStore()
     vi.spyOn(useProviderConfigStore(), 'getProviderConfig').mockReturnValue(config)
-    vi.spyOn(providers, 'getProviderInstance').mockResolvedValue(createSpeechProvider({ apiKey: 'key', baseURL: 'https://example.com/v1/', fetch }))
+    vi.spyOn(providers, 'getProviderInstance').mockResolvedValue(createOpenAICompatibleProvider({ apiKey: 'key', baseURL: 'https://example.com/v1/', fetch: input => fetch(input as Request) }))
     const output = useSpeechStore().createOutput(
       { sessionId: 'session-1', turnId: 'turn-1' },
       { provider: 'openai-compatible-audio-speech', model: 'tts-1', voice_id: 'alloy' },
@@ -568,8 +569,8 @@ describe('openAI-compatible PCM speech', () => {
         output.enqueue(new Uint8Array([0x00, 0x40, 0x00, 0x40]))
       },
     })
-    const output = createOpenAICompatibleOutput({ streamPcm: true }, async (_url, init) => {
-      bodies.push(JSON.parse(init.body as string))
+    const output = createOpenAICompatibleOutput({ streamPcm: true }, async (request) => {
+      bodies.push(await request.json())
       return new Response(body, { headers: { 'content-type': 'application/octet-stream' } })
     })
 
@@ -612,16 +613,35 @@ describe('openAI-compatible PCM speech', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('sent mp3'))
   })
 
+  it('requests the default format when the server labels its response as another format', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    warn.mockClear()
+    const formats: unknown[] = []
+    const output = createOpenAICompatibleOutput({ streamPcm: true }, async (request) => {
+      const { response_format: format } = await request.json() as { response_format: string }
+      formats.push(format)
+      return new Response(new Uint8Array([0x49, 0x44, 0x33]), { headers: { 'content-type': 'audio/mpeg' } })
+    })
+
+    const first = await output.synthesize(request, new AbortController().signal)
+    const second = await output.synthesize({ ...request, segmentId: 'segment-2', sequence: 1 }, new AbortController().signal)
+
+    expect(first).toBeInstanceOf(Blob)
+    expect(second).toBeInstanceOf(Blob)
+    expect(formats).toEqual(['pcm', 'mp3', 'mp3'])
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the complete audio file when PCM streaming is off', async () => {
     const bodies: unknown[] = []
-    const output = createOpenAICompatibleOutput({}, async (_url, init) => {
-      bodies.push(JSON.parse(init.body as string))
+    const output = createOpenAICompatibleOutput({}, async (request) => {
+      bodies.push(await request.json())
       return new Response(new Uint8Array([73, 68, 51]))
     })
 
     const audio = await output.synthesize(request, new AbortController().signal)
 
-    expect(bodies).toEqual([expect.not.objectContaining({ response_format: expect.anything() })])
+    expect(bodies).toEqual([expect.objectContaining({ response_format: 'mp3' })])
     expect(audio).toBeInstanceOf(Blob)
     expect(new Uint8Array(await (audio as Blob).arrayBuffer())).toEqual(new Uint8Array([73, 68, 51]))
   })

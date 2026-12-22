@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { createApp, nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
 
 import Caption from './caption.vue'
 
@@ -55,7 +56,7 @@ async function mountCaption() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(Caption).use(pinia)
+  const app = createApp(Caption).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
   app.mount(host)
   const channel = new BroadcastChannel('airi-caption-overlay')
   onTestFinished(() => {

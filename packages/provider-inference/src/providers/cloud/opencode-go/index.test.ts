@@ -41,7 +41,8 @@ describe('opencode go provider', () => {
 
     expect(models?.map(model => model.id)).toEqual(['glm-5.3', 'deepseek-v4-pro'])
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(String(fetch.mock.calls[0]?.[0])).toBe('https://opencode.ai/inference/go/v1/models')
-    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('user-agent')).toBe('Project-AIRI')
+    const request = new Request(...fetch.mock.calls[0]!)
+    expect(request.url).toBe('https://opencode.ai/inference/go/v1/models')
+    expect(request.headers.get('user-agent')).toBe('Project-AIRI')
   })
 })

@@ -1,7 +1,9 @@
 import type { WebSocketEventOf } from '@proj-airi/server-sdk'
+import type { ExecutableTool } from '@xsai/text'
 
 import type { SparkNotifyRunRequest } from './types'
 
+import { chat } from '@xsai/text-chat'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSparkNotifyAgent } from './agent'
@@ -48,7 +50,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: 'You are a character.',
     })
@@ -72,7 +74,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: 'You are a character.',
       control: { forceTextResponse: true },
@@ -88,9 +90,9 @@ describe('createSparkNotifyAgent', () => {
       expect(request.policy.supportsTools).toBe(true)
       expect(request.policy.waitForTools).toBe(true)
       expect(request.policy.toolChoice).toBeUndefined()
-      expect(request.tools.map(tool => tool.function.name).sort()).toEqual(['builtIn_sparkCommand', 'builtIn_sparkNoResponse'])
-      const sparkCommand = request.tools.find(tool => tool.function.name === 'builtIn_sparkCommand')
-      await sparkCommand?.execute({ commands: [{ destinations: ['minecraft'], intent: 'action', priority: 'high', interrupt: 'false', ack: 'go', guidance: null }] }, { messages: [], toolCallId: 'call-1' })
+      expect(request.tools.map(tool => tool.name).sort()).toEqual(['builtIn_sparkCommand', 'builtIn_sparkNoResponse'])
+      const sparkCommand = request.tools.find(tool => tool.name === 'builtIn_sparkCommand')
+      await (sparkCommand as ExecutableTool | undefined)?.execute({ commands: [{ destinations: ['minecraft'], intent: 'action', priority: 'high', interrupt: 'false', ack: 'go', guidance: null }] }, { callId: 'call-1' })
       await request.onStreamEvent({ type: 'text-delta', text: 'This must not be spoken.' })
     })
     const agent = createSparkNotifyAgent({
@@ -104,7 +106,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: 'You are a character.',
       // A text-forcing caller cannot turn a commands-only run into speech.
@@ -129,7 +131,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: 'You are a character.',
       runtimePrompt: 'Runtime prompt',
@@ -153,7 +155,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: 'You are a character.',
       control: { messageOverride: { appendSystemInstructions: ['Caller instruction'] } },
@@ -172,7 +174,7 @@ describe('createSparkNotifyAgent', () => {
       selectedChat: {
         providerId: 'mock-provider',
         model: 'mock-model',
-        provider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/' } }) },
+        provider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/' }), config: { model, baseURL: 'https://example.test/' } }) },
       },
       systemPrompt: ' \n',
     })

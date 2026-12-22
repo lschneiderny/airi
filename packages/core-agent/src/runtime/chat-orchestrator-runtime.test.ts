@@ -1,13 +1,15 @@
 import type { GenerationProvider } from '@proj-airi/provider-inference'
-import type { Message, Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import type { Conversation } from '../messages/types'
-import type { ChatHistoryItem, ChatTurnCueStats, ContextMessage, StreamingAssistantMessage } from '../types/chat'
+import type { ChatHistoryItem, ChatTurnCueStats, ContextMessage, Message, StreamingAssistantMessage } from '../types/chat'
 import type { StreamEvent, StreamOptions } from '../types/llm'
 import type { ChatOrchestratorPromptProjection, ChatOrchestratorRuntimeDeps, ChatOrchestratorRuntimeState, ChatOrchestratorSessionPort, ChatOrchestratorStageConfig } from './chat-orchestrator-runtime'
 
 import { chunkTtsInput } from '@proj-airi/pipelines-audio'
 import { ContextUpdateStrategy } from '@proj-airi/server-shared/types'
+import { chat } from '@xsai/text-chat'
+import { responses } from '@xsai/text-responses'
 import { describe, expect, it, vi } from 'vitest'
 
 import { chatMessagesToTurns, conversationToChatMessages } from '../messages/chat-completions'
@@ -16,7 +18,7 @@ import { streamFrom } from './llm-service'
 import { replayReplyAtEveryChunking } from './reply-replay'
 
 const provider: GenerationProvider = {
-  generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/' } }),
+  generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.com/' }), config: { model, baseURL: 'https://example.com/' } }),
 }
 
 /** Mirrors the stage rules that AIRI hosts pass; core-agent cannot import them from stage-shared. */
@@ -475,7 +477,7 @@ describe('createChatOrchestratorRuntime', () => {
       if (turn?.type !== 'assistant')
         throw new Error('Expected assistant turn')
       // A live generation stores the provider's own messages beside the portable content.
-      turn.rounds[0]!.continuation = { protocol: 'chat-completions', scope: 'scope', data: [{ role: 'assistant', content: text }] }
+      turn.rounds[0]!.continuation = { protocol: 'chat-completions', version: 2, scope: 'scope', data: [{ role: 'assistant', content: text }] }
       await options?.onStreamEvent?.({ type: 'text-delta', text })
       await options?.onGeneratedTurn?.(turn)
       await options?.onStreamEvent?.({ type: 'finish' })
@@ -2371,12 +2373,12 @@ describe('responses generated turn ownership', () => {
   it('keeps portable history and opaque continuation together for the selected adapter', async () => {
     const harness = createHarness()
     const responsesProvider: GenerationProvider = {
-      generation: model => ({ protocol: 'responses', webSearch: false, config: { model, baseURL: 'https://example.com/' } }),
+      generation: model => ({ protocol: 'responses', webSearch: false, model: responses({ model, baseURL: 'https://example.com/' }), config: { model, baseURL: 'https://example.com/' } }),
     }
     const [generatedTurn] = chatMessagesToTurns([{ role: 'assistant', content: 'answer' }])
     if (generatedTurn.type !== 'assistant')
       throw new Error('Expected assistant turn')
-    generatedTurn.rounds[0].continuation = { protocol: 'responses', scope: 'adapter-scope', data: [{ type: 'reasoning', summary: [], encrypted_content: 'opaque' }] }
+    generatedTurn.rounds[0].continuation = { protocol: 'responses', version: 2, scope: 'adapter-scope', data: [{ role: 'assistant', content: [{ type: 'reasoning', content: [], providerMetadata: { responses: { encryptedContent: 'opaque' } } }] }] }
     harness.stream.mockImplementationOnce(async (_model, _provider, _context, options) => {
       await options?.onGeneratedTurn?.(generatedTurn)
       await options?.onStreamEvent?.({ type: 'text-delta', text: 'answer' })
@@ -2446,22 +2448,24 @@ it('runs consecutive orchestrator turns through the real Responses adapter', asy
   const requests: { input: unknown[] }[] = []
   const native = [
     { type: 'reasoning', id: 'rs-1', summary: [], encrypted_content: 'opaque' },
-    { type: 'message', id: 'msg-1', role: 'assistant', content: [{ type: 'output_text', text: 'answer', annotations: [] }], phase: 'final_answer' },
+    { type: 'message', id: 'msg-1', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] },
   ]
+  const fetchImpl = async (request: Request) => {
+    requests.push(JSON.parse(await request.text()))
+    const events = [
+      { type: 'response.output_text.delta', output_index: 1, content_index: 0, delta: 'answer' },
+      ...native.map((item, output_index) => ({ type: 'response.output_item.done', output_index, item })),
+      { type: 'response.completed', response: { status: 'completed', output: native, usage: null } },
+    ]
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
+  }
   const provider: GenerationProvider = {
-    generation: model => ({ protocol: 'responses', webSearch: false, config: {
-      model,
-      baseURL: 'https://example.test/v1/',
-      fetch: async (_url: RequestInfo | URL, init?: RequestInit) => {
-        requests.push(JSON.parse(String(init?.body)))
-        const events = [
-          { type: 'response.output_text.delta', delta: 'answer' },
-          ...native.map(item => ({ type: 'response.output_item.done', item })),
-          { type: 'response.completed', response: { output: native, usage: null } },
-        ]
-        return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
-      },
-    } }),
+    generation: model => ({
+      protocol: 'responses',
+      webSearch: false,
+      model: responses({ model, baseURL: 'https://example.test/v1/', fetch: fetchImpl }),
+      config: { model, baseURL: 'https://example.test/v1/' },
+    }),
   }
   harness.stream.mockImplementation((model, chatProvider, context, options) => streamFrom({ model, chatProvider, conversation: context, options }))
   await harness.runtime.ingest('first', { model: 'test', chatProvider: provider })
@@ -2942,14 +2946,14 @@ describe('unprompted turns', () => {
 
   it('passes only explicit read-only tools to the stream port for an unprompted turn', async () => {
     const harness = createHarness()
-    const readTool: Tool = {
-      type: 'function',
-      function: { name: 'read_memory', parameters: { type: 'object', properties: {} } },
+    const readTool: ExecutableTool = {
+      name: 'read_memory',
+      inputSchema: { schema: { type: 'object', properties: {} } },
       execute: vi.fn(() => 'remembered fact'),
     }
-    const writeTool: Tool = {
-      type: 'function',
-      function: { name: 'write_memory', parameters: { type: 'object', properties: {} } },
+    const writeTool: ExecutableTool = {
+      name: 'write_memory',
+      inputSchema: { schema: { type: 'object', properties: {} } },
       execute: vi.fn(() => 'saved'),
     }
     replyWith(harness, ['<|SILENT|>'])
@@ -2966,14 +2970,14 @@ describe('unprompted turns', () => {
 
   it('passes user tools instead of unprompted tools to the stream port for a user turn', async () => {
     const harness = createHarness()
-    const readTool: Tool = {
-      type: 'function',
-      function: { name: 'read_memory', parameters: { type: 'object', properties: {} } },
+    const readTool: ExecutableTool = {
+      name: 'read_memory',
+      inputSchema: { schema: { type: 'object', properties: {} } },
       execute: vi.fn(() => 'remembered fact'),
     }
-    const writeTool: Tool = {
-      type: 'function',
-      function: { name: 'write_memory', parameters: { type: 'object', properties: {} } },
+    const writeTool: ExecutableTool = {
+      name: 'write_memory',
+      inputSchema: { schema: { type: 'object', properties: {} } },
       execute: vi.fn(() => 'saved'),
     }
 

@@ -14,7 +14,7 @@ import type { MobileVoiceHoldZone } from '../composables/mobile-voice-hold-gestu
 import type { VoiceComposerSend } from '../composables/use-voice-composer'
 
 import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
-import { BasicButton, DropdownMenu, MenuItem, MenuLabel, MenuRadioItem, MenuSeparator, MenuSwitchItem } from '@proj-airi/ui'
+import { BasicButton, DropdownMenu, MenuItem, MenuLabel, MenuRadioItem, MenuSeparator, MenuSwitchItem, TransitionVertical } from '@proj-airi/ui'
 import { onLongPress, useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { DropdownMenuRadioGroup } from 'reka-ui'
@@ -440,12 +440,13 @@ watch(() => !!pendingMessage.value, value => emit('pendingChange', value), { imm
  * Sends the waiting voice message with the composer text in one user message.
  * `none` means that no voice message waits, so the host sends its composer as usual.
  * The host clears its text only on `sent`. On `failed` the text and the recording stay for a retry.
+ * `recipeId` is the recipe that the owner picked in the `/` menu for the code word of the text.
  */
-async function sendPending(text: string): Promise<'none' | VoiceComposerSend> {
+async function sendPending(text: string, recipeId?: string): Promise<'none' | VoiceComposerSend> {
   const message = pendingMessage.value
   if (!message)
     return 'none'
-  return voice.send(message.id, text)
+  return voice.send(message.id, text, recipeId)
 }
 
 defineExpose({ sendPending })
@@ -631,26 +632,29 @@ const quietButtonClasses = computed(() => [
   />
   <!-- A recorded voice message that waits for the host's send button: Auto send was off, or the send failed. -->
   <Teleport v-if="attachmentElement" :to="attachmentElement">
-    <VoiceMessagePlayer
-      v-if="pendingMessage"
-      data-testid="composer-voice-pending"
-      :audio="pendingMessage.audio"
-      :class="[pendingMessage.error && 'ring-1 ring-red-500/60', 'animate-fadeIn motion-reduce:animate-none']"
-    >
-      <template #actions>
-        <span v-if="pendingMessage.error" role="alert" :title="pendingMessage.error" :class="['i-mingcute:warning-line size-4 shrink-0 text-red-500']" />
-        <BasicButton
-          size="unset"
-          type="button"
-          data-testid="composer-voice-pending-discard"
-          :aria-label="t('stage.chat.voice-composer.discard')"
-          :title="t('stage.chat.voice-composer.discard')"
-          :class="quietButtonClasses"
-          @click="voice.discard(pendingMessage.id)"
+    <TransitionVertical>
+      <div v-if="pendingMessage" :class="['pt-2']">
+        <VoiceMessagePlayer
+          data-testid="composer-voice-pending"
+          :audio="pendingMessage.audio"
+          :class="[pendingMessage.error && 'ring-1 ring-red-500/60']"
         >
-          <span :class="['i-mingcute:close-line size-4.5']" aria-hidden="true" />
-        </BasicButton>
-      </template>
-    </VoiceMessagePlayer>
+          <template #actions>
+            <span v-if="pendingMessage.error" role="alert" :title="pendingMessage.error" :class="['i-mingcute:warning-line size-4 shrink-0 text-red-500']" />
+            <BasicButton
+              size="unset"
+              type="button"
+              data-testid="composer-voice-pending-discard"
+              :aria-label="t('stage.chat.voice-composer.discard')"
+              :title="t('stage.chat.voice-composer.discard')"
+              :class="quietButtonClasses"
+              @click="voice.discard(pendingMessage.id)"
+            >
+              <span :class="['i-mingcute:close-line size-4.5']" aria-hidden="true" />
+            </BasicButton>
+          </template>
+        </VoiceMessagePlayer>
+      </div>
+    </TransitionVertical>
   </Teleport>
 </template>

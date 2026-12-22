@@ -43,8 +43,8 @@ describe('opencode go browser transport', () => {
     }
 
     expect(fetch).toHaveBeenCalledTimes(3)
-    for (const [, options] of fetch.mock.calls) {
-      const headers = new Headers(options?.headers)
+    for (const [input, options] of fetch.mock.calls) {
+      const { headers } = new Request(input, options)
       expect(headers.has('user-agent')).toBe(false)
       expect(headers.get('authorization')).toBe('Bearer test-key')
     }

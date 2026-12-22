@@ -1,4 +1,5 @@
 import type { AnalyticsCaptureOptions } from './client'
+import type { CompanionSessionTracker } from './companion-session'
 import type { AnalyticsEvent, InferAnalyticsEventPayload } from './utils/dsl'
 
 import { watch } from 'vue'
@@ -15,11 +16,13 @@ import {
   isAnalyticsAvailableInBuild,
   registerAnalyticsBuildInfo,
 } from './client'
+import { startCompanionSessionTracker } from './companion-session'
 import { setErrorReportingEnabled } from './error-reporting'
 import {
   analyticsSettingChangedEvent,
   appLoadedEvent,
   characterSwitchedEvent,
+  companionSessionEndedEvent,
   firstMessageSentEvent,
 } from './events/app'
 import { analyticsSurface } from './surface'
@@ -51,10 +54,12 @@ export interface AnalyticsRecorder {
  */
 class Analytics implements AnalyticsRecorder {
   private appStartTime: number | null = null
+  private companionTracker: CompanionSessionTracker | null = null
   private firstMessageRecorded = false
   private initialized = false
 
-  initialize(): void {
+  /** `ownsCompanionSession` says that this window counts the companion time, so two windows never count it twice. */
+  initialize({ ownsCompanionSession = false }: { ownsCompanionSession?: boolean } = {}): void {
     if (this.initialized)
       return
 
@@ -85,6 +90,8 @@ class Analytics implements AnalyticsRecorder {
       }
 
       if (!enabled) {
+        this.companionTracker?.stop({ clearSnapshot: true })
+        this.companionTracker = null
         disableAnalytics()
         return
       }
@@ -107,8 +114,14 @@ class Analytics implements AnalyticsRecorder {
         this.firstMessageRecorded = true
       }
 
+      if (ownsCompanionSession && !this.companionTracker)
+        this.startCompanionTracker()
+
       registerAnalyticsBuildInfo(buildInfo)
     })
+
+    if (ownsCompanionSession && settingsAnalytics.analyticsEnabled)
+      this.startCompanionTracker()
 
     const cardStore = useAiriCardStore()
     watch(() => cardStore.activeCardId, (next, previous) => {
@@ -122,6 +135,16 @@ class Analytics implements AnalyticsRecorder {
     })
 
     this.initialized = true
+  }
+
+  private startCompanionTracker(): void {
+    this.companionTracker?.stop()
+    this.companionTracker = startCompanionSessionTracker({
+      platform: analyticsSurface(),
+      emit: (payload, options) => {
+        this.emit(companionSessionEndedEvent, payload, options)
+      },
+    })
   }
 
   emit<Event extends AnyAnalyticsEvent>(event: Event, payload: InferAnalyticsEventPayload<Event>, options?: AnalyticsCaptureOptions): boolean {
@@ -165,8 +188,8 @@ export function disableAnalytics(): void {
 }
 
 /** Starts analytics lifecycle observers after Pinia is available. */
-export function initializeAnalytics(): void {
-  analytics.initialize()
+export function initializeAnalytics(options?: { ownsCompanionSession?: boolean }): void {
+  analytics.initialize(options)
 }
 
 export { configureAnalyticsAdapter, getAnalyticsIdentityHeaders, isAnalyticsAvailableInBuild }

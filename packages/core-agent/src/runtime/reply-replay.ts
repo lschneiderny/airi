@@ -3,6 +3,8 @@ import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { ChatHistoryItem, ChatTurnCueStats } from '../types/chat'
 import type { ChatOrchestratorStageConfig } from './chat-orchestrator-runtime'
 
+import { chat } from '@xsai/text-chat'
+
 import { createChatOrchestratorRuntime } from './chat-orchestrator-runtime'
 
 export interface ReplyReplay {
@@ -36,7 +38,7 @@ export async function replayReply(input: {
     ? input.chunks
     : input.chunks === 'per-char' ? [...input.text] : input.text ? [input.text] : []
   const provider: GenerationProvider = {
-    generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/' } }),
+    generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.com/' }), config: { model, baseURL: 'https://example.com/' } }),
   }
   const runtime = createChatOrchestratorRuntime({
     stage: input.stage,

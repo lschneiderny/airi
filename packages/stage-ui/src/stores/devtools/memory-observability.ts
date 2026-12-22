@@ -1,4 +1,4 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import { defineInvoke, defineInvokeEventa, defineInvokeHandler } from '@moeru/eventa'
 import { nanoid } from 'nanoid'
@@ -118,9 +118,9 @@ export const useMemoryObservabilityStore = defineStore('devtools:memory-observab
    * Returns the memory tools of one run with `execute` wrapped, so that each call records one row. Ids come from the
    * raw input, so a refused call still lists what the model asked for.
    */
-  function observeMemoryTools(tools: Tool[], context: MemoryToolContext): Tool[] {
+  function observeMemoryTools(tools: ExecutableTool[], context: MemoryToolContext): ExecutableTool[] {
     return tools.map((tool) => {
-      const kind = TOOL_KINDS[tool.function.name]
+      const kind = TOOL_KINDS[tool.name]
       if (!kind)
         return tool
       return {

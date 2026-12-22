@@ -1803,7 +1803,7 @@ describe('stage performance conductor', () => {
       mind: naturalMind({ seed: 7 }),
       mood: () => null,
     }))
-    const enumOf = () => (tools.tools.find(tool => tool.id === 'action:perform_action')?.function.parameters as { properties: { action: { enum: string[] } } } | undefined)?.properties.action.enum
+    const enumOf = () => (tools.tools.find(tool => tool.id === 'action:perform_action')?.inputSchema.schema as { properties: { action: { enum: string[] } } } | undefined)?.properties.action.enum
     await nextTick()
     expect(tools.tools.filter(tool => tool.id.startsWith('action:'))).toEqual([])
 

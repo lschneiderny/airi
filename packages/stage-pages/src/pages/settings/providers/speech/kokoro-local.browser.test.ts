@@ -19,13 +19,18 @@ vi.mock('@proj-airi/stage-shared/webgpu', async importOriginal => ({
 
 // Keep provider creation, validation, model selection and RPC real. Only the
 // model-weight runtime is outside this page's initialization contract.
-vi.mock('@proj-airi/stage-ui/libs/inference/adapters/kokoro', () => ({
-  getKokoroAdapter: async () => ({
+vi.mock('@proj-airi/stage-ui/libs/inference/adapters/kokoro', () => {
+  // The runtime lists voices only from an adapter whose manifest names the loaded model.
+  const adapter = {
     state: 'ready',
-    loadModel: async () => ({}),
+    manifest: null as { quantization: string, device: string } | null,
+    loadModel: async (quantization: string, device: string) => {
+      adapter.manifest = { quantization, device }
+    },
     getVoices: () => ({ af_heart: { name: 'Heart', gender: 'Female', language: 'en-us' } }),
-  }),
-}))
+  }
+  return { getKokoroAdapter: async () => adapter }
+})
 
 const cleanups: Array<() => void> = []
 

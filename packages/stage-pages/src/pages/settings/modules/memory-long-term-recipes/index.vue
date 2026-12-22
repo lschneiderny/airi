@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import type { LoadedRecipeCards } from '@proj-airi/stage-ui/components/scenarios/chat'
 import type { BubblePart } from '@proj-airi/stage-ui/libs/bubble-cards'
 import type { DecisionAction, Recipe } from '@proj-airi/stage-ui/stores/recipes'
 
-import { MODEL_DECIDES_STEPS } from '@proj-airi/core-agent'
+import { commandWordsOf } from '@proj-airi/core-agent'
 import { CardWall, ChatBubblePart, ChatRecipeCardsPreview } from '@proj-airi/stage-ui/components'
+import { loadRecipeCards } from '@proj-airi/stage-ui/components/scenarios/chat'
 import { useDownload } from '@proj-airi/stage-ui/composables/download'
 import { useAnalytics } from '@proj-airi/stage-ui/composables/use-analytics'
+import { useSettingsSearchTarget } from '@proj-airi/stage-ui/composables/use-settings-search'
 import { CardBodyFold } from '@proj-airi/stage-ui/libs/cards'
 import { recipeContentOf } from '@proj-airi/stage-ui/libs/recipe-content'
 import { readRecipeFile, recipeFileNameOf, recipeFileOf } from '@proj-airi/stage-ui/libs/recipe-file'
@@ -14,16 +17,17 @@ import { useStickersStore } from '@proj-airi/stage-ui/stores/modules/stickers'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { useToolCardsStore } from '@proj-airi/stage-ui/stores/tool-cards'
 import { REPLY_CARD_FREQUENCIES } from '@proj-airi/stage-ui/tools/draw-card'
-import { SKILL_ICONS } from '@proj-airi/stage-ui/tools/icons'
+import { RECIPE_ICONS } from '@proj-airi/stage-ui/tools/icons'
 import { Button, Checkbox, FieldSelect, TRANSITION_VERTICAL_DURATION, TRANSITION_VERTICAL_EASING } from '@proj-airi/ui'
-import { useElementSize, useFileDialog, usePreferredReducedMotion, useWindowSize } from '@vueuse/core'
+import { useFileDialog, usePreferredReducedMotion } from '@vueuse/core'
 import { cloneDeep } from 'es-toolkit'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
+import { usePageViewHeight } from '../../../../composables/use-page-view-height'
 import { BUILTIN_RECIPES, recipeSearchKey } from '../memory-long-term-recipes.search'
 
 /** Recipe types that the owner can write. */
@@ -47,7 +51,7 @@ const KEYWORDS_SHOWN = 3
 /** The list motions of the page move an edge as `TransitionVertical` does. */
 const EDGE_MOTION = { duration: TRANSITION_VERTICAL_DURATION, easing: TRANSITION_VERTICAL_EASING }
 
-const TYPE_ICONS: Record<RecipeType, string> = SKILL_ICONS
+const TYPE_ICONS: Record<RecipeType, string> = RECIPE_ICONS
 
 watch(replyCardFrequency, (newValue, previousValue) => {
   if (previousValue === undefined || newValue === previousValue)
@@ -102,16 +106,16 @@ function typeOf(recipe: Recipe): RecipeType {
 
 /** One line of facts: type, source, background, and the keywords. */
 function metaOf(recipe: Recipe) {
-  // A recipe whose runs the model decides has preset instructions, so it says that instead of a style.
-  const parts = recipe.instructions === MODEL_DECIDES_STEPS ? [] : [t(`${KEY}.styles.${typeOf(recipe)}`)]
+  const parts = [t(`${KEY}.styles.${typeOf(recipe)}`)]
   parts.push(t(`${KEY}.sources.${recipe.source}`))
   if (recipe.background)
     parts.push(t(`${KEY}.background.tag`))
-  if (recipe.instructions === MODEL_DECIDES_STEPS)
-    parts.push(t(`${KEY}.model_flow`))
-  if (recipe.keywords.length) {
-    const extra = recipe.keywords.length - KEYWORDS_SHOWN
-    parts.push(t(`${KEY}.keywords_summary`, { words: recipe.keywords.slice(0, KEYWORDS_SHOWN).join(', ') }) + (extra > 0 ? ` +${extra}` : ''))
+  // The list counts and shows the code words that the owner can type, so a repeat or an empty word of an older version
+  // shows as nothing.
+  const words = commandWordsOf(recipe.keywords)
+  if (words.length) {
+    const extra = words.length - KEYWORDS_SHOWN
+    parts.push(t(`${KEY}.keywords_summary`, { words: words.slice(0, KEYWORDS_SHOWN).join(', ') }) + (extra > 0 ? ` +${extra}` : ''))
   }
   return parts.join(' · ')
 }
@@ -158,22 +162,33 @@ const recipeOf = (id: string) => recipes.value.find(recipe => recipe.id === id)
 /** The new version of a recipe that waits for approval. The owner approves it on its edit page. */
 const newVersionOf = (id: string) => recipes.value.find(recipe => recipe.replaces === id)
 
+/** The loaded cards of each recipe that the wall drew, until the page closes. */
+const previews = new Map<string, LoadedRecipeCards>()
+let closed = false
+
+/** Loads the script of a recipe before the wall draws it, so its preview has its height from the first frame. */
+async function prepareCard(id: string) {
+  const recipe = recipeOf(id)
+  if (!recipe?.cards?.length)
+    return
+  const loaded = await loadRecipeCards(recipe)
+  if (closed)
+    loaded.dispose()
+  else
+    previews.set(id, loaded)
+}
+onUnmounted(() => {
+  closed = true
+  previews.forEach(loaded => loaded.dispose())
+})
+
+const searchTarget = useSettingsSearchTarget()
+/** The recipe that a search result names. The wall draws up to it. */
+const searchedItem = computed(() => items.value.find(item => searchTarget.value.keys.includes(recipeSearchKey(item))))
+
 // A long preview folds to half of the visible page and shows at most the visible page in full, as on the Tool Cards page.
 const root = useTemplateRef<HTMLElement>('root')
-const scroller = shallowRef<HTMLElement>()
-const { height: scrollerHeight } = useElementSize(scroller)
-const { height: windowHeight } = useWindowSize()
-const viewHeight = computed(() => scrollerHeight.value || windowHeight.value)
-
-/** The nearest ancestor that scrolls the page. A page that the window scrolls has none. */
-function scrollParentOf(element: HTMLElement | null) {
-  for (let node = element?.parentElement; node; node = node.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(node).overflowY))
-      return node
-  }
-  return undefined
-}
-onMounted(() => scroller.value = scrollParentOf(root.value))
+const viewHeight = usePageViewHeight(() => root.value)
 
 function editRecipe(id: string) {
   void router.push(`/settings/modules/memory-long-term-recipes/${encodeURIComponent(id)}`)
@@ -202,6 +217,8 @@ async function approve(recipe: Recipe, event: MouseEvent) {
   approvingId.value = undefined
   if (result === 'stale')
     toast.error(t(`${KEY}.approve_stale`, { name: recipe.name }))
+  else if (result === 'name-taken')
+    toast.error(t(`${KEY}.approve_name_taken`, { name: shown.name }))
 }
 
 // The first press on Delete arms it as the confirmation, and a second press deletes. A mouse that leaves the button
@@ -245,8 +262,10 @@ recipeFiles.onChange(async (files) => {
     toast.error(t(`${KEY}.import_invalid`))
     return
   }
-  await recipesStore.propose(recipe, 'imported')
-  toast.success(t(`${KEY}.import_done`, { name: recipe.name }))
+  // No two recipes share a name, so a file whose recipe has the name of another one comes in as `name 2`.
+  const proposal = await recipesStore.propose(recipe, 'imported')
+  if (proposal)
+    toast.success(t(`${KEY}.import_done`, { name: proposal.name }))
 })
 
 function exportRecipe(recipe: Recipe) {
@@ -297,7 +316,7 @@ async function toggleRecipeEnabled(id: string, value: boolean) {
       </button>
     </div>
 
-    <CardWall v-slot="{ item }" :items="items">
+    <CardWall v-if="viewHeight" v-slot="{ item }" :items="items" :prepare="prepareCard" :reach="searchedItem">
       <section
         data-recipe-cell
         :data-settings-search="recipeSearchKey(item)"
@@ -428,6 +447,7 @@ async function toggleRecipeEnabled(id: string, value: boolean) {
               <ChatRecipeCardsPreview
                 v-if="recipeOf(item)!.cards?.length"
                 :source="{ id: item, module: recipeOf(item)!.module, cards: recipeOf(item)!.cards! }"
+                :loaded="previews.get(item)"
               />
               <div v-else-if="recipeOf(item)!.decision" :class="['flex flex-col', 'gap-1', 'rounded-lg', 'bg-white dark:bg-neutral-900/60', 'px-3 py-2', 'text-xs', 'text-neutral-700 dark:text-neutral-300']">
                 <p>{{ recipeOf(item)!.decision!.question.instructions }}</p>
@@ -439,7 +459,7 @@ async function toggleRecipeEnabled(id: string, value: boolean) {
                 </p>
               </div>
               <p v-else :class="['rounded-lg', 'bg-white dark:bg-neutral-900/60', 'px-3 py-2', 'text-xs leading-relaxed whitespace-pre-wrap', 'text-neutral-700 dark:text-neutral-300']">
-                {{ recipeOf(item)!.instructions === MODEL_DECIDES_STEPS ? t(`${KEY}.model_flow`) : recipeOf(item)!.instructions }}
+                {{ recipeOf(item)!.instructions }}
               </p>
             </CardBodyFold>
           </div>

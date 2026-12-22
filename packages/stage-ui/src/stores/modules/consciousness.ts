@@ -1,6 +1,7 @@
-import type { ChatReasoningMode } from '@proj-airi/provider-inference'
+import type { ChatReasoningChoice } from '@proj-airi/provider-inference'
 import type {} from 'pinia-plugin-synced'
 
+import { resolveReasoning } from '@proj-airi/provider-inference'
 import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { refManualReset } from '@vueuse/core'
 import { defineStore } from 'pinia'
@@ -9,8 +10,9 @@ import { computed, watch } from 'vue'
 import { consciousnessStorageKeys } from '../../constants/settings-storage'
 import { resolveProviderAttributes } from '../../libs/providers/attributes'
 import { replyMaxTokensFor } from '../../libs/providers/reply-max-tokens'
+import { useProviderConfigStore } from '../providers/config'
 import { useProviderStore } from '../providers/provider'
-import { useConsciousnessSettingsStore } from './consciousness-settings'
+import { reasoningSettingOf, useConsciousnessSettingsStore } from './consciousness-settings'
 
 // The settings that this module reads and writes.
 defineProfileSetting('consciousness', 'active-provider', { syncGroup: 'preferences' })
@@ -19,8 +21,22 @@ defineProfileSetting('consciousness', 'active-custom-model', { syncGroup: 'prefe
 defineProfileSetting('consciousness', 'active-temperature', { syncGroup: 'preferences' })
 defineProfileSetting('consciousness', 'active-top-p', { syncGroup: 'preferences' })
 
+/** The thinking of one provider and model. The settings page lists it, and each chat request of the model carries it. */
+export interface ReasoningSelection {
+  /** The choices of the model, from the least to the most thinking. A model without controls has none. */
+  choices: readonly ChatReasoningChoice[]
+  /** What a request without a choice gets, from the model or from the provider settings. Undefined when neither tells. */
+  default?: ChatReasoningChoice
+  /** The saved choice as the model takes it. Undefined when the model or the provider decides. */
+  requested?: ChatReasoningChoice
+}
+
+/** The thinking of a provider or a model without controls. */
+const NO_REASONING: ReasoningSelection = Object.freeze({ choices: [] })
+
 export const useConsciousnessStore = defineStore('consciousness', () => {
   const providersStore = useProviderStore()
+  const providerConfigStore = useProviderConfigStore()
   const settingsStore = useConsciousnessSettingsStore()
 
   // Pinia synchronization owns live cross-window state. localStorage remains
@@ -36,9 +52,7 @@ export const useConsciousnessStore = defineStore('consciousness', () => {
   const modelSearchQuery = refManualReset<string>('')
 
   // Computed properties
-  const supportsModelListing = computed(() => {
-    return providersStore.supportsModelListing(activeProvider.value)
-  })
+  const supportsModelListing = computed(() => providersStore.offersModelList(activeProvider.value))
 
   const providerModels = computed(() => {
     return providersStore.getModelsForProvider(activeProvider.value)
@@ -129,44 +143,69 @@ export const useConsciousnessStore = defineStore('consciousness', () => {
     }
   }
 
+  /**
+   * The models of a provider. Every list is empty when the app starts, so the first read loads the list. The first read
+   * after a change of the address loads it again. A chat request takes the context window and the image input of its model
+   * from the list. After a failed load, a settings page loads again.
+   */
   async function getModelsForProvider(provider: string) {
-    if (providersStore.supportsModelListing(provider)) {
-      return providersStore.getModelsForProvider(provider)
+    if (!providersStore.supportsModelListing(provider))
+      return []
+
+    const status = providersStore.modelListStatus(provider)
+    if (status === 'idle' || status === 'loading')
+      await loadModelsForProvider(provider)
+    return providersStore.getModelsForProvider(provider)
+  }
+
+  /**
+   * The thinking of a provider and model, for the settings page and for every request. Both read this one result, so
+   * the page shows the choice that a request carries.
+   *
+   * The provider reads its saved config, so a protocol without controls lists none, and a thinking mode of the provider
+   * settings names the default.
+   */
+  function reasoningOf(provider: string, model: string): ReasoningSelection {
+    const offered = providersStore.findProviderDefinition(provider)?.capabilities?.chat?.reasoning?.of(model, providerConfigStore.getProviderConfig(provider))
+    if (!offered)
+      return NO_REASONING
+    const setting = reasoningSettingOf(settingsStore, provider, model)
+
+    // OpenRouter applies the model default to a model that its live catalog does not list, and to a model that must
+    // think when thinking is off. A model that must think offers no Off.
+    if (isOpenRouterProvider(provider)) {
+      const listed = providersStore.getModelsForProvider(provider).find(candidate => candidate.id === model)
+      if (!listed)
+        return NO_REASONING
+      if (listed.reasoning?.mandatory === true) {
+        const choices = offered.choices.filter(choice => choice !== 'disabled')
+        const requested = setting === 'default' || setting === 'disabled' ? undefined : resolveReasoning({ choices }, setting)
+        return { choices, default: offered.default, requested }
+      }
     }
 
-    return []
+    return { ...offered, requested: setting === 'default' ? undefined : resolveReasoning(offered, setting) }
   }
 
   /**
-   * The reasoning mode a request to `provider` for `model` carries, or `undefined` when the provider applies its own
-   * default: the provider cannot take the mode, or OpenRouter must use the model default.
-   */
-  function requestReasoning(provider: string, model: string): ChatReasoningMode | undefined {
-    const requestModel = providersStore.getModelsForProvider(provider).find(candidate => candidate.id === model)
-    // OpenRouter applies the model default when reasoning is mandatory or the catalog does not list the model.
-    if (isOpenRouterProvider(provider) && (!requestModel || requestModel.reasoning?.mandatory === true))
-      return undefined
-    const mode: ChatReasoningMode = settingsStore.reasoning ? 'enabled' : 'disabled'
-    return providersStore.findProviderDefinition(provider)?.capabilities?.chat?.reasoning?.modes.includes(mode) ? mode : undefined
-  }
-
-  /**
-   * Resolves a provider with the reasoning mode shared by every Consciousness input path.
+   * Resolves a provider with the thinking that the owner chose for the model, for every Consciousness input path.
    *
    * `model` is the model of the request. A chat turn passes the model of the session character,
    * which can differ from the selection of this store.
    */
   async function getChatProviderInstance(provider: string, model: string) {
-    const reasoning = requestReasoning(provider, model)
-    return reasoning === undefined
-      ? providersStore.getChatProviderInstance(provider)
-      : providersStore.getChatProviderInstance(provider, { reasoning })
+    const { requested } = reasoningOf(provider, model)
+    return providersStore.getChatProviderInstance(provider, requested === undefined ? undefined : { reasoning: requested })
   }
 
-  /** The output cap of a chat request to `provider` for `model`, from the reasoning mode it carries. */
+  /**
+   * The output cap of a chat request to `provider` for `model`, from the thinking that it carries. Without a choice in
+   * the request, the default that the model or the provider settings name decides.
+   */
   function replyMaxTokens(provider: string, model: string): number {
+    const { requested, default: providerDefault } = reasoningOf(provider, model)
     const definition = providersStore.findProviderDefinition(provider)
-    return replyMaxTokensFor({ reasoning: requestReasoning(provider, model), deployment: resolveProviderAttributes({ id: definition?.id }).deployment })
+    return replyMaxTokensFor({ reasoning: requested ?? providerDefault, deployment: resolveProviderAttributes({ id: definition?.id }).deployment })
   }
 
   const configured = computed(() => {
@@ -214,6 +253,7 @@ export const useConsciousnessStore = defineStore('consciousness', () => {
     resetModelSelection,
     loadModelsForProvider,
     getModelsForProvider,
+    reasoningOf,
     getChatProviderInstance,
     replyMaxTokens,
     resetState,

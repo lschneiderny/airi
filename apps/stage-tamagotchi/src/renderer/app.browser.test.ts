@@ -387,7 +387,9 @@ describe('renderer startup', () => {
     expect(stage.leads).toEqual(['character-state', 'situation', 'character-mind', 'chat', 'trash', 'character-orchestrator'])
     await expect(stage.listProviders()).resolves.toContainEqual({ name: 'Kokoro TTS' })
     await expect.poll(() => inference.loadModel.mock.calls, { timeout: 5000 }).toHaveLength(1)
-    expect(inference.loadModel).toHaveBeenCalledWith('q8', 'wasm', { signal: expect.any(AbortSignal) })
+    expect(inference.loadModel).toHaveBeenCalledWith('q8', 'wasm', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }))
     await expect.poll(() => stage.refreshHomeAssistantTools.mock.calls, { timeout: 5000 }).toHaveLength(1)
   }, 15000)
 

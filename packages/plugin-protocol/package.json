@@ -35,9 +35,6 @@
   },
   "dependencies": {
     "@moeru/eventa": "catalog:",
-    "@proj-airi/extension-protocol": "workspace:*",
-    "@xsai/shared-chat": "catalog:"
-  },
-  "devDependencies": {
+    "@proj-airi/extension-protocol": "workspace:*"
   }
 }

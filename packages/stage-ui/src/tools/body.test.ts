@@ -9,7 +9,7 @@ import { bodyToolIds, createBodyToolRegistration, createBodyTools } from './body
 function execute(entry: { execute?: unknown } | undefined, input: unknown) {
   if (!entry?.execute)
     throw new Error('Expected the tool to define an execute function.')
-  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { messages: [], toolCallId: 'call-1' })
+  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { callId: 'call-1' })
 }
 
 const state = { position: 'home' as const, moving: false, refractorySeconds: 0 }
@@ -25,17 +25,17 @@ function createPort(result: BodyToolResult = { success: true, state }) {
 
 async function toolsOf(port: BodyToolPort) {
   const tools = await createBodyTools(port)
-  return { tools, byName: (name: string) => tools.find(item => item.function.name === name) }
+  return { tools, byName: (name: string) => tools.find(item => item.name === name) }
 }
 
 describe('createBodyTools', () => {
   it('offers exactly come_here, go_home and look_at, with strict parameters', async () => {
     const { tools } = await toolsOf(createPort())
 
-    expect(tools.map(item => item.function.name)).toEqual(['come_here', 'go_home', 'look_at'])
+    expect(tools.map(item => item.name)).toEqual(['come_here', 'go_home', 'look_at'])
     for (const item of tools)
-      expect(item.function.parameters).toMatchObject({ type: 'object', additionalProperties: false })
-    expect(tools.find(item => item.function.name === 'look_at')?.function.parameters).toMatchObject({
+      expect(item.inputSchema.schema).toMatchObject({ type: 'object', additionalProperties: false })
+    expect(tools.find(item => item.name === 'look_at')?.inputSchema.schema).toMatchObject({
       required: ['target'],
       properties: { target: { enum: ['camera', 'cursor', 'chat', 'away'] } },
     })
@@ -90,7 +90,7 @@ describe('createBodyToolRegistration', () => {
 
     await registration.sync(port)
     expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])
-    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['come_here', 'go_home', 'look_at'])
+    expect(tools.activeTools.map(tool => tool.name)).toEqual(['come_here', 'go_home', 'look_at'])
 
     await registration.sync(port)
     expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])

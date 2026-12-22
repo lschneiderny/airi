@@ -80,7 +80,8 @@
     "@types/node": "catalog:",
     "@types/three": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
-    "@xsai/stream-text": "catalog:",
+    "@xsai/text": "catalog:",
+    "@xsai/text-chat": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:vitest"

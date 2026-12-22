@@ -2,6 +2,7 @@
 import { streamFrom } from '@proj-airi/core-agent'
 import { REASONING_REPLY_MAX_TOKENS, REPLY_MAX_TOKENS } from '@proj-airi/stage-shared/stage-contract'
 import { getProfileSettingValue, seedProfileSetting } from '@proj-airi/stage-shared/storage'
+import { chat } from '@xsai/text-chat'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -50,8 +51,8 @@ describe('consciousness store provider selection', () => {
     store.temperature = 0
     store.topP = 0.8
     const requests: Record<string, unknown>[] = []
-    const fetch: typeof globalThis.fetch = async (_url, init) => {
-      requests.push(JSON.parse(String(init?.body)))
+    const fetch = async (request: Request) => {
+      requests.push(await request.json() as Record<string, unknown>)
       return new Response('data: {"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
         headers: { 'content-type': 'text/event-stream' },
       })
@@ -59,7 +60,7 @@ describe('consciousness store provider selection', () => {
     async function send() {
       await streamFrom({
         model: 'test',
-        chatProvider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.test/v1/', fetch } }) },
+        chatProvider: { generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.test/v1/', fetch }), config: { model, baseURL: 'https://example.test/v1/' } }) },
         conversation: { turns: [] },
         options: { temperature: store.activeTemperature, topP: store.activeTopP },
       })
@@ -169,13 +170,13 @@ describe('consciousness store provider selection', () => {
 
     const disabledProvider = await consciousnessStore.getChatProviderInstance('openai', 'gpt-5.1')
     // The provider only sends efforts supported by the selected catalog model.
-    expect(disabledProvider.generation('gpt-5.1').config).toMatchObject({ reasoning: { effort: 'none' } })
+    expect(disabledProvider.generation('gpt-5.1').config).toMatchObject({ reasoningEffort: 'none' })
 
     await settingsStore.setReasoning(true)
 
     const enabledProvider = await consciousnessStore.getChatProviderInstance('openai', 'gpt-5.1')
-    expect(enabledProvider.generation('gpt-5.1').config).toMatchObject({ reasoning: { effort: 'medium', summary: 'auto' } })
-    expect(enabledProvider.generation('test-model').config).not.toHaveProperty('reasoning')
+    expect(enabledProvider.generation('gpt-5.1').config).toMatchObject({ reasoningEffort: 'medium' })
+    expect(enabledProvider.generation('test-model').config).not.toHaveProperty('reasoningEffort')
   })
 
   // Claude 5 models reason on every request through Anthropic's OpenAI-compatible endpoint, which ignores reasoning
@@ -184,17 +185,21 @@ describe('consciousness store provider selection', () => {
   it('gives requests that may reason room for the reasoning, and keeps the short cap for the others', async () => {
     const providerConfigStore = useProviderConfigStore()
     providerConfigStore.ensureProvider('anthropic', 'anthropic', { apiKey: 'test-key' })
+    providerConfigStore.ensureProvider('anthropic-compatibility', 'anthropic', { apiKey: 'test-key', api: 'chat-completions' })
     providerConfigStore.ensureProvider('ollama', 'ollama', { baseUrl: 'http://127.0.0.1:11434/v1/' })
     providerConfigStore.ensureProvider('openrouter-ai', 'openrouter-ai', { apiKey: 'test-key' })
     const consciousnessStore = useConsciousnessStore()
     const settingsStore = useConsciousnessSettingsStore()
 
-    expect(consciousnessStore.replyMaxTokens('anthropic', 'claude-haiku-5-5')).toBe(REASONING_REPLY_MAX_TOKENS)
+    // The Messages API turns thinking off. The compatibility endpoint has no such control, and the model thinks there.
+    expect(consciousnessStore.replyMaxTokens('anthropic', 'claude-haiku-5-5')).toBe(REPLY_MAX_TOKENS)
+    expect(consciousnessStore.replyMaxTokens('anthropic-compatibility', 'claude-haiku-5-5')).toBe(REASONING_REPLY_MAX_TOKENS)
     expect(consciousnessStore.replyMaxTokens('ollama', 'gemma4:e4b-it-qat')).toBe(REPLY_MAX_TOKENS)
     expect(consciousnessStore.replyMaxTokens('openrouter-ai', 'uncatalogued-model')).toBe(REASONING_REPLY_MAX_TOKENS)
 
     await settingsStore.setReasoning(true)
 
+    expect(consciousnessStore.replyMaxTokens('anthropic', 'claude-haiku-5-5')).toBe(REASONING_REPLY_MAX_TOKENS)
     expect(consciousnessStore.replyMaxTokens('ollama', 'gemma4:e4b-it-qat')).toBe(REASONING_REPLY_MAX_TOKENS)
   })
 

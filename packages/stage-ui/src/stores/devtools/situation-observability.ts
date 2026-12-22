@@ -1,4 +1,5 @@
 import type { Refusal } from '@proj-airi/character-mind'
+import type { Message } from '@proj-airi/core-agent'
 import type { CharacterEventKind } from '@proj-airi/stage-shared/character-state'
 import type {
   ReactionDecision,
@@ -19,7 +20,6 @@ import type {
   UrgeGatePhase,
   UrgeGateTrace,
 } from '@proj-airi/stage-shared/situation'
-import type { Message } from '@xsai/shared-chat'
 
 import type { PerformerRefusal } from '../../features/performance/runtime-state'
 import type { ChatUnpromptedResult } from '../chat'

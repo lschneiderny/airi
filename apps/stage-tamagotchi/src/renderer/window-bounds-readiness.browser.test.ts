@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { createApp, defineComponent, h, nextTick, ref } from 'vue'
+import { createI18n } from 'vue-i18n'
 
 import Caption from './pages/caption.vue'
 
@@ -28,7 +29,7 @@ it('waits for actual window bounds before relative hit tests, native hover or ca
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const captionHost = document.createElement('div')
   document.body.append(captionHost)
-  const caption = createApp(Caption).use(pinia)
+  const caption = createApp(Caption).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
   caption.mount(captionHost)
   onTestFinished(() => {
     caption.unmount()

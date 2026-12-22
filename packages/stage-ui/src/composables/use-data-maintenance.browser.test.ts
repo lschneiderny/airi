@@ -61,13 +61,18 @@ import { useVoiceprintStore } from '../stores/voiceprint'
 import { DataChangeRunningError, useDataMaintenance } from './use-data-maintenance'
 
 // Keep the model runtime outside this store regression. Voice selection needs no model download.
-vi.mock('../libs/inference/adapters/kokoro', () => ({
-  getKokoroAdapter: async () => ({
+vi.mock('../libs/inference/adapters/kokoro', () => {
+  // The runtime lists voices only from an adapter whose manifest names the loaded model.
+  const adapter = {
     state: 'ready',
-    loadModel: vi.fn(async () => undefined),
+    manifest: null as { quantization: string, device: string } | null,
+    loadModel: async (quantization: string, device: string) => {
+      adapter.manifest = { quantization, device }
+    },
     getVoices: () => ({ af_heart: { language: 'en-us', name: 'Heart', gender: 'Female' } }),
-  }),
-}))
+  }
+  return { getKokoroAdapter: async () => adapter }
+})
 
 const cleanups: Array<() => void | Promise<void>> = []
 

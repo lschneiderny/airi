@@ -5,6 +5,7 @@ import type { ThreadDraft } from '@proj-airi/stage-shared/situation'
 import type { ThreadExtractionLedgerEntry } from '../../stores/devtools/situation-observability'
 import type { ExtractedEvent, LlmStream } from './thread-extraction'
 
+import { chat } from '@xsai/text-chat'
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -351,8 +352,8 @@ describe('createThreadExtractor', () => {
      */
     function streamingProvider(answer: string, finishReason: 'stop' | 'length') {
       const requests: Record<string, unknown>[] = []
-      const fetch: typeof globalThis.fetch = async (_url, init) => {
-        requests.push(JSON.parse(String(init?.body)))
+      const fetch = async (request: Request) => {
+        requests.push(await request.json())
         const events = [
           { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] },
           ...(answer.match(/[\s\S]{1,5}/g) ?? []).map(content => ({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })),
@@ -371,7 +372,7 @@ describe('createThreadExtractor', () => {
         return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
       }
       const streaming: GenerationProvider = {
-        generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://api.anthropic.test/v1/', apiKey: 'test-key', fetch } }),
+        generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://api.anthropic.test/v1/', apiKey: 'test-key', fetch }), config: { model, baseURL: 'https://api.anthropic.test/v1/', apiKey: 'test-key' } }),
       }
       return { provider: streaming, requests }
     }

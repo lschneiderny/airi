@@ -1,4 +1,4 @@
-import { generateText } from '@xsai/generate-text'
+import { generateText } from '@xsai/text'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'zod/v4/core'
 
@@ -70,12 +70,23 @@ describe('anthropic provider', () => {
   })
 
   it.each([
-    [undefined, 'https://api.anthropic.com/v1/chat/completions'],
+    [undefined, 'https://api.anthropic.com/v1/messages'],
     ['messages', 'https://api.anthropic.com/v1/messages'],
+    ['chat-completions', 'https://api.anthropic.com/v1/chat/completions'],
   ] as const)('sends chat with api %s to %s', async (api, endpoint) => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(endpoint.endsWith('/messages')
-      ? { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'Hi.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
-      : { id: 'chat_1', object: 'chat.completion', created: 0, model: 'claude-haiku-5-5', choices: [{ index: 0, message: { role: 'assistant', content: 'Hi.' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }))
+    const events = endpoint.endsWith('/messages')
+      ? [
+          { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi.' } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+          { type: 'message_stop' },
+        ]
+      : [{ choices: [{ index: 0, delta: { content: 'Hi.' }, finish_reason: 'stop' }] }]
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+      headers: { 'content-type': 'text/event-stream' },
+    }))
     vi.stubGlobal('fetch', fetch)
     const schema = await providerAnthropic.createProviderConfig({ t: text => text })
     const config = parse(schema, { apiKey: 'sk-ant-test', ...(api ? { api } : {}) })
@@ -83,10 +94,11 @@ describe('anthropic provider', () => {
     if (!('chat' in provider))
       throw new Error('Anthropic provider must support chat')
 
-    const result = await generateText({ ...provider.chat('claude-haiku-5-5'), messages: [{ role: 'user', content: 'Hi' }] })
+    const result = await generateText(provider.chat('claude-haiku-5-5').model, { input: 'Hi' })
 
     expect(result.text).toBe('Hi.')
-    expect(String(fetch.mock.calls[0]?.[0])).toBe(endpoint)
-    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('anthropic-dangerous-direct-browser-access')).toBe('true')
+    const request = new Request(...fetch.mock.calls[0]!)
+    expect(request.url).toBe(endpoint)
+    expect(request.headers.get('anthropic-dangerous-direct-browser-access')).toBe('true')
   })
 })

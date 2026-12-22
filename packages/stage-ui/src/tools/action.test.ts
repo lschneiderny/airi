@@ -9,7 +9,7 @@ import { actionToolIds, createActionToolRegistration, createActionTools } from '
 function execute(entry: { execute?: unknown } | undefined, input: unknown) {
   if (!entry?.execute)
     throw new Error('Expected the tool to define an execute function.')
-  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { messages: [], toolCallId: 'call-1' })
+  return (entry.execute as (value: unknown, options: unknown) => Promise<string>)(input, { callId: 'call-1' })
 }
 
 const idle = { performing: null }
@@ -22,8 +22,8 @@ function createPort(exposed: ExposedToolAction[], result: ActionToolResult = { s
   } satisfies ActionToolPort
 }
 
-function enumOf(tool: { function: { parameters?: unknown } } | undefined) {
-  return (tool?.function.parameters as { properties: { action: { enum: string[] } } } | undefined)?.properties.action.enum
+function enumOf(tool: { inputSchema: { schema: unknown } } | undefined) {
+  return (tool?.inputSchema.schema as { properties: { action: { enum: string[] } } } | undefined)?.properties.action.enum
 }
 
 describe('createActionTools', () => {
@@ -31,8 +31,8 @@ describe('createActionTools', () => {
     const [tool, ...rest] = await createActionTools(createPort([{ label: 'moonwalk', kind: 'dance' }, { label: 'bow', kind: 'action' }]))
 
     expect(rest).toEqual([])
-    expect(tool.function.name).toBe('perform_action')
-    expect(tool.function.parameters).toMatchObject({ type: 'object', additionalProperties: false, required: ['action'] })
+    expect(tool.name).toBe('perform_action')
+    expect(tool.inputSchema.schema).toMatchObject({ type: 'object', additionalProperties: false, required: ['action'] })
     expect(enumOf(tool)).toEqual(['moonwalk', 'bow', 'stop'])
   })
 
@@ -82,7 +82,7 @@ describe('createActionToolRegistration', () => {
 
     await registration.sync(port, key())
     expect(tools.tools.map(tool => tool.id)).toEqual([...actionToolIds])
-    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['perform_action'])
+    expect(tools.activeTools.map(tool => tool.name)).toEqual(['perform_action'])
     expect(enumOf(tools.tools[0])).toEqual(['moonwalk', 'stop'])
 
     exposed = [...exposed, { label: 'bow', kind: 'action' }]

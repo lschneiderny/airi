@@ -1,4 +1,4 @@
-import { useBroadcastChannel } from '@vueuse/core'
+import { useCrossWindowChannel } from '@proj-airi/stage-shared/composables'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
 import { prefixStorage } from 'unstorage'
@@ -33,11 +33,13 @@ const BUILTIN_BACKGROUNDS = [
     id: 'builtin:cozy-tea-corner',
     url: cozyTeaCornerInPastelHuesUrl,
     title: 'Cozy tea corner in pastel hues',
+    titleKey: 'settings.pages.scene.gallery.builtin.cozy-tea-corner',
   },
   {
     id: 'builtin:cute-streaming-room',
     url: cuteStreamingRoomWithPastelDecorUrl,
     title: 'Cute streaming room with pastel decor',
+    titleKey: 'settings.pages.scene.gallery.builtin.cute-streaming-room',
   },
 ]
 
@@ -194,7 +196,7 @@ export const useBackgroundStore = defineStore('background-entries', () => {
   }
 
   // Cross-window synchronization
-  const { data: syncSignal, post: broadcastSync } = useBroadcastChannel({ name: 'airi:background-sync' })
+  const { data: syncSignal, post: broadcastSync } = useCrossWindowChannel<number>('airi:background-sync')
 
   watch(syncSignal, () => {
     initializeStore()
@@ -250,6 +252,8 @@ export const useBackgroundStore = defineStore('background-entries', () => {
     return list.map(e => ({
       ...e,
       url: backgroundUrls[e.id] ?? null,
+      /** The i18n key of the title of a built-in background. The database keeps its English title. */
+      titleKey: BUILTIN_BACKGROUNDS.find(builtin => builtin.id === e.id)?.titleKey,
     })).sort((a, b) => b.createdAt - a.createdAt)
   })
 

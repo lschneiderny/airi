@@ -1,11 +1,11 @@
-import type { GenerationRequest, ModelInfo } from '../../../types'
+import type { ModelInfo } from '../../../types'
 
-import { createOpenAI } from '@xsai-ext/providers/create'
 import { listModels } from '@xsai/model'
 import { z } from 'zod'
 
 import { isModelProvider, ProviderValidationCheck } from '../../../types'
 import { createOpenAICompatibleValidators } from '../../../validators'
+import { createOpenAICompatibleProvider } from '../../../xsai'
 import { defineProvider } from '../../registry'
 
 const baseUrl = 'https://opencode.ai/inference/go/v1'
@@ -69,30 +69,17 @@ export const providerOpenCodeGo = defineProvider<Config, 'opencode-go'>({
     }),
   }),
   createProvider(config) {
-    const provider = createOpenAI(config.apiKey, config.baseUrl)
-    return {
-      model: provider.model,
-      generation(model: string): GenerationRequest {
-        return {
-          protocol: 'chat-completions',
-          config: {
-            ...provider.chat(model),
-            headers,
-          },
-        }
-      },
-    }
+    const { generation, model } = createOpenAICompatibleProvider({ apiKey: config.apiKey, baseURL: config.baseUrl ?? baseUrl, headers })
+    return { generation, model }
   },
 
   extraMethods: {
-    listModels: async (config, provider) => {
-      const fetch = isModelProvider(provider) ? provider.model().fetch : undefined
-      const available = new Set((await listModels({
-        apiKey: config.apiKey,
-        baseURL: config.baseUrl ?? baseUrl,
-        headers,
-        ...(fetch ? { fetch } : {}),
-      })).map(model => model.id))
+    listModels: async (_config, provider) => {
+      if (!isModelProvider(provider))
+        throw new Error('OpenCode Go provider must support model listing')
+
+      // The provider reads the list, so a host that owns the key keeps its own transport.
+      const available = new Set((await listModels(provider.model())).map(model => model.id))
       return models.filter(model => available.has(model.id))
     },
   },

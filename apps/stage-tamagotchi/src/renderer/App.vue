@@ -337,7 +337,8 @@ function createFullStageRuntime() {
     /** The leader work of the full runtime, which starts after the character's. */
     leaderHolders: isWidgetsWindow ? [] : [characterOrchestrator],
     async initialize() {
-      initializeAnalytics()
+      // The leader window counts the companion time, so a settings window beside it never counts it again.
+      initializeAnalytics({ ownsCompanionSession: windowContext.leadership === 'leader-only' })
       removeRetiredAccountCredentials()
       await displayModelsStore.initialize()
       await cardStore.initialize()

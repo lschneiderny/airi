@@ -1,7 +1,6 @@
 import type { ProviderDefinition } from '@proj-airi/provider-inference'
 
-import { createOpenAICompatibleValidators, getDefinedProvider, ProviderValidationCheck } from '@proj-airi/provider-inference'
-import { createOpenAI } from '@xsai-ext/providers/create'
+import { createOpenAICompatibleProvider, createOpenAICompatibleValidators, getDefinedProvider, ProviderValidationCheck } from '@proj-airi/provider-inference'
 import { z } from 'zod'
 
 const baseUrl = 'https://opencode.ai/inference/go/v1/'
@@ -39,15 +38,8 @@ export function createOpenCodeGoDesktopProvider(client: OpenCodeGoDesktopHost): 
     id: 'opencode-go',
     createProviderConfig: () => schema,
     createProvider(config) {
-      const provider = createOpenAI('', baseUrl)
-      const fetch = client.fetch(config.credentialId)
-      return {
-        model: () => ({ ...provider.model(), fetch }),
-        generation: model => ({
-          protocol: 'chat-completions',
-          config: { ...provider.chat(model), fetch },
-        }),
-      }
+      const { generation, model } = createOpenAICompatibleProvider({ baseURL: baseUrl, fetch: client.fetch(config.credentialId) })
+      return { generation, model }
     },
     validationRequiredWhen: config => client.isConfigured(config.credentialId),
     validators: {

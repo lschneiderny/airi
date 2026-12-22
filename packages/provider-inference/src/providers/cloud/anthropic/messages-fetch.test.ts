@@ -1,4 +1,5 @@
-import { generateText } from '@xsai/generate-text'
+import { generateText, tool } from '@xsai/text'
+import { chat } from '@xsai/text-chat'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createAnthropicMessagesFetch, messagesBaseURL } from './messages-fetch'
@@ -30,17 +31,33 @@ describe('messagesBaseURL', () => {
 describe('createAnthropicMessagesFetch', () => {
   it('runs an xsAI tool loop against the native API', async () => {
     const send = vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json(message([{ type: 'tool_use', id: 'toolu_1', name: 'remember', input: { fact: 'cat' } }], 'tool_use')))
-      .mockResolvedValueOnce(Response.json(message([{ type: 'text', text: 'Saved.' }], 'end_turn')))
+      .mockResolvedValueOnce(eventStream([
+        { type: 'message_start', message: message([], null) },
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'remember', input: {} } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"fact":"cat"}' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 2 } },
+        { type: 'message_stop' },
+      ]))
+      .mockResolvedValueOnce(eventStream([
+        { type: 'message_start', message: message([], null) },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Saved.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } },
+        { type: 'message_stop' },
+      ]))
     const execute = vi.fn(async () => 'ok')
 
-    const result = await generateText({
+    const translate = createAnthropicMessagesFetch({ apiKey: 'sk-ant-test', baseURL: 'https://api.anthropic.com/v1/', fetch: send })
+    const result = await generateText(chat({
       baseURL: 'https://api.anthropic.com/v1/',
       apiKey: 'sk-ant-test',
       model: 'claude-haiku-5-5',
-      fetch: createAnthropicMessagesFetch({ apiKey: 'sk-ant-test', baseURL: 'https://api.anthropic.com/v1/', fetch: send }),
-      messages: [{ role: 'system', content: 'Card.' }, { role: 'user', content: 'Remember my cat.' }],
-      tools: [{ type: 'function', function: { name: 'remember', parameters: { type: 'object', properties: { fact: { type: 'string' } } } }, execute }],
+      fetch: async request => translate(request.url, { method: request.method, headers: request.headers, body: await request.text() }),
+    }), {
+      input: [{ role: 'system', content: 'Card.' }, { role: 'user', content: 'Remember my cat.' }],
+      tools: [tool({ name: 'remember', inputSchema: { type: 'object', properties: { fact: { type: 'string' } } }, execute })],
       stopWhen: ({ step }) => step.toolCalls.length === 0,
     })
 

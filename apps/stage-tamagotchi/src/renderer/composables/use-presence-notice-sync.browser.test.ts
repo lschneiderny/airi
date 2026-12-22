@@ -30,13 +30,18 @@ vi.mock('@proj-airi/electron-vueuse', async () => {
   }
 })
 // Data maintenance needs voice metadata, not a downloaded model runtime.
-vi.mock('@proj-airi/stage-ui/libs/inference/adapters/kokoro', () => ({
-  getKokoroAdapter: async () => ({
+vi.mock('@proj-airi/stage-ui/libs/inference/adapters/kokoro', () => {
+  // The runtime lists voices only from an adapter whose manifest names the loaded model.
+  const adapter = {
     state: 'ready',
-    loadModel: vi.fn(async () => undefined),
+    manifest: null as { quantization: string, device: string } | null,
+    loadModel: async (quantization: string, device: string) => {
+      adapter.manifest = { quantization, device }
+    },
     getVoices: () => ({}),
-  }),
-}))
+  }
+  return { getKokoroAdapter: async () => adapter }
+})
 defineInvokeHandler(context, electronStageGetState, () => ({ running: 'window' }))
 defineInvokeHandler(context, electronOpenSettings, () => undefined)
 

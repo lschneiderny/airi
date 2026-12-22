@@ -1,6 +1,7 @@
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { CatalogEntry } from '@proj-airi/stage-shared/expression-performance'
 
+import { responses } from '@xsai/text-responses'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,7 +11,7 @@ import { NoChatModelError, requestExpressionTagSuggestions } from './expression-
 
 const stream = vi.fn<ReturnType<typeof useLLM>['stream']>()
 const provider: GenerationProvider = {
-  generation: model => ({ protocol: 'responses', webSearch: false, config: { model, apiKey: 'test-key', baseURL: 'https://example.com/v1/' } }),
+  generation: model => ({ protocol: 'responses', webSearch: false, model: responses({ model, baseURL: 'https://example.com/v1/' }), config: { model, apiKey: 'test-key', baseURL: 'https://example.com/v1/' } }),
 }
 // The consciousness store reads translations when it is created.
 vi.mock('vue-i18n', () => ({

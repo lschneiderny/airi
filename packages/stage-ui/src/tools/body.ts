@@ -1,8 +1,8 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import type { ToolSetHost } from './tool-set-registration'
 
-import { tool } from '@xsai/tool'
+import { tool } from '@xsai/text'
 import { z } from 'zod'
 
 import { createToolSetRegistration } from './tool-set-registration'
@@ -56,32 +56,35 @@ const lookAtParameters = z.object({
  * Returns:
  * - `come_here`, `go_home`, and `look_at`
  */
-export async function createBodyTools(port: BodyToolPort): Promise<Tool[]> {
-  return await Promise.all([
+export async function createBodyTools(port: BodyToolPort): Promise<ExecutableTool[]> {
+  return [
     tool({
       name: 'come_here',
       description: 'Walk to the chat window and stand beside it. Refused for about a minute after any come_here or go_home.',
+      strict: true,
       execute: async () => JSON.stringify(await port.comeHere()),
-      parameters: z.object({}).strict(),
+      inputSchema: z.object({}).strict(),
     }),
     tool({
       name: 'go_home',
       description: 'Walk back to the resting spot on the stage. Refused for about a minute after any come_here or go_home.',
+      strict: true,
       execute: async () => JSON.stringify(await port.goHome()),
-      parameters: z.object({}).strict(),
+      inputSchema: z.object({}).strict(),
     }),
     tool({
       name: 'look_at',
       description: 'Look at the camera, the cursor, the chat window, or away for a few seconds. Refused for a short while after the last look_at.',
+      strict: true,
       execute: async (input) => {
         const parsed = lookAtParameters.safeParse(input)
         if (!parsed.success)
           return JSON.stringify({ success: false, error: parsed.error.issues.map(issue => issue.message).join('; ') } satisfies BodyToolResult)
         return JSON.stringify(await port.lookAt(parsed.data.target))
       },
-      parameters: lookAtParameters,
+      inputSchema: lookAtParameters,
     }),
-  ])
+  ]
 }
 
 export const bodyToolIds = ['body:come_here', 'body:go_home', 'body:look_at'] as const

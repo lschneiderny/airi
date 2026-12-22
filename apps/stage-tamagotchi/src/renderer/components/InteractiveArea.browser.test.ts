@@ -268,7 +268,7 @@ describe('interactive area synchronized state', () => {
 
   it('keeps the confirmed Computer Use Full grant for the selected conversation across messages', async () => {
     const { chat, chatSession, screen, tools } = await renderArea()
-    const send = vi.spyOn(chat, 'send').mockResolvedValue({ sessionId: 'session-b', messages: [] })
+    const send = vi.spyOn(chat, 'submit').mockResolvedValue({ sessionId: 'session-b', messageId: 'message-1' })
     const modes = new Map<string, 'ask' | 'full'>()
     sessionApprovalGrantInvoke.mockReset().mockImplementation(async ({ sessionId, lane, mode }: { sessionId: string, lane: 'terminal' | 'computer_use', mode?: 'ask' | 'auto' | 'full' }) => {
       const key = `${sessionId}:${lane}`
@@ -285,8 +285,8 @@ describe('interactive area synchronized state', () => {
     await expect.element(screen.getByText('tamagotchi.stage.chat-window.computer-tools.desktop-off')).toBeVisible()
     await userEvent.keyboard('{Escape}')
     tools.addTools(
-      { id: 'mcp:computer_act', type: 'function', function: { name: 'computer_act', parameters: { type: 'object' } }, execute: async () => '' },
-      { id: 'mcp:computer_observe', type: 'function', function: { name: 'computer_observe', parameters: { type: 'object' } }, execute: async () => '' },
+      { id: 'mcp:computer_act', name: 'computer_act', inputSchema: { schema: { type: 'object' } }, execute: async () => '' },
+      { id: 'mcp:computer_observe', name: 'computer_observe', inputSchema: { schema: { type: 'object' } }, execute: async () => '' },
     )
     await toolButton.click()
     await expect.element(screen.getByText('tamagotchi.stage.chat-window.computer-tools.desktop-off')).not.toBeInTheDocument()
@@ -667,7 +667,7 @@ describe('interactive area synchronized state', () => {
     chatSession.$patch((state) => {
       state.sessionMessages['session-b'] = [{ id: 'reply-target', role: 'user', content: 'Reply target' }]
     })
-    const send = vi.spyOn(chat, 'send').mockResolvedValueOnce({ messages: [], sessionId: 'session-b' })
+    const send = vi.spyOn(chat, 'submit').mockResolvedValueOnce({ messageId: 'message-1', sessionId: 'session-b' })
 
     await vi.waitFor(() => {
       expect(screen.container.querySelector('[data-swipeable]')).not.toBeNull()
@@ -694,7 +694,7 @@ describe('interactive area synchronized state', () => {
 
   it('keeps the draft and offers provider settings when no chat provider is configured', async () => {
     const { chat, screen } = await renderArea(InteractiveArea, { providerConfigured: false })
-    const send = vi.spyOn(chat, 'send')
+    const send = vi.spyOn(chat, 'submit')
 
     const input = await submitDraft(screen, 'Hello')
 
@@ -717,7 +717,7 @@ describe('interactive area synchronized state', () => {
     ['web', SharedInteractiveArea],
   ] as const)('keeps the draft and offers provider settings in %s when no chat provider is configured', async (_name, component) => {
     const { chat, router, screen } = await renderArea(component, { providerConfigured: false })
-    const send = vi.spyOn(chat, 'send')
+    const send = vi.spyOn(chat, 'submit')
 
     const input = await submitDraft(screen, 'Hello')
 
@@ -1118,12 +1118,13 @@ describe('interactive area synchronized state', () => {
 
   it('routes a stage-web send through the synchronized chat action', async () => {
     const { chat, screen } = await renderArea(SharedInteractiveArea)
-    const send = vi.spyOn(chat, 'send').mockResolvedValueOnce({ messages: [], sessionId: 'session-b' })
+    const send = vi.spyOn(chat, 'submit').mockResolvedValueOnce({ messageId: 'message-1', sessionId: 'session-b' })
 
     await submitDraft(screen, 'web follower message')
 
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({
       attachments: [],
+      messageId: expect.any(String),
       replyToMessageId: undefined,
       sessionId: 'session-b',
       text: 'web follower message',
@@ -1132,12 +1133,13 @@ describe('interactive area synchronized state', () => {
 
   it('routes a mobile send through the synchronized chat action', async () => {
     const { chat, screen } = await renderArea(MobileInteractiveArea)
-    const send = vi.spyOn(chat, 'send').mockResolvedValueOnce({ messages: [], sessionId: 'session-b' })
+    const send = vi.spyOn(chat, 'submit').mockResolvedValueOnce({ messageId: 'message-1', sessionId: 'session-b' })
 
     await submitDraft(screen, 'mobile follower message')
 
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({
       attachments: [],
+      messageId: expect.any(String),
       replyToMessageId: undefined,
       sessionId: 'session-b',
       text: 'mobile follower message',
@@ -1162,7 +1164,7 @@ describe('interactive area synchronized state', () => {
     // without checking whether the window still displayed the target session.
     const { chat, chatSession, screen } = await renderArea(MobileInteractiveArea)
     let rejectSend: ((error: Error) => void) | undefined
-    vi.spyOn(chat, 'send').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    vi.spyOn(chat, 'submit').mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectSend = reject
     }))
 
@@ -1176,7 +1178,7 @@ describe('interactive area synchronized state', () => {
   it('does not restore a deleted-session draft in the shared chat widget', async () => {
     const { chat, screen } = await renderArea(SharedInteractiveArea)
     let rejectSend: ((error: Error) => void) | undefined
-    vi.spyOn(chat, 'send').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    vi.spyOn(chat, 'submit').mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectSend = reject
     }))
 
@@ -1194,7 +1196,7 @@ describe('interactive area synchronized state', () => {
     // captured by the send, so a late rejection could move a draft.
     const { chat, chatSession, screen } = await renderArea()
     let rejectSend: ((error: Error) => void) | undefined
-    vi.spyOn(chat, 'send').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    vi.spyOn(chat, 'submit').mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectSend = reject
     }))
 
@@ -1209,7 +1211,7 @@ describe('interactive area synchronized state', () => {
   // https://github.com/moeru-ai/airi/pull/2086#discussion_r3629004140
   it('restores a failed draft when its captured session is still active for Issue #2085', async () => {
     const { chat, screen } = await renderArea()
-    vi.spyOn(chat, 'send').mockRejectedValueOnce(new Error('send failed'))
+    vi.spyOn(chat, 'submit').mockRejectedValueOnce(new Error('send failed'))
 
     const input = await submitDraft(screen, 'retry this draft')
     await expect.element(input).toHaveValue('retry this draft')
@@ -1222,7 +1224,7 @@ describe('interactive area synchronized state', () => {
     // while the request was pending was lost with its attachment previews.
     const { chat, screen } = await renderArea()
     let rejectSend: ((error: Error) => void) | undefined
-    vi.spyOn(chat, 'send').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    vi.spyOn(chat, 'submit').mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectSend = reject
     }))
 
@@ -1237,7 +1239,7 @@ describe('interactive area synchronized state', () => {
   it('discards a queued draft when deletion cancels its send for Issue #2085', async () => {
     const { chat, screen } = await renderArea()
     let rejectSend: ((error: Error) => void) | undefined
-    vi.spyOn(chat, 'send').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    vi.spyOn(chat, 'submit').mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectSend = reject
     }))
 

@@ -22,7 +22,7 @@ const edition = isStageTamagotchi()
 <template>
   <button
     v-if="!hideTrigger"
-    title="About"
+    :title="t('stage.mobile-tools.about')"
     :class="[
       'w-fit p-2',
       'flex justify-center md:items-center self-end',

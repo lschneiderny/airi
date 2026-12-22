@@ -40,7 +40,9 @@ This personal fork keeps local development workflows, not upstream publishing or
 | `use-agent-browser-for-airi` | AIRI model imports. Its references also cover ordinary, detached, and native file inputs. |
 | `use-vishot` | Screenshot evidence. Load the Web, Electron, input-file, or AIRI reference as needed. |
 | `eventa` | Project event and RPC contracts. Its Electron main example passes `webContents`; the installed adapter takes a `BrowserWindow`. In the desktop app, follow `apps/stage-tamagotchi/AGENTS.md` instead. |
-| `xsai` | Existing xsAI integration work. |
+| `xsai` | Existing xsAI integration work. Start here: it holds the fork's rules and routes to the other `xsai-*` skills. |
+| `xsai-text`, `xsai-audio`, `xsai-embed`, `xsai-image`, `xsai-model`, `xsai-decide` | One xsAI v1 package each. |
+| `xsai-migrate-v1` | Code that still uses xsAI v0. |
 
 ## Upstream skill text
 

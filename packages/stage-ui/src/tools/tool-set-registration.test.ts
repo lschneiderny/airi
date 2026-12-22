@@ -1,4 +1,4 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
@@ -7,8 +7,8 @@ import { useLlmToolsStore } from '../stores/ai/chat-llm/tools'
 import { createToolSetRegistration } from './tool-set-registration'
 
 /** One tool whose description names the key it was built for, so every key registers the same id. */
-function toolFor(key: string): Tool {
-  return { type: 'function', function: { name: 'a', description: key, parameters: { type: 'object', properties: {} } }, execute: async () => '' }
+function toolFor(key: string): ExecutableTool {
+  return { name: 'a', description: key, inputSchema: { schema: { type: 'object', properties: {} } }, execute: async () => '' }
 }
 
 function setup(reuse?: (registered: string, next: string) => boolean) {
@@ -20,7 +20,7 @@ function setup(reuse?: (registered: string, next: string) => boolean) {
     build: async key => [toolFor(key)],
     reuse,
   })
-  const keys = () => tools.tools.map(tool => tool.function.description)
+  const keys = () => tools.tools.map(tool => tool.description)
   return { tools, registration, keys }
 }
 

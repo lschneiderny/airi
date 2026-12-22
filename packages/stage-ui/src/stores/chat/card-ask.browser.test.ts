@@ -4,6 +4,7 @@ import type { Recipe } from '../recipes'
 
 import en from '@proj-airi/i18n/locales/en'
 
+import { createOpenAICompatibleProvider } from '@proj-airi/provider-inference'
 import { seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -54,18 +55,17 @@ it('asks the character that owns the session with her persona, her register, and
   await memory.ready()
   await memory.write({ description: 'The owner likes the Dutch.', body: 'Always.' }, 'owner')
   onTestFinished(() => memory.resetState())
-  useLlmToolsStore(pinia).addTools({ id: 'fixture', type: 'function', function: { name: 'fixture', parameters: { type: 'object', properties: {} } }, execute: async () => 'ok' })
+  useLlmToolsStore(pinia).addTools({ id: 'fixture', name: 'fixture', inputSchema: { schema: { type: 'object', properties: {} } }, execute: async () => 'ok' })
   useLlmToolsetPromptsStore(pinia).registerToolsetPrompts('fixture', [{ id: 'fixture', title: 'Fixture', content: 'Call the fixture tool.' }])
 
   const requests: Array<{ model: string, tools?: unknown, messages: Array<{ role: string, content: unknown }> }> = []
-  const provider: GenerationProvider = { generation: model => ({ protocol: 'chat-completions', config: {
-    model,
+  const provider: GenerationProvider = createOpenAICompatibleProvider({
     baseURL: 'https://example.com/v1/',
-    fetch: async (_url: RequestInfo | URL, init?: RequestInit) => {
-      requests.push(JSON.parse(String(init?.body)))
+    fetch: async (request) => {
+      requests.push(await request.json())
       return new Response('data: {"choices":[{"index":0,"delta":{"content":"{\\"move\\":\\"e4\\"}"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
     },
-  } }) }
+  })
   vi.spyOn(useProviderStore(pinia), 'getChatProviderInstance').mockResolvedValue(provider)
 
   expect(await ask({ recipe, sessionId, card: 'board', text: 'An empty board.', prompt: 'Your move?' })).toEqual({ value: { move: 'e4' } })

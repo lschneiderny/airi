@@ -377,6 +377,7 @@ export const stateRegistry = defineStateRegistry([
     upstream: '7b174d15e',
     locations: [
       { area: 'client', database: 'profile', store: 'settings', key: 'consciousness.reasoning' },
+      { area: 'client', database: 'profile', store: 'settings', key: 'consciousness.reasoning-levels' },
       { area: 'client', database: 'profile', store: 'settings', key: 'consciousness.temperature-enabled' },
       { area: 'client', database: 'profile', store: 'settings', key: 'consciousness.top-p-enabled' },
       { area: 'localStorage', key: 'settings/consciousness/reasoning', legacy: true },
@@ -615,6 +616,15 @@ export const stateRegistry = defineStateRegistry([
       { area: 'localStorage', key: 'settings/analytics/enabled', legacy: true },
     ],
     reset: ({ pinia }) => useSettingsAnalytics(pinia).reset(),
+  },
+  {
+    id: 'analytics-companion-session',
+    owner: 'startCompanionSessionTracker',
+    writers: ['packages/stage-ui/src/libs/product-signals/companion-session.ts'],
+    tier: 'plain',
+    upstream: '15ccd04a7',
+    // Written only after the user turns analytics on, in a build that has it. The reset of that setting stops the writer.
+    locations: [{ area: 'localStorage', key: 'airi:analytics:companion-session' }],
   },
   {
     id: 'settings-spine',

@@ -23,11 +23,12 @@ function fixture() {
   defineInvokeHandler(context, goReadChunk, read)
   defineInvokeHandler(context, goOpenRequest, (request) => {
     requests.push(request)
-    const value = request.operation === 'models'
-      ? { data: [{ id: 'glm-5.3' }, { id: 'unknown-provider-model' }] }
-      : { id: 'completion', object: 'chat.completion', created: 0, model: 'glm-5.3', choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
-    bodies.set(request.requestId, [new TextEncoder().encode(JSON.stringify(value))])
-    return { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] }
+    const models = request.operation === 'models'
+    const body = models
+      ? JSON.stringify({ data: [{ id: 'glm-5.3' }, { id: 'unknown-provider-model' }] })
+      : 'data: {"choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}\n\n'
+    bodies.set(request.requestId, [new TextEncoder().encode(body)])
+    return { status: 200, statusText: 'OK', headers: [['content-type', models ? 'application/json' : 'text/event-stream']] }
   })
   return { context, client: new GoClient(context), requests, bodies, read, cancel }
 }
@@ -42,7 +43,7 @@ describe('go renderer transport', () => {
     })
 
     expect(state.read).not.toHaveBeenCalled()
-    expect(await response.json()).toMatchObject({ choices: [{ message: { content: 'pong' } }] })
+    expect(await response.text()).toContain('"content":"pong"')
     expect(state.requests).toEqual([expect.objectContaining({
       providerId: 'profile-1',
       operation: 'chat',

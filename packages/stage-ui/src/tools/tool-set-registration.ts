@@ -1,15 +1,15 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool as XsaiExecutableTool } from '@xsai/text'
 
 import type { ExecutableTool, useLlmToolsStore } from '../stores/ai/chat-llm/tools'
 
 export type ToolSetHost = Pick<ReturnType<typeof useLlmToolsStore>, 'addTools' | 'removeToolsByIds'>
 
 export interface ToolSetRegistrationOptions<K> {
-  /** The id prefix: each tool registers as `<prefix>:<function name>`. */
+  /** The id prefix: each tool registers as `<prefix>:<tool name>`. */
   prefix: string
   /** Every id the set can register, removed together. */
   ids: readonly string[]
-  build: (key: K) => Promise<Tool[]>
+  build: (key: K) => Promise<XsaiExecutableTool[]>
   /** Whether the set registered for `registered` still serves `next`; without it every key rebuilds the set. */
   reuse?: (registered: K, next: K) => boolean
 }
@@ -43,7 +43,7 @@ export function createToolSetRegistration<K>(host: ToolSetHost, options: ToolSet
     const tools = await build(key)
     if (current !== generation || disposed)
       return
-    host.addTools(...tools.map(entry => ({ ...entry, id: `${prefix}:${entry.function.name}`, stageOnly: true } satisfies ExecutableTool)))
+    host.addTools(...tools.map(entry => ({ ...entry, id: `${prefix}:${entry.name}`, stageOnly: true } satisfies ExecutableTool)))
     registered = { key }
   }
 

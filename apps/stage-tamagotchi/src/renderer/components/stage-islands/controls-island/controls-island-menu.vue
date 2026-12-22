@@ -4,7 +4,6 @@ import type { ControlsMenuAction } from '../../../../shared/eventa'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { useStopSpeakingButton } from '@proj-airi/stage-layouts/composables/useStopSpeakingButton'
 import { useBackdropSurface } from '@proj-airi/stage-ui/composables/backdrop-surface'
-import { useAnalytics } from '@proj-airi/stage-ui/composables/use-analytics'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useSettings } from '@proj-airi/stage-ui/stores/settings'
 import { DropdownMenu, MenuItem, menuItemClasses, MenuRadioItem, MenuSeparator, MenuSwitchItem } from '@proj-airi/ui'
@@ -38,7 +37,6 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { default: false })
 
 const { t } = useI18n()
-const { trackControlsIslandAction } = useAnalytics()
 const openSettings = useElectronEventaInvoke(electronOpenSettings)
 const quitApp = useElectronEventaInvoke(electronAppQuit)
 const requestNotice = useElectronEventaInvoke(noticeWindowEventa.openWindow)
@@ -53,8 +51,7 @@ async function switchCharacter(id: string) {
   if (id === activeCardId.value)
     return
   try {
-    if (await cardStore.activateCard(id))
-      trackControlsIslandAction({ action: 'switch_profile' })
+    await cardStore.activateCard(id)
   }
   catch (error) {
     console.error('Failed to switch the character:', error)
@@ -86,7 +83,6 @@ const keepOnTop = computed({
   get: () => alwaysOnTop.value,
   set: (on: boolean) => {
     alwaysOnTop.value = on
-    trackControlsIslandAction({ action: on ? 'pin_on_top' : 'unpin_from_top' })
   },
 })
 
@@ -114,29 +110,19 @@ async function setFadeOnHover(on: boolean) {
     controlsIslandStore.enableFadeOnHover()
   else
     controlsIslandStore.disableFadeOnHover()
-  trackControlsIslandAction({ action: on ? 'enable_fade_on_hover' : 'disable_fade_on_hover' })
 }
 
-function openSettingsAt(route: string, action: 'toggle_settings' | 'manage_profiles') {
-  trackControlsIslandAction({ action })
+function openSettingsAt(route: string) {
   openSettings({ route })
 }
 
 function centerWindow() {
-  trackControlsIslandAction({ action: 'center_main_window' })
   emit('action', 'center-main-window')
 }
 
 function quit() {
-  trackControlsIslandAction({ action: 'close_app' })
   quitApp()
 }
-
-// The menu window mounts the menu with its first request, so the menu can mount already open.
-watch(open, (opened) => {
-  if (opened)
-    trackControlsIslandAction({ action: 'open_menu' })
-}, { immediate: true })
 
 const subMenuClasses = [
   'z-[10001] min-w-48 rounded-xl border p-1 shadow-lg outline-none backdrop-blur-md',
@@ -189,7 +175,7 @@ useBackdropSurface(() => characterSurfaceAnchor.value?.closest<HTMLElement>('[ro
             </MenuRadioItem>
           </DropdownMenuRadioGroup>
           <MenuSeparator />
-          <MenuItem @select="openSettingsAt('/settings/airi-card', 'manage_profiles')">
+          <MenuItem @select="openSettingsAt('/settings/airi-card')">
             {{ t('tamagotchi.stage.controls-island.manage-characters') }}
           </MenuItem>
         </DropdownMenuSubContent>
@@ -216,7 +202,7 @@ useBackdropSurface(() => characterSurfaceAnchor.value?.closest<HTMLElement>('[ro
     <MenuSeparator />
 
     <!-- App -->
-    <MenuItem data-testid="controls-island-settings" @select="openSettingsAt('/settings', 'toggle_settings')">
+    <MenuItem data-testid="controls-island-settings" @select="openSettingsAt('/settings')">
       {{ t('tamagotchi.stage.controls-island.settings') }}
     </MenuItem>
     <MenuItem data-testid="controls-island-quit" @select="quit">

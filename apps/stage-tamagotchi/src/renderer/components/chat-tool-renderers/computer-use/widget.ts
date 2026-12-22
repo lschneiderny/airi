@@ -20,7 +20,7 @@ import { screenTextReaders } from './screen-text'
 // NOTICE:
 // A failed AUV command reaches the chat as error text, because the tool throws.
 // xsAI and the rerun path each prefix the thrown AUV JSON.
-// Source: `createErrorToolResult` in @xsai/shared-chat 0.5.1, and `executeToolCallRerun` in stores/tool-call-rerun.ts.
+// Source: `toolError` in @xsai/text 1.0.0-beta.15, and `executeToolCallRerun` in stores/tool-call-rerun.ts.
 // Remove when the tool returns failed commands as results.
 const ERROR_PREFIXES = ['Tool "computer_use" execution failed: ', 'Tool call error for "computer_use": ']
 

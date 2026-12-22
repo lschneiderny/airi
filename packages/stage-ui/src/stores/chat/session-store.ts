@@ -840,6 +840,18 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
+   * The conversation that a character opens without a choice of the user: its index session while that one opens by
+   * default, else its first one that does.
+   */
+  function defaultSessionOf(characterId: string) {
+    const characterIndex = getCharacterIndex(characterId)
+    if (!characterIndex)
+      return undefined
+    return [characterIndex.activeSessionId, ...Object.keys(characterIndex.sessions)]
+      .find(sessionId => opensByDefault(sessionMetas.value[sessionId]))
+  }
+
+  /**
    * Archives or restores conversations. An archived conversation leaves the conversation list and loses its pin.
    *
    * A character does not open an archived conversation on its own. When the conversation that a character opens is
@@ -863,7 +875,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       if (!characterIndex)
         continue
       if (archived && sessionMetas.value[characterIndex.activeSessionId]?.archivedAt !== undefined) {
-        const fallbackId = Object.keys(characterIndex.sessions).find(sessionId => opensByDefault(sessionMetas.value[sessionId]))
+        const fallbackId = defaultSessionOf(characterId)
         if (fallbackId) {
           characterIndex.activeSessionId = fallbackId
           await persistIndex()
@@ -913,8 +925,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   /**
    * Permanently removes local sessions and their assets.
    *
-   * Each affected character gets a new selection only after all removals. A
+   * A character whose index session is removed gets another one only after all removals. A
    * batch never loads or creates a session that a later id in it removes.
+   * A window that shows a removed session moves to the index session.
    *
    * By default, a character that loses its last session gets a new empty one. With `leaveEmpty`, it gets none.
    * A caller that removes the character after its sessions uses this option.
@@ -983,9 +996,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
 
     for (const [characterId, wasActive] of affectedCharacters) {
       const characterIndex = index.value?.characters[characterId]
-      const fallbackId = characterIndex
-        ? Object.keys(characterIndex.sessions).find(id => opensByDefault(sessionMetas.value[id]))
-        : undefined
+      const fallbackId = defaultSessionOf(characterId)
 
       // Persisted character fallback is shared, but live selection is local to
       // the window that was displaying the deleted session.
@@ -1519,9 +1530,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const characterId = lastActiveSessionMeta?.sessionId === sessionId
       ? lastActiveSessionMeta.characterId
       : getCurrentCharacterId()
-    const fallbackSessionId = metas
-      .find(candidate => candidate.characterId === characterId && opensByDefault(candidate))
-      ?.sessionId
+    const fallbackSessionId = defaultSessionOf(characterId)
 
     if (fallbackSessionId) {
       void setActiveSession(fallbackSessionId)

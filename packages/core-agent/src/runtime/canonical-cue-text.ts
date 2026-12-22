@@ -88,33 +88,20 @@ export async function canonicalizeTurnCues(turn: AssistantTurn, recoverCueNames:
         part.text = await canonicalCueText(part.text, recoverCueNames)
     }
 
+    // A request replays only native data of version 2. Older data stays in storage, and the portable content above is sent.
     const continuation = round.continuation
-    if (continuation?.protocol === 'chat-completions') {
-      for (const message of continuation.data) {
-        if (message.role !== 'assistant')
-          continue
-        if (typeof message.content === 'string') {
-          message.content = await canonicalCueText(message.content, recoverCueNames)
-          continue
-        }
-        for (const part of message.content ?? []) {
-          if (part.type === 'text')
-            part.text = await canonicalCueText(part.text, recoverCueNames)
-        }
+    if (continuation?.version !== 2 || continuation.protocol !== 'chat-completions')
+      continue
+    for (const message of continuation.data) {
+      if (message.role !== 'assistant')
+        continue
+      if (typeof message.content === 'string') {
+        message.content = await canonicalCueText(message.content, recoverCueNames)
+        continue
       }
-    }
-    else if (continuation?.protocol === 'responses') {
-      for (const item of continuation.data) {
-        if (item.type !== 'message' || item.role !== 'assistant')
-          continue
-        if (typeof item.content === 'string') {
-          item.content = await canonicalCueText(item.content, recoverCueNames)
-          continue
-        }
-        for (const part of item.content) {
-          if (part.type === 'output_text' && !part.annotations?.length)
-            part.text = await canonicalCueText(part.text, recoverCueNames)
-        }
+      for (const part of message.content) {
+        if (part.type === 'text')
+          part.text = await canonicalCueText(part.text, recoverCueNames)
       }
     }
   }

@@ -1,7 +1,9 @@
 import type { TaskContextOwner } from '../../libs/task-context-storage'
+import type { RequestComposition } from '../../stores/devtools/context-prompt-projection'
 import type { ChatSessionRecord, ChatSessionsIndex } from '../../types/chat-session'
 
 import { rawLocalStorage } from '@proj-airi/stage-shared/storage'
+import { omit } from 'es-toolkit'
 
 import * as v from 'valibot'
 
@@ -12,6 +14,7 @@ import { storage } from '../storage'
 import { chatAssetsRepo } from './chat-assets.repo'
 
 const taskScopeKey = (sessionId: string) => `local:chat/task-scope/${sessionId}`
+const contextCompositionKey = (sessionId: string) => `local:chat/context-composition/${sessionId}`
 
 /** Device-local send policy, independently durable from the optional UI sidecar and index snapshots. */
 export interface ChatTaskScopeMarker {
@@ -19,6 +22,15 @@ export interface ChatTaskScopeMarker {
   key: string
   incarnation: string
   enabled: boolean
+}
+
+/**
+ * What the last request of a chat held, by name and size. The context panel reads it when the live projection is gone,
+ * for example after a restart. It stays on this device.
+ */
+export interface ChatContextComposition extends RequestComposition {
+  /** The round of the reply that the request made. A composition whose round is not the last one is out of date. */
+  roundId: string
 }
 
 /** Asset IDs that each session already owns in this window. A save adds the session as owner only for new IDs. */
@@ -46,6 +58,16 @@ export const chatSessionsRepo = {
 
   async saveTaskScope(sessionId: string, marker: ChatTaskScopeMarker) {
     await storage.setItemRaw(taskScopeKey(sessionId), marker)
+  },
+
+  async getContextComposition(sessionId: string) {
+    return await storage.getItemRaw<ChatContextComposition>(contextCompositionKey(sessionId))
+  },
+
+  /** Leaves out the text of each section. A copy of it here can outlive a deleted message, a memory, or a revoked reference. */
+  async saveContextComposition(sessionId: string, composition: ChatContextComposition) {
+    const sections = composition.breakdown.sections.map(section => omit(section, ['preview']))
+    await storage.setItemRaw(contextCompositionKey(sessionId), { ...composition, breakdown: { ...composition.breakdown, sections } })
   },
 
   async getIndex(userId: string) {
@@ -143,6 +165,8 @@ export const chatSessionsRepo = {
 
       ownedAssets.delete(sessionId)
       await chatAssetsRepo.releaseOwner(sessionId)
+      // A record that a crash left behind has no other owner, so it goes also when the session is gone already.
+      await storage.removeItem(contextCompositionKey(sessionId))
       if (record) {
         await storage.removeItem(taskScopeKey(sessionId))
         await storage.removeItem(recordKey)

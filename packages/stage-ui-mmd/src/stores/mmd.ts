@@ -2,8 +2,8 @@ import type { Emotion } from '@proj-airi/stage-shared/expression-performance'
 
 import type { MorphSlot } from '../constants/morphs'
 
+import { useCrossWindowChannel } from '@proj-airi/stage-shared/composables'
 import { BLOB_KEY_PREFIXES, blobsDatabase, defineDeviceSetting, useDeviceSetting, useModelScopedSetting } from '@proj-airi/stage-shared/storage'
-import { useBroadcastChannel } from '@vueuse/core'
 import { nanoid } from 'nanoid/non-secure'
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
@@ -95,9 +95,7 @@ export interface MMDPerformRequest {
 
 export const useMMD = defineStore('mmd', () => {
   const performanceSettings = useMMDPerformanceSettings()
-  const { post, data } = useBroadcastChannel<BroadcastChannelEvents, BroadcastChannelEvents>({
-    name: 'airi-stores-stage-ui-mmd',
-  })
+  const { post, data } = useCrossWindowChannel<BroadcastChannelEvents>('airi-stores-stage-ui-mmd')
   const shouldUpdateViewHooks = ref(new Set<() => void>())
 
   /**

@@ -18,7 +18,7 @@ afterEach(cleanup)
 
 describe.each([390, 1280])('model dialogs at %i pixels', (width) => {
   it.each([
-    { selector: true, title: 'Model Selector' },
+    { selector: true, title: 'Models' },
     { selector: false, title: 'Before import' },
   ])('names and describes $title for assistive technology', async ({ selector, title }) => {
     await page.viewport(width, 900)

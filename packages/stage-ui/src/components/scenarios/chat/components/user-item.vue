@@ -3,12 +3,13 @@ import type { BubblePart, BubblePartPlace } from '../../../../libs/bubble-cards'
 import type { ChatHistoryItem } from '../../../../types/chat'
 import type { ChatHistoryReplyPayload } from '../reply'
 
+import { invocationsOf } from '@proj-airi/core-agent'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import PoppinText from '../../../widgets/poppin-text/PoppinText.web.vue'
 import ChatBubblePart from './bubble-part.vue'
-import InvokedSkills from './invoked-skills.vue'
+import Invocations from './invocations.vue'
 import ChatReplyQuote from './reply-quote.vue'
 import VoiceMessagePlayer from './voice-message-player.vue'
 
@@ -46,6 +47,7 @@ const emit = defineEmits<{
 }>()
 
 const startsAtLeft = computed(() => props.variant === 'mobile' || props.alignStart)
+const invocations = computed(() => invocationsOf(props.message))
 
 const { t } = useI18n()
 const content = computed(() => {
@@ -200,9 +202,9 @@ const copyText = computed(() => getChatHistoryItemCopyText(props.message))
           </div>
         </template>
       </ChatActionMenu>
-      <InvokedSkills
-        v-if="message.skills?.length"
-        :skills="message.skills"
+      <Invocations
+        v-if="invocations.length"
+        :invocations="invocations"
         :align="props.variant === 'mobile' ? 'start' : 'end'"
         :surface="props.surface"
       />

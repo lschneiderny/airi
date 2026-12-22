@@ -1,4 +1,4 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,16 +23,16 @@ const context = { sessionId: 'session-1', origin: 'user' as const }
 /** No held titles: the write guard is not under test here. */
 const guard = () => ({ titles: [], ownerText: '' })
 
-function toolNamed(tools: Tool[], name: string): Tool {
-  const tool = tools.find(candidate => candidate.function.name === name)
+function toolNamed(tools: ExecutableTool[], name: string): ExecutableTool {
+  const tool = tools.find(candidate => candidate.name === name)
   if (!tool)
     throw new Error(`No tool named ${name}`)
   return tool
 }
 
 /** The tools are called the way the chat runtime calls them, with the raw model input. */
-function call(tool: Tool, input: unknown) {
-  return tool.execute(input, { abortSignal: new AbortController().signal, messages: [], toolCallId: 'call' })
+function call(tool: ExecutableTool, input: unknown) {
+  return tool.execute(input, { callId: 'call', signal: new AbortController().signal })
 }
 
 describe('memory observability store', () => {

@@ -1,9 +1,9 @@
-import type { Tool } from '@xsai/shared-chat'
+import type { ExecutableTool } from '@xsai/text'
 
 import type { ActiveExpression, ExposedExpression, ExposedExpressionGroup, ExposedExpressionKind } from '../features/performance/runtime-state'
 import type { ToolSetHost } from './tool-set-registration'
 
-import { tool } from '@xsai/tool'
+import { tool } from '@xsai/text'
 import { z } from 'zod'
 
 import { createToolSetRegistration } from './tool-set-registration'
@@ -52,16 +52,17 @@ export interface ExpressionToolPort {
  * Returns:
  * - `set_expression`, `clear_expression`, and `list_expressions`
  */
-export async function createExpressionTools(port: ExpressionToolPort): Promise<Tool[]> {
+export async function createExpressionTools(port: ExpressionToolPort): Promise<ExecutableTool[]> {
   const labels = port.list().map(entry => entry.label)
   const [first, ...rest] = labels
   if (first === undefined)
     throw new Error('Expression tools need at least one exposed expression.')
 
-  return await Promise.all([
+  return [
     tool({
       name: 'set_expression',
       description: 'Show one of the character\'s exposed expressions (faces, effects, props, or combos, which show several expressions together) by label. Without hold_seconds it lasts while the current reply is spoken.',
+      strict: true,
       execute: async (input) => {
         const name: unknown = input.expression
         const holdSeconds: unknown = input.hold_seconds
@@ -73,7 +74,7 @@ export async function createExpressionTools(port: ExpressionToolPort): Promise<T
         }
         return JSON.stringify(port.set(name, typeof holdSeconds === 'number' ? holdSeconds : undefined))
       },
-      parameters: z.object({
+      inputSchema: z.object({
         expression: z.enum([first, ...rest]).describe('Label of an exposed expression.'),
         hold_seconds: z.number().min(MIN_HOLD_SECONDS).max(MAX_HOLD_SECONDS).optional().describe('Seconds to keep it shown, from 1 to 30. Omit to follow speech.'),
       }).strict(),
@@ -81,23 +82,25 @@ export async function createExpressionTools(port: ExpressionToolPort): Promise<T
     tool({
       name: 'clear_expression',
       description: 'Remove expressions you or the stage showed. Pass a slot to clear only faces, effects, or props; omit it to clear all three.',
+      strict: true,
       execute: async (input) => {
         const slot: unknown = input.slot
         if (slot !== undefined && slot !== null && !(expressionSlots as readonly unknown[]).includes(slot))
           return JSON.stringify({ success: false, error: 'slot must be face, effect, or prop.' } satisfies ExpressionToolResult)
         return JSON.stringify(port.clear(expressionSlots.find(value => value === slot)))
       },
-      parameters: z.object({
+      inputSchema: z.object({
         slot: z.enum(expressionSlots).optional().describe('Slot to clear: face, effect, or prop.'),
       }).strict(),
     }),
     tool({
       name: 'list_expressions',
       description: 'List the exposed expression labels with their kind and whether each is shown now.',
+      strict: true,
       execute: async () => JSON.stringify({ success: true, expressions: port.list() } satisfies ExpressionToolResult),
-      parameters: z.object({}).strict(),
+      inputSchema: z.object({}).strict(),
     }),
-  ])
+  ]
 }
 
 export const expressionToolIds = ['expression:set_expression', 'expression:clear_expression', 'expression:list_expressions'] as const

@@ -20,6 +20,7 @@ import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression
 import { MMDScene } from '@proj-airi/stage-ui-mmd'
 import { MMD_NATURAL_CAPABILITIES } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { useMMDExpressionStore, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
+import { chat } from '@xsai/text-chat'
 import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-vue'
@@ -166,7 +167,7 @@ async function holdProviderRequests() {
   consciousness.activeProvider = 'openai'
   consciousness.activeModel = 'test-model'
   const provider: GenerationProvider = {
-    generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/' } }),
+    generation: model => ({ protocol: 'chat-completions', model: chat({ model, baseURL: 'https://example.com/' }), config: { model, baseURL: 'https://example.com/' } }),
   }
   vi.spyOn(consciousness, 'getChatProviderInstance').mockResolvedValue(provider)
   const requests = shallowRef<Array<{ signal: AbortSignal, release: () => void }>>([])

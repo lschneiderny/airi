@@ -1,12 +1,12 @@
 import type { GenerationProvider } from '@proj-airi/provider-inference'
-import type { CommonContentPart, Message, ToolMessage } from '@xsai/shared-chat'
 
 import type { AgentContextPort } from '../contracts/context-port'
 import type { AgentLLMPort } from '../contracts/llm-port'
 import type { AgentForegroundStreamPort } from '../contracts/stream-port'
 import type { AssistantTurn, Conversation, Turn } from '../messages/types'
-import type { ChatAssistantMessage, ChatCardSender, ChatCardSnapshot, ChatHistoryItem, ChatInvokedSkill, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, ContextMessage, StreamingAssistantMessage } from '../types/chat'
+import type { ChatAssistantMessage, ChatCardSender, ChatCardSnapshot, ChatHistoryItem, ChatInvokedRecipe, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, CommonContentPart, ContextMessage, Message, StreamingAssistantMessage, ToolMessage } from '../types/chat'
 import type { LlmUsage, PromptReportEntry, StreamEvent, StreamOptions } from '../types/llm'
+import type { RecipeDecision } from './recipe'
 
 import { normalizeActPayload, tokenAct, tokenBreak } from '@proj-airi/pipelines-audio'
 import { createQueue } from '@proj-airi/stream-kit'
@@ -17,6 +17,7 @@ import { renderConversationPreview } from '../messages/preview'
 import { createChatHooks } from './agent-hooks'
 import { canonicalizeTurnCues } from './canonical-cue-text'
 import { useLlmmarkerParser } from './llm-marker-parser'
+import { invocationsOf } from './recipe'
 import { acceptsRecoveredCue, stripsRecoveredCue } from './recovered-cue'
 import { categorizeResponse, createStreamingCategorizer } from './response-categoriser'
 
@@ -193,12 +194,11 @@ export interface ChatOrchestratorSendOptions {
   providerId?: string
   /** Originating user input channel. Defaults to `voice_plugin` for plugin voice events and `text_input` otherwise. */
   inputMode?: ChatInputMode
-  /** Model capabilities captured before the request enters its session queue. */
-  supportsAudioInput?: boolean
-  supportsVisionInput?: boolean
-  /** Context and output limits reported by the initial model catalog entry. */
-  contextWindowTokens?: number
-  modelMaxOutputTokens?: number
+  /**
+   * Reads what the initial model takes, and its context and output limits. The runtime calls it after it stored the
+   * user message, because the read can wait for the network. So the chat shows the message, and a stop ends the wait.
+   */
+  readModelCapabilities?: () => Promise<Pick<StreamOptions, 'supportsAudioInput' | 'supportsVisionInput' | 'contextWindowTokens' | 'modelMaxOutputTokens'>>
   /** Eligible catalog for this request. Omission disables stickers. The queue copies entries before waiting. */
   stickers?: readonly { id: string, description: string }[]
   /** Stable user-message identity. Retries acknowledge the existing message without generating another reply. */
@@ -273,8 +273,23 @@ export interface ChatOrchestratorSendOptions {
   background?: boolean
   /** The send answers an external scene, for example a Discord channel. Its reply returns as text and never speaks on the host. */
   scene?: boolean
-  /** Skills that the owner invoked with this message. They are stored with it. */
-  skills?: readonly ChatInvokedSkill[]
+  /** The recipes that the owner invoked with this message. They are stored with it. */
+  invoked?: readonly ChatInvokedRecipe[]
+  /** The recipe that the code word of this message named, stored with it (see `commandRecipeId` of a stored message). */
+  commandRecipeId?: string
+  /**
+   * The decisions of recipes whose questions the result of a tool call shows, by the id of the call. The runtime stores
+   * them with the result (see `decisions` of a stored tool result), so a later send reads which version the model saw.
+   */
+  decisionsShownBy?: (toolCallId: string) => Record<string, RecipeDecision> | undefined
+  /** Receives the conversation of each model request of this send (see `StreamOptions.readRequest`). */
+  readRequest?: StreamOptions['readRequest']
+  /**
+   * Receives the stored messages that the model requests of this send carry, this message included, after the context
+   * window cut them. It runs before the first model request. The host reads from them what the model saw, for example
+   * the decisions that a message invoked.
+   */
+  readHistory?: (history: readonly ChatHistoryItem[]) => void
   /**
    * The text is a notice for the conversation, not owner speech, for example a finished background task.
    * It is stored as a user message marked as a notice, so no request reads it as owner speech.
@@ -833,11 +848,14 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       const noticeTurn = notice ? messageTurns.find(turn => turn.type === 'user') : undefined
       if (notice && noticeTurn?.type === 'user')
         noticeTurn.notice = { ...notice }
-      // An invoked skill joins its message as the owner's own instruction, like a slash command.
-      if (message.role === 'user' && message.skills?.length) {
+      // An invocation joins its message as the owner's own instruction. A decision that a message of an earlier version
+      // stored has no recipe id: its text names the judgment tool in the form of that version, and an answer to it cannot
+      // be checked, so the request leaves it out, and the model reads the words of the owner alone.
+      const invoked = message.role === 'user' ? invocationsOf(message).filter(entry => entry.kind !== 'decision' || entry.recipeId) : []
+      if (invoked.length) {
         const userTurn = messageTurns.find(turn => turn.type === 'user')
         if (userTurn?.type === 'user')
-          userTurn.content.push(...message.skills.map(skill => ({ type: 'text' as const, text: `\n\n[The owner used the skill "${skill.name}". Follow its steps in this reply and in later replies while they fit.]\n${skill.instructions}` })))
+          userTurn.content.push(...invoked.map(entry => ({ type: 'text' as const, text: `\n\n[The owner used the recipe "${entry.name}". Follow its steps in this reply and in later replies while they fit.]\n${[entry.instructions, 'reference' in entry ? entry.reference : undefined].filter(Boolean).join('\n\n')}` })))
       }
       return messageTurns
     }))
@@ -1159,7 +1177,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         id: roundId,
         ...(replyToMessageId ? { replyToMessageId } : {}),
         ...(options.toolReferences?.length && !unprompted ? { tools: options.toolReferences } : {}),
-        ...(options.skills?.length ? { skills: options.skills.map(skill => ({ ...skill })) } : {}),
+        ...(options.invoked?.length ? { invoked: options.invoked.map(entry => ({ ...entry })) } : {}),
+        ...(options.commandRecipeId ? { commandRecipeId: options.commandRecipeId } : {}),
         ...(audioTranscripts?.some(Boolean) ? { audioTranscripts } : {}),
         ...(unprompted ? { origin: 'unprompted' as const, ...(options.trigger ? { trigger: options.trigger } : {}) } : {}),
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
@@ -1499,7 +1518,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
             }
 
             if (ctx.data.type === 'tool-call-result') {
-              buildingMessage.tool_results.push(ctx.data)
+              const decisions = options.decisionsShownBy?.(ctx.data.id)
+              buildingMessage.tool_results.push(decisions ? { ...ctx.data, decisions } : ctx.data)
               publishStream()
               return
             }
@@ -1517,9 +1537,11 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
 
       // Identity comes from the session's persona at request time. Without a host identity, the stored history keeps its own system message.
       const systemPrompt = deps.getSystemPrompt?.(sessionId, Boolean(scope))
-      const history = deps.getSystemPrompt ? sessionMessagesForSend.filter(message => message.role !== 'system') : sessionMessagesForSend
+      const identityless = deps.getSystemPrompt ? sessionMessagesForSend.filter(message => message.role !== 'system') : sessionMessagesForSend
+      const history = scope ? identityless : trimConversationHistory(sessionId, generation, identityless, deps.getContextWindow?.(sessionId))
+      options.readHistory?.(history)
       const context = await buildContext(
-        scope ? history : trimConversationHistory(sessionId, generation, history, deps.getContextWindow?.(sessionId)),
+        history,
         declineMarkerText,
         options.background,
         scope,
@@ -1585,6 +1607,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       if (shouldAbort())
         return
 
+      const modelCapabilities = options.readModelCapabilities && await waitForProvider(options.readModelCapabilities(), providerSignal)
       const llmRequestStartedAt = monotonicNow()
       let llmFirstTokenEmitted = false
       let generationUsage: LlmUsage = { source: 'unavailable' }
@@ -1601,6 +1624,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...(scope ? { contextDispatch: { scope: scope.id, routeTag: scope.routeTag, assertCurrent: scope.assertCurrent, onEffectPossible: scope.onEffectPossible } } : {}),
         providerId: activeProvider,
         onLocalToolStart: options.onLocalToolStart,
+        readRequest: options.readRequest,
         // The first request reuses the step that the projection shows. Later requests read the owner's settings again.
         resolveStep: resolveOwnerStep
           ? async () => {
@@ -1609,10 +1633,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
             return step
           }
           : undefined,
-        supportsAudioInput: options.supportsAudioInput,
-        supportsVisionInput: options.supportsVisionInput,
-        contextWindowTokens: options.contextWindowTokens,
-        modelMaxOutputTokens: options.modelMaxOutputTokens,
+        ...modelCapabilities,
         abortSignal: providerSignal,
         onGeneratedTurn: (turn) => { generatedTurn = structuredClone(turn) },
         requestCorrelation: {

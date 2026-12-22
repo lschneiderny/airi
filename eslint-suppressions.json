@@ -261,7 +261,7 @@
   },
   "integrations/minecraft/src/cognitive/conscious/llm-agent.ts": {
     "ts/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "integrations/minecraft/src/cognitive/conscious/llmlogic.ts": {
@@ -449,11 +449,6 @@
       "count": 13
     }
   },
-  "packages/provider-inference/src/providers/cloud/azure-openai/index.ts": {
-    "ts/no-explicit-any": {
-      "count": 7
-    }
-  },
   "packages/provider-inference/src/providers/local/voicevox/define.ts": {
     "airi/no-dynamic-i18n-key": {
       "count": 2
@@ -534,6 +529,11 @@
       "count": 5
     }
   },
+  "packages/stage-pages/src/pages/settings/modules/consciousness.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
   "packages/stage-pages/src/pages/settings/modules/hearing/wake-words.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
@@ -591,17 +591,12 @@
   },
   "packages/stage-pages/src/pages/settings/providers/transcription/aliyun-nls-transcription.vue": {
     "ts/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "packages/stage-pages/src/pages/settings/providers/transcription/openai-audio-transcription.vue": {
-    "ts/no-explicit-any": {
       "count": 1
     }
   },
   "packages/stage-pages/src/pages/settings/providers/transcription/openai-compatible-audio-transcription.vue": {
     "ts/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/stage-pages/src/pages/settings/providers/vision/[providerId].vue": {
@@ -744,7 +739,7 @@
       "count": 2
     }
   },
-  "packages/stage-ui/src/components/scenarios/chat/components/invoked-skills.vue": {
+  "packages/stage-ui/src/components/scenarios/chat/components/invocations.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
     }
