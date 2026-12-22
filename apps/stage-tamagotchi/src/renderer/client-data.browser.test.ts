@@ -136,3 +136,25 @@ it('keeps the old data and sends no key when the move fails, and finishes at the
   expect(await storedProviders(profile.id)).toContain('glm-5.3')
   expect((await bootstrapClientStorage()).profile.id).toBe(profile.id)
 })
+
+it('holds each memory of the oldest list once when a move stopped after the memories and runs again', async () => {
+  const main = mainKeyStore()
+  localStorage.setItem('memory/entries', JSON.stringify([{ description: 'First', body: 'one' }, { description: 'Second', body: 'two' }]))
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  const put = IDBObjectStore.prototype.put
+  const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+    const request = put.apply(this, args)
+    if ((args[0] as { key?: string }).key === V0_MIGRATED_AT_KEY)
+      this.transaction.abort()
+    return request
+  })
+  await expect(openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+  failing.mockRestore()
+  await restart()
+  now.mockReturnValue(2_000)
+
+  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  const memories = await profileDatabase(profile.id).memories.toArray()
+  expect(memories.map(({ value }) => (value as { body: string }).body).toSorted()).toEqual(['one', 'two'])
+})

@@ -346,10 +346,15 @@ async function executeV0ToV1Migration(profileId: string, options?: V0MigrationOp
         try {
           const parsed = JSON.parse(raw)
           if (Array.isArray(parsed)) {
-            for (const entry of parsed) {
+            for (const [index, entry] of parsed.entries()) {
               if (entry && typeof entry === 'object' && typeof (entry as { body?: unknown }).body === 'string') {
                 const record = entry as { description?: string, body: string, persona?: string, updatedAt?: number }
-                const id = `migrated-${now}-${legacyLocalStorageMemoryRows.length}`
+                // NOTICE:
+                // The id is the position in the old list, not the time of the move as upstream has it.
+                // A move that stops before the marker runs again, and an id with the time would store each memory twice.
+                // Source/context: upstream still has the time at 15ccd04a7. `docs/ai/context/upstream-policy.md`, row "Storage migrator".
+                // Removal condition: upstream's id no longer depends on the time of the move.
+                const id = `migrated-${index}`
                 legacyLocalStorageMemoryRows.push({
                   id,
                   value: {
