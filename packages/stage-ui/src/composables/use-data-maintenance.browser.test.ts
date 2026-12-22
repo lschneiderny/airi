@@ -865,7 +865,7 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change af
   for (const window of windows) {
     window.setProfileValue('hearing.auto-send-delay', 1000)
     await window.flush()
-    cleanups.push(answerFlushRequests(() => window.settled()), () => window.reset())
+    cleanups.push(await answerFlushRequests(() => window.settled()), () => window.reset())
   }
   // Both windows are in the middle of a task, so their writes wait for its end.
   const endOfTask: VoidFunction[] = []
@@ -895,7 +895,7 @@ async function openBusyWindow() {
   const window = new SettingsRuntime()
   await window.hydrate(getBootProfileId())
   subscribed.mockRestore()
-  cleanups.push(answerFlushRequests(async () => {
+  cleanups.push(await answerFlushRequests(async () => {
     handleAll()
     await window.settled()
   }), () => window.reset())
@@ -940,7 +940,7 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('reports that a wind
   settingsRuntime.setProfileValue('hearing.auto-send-delay', 1000)
   await settingsRuntime.flush()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
-  cleanups.push(() => void vi.useRealTimers(), answerFlushRequests(() => {
+  cleanups.push(() => void vi.useRealTimers(), await answerFlushRequests(() => {
     vi.advanceTimersByTime(5_000)
     return new Promise(() => {})
   }))

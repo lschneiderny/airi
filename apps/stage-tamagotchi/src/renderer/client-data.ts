@@ -3,6 +3,7 @@ import type { LegacyDesktopArtistryConfig, LocalProfile } from '@proj-airi/stage
 import type { GoClient } from './bridges/opencode-go-client'
 
 import { bootstrapClientStorage } from '@proj-airi/stage-shared/storage'
+import { answerFlushRequests, settleClientStorage } from '@proj-airi/stage-ui/persistence/window-flush'
 
 import { migrateGoCredentials } from './bridges/opencode-go-migration'
 
@@ -20,9 +21,26 @@ export interface ClientDataOptions {
  *
  * One window at a time runs this. The next one reads the data only after the move and the key transfer of the one
  * before it have ended, so it never holds a raw key that was already moved.
+ *
+ * From before the databases open until the page goes, the window answers the deletions of other windows. A deletion that
+ * runs meanwhile waits until this window has opened its data and read the deletion.
  */
 export async function openClientData(options: ClientDataOptions): Promise<LocalProfile> {
-  return await navigator.locks.request(OPEN_LOCK, () => moveAndOpen(options))
+  const opened = Promise.withResolvers<void>()
+  const stopAnswers = await answerFlushRequests(async () => {
+    await opened.promise
+    await settleClientStorage()
+  })
+  try {
+    const profile = await navigator.locks.request(OPEN_LOCK, () => moveAndOpen(options))
+    opened.resolve()
+    return profile
+  }
+  catch (error) {
+    // This window mounts no app, and its retry loads a new page.
+    stopAnswers()
+    throw error
+  }
 }
 
 async function moveAndOpen({ goClient, readLegacyArtistry }: ClientDataOptions): Promise<LocalProfile> {

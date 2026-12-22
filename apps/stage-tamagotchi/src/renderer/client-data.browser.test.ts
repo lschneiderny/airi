@@ -12,6 +12,7 @@ import {
   resetClientStorageForTesting,
   V0_MIGRATED_AT_KEY,
 } from '@proj-airi/stage-shared/storage'
+import { flushEveryWindow } from '@proj-airi/stage-ui/persistence/window-flush'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { goTransferKey } from '../shared/eventa/opencode-go'
@@ -135,6 +136,31 @@ it('keeps the key in the old copies when the database does not store its removal
 
   expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
   expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
+})
+
+// ROOT CAUSE:
+// A window answered deletions only after its app mounted. One that read the databases before the sweep of another window
+// held the deleted rows, and the deletion did not wait for it.
+it('makes a deletion in another window wait until this one has opened its data', async () => {
+  const reading = Promise.withResolvers<void>()
+  const artistry = Promise.withResolvers<null>()
+  const events: string[] = []
+  const opening = openClientData({
+    goClient: mainKeyStore().client,
+    readLegacyArtistry: () => {
+      reading.resolve()
+      return artistry.promise
+    },
+  }).then(() => events.push('opened'))
+  await reading.promise
+
+  const flushing = flushEveryWindow().then(() => events.push('flushed'))
+  // The deletion asked this window, or it is over by now.
+  await vi.waitFor(async () => expect(events.length + ((await navigator.locks.query()).pending?.length ?? 0)).toBeGreaterThan(0))
+  artistry.resolve(null)
+  await Promise.all([opening, flushing])
+
+  expect(events).toEqual(['opened', 'flushed'])
 })
 
 it('starts without the key store, logs no key, and transfers the key at the next start', async () => {

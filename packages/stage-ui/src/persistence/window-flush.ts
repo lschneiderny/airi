@@ -25,8 +25,11 @@ export async function settleClientStorage(): Promise<void> {
   await flushEntityCacheWrites()
 }
 
-/** Runs `settle` when another window is about to delete rows, and tells that window. Returns the way to stop. */
-export function answerFlushRequests(settle: () => Promise<void>): () => void {
+/**
+ * Runs `settle` when another window is about to delete rows, and tells that window. Resolves with the way to stop, once
+ * every deletion that starts later waits for this window. A window awaits it before it reads the client databases.
+ */
+export async function answerFlushRequests(settle: () => Promise<void>): Promise<() => void> {
   const id = crypto.randomUUID()
   const channel = new BroadcastChannel(channelName)
   const { context } = createBroadcastChannelContext(channel)
@@ -40,7 +43,12 @@ export function answerFlushRequests(settle: () => Promise<void>): () => void {
       context.emit(flushed, { request: body.request, window: id })
   })
   // The lock ends with the window, also when the window crashes.
-  void navigator.locks.request(`${windowLockPrefix}${id}`, () => open.promise)
+  await new Promise<void>((resolve, reject) => {
+    navigator.locks.request(`${windowLockPrefix}${id}`, () => {
+      resolve()
+      return open.promise
+    }).catch(reject)
+  })
   return () => {
     stopped = true
     open.resolve()
