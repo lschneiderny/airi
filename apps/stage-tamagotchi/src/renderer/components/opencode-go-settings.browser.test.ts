@@ -149,7 +149,7 @@ describe('go desktop credential settings', () => {
   // ROOT CAUSE:
   // The page reported success as soon as the settings in memory had changed. A write that failed left the raw key in the
   // database, and the page no longer said so.
-  it('shows an error while the database still holds the old key, and removes it on the next try', async () => {
+  it('shows an error while the database still holds the old key, also after the page opens again, and removes it on the next try', async () => {
     seedProfileSetting('providers.legacy-credentials', { 'opencode-go': { apiKey: 'retained-fixture-key' } })
     const state = await mountSettings('retained-fixture-key')
     expect(await storedProviders()).toContain('retained-fixture-key')
@@ -168,13 +168,17 @@ describe('go desktop credential settings', () => {
 
     await expect.element(page.getByRole('alert')).toHaveTextContent('old-key-kept')
     await expect.element(status).toBeVisible()
+    // The memory of the window holds no key any more, so only the database can tell the page after it opens again.
+    await state.view.unmount()
+    const reopened = await mountSettings()
+    await expect.element(status).toBeVisible()
     failing.mockRestore()
     await clear.click()
 
     await expect.element(status).not.toBeInTheDocument()
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
     expect(await storedProviders()).not.toContain('retained-fixture-key')
-    await state.view.unmount()
+    await reopened.view.unmount()
   })
 
   it('says that a damaged old copy may hold a key, and removes the copy on clear', async () => {

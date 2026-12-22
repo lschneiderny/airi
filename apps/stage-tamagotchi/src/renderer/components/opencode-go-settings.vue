@@ -48,6 +48,9 @@ const {
 const prefix = 'settings.pages.providers.provider.opencode-go.desktop'
 
 onMounted(async () => {
+  // After a failed write, the memory of this window no longer shows a key that the database still holds.
+  if (await isGoKeyStored(props.providerId).catch(() => true))
+    oldKeyInCopies.value = true
   try {
     state.value = await client.getConfiguration(props.providerId)
     const current = configStore.getProviderConfig(props.providerId) ?? {}
