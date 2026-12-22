@@ -25,7 +25,7 @@ export interface CardEventWrites {
 }
 
 /** How the fire of a timer ended. `handed` leaves the timer for the context that runs the timers now. */
-export type CardFireOutcome = 'done' | 'missed' | 'failed' | 'handed'
+export type CardFireOutcome = 'done' | CardTimerStall | 'handed'
 
 /** A timer whose name the ledger knows. Only these arm. */
 export type CardNamedTimer = CardTimerEntry & { name: string }
@@ -251,7 +251,7 @@ export class CardTimerScheduler {
             return rest
           })
         })
-        await this.fire(key, true)
+        await this.fire(key, next.at, true)
       }
     })
   }
@@ -295,7 +295,7 @@ export class CardTimerScheduler {
       this.armed.set(key, at)
       this.clock.arm(key, at, (missed) => {
         this.armed.delete(key)
-        void this.serial(() => this.fire(key, missed))
+        void this.serial(() => this.fire(key, at, missed))
       })
     }
     for (const key of this.armed.keys()) {
@@ -308,7 +308,7 @@ export class CardTimerScheduler {
   }
 
   /**
-   * Fires a timer. Its fire is work in the ledger while its event runs, so a stop of its chain drops what the event
+   * Fires the timer `key` that the clock armed for `at`. Its fire is work in the ledger while its event runs, so a stop of its chain drops what the event
    * sets, and the event can set the next time under the same name. A card sets the next time of a timer that comes
    * again, so the card decides which days count.
    *
@@ -317,13 +317,13 @@ export class CardTimerScheduler {
    * and spends no budget, and the card decides what the miss means. A script fails the same way on the same input, so a
    * failed event runs again only after a change of the code of its recipe, as a missed time.
    */
-  private async fire(key: string, missed: boolean) {
+  private async fire(key: string, at: number, missed: boolean) {
     if (this.stopped)
       return
     const entry = (await this.ledger.read()).entries.find(record => cardTimerKey(record) === key)
-    // A timer that moved to a new part, stopped, stalled, or was set to a later time while this fire waited has
-    // nothing to fire under this key now.
-    if (!entry || !armable(entry) || entry.at > Date.now())
+    // A timer that moved to a new part, stopped, stalled, or was set to another time while this fire waited has
+    // nothing to fire under this key now. The clock is armed for the other time, so it fires by itself.
+    if (!entry || !armable(entry) || entry.at !== at || entry.at > Date.now())
       return
     const verdict = this.host.firable(entry)
     if (verdict !== 'fire') {
@@ -389,6 +389,10 @@ export class CardTimerScheduler {
       console.warn('[cards] The event of a timer failed:', error)
       outcome = 'failed'
     }
+    // A character that was deleted while the event waited fails the event. The timer stalls for that cause, so it comes
+    // back with the character.
+    if (outcome === 'failed' && this.host.firable(entry) === 'character')
+      outcome = 'character'
     this.host.settle?.(place)
     await this.host.endFire(fire, outcome)
   }

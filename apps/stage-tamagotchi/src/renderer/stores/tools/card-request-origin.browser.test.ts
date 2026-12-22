@@ -298,11 +298,11 @@ describe('request origin of a turn that a card started', () => {
   } }`
 
   /** Adds the recipe Timer, whose cards keep the mode of the session for commands, and the calls of its card tools. */
-  async function setupTimer(module = boardModule, keepsSessionMode: Recipe['keepsSessionMode'] = ['terminal']) {
+  async function setupTimer(module = boardModule, keepsSessionMode: Recipe['keepsSessionMode'] = ['terminal'], permissions: Recipe['permissions'] = []) {
     const context = await setup()
     const { pinia, recipes, sessions, sessionId, chat } = context
     const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
-    await recipes.add({ ...fields, enabled: true })
+    await recipes.add({ ...fields, permissions, enabled: true })
     const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
     const grant = (lanes: Recipe['keepsSessionMode']) => recipes.update(id, { ...fields, keepsSessionMode: lanes }, module)
     await grant(keepsSessionMode)
@@ -488,6 +488,38 @@ describe('request origin of a turn that a card started', () => {
       const shown = await callIn(context, timer, name => name === 'builtIn_cardEvent', { kind, name: 'show', value: null, part: second.partId })
       expect(JSON.parse(String(shown.result))).toEqual({ status: 'updated', text: 'Kept: Clean up.' })
     })
+  })
+
+  // ROOT CAUSE:
+  // The list of timers left out the marked ones for a turn that acts with a grant, but the stop took any key of its
+  // recipe. So the turn could stop the timer that the work of another recipe set, and its card heard the stop.
+  it.each([
+    { by: 'the owner', sender: () => undefined, mark: () => card, stops: true },
+    { by: 'a card with the grant', sender: (own: typeof card) => own, mark: () => card, stops: false },
+    { by: 'a card with the grant, for a timer without the mark', sender: (own: typeof card) => own, mark: () => undefined, stops: true },
+  ].flatMap(reader => [{ ...reader, waits: false }, { ...reader, waits: true }]))('stops a timer in a turn of $by: $stops, as a question: $waits', async ({ sender, mark, stops, waits }) => {
+    // A repeating timer waits for the owner to allow it.
+    const context = await setupTimer(`export const cards = { board: {
+      view: () => h('p', {}, 'Board'),
+      on: () => ({ update: { state: { armed: true } }, wake: { after: 600000, name: 'due'${waits ? ', every: \'each day\'' : ''} } }),
+    } }`, ['terminal'], [{ kind: 'timers', purpose: 'Rings each day.' }])
+    const { pinia, kind, turn, timer } = context
+    const cards = useCardRuntimeStore(pinia)
+    await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
+    await turn(mark(), [['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }]])
+    await vi.waitFor(() => expect(cards.timers).toHaveLength(1))
+    const { key, asking } = cards.timers[0]!
+    expect(asking !== undefined).toBe(waits)
+
+    const isStop = (name: string) => name === 'builtIn_stopTimer'
+    const unknown = await callIn(context, sender(timer), isStop, { key: 'unknown' })
+    const { result } = await callIn(context, sender(timer), isStop, { key })
+
+    if (stops)
+      expect(JSON.parse(String(result))).toMatchObject({ status: 'stopped' })
+    else
+      expect(result).toBe(String(unknown.result).replace('unknown', key.replaceAll('"', '\\"')))
+    expect(cards.timers).toHaveLength(stops ? 0 : 1)
   })
 
   // ROOT CAUSE:

@@ -2,7 +2,7 @@ import type { TaskContextOwner } from '../../libs/task-context-storage'
 import type { RequestComposition } from '../../stores/devtools/context-prompt-projection'
 import type { ChatSessionRecord, ChatSessionsIndex } from '../../types/chat-session'
 
-import { rawLocalStorage } from '@proj-airi/stage-shared/storage'
+import { getBootProfileId, isIndexedDbAvailable, profileDatabase, rawLocalStorage } from '@proj-airi/stage-shared/storage'
 import { omit } from 'es-toolkit'
 
 import * as v from 'valibot'
@@ -129,8 +129,9 @@ export const chatSessionsRepo = {
   // Cleanup
   /**
    * Deletes only the stored conversation that the caller's owner and creation time name, with its task working set.
-   * Assets that no other session owns are deleted with the session. The record goes last, so a deletion that fails
-   * keeps a session that a second call deletes.
+   * Assets that no other session owns are deleted with the session. The record and its task marker go last and in one
+   * transaction, so a deletion that fails keeps a session that a second call deletes. The marker without its working set
+   * refuses every send, so that session never sends its whole history to a model.
    */
   async deleteSession(sessionId: string, owner: TaskContextOwner) {
     await withSessionLock(sessionId, async () => {
@@ -168,8 +169,17 @@ export const chatSessionsRepo = {
       // A record that a crash left behind has no other owner, so it goes also when the session is gone already.
       await storage.removeItem(contextCompositionKey(sessionId))
       if (record) {
-        await storage.removeItem(taskScopeKey(sessionId))
-        await storage.removeItem(recordKey)
+        const remove = async () => {
+          await storage.removeItem(recordKey)
+          await storage.removeItem(taskScopeKey(sessionId))
+        }
+        if (isIndexedDbAvailable()) {
+          const database = profileDatabase(getBootProfileId())
+          await database.transaction('rw', database.sync_meta, remove)
+        }
+        else {
+          await remove()
+        }
       }
     })
   },

@@ -1,5 +1,6 @@
 import type { ChatSessionMeta } from '../../types/chat-session'
 
+import { getBootProfileId, profileDatabase } from '@proj-airi/stage-shared/storage'
 import { expect, it } from 'vitest'
 
 import { storage } from '../storage'
@@ -74,6 +75,40 @@ it('deletes only the task sidecar bound to the stored session for PR #3853', asy
       expect(localStorage.getItem(otherKey)).toBe(sidecarState)
   }
   finally {
+    await fixture.clean()
+  }
+})
+
+// ROOT CAUSE:
+// The marker went before the record. When the record could not be deleted, the chat stayed without its marker, so the
+// next send carried its whole history instead of its task.
+it.each(['sessions', 'task-scope'])('keeps the chat and its marker together when the removal of its %s row fails', async (row) => {
+  const fixture = sessionFixture()
+  const { sessionId, meta } = fixture
+  const { sync_meta } = profileDatabase(getBootProfileId())
+  const refuse = (key: string) => {
+    if (key === `local:chat:${row}:${sessionId}`)
+      throw new Error('The database refused the deletion')
+  }
+  try {
+    await fixture.save()
+    const key = fixture.putSidecar(meta)
+    const marker = { version: 1 as const, key, incarnation: 'fixture-incarnation', enabled: true }
+    await chatSessionsRepo.saveTaskScope(sessionId, marker)
+    sync_meta.hook('deleting', refuse)
+
+    await expect(chatSessionsRepo.deleteSession(sessionId, meta)).rejects.toThrow('The database refused the deletion')
+
+    expect((await chatSessionsRepo.getSession(sessionId))?.meta).toEqual(meta)
+    expect(await chatSessionsRepo.getTaskScope(sessionId)).toEqual(marker)
+
+    sync_meta.hook('deleting').unsubscribe(refuse)
+    await chatSessionsRepo.deleteSession(sessionId, meta)
+    expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
+    expect(await chatSessionsRepo.getTaskScope(sessionId)).toBeNull()
+  }
+  finally {
+    sync_meta.hook('deleting').unsubscribe(refuse)
     await fixture.clean()
   }
 })
