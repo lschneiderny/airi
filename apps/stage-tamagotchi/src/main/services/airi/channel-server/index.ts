@@ -459,7 +459,10 @@ export async function createServerChannelService(params: { serverChannel: Server
     return getServerChannelQrPayload(config, params.serverChannel)
   })
 
-  defineInvokeHandler(context, electronApplyServerChannelConfig, async (req) => {
+  // One apply at a time, from the read of the current config until the new one is stored or rolled back. An apply that
+  // read the config meanwhile would store the old token again.
+  const applying = new Mutex()
+  defineInvokeHandler(context, electronApplyServerChannelConfig, req => applying.runExclusive(async () => {
     const current = await getChannelServerConfig()
     const next = await normalizeChannelServerOptions(req, current)
     const tlsChanged = JSON.stringify(next.tlsConfig) !== JSON.stringify(current.tlsConfig)
@@ -497,7 +500,7 @@ export async function createServerChannelService(params: { serverChannel: Server
 
       throw new Error(errorMessageFrom(error) ?? 'Failed to apply server channel configuration')
     }
-  })
+  }))
 }
 
 export type { Server as ServerChannel }
