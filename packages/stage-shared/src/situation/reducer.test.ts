@@ -695,7 +695,7 @@ describe('unpromptedTopicText', () => {
 })
 
 describe('forgetCharacter', () => {
-  it('drops the conversation and the notifies that name a character, and keeps the rest as news', () => {
+  it('drops the conversation, the touches, and the notifies that name a character, and keeps the rest as news', () => {
     const base = run([
       presence('here', T0),
       activity('editor', T0),
@@ -713,11 +713,17 @@ describe('forgetCharacter', () => {
     expect(eventsOf(next, 'notify').map(event => event.text)).toEqual(['Parcel'])
     expect(eventsOf(next, 'notify')[0].shownAtMs).toBeNull()
     expect(eventsOf(next, 'context')[0].shownAtMs).toBeNull()
-    // A touch belongs to the character who was touched, so it is no news to the next one.
-    expect(eventsOf(next, 'touch')[0].shownAtMs).toBe(T0)
+    expect(eventsOf(next, 'touch')).toEqual([])
     expect(next.presence).toEqual(shown.presence)
     expect(next.activity).toEqual(shown.activity)
     expect(next.contexts).toEqual(shown.contexts)
+  })
+
+  it('counts the pokes of the next character from the start', () => {
+    const poked = run([poke(T0), poke(T0 + 1_000)])
+    const next = reduceSituation(forgetCharacter(poked), poke(T0 + 2_000), T0 + 2_000)
+
+    expect(eventsOf(next, 'touch').map(event => event.text)).toEqual(['poked your head'])
   })
 })
 

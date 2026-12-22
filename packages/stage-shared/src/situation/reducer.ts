@@ -665,9 +665,9 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
 }
 
 /**
- * Drops what belongs to one character alone: the conversation with her, her pending topic, and the notifies that name a
- * character. What the user does and what every character may hear (presence, activity, contexts, other notifies) is
- * kept, and is new to the next one. A touch that the first one was shown is not.
+ * Drops what belongs to one character alone: the conversation with her, her pending topic, the touches she got, and the
+ * notifies that name a character. What the user does and what every character may hear (presence, activity, contexts,
+ * other notifies) is kept, and is new to the next one.
  *
  * Use when:
  * - Another character takes the stage, so her prompt and her gate start a conversation of their own
@@ -675,10 +675,10 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
 export function forgetCharacter(state: SituationState): SituationState {
   const draft = cloneDraft(state)
   draft.conversation = initialSituationState.conversation
-  draft.tracking.addressedTopic = null
+  draft.tracking = { ...draft.tracking, addressedTopic: null, touchAtMs: null, pokeTimes: [], lastPet: null }
   draft.events = draft.events
-    .filter(event => !event.notify?.characterId)
-    .map(event => event.kind === 'touch' ? event : { ...event, shownAtMs: null })
+    .filter(event => event.kind !== 'touch' && !event.notify?.characterId)
+    .map(event => ({ ...event, shownAtMs: null }))
   return draft
 }
 
