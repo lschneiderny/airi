@@ -53,4 +53,24 @@ describe('idle motion pose', () => {
     expect(parameters[0]).toBe(1)
     expect(parts[0]).toBe(1)
   })
+
+  it('keeps each base below a rig animation that covers the idle', () => {
+    const { pose, parameters } = createPose()
+    pose.select([{ id: 'body', type: 1 }, { id: 'shared', type: 1 }], false)
+    parameters.set([10, 20, 3, 4])
+    pose.observeOutput()
+
+    // A rig animation covers a parameter of the idle and one that only the next idle animates.
+    const underneath = new Map([[1, 20], [2, 3]])
+    parameters.set([10, 200, 300, 4])
+    pose.observeOutput()
+    pose.select([{ id: 'mouth', type: 1 }], false, underneath)
+
+    expect(parameters[0]).toBe(1)
+    expect([...underneath]).toEqual([[1, 2], [2, 3]])
+
+    pose.observeOutput()
+    pose.select([], false, underneath)
+    expect(parameters[2]).toBe(3)
+  })
 })

@@ -57,6 +57,8 @@ export async function bindTerminalApproval(params: {
     throw new Error('Terminal approval requires the original Host request.')
   const action = options.actions.createTerminalAction({ requestId: payload.requestId, attribution, serverName: connection.serverName, snapshot, arguments: payload.arguments ?? {} })
   const actionId = action.id
+  // The result starts a turn of its own, which keeps the card that started this one.
+  const { origin } = options.actions.validateRequest(payload.requestId, attribution)
   let inlineApproval: 'turbo' | 'auto' | 'ask' | undefined
   let inlineSignal: AbortSignal | undefined
   let inlineReason: string | undefined
@@ -73,7 +75,7 @@ export async function bindTerminalApproval(params: {
     return { content: result.content, structuredContent: result.structuredContent, isError: result.isError }
   }
   function createNotice(status: TerminalNotice['status'], result?: Record<string, unknown>, error?: string): TerminalNotice {
-    return { actionId, requestId: snapshot.requestId, sessionId: attribution.sessionId, turnId: attribution.turnId!, toolCallId: snapshot.toolCallId, status, command: snapshot.command, effectiveCwd: snapshot.effectiveCwd, result, error }
+    return { actionId, requestId: snapshot.requestId, sessionId: attribution.sessionId, turnId: attribution.turnId!, toolCallId: snapshot.toolCallId, status, command: snapshot.command, effectiveCwd: snapshot.effectiveCwd, result, error, ...(origin ? { card: { recipeId: origin.recipeId } } : {}) }
   }
   function turboResult(status: TerminalNotice['status'], result?: ElectronMcpCallToolResult, error?: string): ElectronMcpCallToolResult {
     const notice = createNotice(status, resultForNotice(result), error)

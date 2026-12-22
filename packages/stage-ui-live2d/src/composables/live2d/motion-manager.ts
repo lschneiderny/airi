@@ -111,6 +111,12 @@ export function readSelectedIdleMotion(): { group: string, index: number } | und
     return { group, index }
 }
 
+/** Whether a motion is idle playback: a motion of the model's idle group, or the one the user selected as idle. */
+export function isIdlePlayback(motionManager: Pick<PixiLive2DInternalModel['motionManager'], 'groups'>, group: string, index: number | undefined): boolean {
+  const selected = readSelectedIdleMotion()
+  return group === motionManager.groups.idle || (group === selected?.group && index === selected.index)
+}
+
 export function useLive2DMotionManagerUpdate(options: UseLive2DMotionManagerUpdateOptions) {
   const {
     internalModel,
@@ -169,10 +175,9 @@ export function useLive2DMotionManagerUpdate(options: UseLive2DMotionManagerUpda
 
   function hookUpdate(model: CubismModel, now: number, hookedUpdate?: (model: CubismModel, now: number) => boolean) {
     const timeDelta = lastUpdateTime.value ? now - lastUpdateTime.value : 0
-    const selectedMotionGroup = localStorage.getItem('selected-runtime-motion-group')
-    const isIdleMotion = !options.holdsMotion?.() && (!motionManager.state.currentGroup
-      || motionManager.state.currentGroup === motionManager.groups.idle
-      || (!!selectedMotionGroup && motionManager.state.currentGroup === selectedMotionGroup))
+    const { currentGroup, currentIndex } = motionManager.state
+    const isIdleMotion = !options.holdsMotion?.()
+      && (currentGroup === undefined || isIdlePlayback(motionManager, currentGroup, currentIndex))
 
     const ctx: MotionManagerPluginContext = {
       model,

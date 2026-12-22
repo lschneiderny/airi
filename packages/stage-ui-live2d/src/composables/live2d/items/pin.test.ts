@@ -4,7 +4,7 @@ import type { Live2DItemPin } from './pin'
 import { describe, expect, it } from 'vitest'
 
 import { canvasToUnits, fakeCanvasScale, fakeMeshSource } from './mesh-source-fixture'
-import { live2DUnitToCanvasX, live2DUnitToCanvasY, pickLive2DItemPin, resolveLive2DItemPin } from './pin'
+import { live2DCanvasScaleOf, live2DUnitToCanvasX, live2DUnitToCanvasY, pickLive2DItemPin, resolveLive2DItemPin } from './pin'
 
 const none: ReadonlySet<number> = new Set()
 
@@ -29,6 +29,14 @@ describe('live2D canvas units', () => {
   it('converts Cubism units as Cubism4InternalModel.getDrawableVertices does', () => {
     expect(live2DUnitToCanvasX(0.5, fakeCanvasScale)).toBe(250)
     expect(live2DUnitToCanvasY(0.5, fakeCanvasScale)).toBe(150)
+  })
+
+  it('reads the origin the rig declares, not the middle of its canvas', () => {
+    const canvasinfo = { CanvasWidth: 400, CanvasHeight: 300, CanvasOriginX: 120, CanvasOriginY: 260, PixelsPerUnit: 100 }
+    const scale = live2DCanvasScaleOf({ coreModel: { getModel: () => ({ canvasinfo }) } } as Parameters<typeof live2DCanvasScaleOf>[0])
+
+    expect(live2DUnitToCanvasX(0.5, scale)).toBe(170)
+    expect(live2DUnitToCanvasY(0.5, scale)).toBe(210)
   })
 })
 

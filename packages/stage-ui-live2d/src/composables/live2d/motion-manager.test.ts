@@ -12,6 +12,7 @@ import { createLive2DMotionSpring } from './motion-control-spring'
 import {
   beatSyncMode,
   disableLive2DSdkBreath,
+  isIdlePlayback,
   useLive2DMotionManagerUpdate,
   useMotionUpdatePluginAutoEyeBlink,
   useMotionUpdatePluginBreathControl,
@@ -141,6 +142,17 @@ describe('live2d motion manager plugins', () => {
     update.hookUpdate(ctx.model as never, 32, sdkUpdate)
     expect(manager.stopAllMotions).toHaveBeenCalledTimes(1)
     expect(sdkUpdate).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('takes only the selected motion of another group for idle playback', () => {
+    const manager = { groups: { idle: 'Idle' } } as Parameters<typeof isIdlePlayback>[0]
+    const stored = new Map([['selected-runtime-motion-group', 'Dance'], ['selected-runtime-motion-index', '1']])
+    vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null })
+
+    expect(isIdlePlayback(manager, 'Idle', 0)).toBe(true)
+    expect(isIdlePlayback(manager, 'Dance', 1)).toBe(true)
+    expect(isIdlePlayback(manager, 'Dance', 0)).toBe(false)
     vi.unstubAllGlobals()
   })
 

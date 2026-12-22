@@ -782,7 +782,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     return fallbackCreatedAt
   }
 
-  async function buildContext(history: ChatHistoryItem[], declineMarker: string): Promise<Conversation> {
+  async function buildContext(history: ChatHistoryItem[], declineMarker: string, background: boolean | undefined): Promise<Conversation> {
     const nowTs = now()
     const messagesById = new Map(history.flatMap(message => message.id ? [[message.id, message] as const] : []))
     // A reply joins the context as the turn that the model generated, so it holds nothing that happened on its cards
@@ -799,8 +799,9 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         return [turn]
       }
       const noticePrefix = message.role === 'user' && message.notice ? `[Notice from ${message.notice.source}, not a message from the owner.]\n` : ''
-      // A report already says that it is a notice, so only a message that a card sent for the owner gets this line.
-      const cardPrefix = message.role === 'user' && message.sentByCard && !message.notice ? `[The owner pressed a button of ${message.sentByCard.source}, and the card sent this text. The card wrote it, not the owner.]\n` : ''
+      // Only a message that a card sent for the owner's press gets this line. A report already says that it is a notice,
+      // and nobody pressed the message that starts a background task.
+      const cardPrefix = message.role === 'user' && message.sentByCard && !message.notice && !background ? `[The owner pressed a button of ${message.sentByCard.source}, and the card sent this text. The card wrote it, not the owner.]\n` : ''
       const partsPrefix = message.role === 'user' && message.cards?.length ? `[Cards of your replies changed since the last message. Each card shows now:\n${message.cards.map(card => `- ${card.kind}: ${card.text}`).join('\n')}]\n` : ''
       const source = message.role === 'user'
         ? prependTextToContent(unwrapMessage(message), `${formatTimePrefix(getStablePromptTimestamp(message, nowTs))}${noticePrefix}${cardPrefix}${partsPrefix}${formatReplyPromptPrefix(message.replyToMessageId, messagesById)}`)
@@ -1477,6 +1478,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       const context = await buildContext(
         trimConversationHistory(sessionId, generation, deps.getSystemPrompt ? sessionMessagesForSend.filter(message => message.role !== 'system') : sessionMessagesForSend, deps.getContextWindow?.(sessionId)),
         declineMarkerText,
+        options.background,
       )
       if (shouldAbort())
         return

@@ -1,3 +1,6 @@
+import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
+
+import { HOST_LANES } from '@proj-airi/stage-shared/terminal-approval'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PendingActionManager } from './action-manager'
@@ -66,6 +69,24 @@ describe('main request origin', () => {
     expect(() => manager.cancelRequest(request.id, 72)).toThrow()
     manager.cancelRequest(request.id, source)
     expect(() => manager.validateRequest(request.id, attribution, { allowClosed: true })).toThrow(/Unknown Host request/)
+  })
+
+  // Full and Auto stand for the owner, and a script wrote what a card turn asks for.
+  it.each(['full', 'auto'] as const)('asks on every lane that the recipe did not keep while the session is in %s', (mode) => {
+    const manager = new PendingActionManager()
+    const modesOf = (origin?: ChatRequestInput['origin']) => {
+      const request = manager.registerRequest({ ...input, ...(origin ? { origin } : {}) }, source)
+      return HOST_LANES.map(lane => manager.modeForRequest(lane, request.id, input.sessionId, source))
+    }
+    manager.setGrant('terminal', input.sessionId, source, mode, { workspaceRoot: '/fixture' })
+    manager.setGrant('computer_use', input.sessionId, source, mode, { frozenAppName: 'Fixture' })
+
+    expect(modesOf()).toEqual([mode, mode])
+    expect(modesOf({ kind: 'card', recipeId: 'user:chess' })).toEqual(['ask', 'ask'])
+    expect(modesOf({ kind: 'card', recipeId: 'user:chess', keeps: ['terminal'] })).toEqual([mode, 'ask'])
+    expect(modesOf({ kind: 'card', recipeId: 'user:chess', keeps: ['computer_use'] })).toEqual(['ask', mode])
+    manager.setGrant('terminal', input.sessionId, source, 'ask')
+    manager.setGrant('computer_use', input.sessionId, source, 'ask')
   })
 
   it('rejects expired requests with a controlled clock', () => {

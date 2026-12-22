@@ -13,7 +13,7 @@ import { MAX_SHOWN_LIVE2D_ITEMS } from '@proj-airi/stage-shared/expression-perfo
 import { Live2DItems } from '@proj-airi/stage-ui-live2d/components/scenes/live2d'
 import { Live2DItemLayer } from '@proj-airi/stage-ui-live2d/composables/live2d/items/layer'
 import { Live2DItemModel } from '@proj-airi/stage-ui-live2d/composables/live2d/items/live2d-item'
-import { live2DUnitToCanvasX, live2DUnitToCanvasY } from '@proj-airi/stage-ui-live2d/composables/live2d/items/pin'
+import { live2DCanvasScaleOf, live2DUnitToCanvasX, live2DUnitToCanvasY } from '@proj-airi/stage-ui-live2d/composables/live2d/items/pin'
 import { canvasAlignedPlacement } from '@proj-airi/stage-ui-live2d/composables/live2d/items/pose'
 import { live2DTouchRegionAt, live2DVisibleBounds } from '@proj-airi/stage-ui-live2d/composables/live2d/touch-regions'
 import { useCanvasPixelIsTransparentAtPoint } from '@proj-airi/stage-ui/composables/canvas-alpha'
@@ -132,7 +132,7 @@ describe('live2D items, hide lists, and parameter mirroring', () => {
   }
 
   function outfit(name: string, overrides: Partial<ItemExpressionDocument> = {}) {
-    return stageItem(name, itemUrl, 'live2d-zip', { placement: placement(canvasAlignedPlacement(scale, scale)), link: 'parameters', ...overrides })
+    return stageItem(name, itemUrl, 'live2d-zip', { placement: placement(canvasAlignedPlacement(her.internalModel, her.internalModel)), link: 'parameters', ...overrides })
   }
 
   function frame(model: Her, layer: Live2DItemLayer, animated = false) {
@@ -154,7 +154,7 @@ describe('live2D items, hide lists, and parameter mirroring', () => {
     her = await fixture.loadModel()
     place(her)
     const internalModel = her.internalModel
-    scale = { pixelsPerUnit: internalModel.pixelsPerUnit, originalWidth: internalModel.originalWidth, originalHeight: internalModel.originalHeight }
+    scale = live2DCanvasScaleOf(internalModel)
     her.update(stepMs)
     fixture.renderFrame()
   }, 60_000)
@@ -208,7 +208,7 @@ describe('live2D items, hide lists, and parameter mirroring', () => {
     const itemModel = (await item()).model
     const herCore = model.internalModel.coreModel
     const itemCore = itemModel.internalModel.coreModel
-    const itemScale = { pixelsPerUnit: itemModel.internalModel.pixelsPerUnit, originalWidth: itemModel.internalModel.originalWidth, originalHeight: itemModel.internalModel.originalHeight }
+    const itemScale = live2DCanvasScaleOf(itemModel.internalModel)
     const { x, y, scale: itemPlacementScale, anchor } = dress.document.placement
     const drawableCount = herCore.getDrawableCount()
     const head = herCore.getDrawableIndex('ArtMesh44')
@@ -226,8 +226,8 @@ describe('live2D items, hide lists, and parameter mirroring', () => {
         const mine = herCore.getDrawableVertexPositions(index)
         const worn = itemCore.getDrawableVertexPositions(index)
         for (let at = 0; at < mine.length; at += 2) {
-          const wornX = x + (live2DUnitToCanvasX(worn[at], itemScale) - anchor.x * itemScale.originalWidth) * itemPlacementScale
-          const wornY = y + (live2DUnitToCanvasY(worn[at + 1], itemScale) - anchor.y * itemScale.originalHeight) * itemPlacementScale
+          const wornX = x + (live2DUnitToCanvasX(worn[at], itemScale) - anchor.x * itemModel.internalModel.originalWidth) * itemPlacementScale
+          const wornY = y + (live2DUnitToCanvasY(worn[at + 1], itemScale) - anchor.y * itemModel.internalModel.originalHeight) * itemPlacementScale
           worst = Math.max(worst, Math.abs(wornX - live2DUnitToCanvasX(mine[at], scale)), Math.abs(wornY - live2DUnitToCanvasY(mine[at + 1], scale)))
         }
       }

@@ -43,6 +43,11 @@ export function cardNoticeSource(recipe: string) {
   return `${NOTICE_PREFIX}${recipe}`
 }
 
+/** The mark of a message that a card of the recipe `recipeId` wrote or started. A recipe that is gone leaves its id as the name. */
+export function cardSenderOf(recipes: readonly Pick<Recipe, 'id' | 'name'>[], recipeId: string) {
+  return { source: cardNoticeSource(recipes.find(recipe => recipe.id === recipeId)?.name ?? recipeId), recipeId }
+}
+
 /** The recipe name in the source of a card report. `undefined` means a notice from another source. */
 export function cardNoticeNameOf(source: string) {
   return source.startsWith(NOTICE_PREFIX) ? source.slice(NOTICE_PREFIX.length) : undefined
@@ -87,6 +92,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
 
   /** The runtime of each part, with the account whose sessions held the part when its runtime started. */
   const runtimes = new Map<string, { runtime: CardPartRuntime, host: CardPartHost, userId: string | undefined }>()
+  /** Rises with each reset, so an event that still runs reads its part as gone and keeps nothing. */
+  let generation = 0
   const reportListeners = new Set<(report: CardReport) => void>()
 
   // A recipe that leaves the usable recipes frees its module. Its parts find no card and take no events until it is back.
@@ -105,13 +112,15 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
 
   /**
    * The host of a part of the account `userId`. After the owner switches accounts, the part reads as gone, and its
-   * runtime stops without a change to the wakes of its account.
+   * runtime stops without a change to the wakes of its account. The same holds after a reset.
    */
   function hostOf(place: CardPlace, userId: string | undefined): CardPartHost {
     const key = cardPlaceKey(place)
-    const account = () => (userId !== undefined && sessions.index?.userId === userId ? userId : undefined)
-    // The owner reads the usable recipes at each call, so an edit of the recipe reaches a part that lives on.
-    const owner = () => cardOfKind(recipes.usable, place.kind)
+    const started = generation
+    const account = () => (started === generation && userId !== undefined && sessions.index?.userId === userId ? userId : undefined)
+    // The owner reads the usable recipes at each call, so an edit of the recipe reaches a part that lives on. After a
+    // reset it finds none, so an event on its way asks, fetches, and reports nothing.
+    const owner = () => started === generation ? cardOfKind(recipes.usable, place.kind) : undefined
     const stored = () => {
       if (!account() || sessions.sessionMetas[place.sessionId]?.archivedAt !== undefined)
         return undefined
@@ -259,13 +268,16 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       entry.runtime.dispose()
       runtimes.delete(key)
     }
+    const started = generation
     for (const entry of await wakesOf(userId).list()) {
-      // A switch of accounts during the loop leaves the rest for the resume of that account.
-      if (sessions.index?.userId !== userId)
+      // A switch of accounts during the loop leaves the rest for the resume of that account. A reset deletes the rest.
+      if (sessions.index?.userId !== userId || generation !== started)
         return
       const place = { sessionId: entry.sessionId, messageId: entry.messageId, partId: entry.partId, kind: entry.kind }
       const { runtime, host } = runtimeOf(place)
       await runtime.resume()
+      if (generation !== started)
+        return
       if (host.read()?.wake)
         continue
       // A wake leaves the index only when its part is surely gone: its session was deleted, or its session loaded
@@ -320,13 +332,29 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     replies.delete(turnId)
   }
 
+  /**
+   * Stops every card for deleting all data: its timer, its calls on their way, and its question to the owner. The
+   * indexes of the wakes leave the memory too, so no later save brings an old wake back. It deletes no stored record.
+   */
+  async function resetState() {
+    generation += 1
+    for (const { runtime } of runtimes.values())
+      runtime.dispose()
+    runtimes.clear()
+    replies.clear()
+    held.value = {}
+    const indexes = [...wakeIndexes.values()]
+    wakeIndexes.clear()
+    await Promise.all(indexes.map(index => index.close()))
+  }
+
   /** Listens to the reports of the cards. Returns the function that stops it. */
   function onReport(listener: (report: CardReport) => void) {
     reportListeners.add(listener)
     return () => reportListeners.delete(listener)
   }
 
-  return { held, dispatch, decide, resume, resumeAll, onReport, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply }
+  return { held, dispatch, decide, resume, resumeAll, onReport, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, resetState }
 }, {
   synced: {
     // The runtimes, their timers, and their calls live in the context of the chat turns, so each part runs once.
@@ -335,6 +363,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       decide: inSpeechPlayer,
       resume: inSpeechPlayer,
       resumeAll: inSpeechPlayer,
+      resetState: inSpeechPlayer,
     },
     state: true,
   },

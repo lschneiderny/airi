@@ -1,3 +1,5 @@
+import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
+
 /** A point in model canvas units: the model's own pixels, origin top left, y down. */
 export interface Live2DCanvasPoint {
   x: number
@@ -30,8 +32,15 @@ export interface Live2DMeshSource {
 /** The internal model's conversion from Cubism units to model canvas units. */
 export interface Live2DCanvasScale {
   pixelsPerUnit: number
-  originalWidth: number
-  originalHeight: number
+  /** Where Cubism's (0, 0) lies on the canvas. The rig's author sets it, and it need not be the middle. */
+  originX: number
+  originY: number
+}
+
+/** Reads a loaded model's conversion from its Cubism canvas, as its own drawing does. */
+export function live2DCanvasScaleOf(internalModel: Pick<Cubism4InternalModel, 'coreModel'>): Live2DCanvasScale {
+  const { PixelsPerUnit, CanvasOriginX, CanvasOriginY } = internalModel.coreModel.getModel().canvasinfo
+  return { pixelsPerUnit: PixelsPerUnit, originX: CanvasOriginX, originY: CanvasOriginY }
 }
 
 /**
@@ -41,12 +50,12 @@ export interface Live2DCanvasScale {
  * node_modules/pixi-live2d-display/dist/cubism4.es.js.
  */
 export function live2DUnitToCanvasX(x: number, scale: Live2DCanvasScale): number {
-  return x * scale.pixelsPerUnit + scale.originalWidth / 2
+  return x * scale.pixelsPerUnit + scale.originX
 }
 
 /** Converts a Cubism y, which points up, to model canvas units, which point down. */
 export function live2DUnitToCanvasY(y: number, scale: Live2DCanvasScale): number {
-  return -y * scale.pixelsPerUnit + scale.originalHeight / 2
+  return -y * scale.pixelsPerUnit + scale.originY
 }
 
 /**

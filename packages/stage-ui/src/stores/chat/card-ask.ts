@@ -2,11 +2,12 @@ import type { Recipe } from '../recipes'
 
 import { errorMessageFrom } from '@moeru/std'
 import { readJsonReply } from '@proj-airi/agents'
+import { composePrompt } from '@proj-airi/stage-shared/stage-contract'
 
 import { useTextGeneration } from '../../composables/text-generation'
 import { useAiriCardStore } from '../modules/airi-card'
-import { useConsciousnessStore } from '../modules/consciousness'
-import { composeSystemPrompt } from './prompt-recipe'
+import { useChatPrompt } from './prompt'
+import { composeCardAskPrompt } from './prompt-recipe'
 import { useChatSessionStore } from './session-store'
 
 /** What the card asks, and where the card is. */
@@ -45,30 +46,25 @@ export function answerOf(reply: string): unknown {
 }
 
 /**
- * Asks the character for a card, as the effect `ask` does. The character answers with its persona and the steps of the
- * recipe, without tools, and the conversation does not see the ask. The caller checks the capability `model` first.
+ * Asks the character for a card, as the effect `ask` does. The character that owns the session answers with its own model
+ * and the prompt of its chat turns, plus the steps of the recipe. It gets no tools, and the conversation does not see
+ * the ask. The caller checks the capability `model` first.
  */
 export function useCardAsk() {
   const sessions = useChatSessionStore()
   const characters = useAiriCardStore()
-  const consciousness = useConsciousnessStore()
+  const { buildChatPromptSegments } = useChatPrompt()
   const { generateText } = useTextGeneration()
 
   async function ask(request: CardAsk, signal?: AbortSignal): Promise<{ value: unknown } | { error: string }> {
-    if (!consciousness.activeProvider || !consciousness.activeModel)
-      return { error: 'No chat model is configured.' }
-    const [member] = request.sessionId ? sessions.characterMembersOf(request.sessionId) : []
-    const persona = member || characters.activeCardId
-    const steps = request.recipe.instructions.trim()
-    const system = [
-      composeSystemPrompt(characters.getSystemPrompt(persona)),
-      '',
-      `A card of your recipe "${request.recipe.name}" asks you something. Your reply goes back to the card, not to the chat, and nobody else reads it.`,
-      steps ? `The steps of the recipe:\n${steps}` : '',
-      'Answer the request in one reply. When the request asks for JSON, write only the JSON.',
-    ].join('\n')
     try {
-      const reply = await generateText({ providerId: consciousness.activeProvider, model: consciousness.activeModel })({ turns: [
+      const characterId = request.sessionId ? sessions.personaOf(request.sessionId) : characters.activeCardId
+      const { provider, model } = characters.getModules(characterId).consciousness
+      // The provider `prompt-api` runs without a selected model.
+      if (!provider || (!model && provider !== 'prompt-api'))
+        return { error: 'No chat model is configured.' }
+      const system = composePrompt(buildChatPromptSegments({ characterId, cardSupplement: composeCardAskPrompt(request.recipe) })).text
+      const reply = await generateText({ providerId: provider, model })({ turns: [
         { id: 'card-ask-instructions', type: 'system', authority: 'system', content: [{ type: 'text', text: system }] },
         { id: 'card-ask-request', type: 'user', content: [{ type: 'text', text: `The card "${request.card}" shows:\n${request.text}\n\nIt asks you:\n${request.prompt}` }] },
       ] }, signal ?? new AbortController().signal)

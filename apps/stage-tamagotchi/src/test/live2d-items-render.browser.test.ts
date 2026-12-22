@@ -12,7 +12,7 @@ import { Sprite } from '@pixi/sprite'
 import { Live2DItems } from '@proj-airi/stage-ui-live2d/components/scenes/live2d'
 import { Live2DGifTexture } from '@proj-airi/stage-ui-live2d/composables/live2d/items/gif-texture'
 import { Live2DItemLayer } from '@proj-airi/stage-ui-live2d/composables/live2d/items/layer'
-import { live2DUnitToCanvasX, live2DUnitToCanvasY, pickLive2DItemPin } from '@proj-airi/stage-ui-live2d/composables/live2d/items/pin'
+import { live2DCanvasScaleOf, live2DUnitToCanvasX, live2DUnitToCanvasY, pickLive2DItemPin } from '@proj-airi/stage-ui-live2d/composables/live2d/items/pin'
 import { ScreenAmbientLightFilter } from '@proj-airi/stage-ui-live2d/filters/screen-ambient-light'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, shallowRef } from 'vue'
@@ -245,7 +245,7 @@ describe('live2D stage items render', () => {
     model.scale.set(modelScale)
     model.x = (width - internalModel.width * modelScale) / 2
     fixture.app.stage.addChild(model)
-    scale = { pixelsPerUnit: internalModel.pixelsPerUnit, originalWidth: internalModel.originalWidth, originalHeight: internalModel.originalHeight }
+    scale = live2DCanvasScaleOf(internalModel)
     modelFilterArea = model.filterArea
 
     model.update(1000 / 60)
@@ -289,7 +289,7 @@ describe('live2D stage items render', () => {
     expect(countMismatches(render(), withoutItems)).toBe(0)
 
     // Showing an item and taking it away again restores the unhooked frame.
-    mounted.items.value = [stageItem('dot', solidPng(green), 'image', placement({ x: scale.originalWidth / 2, y: scale.originalHeight / 2, scale: scaleForScreen(12) }))]
+    mounted.items.value = [stageItem('dot', solidPng(green), 'image', placement({ x: scale.originX, y: scale.originY, scale: scaleForScreen(12) }))]
     await mounted.until(states => states['item:dot'] === 'attached')
     expect(model.itemInsertions).toBeDefined()
     expect(countMismatches(render(), withoutItems)).toBeGreaterThan(0)

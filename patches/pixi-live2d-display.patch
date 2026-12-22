@@ -1,9 +1,9 @@
 diff --git a/core/README.md b/core/README.md
 deleted file mode 100644
-index ad383747237ee1a22ce39d01fbc7e77ac94b8e47..0000000000000000000000000000000000000000
+index e1cf888b7bf24af1821729267cfd8a5ca1c9b36d..0000000000000000000000000000000000000000
 diff --git a/core/live2d.d.ts b/core/live2d.d.ts
 deleted file mode 100644
-index 0283512ed1c9ea01d7dd1b67b76d660237b453e8..0000000000000000000000000000000000000000
+index eb9e6ec39091a643894479e1aaccd01ca04c575d..0000000000000000000000000000000000000000
 diff --git a/cubism/.vscode/extensions.json b/cubism/.vscode/extensions.json
 deleted file mode 100644
 index fda5ad57b9567b939382ba15fb1d3b9f1fecf77e..0000000000000000000000000000000000000000
@@ -11,69 +11,75 @@ diff --git a/cubism/.vscode/tasks.json b/cubism/.vscode/tasks.json
 deleted file mode 100644
 index 7cd3fffed85da69d5af154f63480bce8766a038f..0000000000000000000000000000000000000000
 diff --git a/dist/cubism2.es.js b/dist/cubism2.es.js
-index 0d40d5d40533881d154e3c2cdda9b360c57eaaa6..70e0d63a88a9605ed02330621004d4b6be6cfd6b 100644
+index 0d40d5d40533881d154e3c2cdda9b360c57eaaa6..d0f5dcb390dd0aa95136064e6930ebf0ead79047 100644
 --- a/dist/cubism2.es.js
 +++ b/dist/cubism2.es.js
-@@ -1373,7 +1373,7 @@ const _FileLoader = class {
+@@ -1373,7 +1373,8 @@ const _FileLoader = class {
    }
    static createSettings(files) {
      return __async(this, null, function* () {
 -      const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
        if (!settingsFile) {
          throw new TypeError("Settings file not found");
        }
-@@ -1411,7 +1411,7 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
+@@ -1411,7 +1412,8 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
      } else if (!settings._objectURL) {
        throw new Error('"_objectURL" must be specified in ModelSettings');
      }
 -    settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++    // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +    settings.validateFiles(files.map((file) => file.webkitRelativePath));
      yield _FileLoader.upload(files, settings);
      settings.resolveURL = function(url2) {
        return _FileLoader.resolveURL(this._objectURL, url2);
-@@ -1458,7 +1458,7 @@ const _ZipLoader = class {
+@@ -1458,7 +1460,8 @@ const _ZipLoader = class {
    static createSettings(reader) {
      return __async(this, null, function* () {
        const filePaths = yield _ZipLoader.getFilePaths(reader);
 -      const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
        if (!settingsFilePath) {
          throw new Error("Settings file not found");
        }
 diff --git a/dist/cubism2.js b/dist/cubism2.js
-index c3db490f8dbfdd63ad40648fe0e0325604f22e95..3d49392617b92fcb3be29033bcabc2cd53e64a1c 100644
+index c3db490f8dbfdd63ad40648fe0e0325604f22e95..a8b72aa962a5c673d7d75f435d4158bd513dd8c4 100644
 --- a/dist/cubism2.js
 +++ b/dist/cubism2.js
-@@ -1373,7 +1373,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1373,7 +1373,8 @@ var __async = (__this, __arguments, generator) => {
      }
      static createSettings(files) {
        return __async(this, null, function* () {
 -        const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
          if (!settingsFile) {
            throw new TypeError("Settings file not found");
          }
-@@ -1411,7 +1411,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1411,7 +1412,8 @@ var __async = (__this, __arguments, generator) => {
        } else if (!settings._objectURL) {
          throw new Error('"_objectURL" must be specified in ModelSettings');
        }
 -      settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++      // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +      settings.validateFiles(files.map((file) => file.webkitRelativePath));
        yield _FileLoader.upload(files, settings);
        settings.resolveURL = function(url) {
          return _FileLoader.resolveURL(this._objectURL, url);
-@@ -1458,7 +1458,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1458,7 +1460,8 @@ var __async = (__this, __arguments, generator) => {
      static createSettings(reader) {
        return __async(this, null, function* () {
          const filePaths = yield _ZipLoader.getFilePaths(reader);
 -        const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
          if (!settingsFilePath) {
            throw new Error("Settings file not found");
          }
 diff --git a/dist/cubism4.es.js b/dist/cubism4.es.js
-index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6c76556f8 100644
+index f21619f5794c00542bb2a9df340e50d4453a0367..0e269d182a4a2b598b308bccdf766cb78f38cbc1 100644
 --- a/dist/cubism4.es.js
 +++ b/dist/cubism4.es.js
 @@ -3182,11 +3182,13 @@ class CubismShader_WebGL {
@@ -91,10 +97,11 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
      if (!isPremultipliedAlpha) {
        CubismLogError("NoPremultipliedAlpha is not allowed");
      }
-@@ -3287,6 +3289,10 @@ class CubismShader_WebGL {
+@@ -3287,6 +3289,11 @@ class CubismShader_WebGL {
        this.gl.uniform1i(shaderSet.samplerTexture0Location, 0);
        this.gl.uniformMatrix4fv(shaderSet.uniformMatrixLocation, false, matrix4x4.getArray());
        this.gl.uniform4f(shaderSet.uniformBaseColorLocation, baseColor.R, baseColor.G, baseColor.B, baseColor.A);
++      // upstream(#3323): the drawable's multiply and screen colors.
 +      const drawables = renderer.getModel().getModel().drawables;
 +      const colorOffset = drawableIndex * 4;
 +      this.gl.uniform4fv(shaderSet.uniformMultiplyColorLocation, drawables.multiplyColors.subarray(colorOffset, colorOffset + 4));
@@ -102,10 +109,11 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
      }
      if (bufferData.index == null) {
        bufferData.index = this.gl.createBuffer();
-@@ -3385,6 +3391,11 @@ class CubismShader_WebGL {
+@@ -3385,6 +3392,12 @@ class CubismShader_WebGL {
      this._shaderSets[9].uniformClipMatrixLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_clipMatrix");
      this._shaderSets[9].uniformChannelFlagLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_channelFlag");
      this._shaderSets[9].uniformBaseColorLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_baseColor");
++    // upstream(#3323): the mask program at index 0 has no color uniforms.
 +    for (let i = 1; i < shaderCount; i++) {
 +      const shaderSet = this._shaderSets[i];
 +      shaderSet.uniformMultiplyColorLocation = this.gl.getUniformLocation(shaderSet.shaderProgram, "u_multiplyColor");
@@ -114,7 +122,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
    }
    loadShaderProgram(vertexShaderSource, fragmentShaderSource) {
      let shaderProgram = this.gl.createProgram();
-@@ -3431,8 +3442,16 @@ class CubismShader_WebGL {
+@@ -3431,8 +3444,16 @@ class CubismShader_WebGL {
      }
      return shader;
    }
@@ -131,23 +139,71 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
    }
  }
  var ShaderNames = /* @__PURE__ */ ((ShaderNames2) => {
-@@ -3452,9 +3471,9 @@ const vertexShaderSrcSetupMask = "attribute vec4     a_position;attribute vec2
+@@ -3452,9 +3473,10 @@ const vertexShaderSrcSetupMask = "attribute vec4     a_position;attribute vec2
  const fragmentShaderSrcsetupMask = "precision mediump float;varying vec2       v_texCoord;varying vec4       v_myPos;uniform vec4       u_baseColor;uniform vec4       u_channelFlag;uniform sampler2D  s_texture0;void main(){   float isInside =        step(u_baseColor.x, v_myPos.x/v_myPos.w)       * step(u_baseColor.y, v_myPos.y/v_myPos.w)       * step(v_myPos.x/v_myPos.w, u_baseColor.z)       * step(v_myPos.y/v_myPos.w, u_baseColor.w);   gl_FragColor = u_channelFlag * texture2D(s_texture0, v_texCoord).a * isInside;}";
  const vertexShaderSrc = "attribute vec4     a_position;attribute vec2     a_texCoord;varying vec2       v_texCoord;uniform mat4       u_matrix;void main(){   gl_Position = u_matrix * a_position;   v_texCoord = a_texCoord;   v_texCoord.y = 1.0 - v_texCoord.y;}";
  const vertexShaderSrcMasked = "attribute vec4     a_position;attribute vec2     a_texCoord;varying vec2       v_texCoord;varying vec4       v_clipPos;uniform mat4       u_matrix;uniform mat4       u_clipMatrix;void main(){   gl_Position = u_matrix * a_position;   v_clipPos = u_clipMatrix * a_position;   v_texCoord = a_texCoord;   v_texCoord.y = 1.0 - v_texCoord.y;}";
 -const fragmentShaderSrcPremultipliedAlpha = "precision mediump float;varying vec2       v_texCoord;uniform vec4       u_baseColor;uniform sampler2D  s_texture0;void main(){   gl_FragColor = texture2D(s_texture0 , v_texCoord) * u_baseColor;}";
 -const fragmentShaderSrcMaskPremultipliedAlpha = "precision mediump float;varying vec2       v_texCoord;varying vec4       v_clipPos;uniform vec4       u_baseColor;uniform vec4       u_channelFlag;uniform sampler2D  s_texture0;uniform sampler2D  s_texture1;void main(){   vec4 col_formask = texture2D(s_texture0 , v_texCoord) * u_baseColor;   vec4 clipMask = (1.0 - texture2D(s_texture1, v_clipPos.xy / v_clipPos.w)) * u_channelFlag;   float maskVal = clipMask.r + clipMask.g + clipMask.b + clipMask.a;   col_formask = col_formask * maskVal;   gl_FragColor = col_formask;}";
 -const fragmentShaderSrcMaskInvertedPremultipliedAlpha = "precision mediump float;varying vec2 v_texCoord;varying vec4 v_clipPos;uniform sampler2D s_texture0;uniform sampler2D s_texture1;uniform vec4 u_channelFlag;uniform vec4 u_baseColor;void main(){vec4 col_formask = texture2D(s_texture0, v_texCoord) * u_baseColor;vec4 clipMask = (1.0 - texture2D(s_texture1, v_clipPos.xy / v_clipPos.w)) * u_channelFlag;float maskVal = clipMask.r + clipMask.g + clipMask.b + clipMask.a;col_formask = col_formask * (1.0 - maskVal);gl_FragColor = col_formask;}";
++// upstream(#3323): the three programs below apply the multiply and screen colors.
 +const fragmentShaderSrcPremultipliedAlpha = "precision mediump float;varying vec2       v_texCoord;uniform vec4       u_baseColor;uniform vec4 u_multiplyColor;uniform vec4 u_screenColor;uniform sampler2D  s_texture0;void main(){   vec4 texColor = texture2D(s_texture0, v_texCoord);texColor.rgb *= u_multiplyColor.rgb;texColor.rgb = texColor.rgb + u_screenColor.rgb * texColor.a - texColor.rgb * u_screenColor.rgb;gl_FragColor = texColor * u_baseColor;}";
 +const fragmentShaderSrcMaskPremultipliedAlpha = "precision mediump float;varying vec2       v_texCoord;varying vec4       v_clipPos;uniform vec4       u_baseColor;uniform vec4       u_channelFlag;uniform vec4 u_multiplyColor;uniform vec4 u_screenColor;uniform sampler2D  s_texture0;uniform sampler2D  s_texture1;void main(){   vec4 texColor = texture2D(s_texture0, v_texCoord);texColor.rgb *= u_multiplyColor.rgb;texColor.rgb = texColor.rgb + u_screenColor.rgb * texColor.a - texColor.rgb * u_screenColor.rgb;vec4 col_formask = texColor * u_baseColor;   vec4 clipMask = (1.0 - texture2D(s_texture1, v_clipPos.xy / v_clipPos.w)) * u_channelFlag;   float maskVal = clipMask.r + clipMask.g + clipMask.b + clipMask.a;   col_formask = col_formask * maskVal;   gl_FragColor = col_formask;}";
 +const fragmentShaderSrcMaskInvertedPremultipliedAlpha = "precision mediump float;varying vec2 v_texCoord;varying vec4 v_clipPos;uniform vec4 u_multiplyColor;uniform vec4 u_screenColor;uniform sampler2D s_texture0;uniform sampler2D s_texture1;uniform vec4 u_channelFlag;uniform vec4 u_baseColor;void main(){vec4 texColor = texture2D(s_texture0, v_texCoord);texColor.rgb *= u_multiplyColor.rgb;texColor.rgb = texColor.rgb + u_screenColor.rgb * texColor.a - texColor.rgb * u_screenColor.rgb;vec4 col_formask = texColor * u_baseColor;vec4 clipMask = (1.0 - texture2D(s_texture1, v_clipPos.xy / v_clipPos.w)) * u_channelFlag;float maskVal = clipMask.r + clipMask.g + clipMask.b + clipMask.a;col_formask = col_formask * (1.0 - maskVal);gl_FragColor = col_formask;}";
  class CubismRenderer_WebGL extends CubismRenderer {
    constructor() {
      super();
-@@ -3510,6 +3529,13 @@ class CubismRenderer_WebGL extends CubismRenderer {
+@@ -3464,6 +3486,8 @@ class CubismRenderer_WebGL extends CubismRenderer {
+     this.firstDraw = true;
+     this._textures = {};
+     this._sortedDrawableIndexList = [];
++    // fork(live2d-stage-items): the visible drawables of the range being drawn, in render order.
++    this._visibleDrawableIndexList = [];
+     this._bufferData = {
+       vertex: null,
+       uv: null,
+@@ -3477,6 +3501,7 @@ class CubismRenderer_WebGL extends CubismRenderer {
+     }
+     for (let i = model.getDrawableCount() - 1; i >= 0; i--) {
+       this._sortedDrawableIndexList[i] = 0;
++      this._visibleDrawableIndexList[i] = 0;
+     }
+     super.initialize(model);
+   }
+@@ -3509,28 +3534,105 @@ class CubismRenderer_WebGL extends CubismRenderer {
+     self._bufferData = void 0;
      self._textures = void 0;
    }
-   doDrawModel() {
+-  doDrawModel() {
+-    this.preDraw();
+-    if (this._clippingManager != null) {
+-      this._clippingManager.setupClippingContext(this.getModel(), this);
++  // upstream(#3804): whether two drawables draw with one buffer upload and one shader setup.
++  canShareBuffers(model, clips, a, b) {
++    if (clips?.[a] !== clips?.[b] ||
++        model.getDrawableTextureIndices(a) !== model.getDrawableTextureIndices(b) ||
++        model.getDrawableBlendMode(a) !== model.getDrawableBlendMode(b) ||
++        model.getDrawableOpacity(a) !== model.getDrawableOpacity(b) ||
++        model.getDrawableCulling(a) !== model.getDrawableCulling(b) ||
++        model.getDrawableInvertedMaskBit(a) !== model.getDrawableInvertedMaskBit(b)) {
++      return false;
+     }
+-    const drawableCount = this.getModel().getDrawableCount();
+-    const renderOrder = this.getModel().getDrawableRenderOrders();
+-    for (let i = 0; i < drawableCount; ++i) {
+-      const order = renderOrder[i];
+-      this._sortedDrawableIndexList[order] = i;
++    const { multiplyColors, screenColors } = model.getModel().drawables;
++    for (let c = 0; c < 4; ++c) {
++      if (multiplyColors[a * 4 + c] !== multiplyColors[b * 4 + c] ||
++          screenColors[a * 4 + c] !== screenColors[b * 4 + c]) {
++        return false;
++      }
+     }
+-    for (let i = 0; i < drawableCount; ++i) {
++    return true;
++  }
++  doDrawModel() {
 +    this.prepareDrawModel();
 +    this.drawModelRange(0, this.getModel().getDrawableCount());
 +  }
@@ -155,43 +211,109 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
 +  // the render order in ranges around inserted draws. The mask pass runs once per
 +  // frame, here; every range reads the masks it drew.
 +  prepareDrawModel() {
-     this.preDraw();
-     if (this._clippingManager != null) {
-       this._clippingManager.setupClippingContext(this.getModel(), this);
-@@ -3520,17 +3546,20 @@ class CubismRenderer_WebGL extends CubismRenderer {
-       const order = renderOrder[i];
-       this._sortedDrawableIndexList[order] = i;
-     }
--    for (let i = 0; i < drawableCount; ++i) {
++    this.preDraw();
++    const model = this.getModel();
++    this._clippingManager?.setupClippingContext(model, this);
++    const order = model.getDrawableRenderOrders();
++    const count = model.getDrawableCount();
++    for (let i = 0; i < count; ++i) {
++      this._sortedDrawableIndexList[order[i]] = i;
++    }
 +  }
 +  // fork(live2d-stage-items): draws the drawables at sorted render-order positions [from, to).
++  // Positions count invisible drawables, so the visible ones go to a list of their own. Upstream
++  // compacts the sorted list in place instead, which would shift the positions of later ranges.
 +  drawModelRange(from, to) {
++    const model = this.getModel();
++    const clips = this._clippingManager?.getClippingContextListForDraw();
++    const visible = this._visibleDrawableIndexList;
++    let visibleCount = 0;
 +    for (let i = from; i < to; ++i) {
        const drawableIndex = this._sortedDrawableIndexList[i];
-       if (!this.getModel().getDrawableDynamicFlagIsVisible(drawableIndex)) {
-         continue;
+-      if (!this.getModel().getDrawableDynamicFlagIsVisible(drawableIndex)) {
+-        continue;
++      if (model.getDrawableDynamicFlagIsVisible(drawableIndex)) {
++        visible[visibleCount++] = drawableIndex;
++      }
++    }
++    // upstream(#3804): adjacent drawables with the same state share one buffer upload. A batch
++    // stays inside its range, so nothing inserted between two ranges can fall inside it.
++    for (let start = 0; start < visibleCount;) {
++      const first = visible[start];
++      let vertexCount = model.getDrawableVertexCount(first);
++      let indexCount = model.getDrawableVertexIndexCount(first);
++      let end = start + 1;
++      // WebGL 2 reserves 0xffff for primitive restart.
++      while (end < visibleCount && vertexCount + model.getDrawableVertexCount(visible[end]) <= 65535 &&
++             this.canShareBuffers(model, clips, first, visible[end])) {
++        vertexCount += model.getDrawableVertexCount(visible[end]);
++        indexCount += model.getDrawableVertexIndexCount(visible[end]);
++        ++end;
++      }
++      let positions = model.getDrawableVertices(first);
++      let uvs = model.getDrawableVertexUvs(first);
++      let indices = model.getDrawableVertexIndices(first);
++      if (end > start + 1) {
++        if (!this._positions || this._positions.length < vertexCount * 2) {
++          this._positions = new Float32Array(vertexCount * 2);
++          this._uvs = new Float32Array(vertexCount * 2);
++        }
++        if (!this._indices || this._indices.length < indexCount) {
++          this._indices = new Uint16Array(indexCount);
++        }
++        positions = this._positions.subarray(0, vertexCount * 2);
++        uvs = this._uvs.subarray(0, vertexCount * 2);
++        indices = this._indices.subarray(0, indexCount);
++        let vertexOffset = 0;
++        let indexOffset = 0;
++        for (let j = start; j < end; ++j) {
++          const i = visible[j];
++          positions.set(model.getDrawableVertices(i), vertexOffset * 2);
++          uvs.set(model.getDrawableVertexUvs(i), vertexOffset * 2);
++          const source = model.getDrawableVertexIndices(i);
++          for (let k = 0; k < source.length; ++k) {
++            indices[indexOffset++] = source[k] + vertexOffset;
++          }
++          vertexOffset += model.getDrawableVertexCount(i);
++        }
        }
-       this.setClippingContextBufferForDraw(this._clippingManager != null ? this._clippingManager.getClippingContextListForDraw()[drawableIndex] : null);
-       this.setIsCulling(this.getModel().getDrawableCulling(drawableIndex));
+-      this.setClippingContextBufferForDraw(this._clippingManager != null ? this._clippingManager.getClippingContextListForDraw()[drawableIndex] : null);
+-      this.setIsCulling(this.getModel().getDrawableCulling(drawableIndex));
 -      this.drawMesh(this.getModel().getDrawableTextureIndices(drawableIndex), this.getModel().getDrawableVertexIndexCount(drawableIndex), this.getModel().getDrawableVertexCount(drawableIndex), this.getModel().getDrawableVertexIndices(drawableIndex), this.getModel().getDrawableVertices(drawableIndex), this.getModel().getDrawableVertexUvs(drawableIndex), this.getModel().getDrawableOpacity(drawableIndex), this.getModel().getDrawableBlendMode(drawableIndex), this.getModel().getDrawableInvertedMaskBit(drawableIndex));
-+      this.drawMesh(this.getModel().getDrawableTextureIndices(drawableIndex), this.getModel().getDrawableVertexIndexCount(drawableIndex), this.getModel().getDrawableVertexCount(drawableIndex), this.getModel().getDrawableVertexIndices(drawableIndex), this.getModel().getDrawableVertices(drawableIndex), this.getModel().getDrawableVertexUvs(drawableIndex), this.getModel().getDrawableOpacity(drawableIndex), this.getModel().getDrawableBlendMode(drawableIndex), this.getModel().getDrawableInvertedMaskBit(drawableIndex), drawableIndex);
++      this.setClippingContextBufferForDraw(clips?.[first] ?? null);
++      this.setIsCulling(model.getDrawableCulling(first));
++      this.drawMesh(model.getDrawableTextureIndices(first), indexCount, vertexCount, indices, positions, uvs,
++        model.getDrawableOpacity(first), model.getDrawableBlendMode(first), model.getDrawableInvertedMaskBit(first), first, start, end);
++      start = end;
      }
    }
 -  drawMesh(textureNo, indexCount, vertexCount, indexArray, vertexArray, uvArray, opacity, colorBlendMode, invertedMask) {
-+  drawMesh(textureNo, indexCount, vertexCount, indexArray, vertexArray, uvArray, opacity, colorBlendMode, invertedMask, drawableIndex) {
++  drawMesh(textureNo, indexCount, vertexCount, indexArray, vertexArray, uvArray, opacity, colorBlendMode, invertedMask, drawableIndex, start = 0, end = 1) {
      if (this.isCulling()) {
        this.gl.enable(this.gl.CULL_FACE);
      } else {
-@@ -3550,7 +3579,7 @@ class CubismRenderer_WebGL extends CubismRenderer {
+@@ -3550,8 +3652,18 @@ class CubismRenderer_WebGL extends CubismRenderer {
      if (this._textures[textureNo] != null) {
        drawtexture = this._textures[textureNo];
      }
 -    CubismShader_WebGL.getInstance().setupShaderProgram(this, drawtexture, vertexCount, vertexArray, indexArray, uvArray, this._bufferData, opacity, colorBlendMode, modelColorRGBA, this.isPremultipliedAlpha(), this.getMvpMatrix(), invertedMask);
+-    this.gl.drawElements(this.gl.TRIANGLES, indexCount, this.gl.UNSIGNED_SHORT, 0);
 +    CubismShader_WebGL.getInstance().setupShaderProgram(this, drawtexture, vertexCount, vertexArray, indexArray, uvArray, this._bufferData, opacity, colorBlendMode, modelColorRGBA, this.isPremultipliedAlpha(), this.getMvpMatrix(), invertedMask, drawableIndex);
-     this.gl.drawElements(this.gl.TRIANGLES, indexCount, this.gl.UNSIGNED_SHORT, 0);
++    if (end === start + 1) {
++      this.gl.drawElements(this.gl.TRIANGLES, indexCount, this.gl.UNSIGNED_SHORT, 0);
++    } else {
++      // upstream(#3804): one upload holds the batch. Separate draws preserve the original rasterization and blending at mesh edges.
++      let offset = 0;
++      for (let j = start; j < end; ++j) {
++        const count = this.getModel().getDrawableVertexIndexCount(this._visibleDrawableIndexList[j]);
++        this.gl.drawElements(this.gl.TRIANGLES, count, this.gl.UNSIGNED_SHORT, offset);
++        offset += count * Uint16Array.BYTES_PER_ELEMENT;
++      }
++    }
      this.gl.useProgram(null);
      this.setClippingContextBufferForDraw(null);
-@@ -3564,6 +3593,9 @@ class CubismRenderer_WebGL extends CubismRenderer {
+     this.setClippingContextBufferForMask(null);
+@@ -3564,6 +3676,9 @@ class CubismRenderer_WebGL extends CubismRenderer {
      s_viewport = viewport;
    }
    preDraw() {
@@ -201,7 +323,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
      if (this.firstDraw) {
        this.firstDraw = false;
        this._anisortopy = this.gl.getExtension("EXT_texture_filter_anisotropic") || this.gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") || this.gl.getExtension("MOZ_EXT_texture_filter_anisotropic");
-@@ -4216,6 +4248,11 @@ class MotionManager extends EventEmitter {
+@@ -4216,6 +4331,11 @@ class MotionManager extends EventEmitter {
            yield readyToPlay;
          }
        }
@@ -213,7 +335,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
        if (!this.state.start(motion, group, index, priority)) {
          if (audio) {
            SoundManager.dispose(audio);
-@@ -4820,6 +4857,17 @@ class Live2DTransform extends Transform {
+@@ -4820,6 +4940,17 @@ class Live2DTransform extends Transform {
  }
  const tempPoint = new Point();
  const tempMatrix$1 = new Matrix();
@@ -231,7 +353,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
  let tickerRef;
  class Live2DModel extends Container {
    constructor(options) {
-@@ -4972,10 +5020,32 @@ class Live2DModel extends Container {
+@@ -4972,10 +5103,32 @@ class Live2DModel extends Container {
      }
      const internalTransform = tempMatrix$1.copyFrom(renderer.globalUniforms.uniforms.projectionMatrix).append(this.worldTransform);
      this.internalModel.updateTransform(internalTransform);
@@ -265,34 +387,62 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
    destroy(options) {
      this.emit("destroy");
      this.autoUpdate = false;
-@@ -5012,7 +5082,7 @@ const _FileLoader = class {
+@@ -5012,7 +5165,8 @@ const _FileLoader = class {
    }
    static createSettings(files) {
      return __async(this, null, function* () {
 -      const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
        if (!settingsFile) {
          throw new TypeError("Settings file not found");
        }
-@@ -5050,7 +5120,7 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
+@@ -5050,7 +5204,8 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
      } else if (!settings._objectURL) {
        throw new Error('"_objectURL" must be specified in ModelSettings');
      }
 -    settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++    // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +    settings.validateFiles(files.map((file) => file.webkitRelativePath));
      yield _FileLoader.upload(files, settings);
      settings.resolveURL = function(url2) {
        return _FileLoader.resolveURL(this._objectURL, url2);
-@@ -5097,7 +5167,7 @@ const _ZipLoader = class {
+@@ -5097,7 +5252,8 @@ const _ZipLoader = class {
    static createSettings(reader) {
      return __async(this, null, function* () {
        const filePaths = yield _ZipLoader.getFilePaths(reader);
 -      const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
        if (!settingsFilePath) {
          throw new Error("Settings file not found");
        }
-@@ -5448,6 +5518,30 @@ class Cubism4InternalModel extends InternalModel {
+@@ -5365,8 +5521,10 @@ class Cubism4InternalModel extends InternalModel {
+   }
+   setupLayout() {
+     super.setupLayout();
+-    this.pixelsPerUnit = this.coreModel.getModel().canvasinfo.PixelsPerUnit;
+-    this.centeringTransform.scale(this.pixelsPerUnit, this.pixelsPerUnit).translate(this.originalWidth / 2, this.originalHeight / 2);
++    // upstream(#3740): the model's own origin, not the middle of its canvas.
++    const canvas = this.coreModel.getModel().canvasinfo;
++    this.pixelsPerUnit = canvas.PixelsPerUnit;
++    this.centeringTransform.scale(this.pixelsPerUnit, this.pixelsPerUnit).translate(canvas.CanvasOriginX, canvas.CanvasOriginY);
+   }
+   updateWebGLContext(gl, glContextID) {
+     this.renderer.firstDraw = true;
+@@ -5405,8 +5563,9 @@ class Cubism4InternalModel extends InternalModel {
+     }
+     const arr = this.coreModel.getDrawableVertices(drawIndex).slice();
+     for (let i = 0; i < arr.length; i += 2) {
+-      arr[i] = arr[i] * this.pixelsPerUnit + this.originalWidth / 2;
+-      arr[i + 1] = -arr[i + 1] * this.pixelsPerUnit + this.originalHeight / 2;
++      // upstream(#3740): the origin that setupLayout applied.
++      arr[i] = arr[i] * this.pixelsPerUnit + this.centeringTransform.tx;
++      arr[i + 1] = -arr[i + 1] * this.pixelsPerUnit + this.centeringTransform.ty;
+     }
+     return arr;
+   }
+@@ -5448,6 +5607,30 @@ class Cubism4InternalModel extends InternalModel {
      (_a = this.breath) == null ? void 0 : _a.updateParameters(this.coreModel, dt / 1e3);
    }
    draw(gl) {
@@ -323,7 +473,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
      const matrix = this.drawingMatrix;
      const array = tempMatrix.getArray();
      array[0] = matrix.a;
-@@ -5457,8 +5551,7 @@ class Cubism4InternalModel extends InternalModel {
+@@ -5457,8 +5640,7 @@ class Cubism4InternalModel extends InternalModel {
      array[12] = matrix.tx;
      array[13] = matrix.ty;
      this.renderer.setMvpMatrix(tempMatrix);
@@ -334,7 +484,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6
    destroy() {
      super.destroy();
 diff --git a/dist/cubism4.js b/dist/cubism4.js
-index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..a78baed0b938fc824ea106d700e7fc7e2444e29b 100644
+index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..a423d9ea74156e15268892e3612bc48d1b9dac3b 100644
 --- a/dist/cubism4.js
 +++ b/dist/cubism4.js
 @@ -3182,6 +3182,8 @@ var __async = (__this, __arguments, generator) => {
@@ -385,91 +535,125 @@ index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..a78baed0b938fc824ea106d700e7fc7e
          if (!this.state.start(motion, group, index, priority)) {
            if (audio) {
              SoundManager.dispose(audio);
-@@ -5012,7 +5030,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5012,7 +5030,8 @@ var __async = (__this, __arguments, generator) => {
      }
      static createSettings(files) {
        return __async(this, null, function* () {
 -        const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
          if (!settingsFile) {
            throw new TypeError("Settings file not found");
          }
-@@ -5050,7 +5068,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5050,7 +5069,8 @@ var __async = (__this, __arguments, generator) => {
        } else if (!settings._objectURL) {
          throw new Error('"_objectURL" must be specified in ModelSettings');
        }
 -      settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++      // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +      settings.validateFiles(files.map((file) => file.webkitRelativePath));
        yield _FileLoader.upload(files, settings);
        settings.resolveURL = function(url) {
          return _FileLoader.resolveURL(this._objectURL, url);
-@@ -5097,7 +5115,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5097,7 +5117,8 @@ var __async = (__this, __arguments, generator) => {
      static createSettings(reader) {
        return __async(this, null, function* () {
          const filePaths = yield _ZipLoader.getFilePaths(reader);
 -        const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
          if (!settingsFilePath) {
            throw new Error("Settings file not found");
          }
+@@ -5365,8 +5386,10 @@ var __async = (__this, __arguments, generator) => {
+     }
+     setupLayout() {
+       super.setupLayout();
+-      this.pixelsPerUnit = this.coreModel.getModel().canvasinfo.PixelsPerUnit;
+-      this.centeringTransform.scale(this.pixelsPerUnit, this.pixelsPerUnit).translate(this.originalWidth / 2, this.originalHeight / 2);
++      // upstream(#3740): the model's own origin, not the middle of its canvas.
++      const canvas = this.coreModel.getModel().canvasinfo;
++      this.pixelsPerUnit = canvas.PixelsPerUnit;
++      this.centeringTransform.scale(this.pixelsPerUnit, this.pixelsPerUnit).translate(canvas.CanvasOriginX, canvas.CanvasOriginY);
+     }
+     updateWebGLContext(gl, glContextID) {
+       this.renderer.firstDraw = true;
+@@ -5405,8 +5428,9 @@ var __async = (__this, __arguments, generator) => {
+       }
+       const arr = this.coreModel.getDrawableVertices(drawIndex).slice();
+       for (let i = 0; i < arr.length; i += 2) {
+-        arr[i] = arr[i] * this.pixelsPerUnit + this.originalWidth / 2;
+-        arr[i + 1] = -arr[i + 1] * this.pixelsPerUnit + this.originalHeight / 2;
++        // upstream(#3740): the origin that setupLayout applied.
++        arr[i] = arr[i] * this.pixelsPerUnit + this.centeringTransform.tx;
++        arr[i + 1] = -arr[i + 1] * this.pixelsPerUnit + this.centeringTransform.ty;
+       }
+       return arr;
+     }
 diff --git a/dist/index.es.js b/dist/index.es.js
-index f969d304f346c4e420b6798dbd4dec81b902a5e4..22e714552a57a83dd2e81b85b3eedc58ec49eb49 100644
+index f969d304f346c4e420b6798dbd4dec81b902a5e4..103b2d8fbd7f55a4f5d629726dcb40f3e279368e 100644
 --- a/dist/index.es.js
 +++ b/dist/index.es.js
-@@ -1373,7 +1373,7 @@ const _FileLoader = class {
+@@ -1373,7 +1373,8 @@ const _FileLoader = class {
    }
    static createSettings(files) {
      return __async(this, null, function* () {
 -      const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
        if (!settingsFile) {
          throw new TypeError("Settings file not found");
        }
-@@ -1411,7 +1411,7 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
+@@ -1411,7 +1412,8 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
      } else if (!settings._objectURL) {
        throw new Error('"_objectURL" must be specified in ModelSettings');
      }
 -    settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++    // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +    settings.validateFiles(files.map((file) => file.webkitRelativePath));
      yield _FileLoader.upload(files, settings);
      settings.resolveURL = function(url2) {
        return _FileLoader.resolveURL(this._objectURL, url2);
-@@ -1458,7 +1458,7 @@ const _ZipLoader = class {
+@@ -1458,7 +1460,8 @@ const _ZipLoader = class {
    static createSettings(reader) {
      return __async(this, null, function* () {
        const filePaths = yield _ZipLoader.getFilePaths(reader);
 -      const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++      // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +      const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
        if (!settingsFilePath) {
          throw new Error("Settings file not found");
        }
 diff --git a/dist/index.js b/dist/index.js
-index bc3d800c45889979190175cc88cdd8251feb9b5e..1f4e1f41be7c606e1ef01393eb06af35497a47c7 100644
+index bc3d800c45889979190175cc88cdd8251feb9b5e..d188aaa0649676c33978d47d40417e75d63b3700 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1373,7 +1373,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1373,7 +1373,8 @@ var __async = (__this, __arguments, generator) => {
      }
      static createSettings(files) {
        return __async(this, null, function* () {
 -        const settingsFile = files.find((file) => file.name.endsWith("model.json") || file.name.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFile = files.find((file) => !file.name.endsWith("items_pinned_to_model.json") && (file.name.endsWith("model.json") || file.name.endsWith("model3.json")));
          if (!settingsFile) {
            throw new TypeError("Settings file not found");
          }
-@@ -1411,7 +1411,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1411,7 +1412,8 @@ var __async = (__this, __arguments, generator) => {
        } else if (!settings._objectURL) {
          throw new Error('"_objectURL" must be specified in ModelSettings');
        }
 -      settings.validateFiles(files.map((file) => encodeURI(file.webkitRelativePath)));
++      // upstream(#2219): file paths stay unencoded, so non-ASCII archive paths match.
 +      settings.validateFiles(files.map((file) => file.webkitRelativePath));
        yield _FileLoader.upload(files, settings);
        settings.resolveURL = function(url) {
          return _FileLoader.resolveURL(this._objectURL, url);
-@@ -1458,7 +1458,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -1458,7 +1460,8 @@ var __async = (__this, __arguments, generator) => {
      static createSettings(reader) {
        return __async(this, null, function* () {
          const filePaths = yield _ZipLoader.getFilePaths(reader);
 -        const settingsFilePath = filePaths.find((path) => path.endsWith("model.json") || path.endsWith("model3.json"));
++        // upstream(f42c56e76): VTube Studio's item list is not model settings.
 +        const settingsFilePath = filePaths.find((path) => !path.endsWith("items_pinned_to_model.json") && (path.endsWith("model.json") || path.endsWith("model3.json")));
          if (!settingsFilePath) {
            throw new Error("Settings file not found");
