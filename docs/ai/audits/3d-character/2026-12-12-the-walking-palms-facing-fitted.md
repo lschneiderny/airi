@@ -1,6 +1,6 @@
 # The walking palm's facing, fitted (2026-12-12)
 
-[Issue 203](https://github.com/lschneiderny/airi/issues/203): the owner said of the walk beside the reference walk, "Both sides have unnatural hand/finger positions and movement." `lab:motion3d walk-hands` now reads each hand from joint places: the wrist's bend both ways, the palm's turn and facing, the hand's line against the forearm, and the fingers' bend and spread ([lab-tools README](../../../../packages/lab-tools/README.md#the-walks-hands)).
+[Issue 203](https://github.com/lschneiderny/airi/issues/203): the owner said of the walk beside the reference walk, "Both sides have unnatural hand/finger positions and movement." `lab:motion3d walk-hands` now reads each hand from joint places: the wrist's bend both ways, the palm's turn and facing, the hand's line against the forearm, and the fingers' bend and spread ([walk hands doc](../../../../packages/lab-tools/docs/motion3d/walk-hands.md)).
 
 Which readings have a source: the wrist and the palm have walking capture, 26 walks of six people (the 14 everyday 100STYLE walks and 12 LAFAN1 walks, through the Geno retargets). The fingers have only standing and talking capture (BEAT, ZeroEGGS); no walking source on hand records them, so how fingers move with each step has none.
 

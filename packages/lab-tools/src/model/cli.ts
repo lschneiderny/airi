@@ -19,7 +19,7 @@ Commands:
   capture <qa:app run dir|requests.jsonl> --out <file>  save the app's system prompt and tools for run --app-request
   score <transcripts.jsonl> [--set <id>] [--label <l>] [--exposed-actions <label:kind,...>]  score a transcript file with the real runtime replay
   compare <transcripts|run dir|set id>... [--exposed-actions <label:kind,...>] [--json]  score runs together and print one row per model and config
-  probe cache-events|cold-start|overflow|server-sweep --model <id> ...  measure how a local server handles the app's requests (see the lab-tools README)
+  probe cache-events|cold-start|overflow|server-sweep --model <id> ...  measure how a local server handles the app's requests (see packages/lab-tools/docs/model-evaluation.md)
   prompt [--locale en] [--card <file>] [--full <fixture>] [--exposed-actions <label:kind,...>] [--json]  print the system prompt the app sends and its hashes
   judge serve <transcripts|run dir|set id>... [--out <f>] [--judge <l>] [--contenders <a,b>] [--port <n>] [--seed <n>]  judge replies blind, two at a time, in a local page
   judge report <judgments.jsonl>... [--json]  aggregate saved judgments into standings and tag rates
