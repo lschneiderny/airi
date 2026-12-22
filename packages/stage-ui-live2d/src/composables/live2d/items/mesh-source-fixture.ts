@@ -10,14 +10,14 @@ export interface FakeDrawable {
   visible?: boolean
 }
 
-/** 100 canvas pixels per Cubism unit on a 400 x 400 canvas: unit (0, 0) is canvas (200, 200), and y flips. */
-export const fakeCanvasScale: Live2DCanvasScale = Object.freeze({ pixelsPerUnit: 100, originalWidth: 400, originalHeight: 400 })
+/** 100 canvas pixels per Cubism unit with the origin in the middle of a 400 x 400 canvas: unit (0, 0) is canvas (200, 200), and y flips. */
+export const fakeCanvasScale: Live2DCanvasScale = Object.freeze({ pixelsPerUnit: 100, originX: 200, originY: 200 })
 
 /** Converts canvas x, y pairs to Cubism units, so a test states a mesh in the space the item math answers in. */
 export function canvasToUnits(points: readonly number[], scale: Live2DCanvasScale = fakeCanvasScale): number[] {
   return points.map((value, at) => at % 2 === 0
-    ? (value - scale.originalWidth / 2) / scale.pixelsPerUnit
-    : -(value - scale.originalHeight / 2) / scale.pixelsPerUnit)
+    ? (value - scale.originX) / scale.pixelsPerUnit
+    : -(value - scale.originY) / scale.pixelsPerUnit)
 }
 
 /**

@@ -1,3 +1,5 @@
+import type { InternalModel } from 'pixi-live2d-display/cubism4'
+
 import type { Live2DCanvasScale, Live2DItemPin, Live2DItemPinResolution, Live2DMeshSource } from './pin'
 
 import { live2DUnitToCanvasX, live2DUnitToCanvasY } from './pin'
@@ -32,8 +34,8 @@ export type Live2DItemPoseSource = Pick<Live2DMeshSource, 'getDrawableVertexPosi
  * her canvas and scaled to her canvas width, so a rig built on her canvas lines up.
  */
 export function canvasAlignedPlacement(
-  her: Pick<Live2DCanvasScale, 'originalWidth' | 'originalHeight'>,
-  item: Pick<Live2DCanvasScale, 'originalWidth'>,
+  her: Pick<InternalModel, 'originalWidth' | 'originalHeight'>,
+  item: Pick<InternalModel, 'originalWidth'>,
 ) {
   return {
     x: her.originalWidth / 2,

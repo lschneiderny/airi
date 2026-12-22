@@ -1,6 +1,8 @@
 import type { Live2DItemRenderState } from '@proj-airi/stage-ui-live2d/composables/live2d/items/layer'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
+import JSZip from 'jszip'
+
 import { Application } from '@pixi/app'
 import { BatchRenderer, extensions, Renderer } from '@pixi/core'
 import { TickerPlugin } from '@pixi/ticker'
@@ -20,8 +22,8 @@ const zipSignature = [0x50, 0x4B, 0x03, 0x04]
 export interface Live2DModelFixture {
   app: Application
   gl: WebGLRenderingContext
-  /** Loads another instance of the preset model. It updates only through `model.update(ms)`. */
-  loadModel: () => Promise<Live2DModel<Cubism4InternalModel>>
+  /** Loads another instance of the preset model, or of `file`. It updates only through `model.update(ms)`. */
+  loadModel: (file?: File) => Promise<Live2DModel<Cubism4InternalModel>>
   /** The preset model's zip, for a test that loads it through a component or edits it first. */
   presetModel: () => Promise<File>
   renderFrame: () => void
@@ -48,6 +50,27 @@ async function fetchPresetModel(): Promise<File> {
     )
   }
   return new File([bytes], 'hiyori_free_zh.zip')
+}
+
+/**
+ * The model zip with the Cubism origin moved by `x` and `y` canvas pixels from the middle of the canvas, where the
+ * preset has it. Her drawables keep their Cubism units, so she draws moved by the same distance.
+ *
+ * The offsets are those of the moc3 file format: a pointer to the canvas block at 0x44, and in the block five floats,
+ * pixels per unit, origin x, origin y, width, and height.
+ */
+export async function withCanvasOrigin(model: File, x: number, y: number): Promise<File> {
+  const zip = await JSZip.loadAsync(model)
+  const mocPath = Object.keys(zip.files).find(path => path.endsWith('.moc3'))
+  if (!mocPath)
+    throw new Error('The model zip holds no moc3 file.')
+  const moc = await zip.file(mocPath)!.async('arraybuffer')
+  const view = new DataView(moc)
+  const canvas = view.getUint32(0x44, true)
+  view.setFloat32(canvas + 4, view.getFloat32(canvas + 12, true) / 2 + x, true)
+  view.setFloat32(canvas + 8, view.getFloat32(canvas + 16, true) / 2 + y, true)
+  zip.file(mocPath, moc)
+  return new File([await zip.generateAsync({ type: 'blob' })], model.name)
 }
 
 export function createLive2DModelFixture(size: { width: number, height: number }): Live2DModelFixture {
@@ -80,9 +103,9 @@ export function createLive2DModelFixture(size: { width: number, height: number }
       presetModel ??= fetchPresetModel()
       return presetModel
     },
-    async loadModel() {
+    async loadModel(source) {
       presetModel ??= fetchPresetModel()
-      const file = await presetModel
+      const file = source ?? await presetModel
       const model = new Live2DModel<Cubism4InternalModel>({ autoUpdate: false, autoInteract: false })
       await Live2DFactory.setupLive2DModel(model, [file], { autoInteract: false })
       // An update starts a random idle motion and loads it asynchronously, so frames would

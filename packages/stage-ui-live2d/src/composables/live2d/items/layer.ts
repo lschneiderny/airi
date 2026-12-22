@@ -22,7 +22,7 @@ import { gifFrameAt } from './gif-clock'
 import { Live2DGifTexture } from './gif-texture'
 import { resolveInsertionSegments } from './insertion'
 import { Live2DItemModel } from './live2d-item'
-import { resolveLive2DItemPin } from './pin'
+import { live2DCanvasScaleOf, resolveLive2DItemPin } from './pin'
 import { solveLive2DItemPose } from './pose'
 
 /** An item the scene shows: its document, the library URL of its file, and the file's format. */
@@ -142,11 +142,7 @@ export class Live2DItemLayer {
     if (!(model.internalModel instanceof Cubism4InternalModel))
       throw new Error('Stage items draw only on Cubism 4 models.')
     this.internalModel = model.internalModel
-    this.scale = {
-      pixelsPerUnit: this.internalModel.pixelsPerUnit,
-      originalWidth: this.internalModel.originalWidth,
-      originalHeight: this.internalModel.originalHeight,
-    }
+    this.scale = live2DCanvasScaleOf(this.internalModel)
     this.modelFilterArea = model.filterArea
 
     const coreModel = this.internalModel.coreModel

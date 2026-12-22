@@ -91,7 +91,7 @@ import { CursorOffset } from '../../../composables/live2d/cursor-offset'
 import { useFitModel } from '../../../composables/live2d/fit-model'
 import { live2DCanvasRectToViewport } from '../../../composables/live2d/head-anchor'
 import { drawablesOf, partTreeOf, readPartDisplayNames } from '../../../composables/live2d/items/editor'
-import { pickLive2DItemPin } from '../../../composables/live2d/items/pin'
+import { live2DCanvasScaleOf, pickLive2DItemPin } from '../../../composables/live2d/items/pin'
 import { naturalChatInput } from '../../../composables/live2d/natural-chat-input'
 import { LIVE2D_NATURAL_CAPABILITIES, Live2DNaturalMotionAdapter } from '../../../composables/live2d/natural-motion-adapter'
 import { scoreLiveliness } from '../../../composables/live2d/natural-motion/liveliness'
@@ -2162,7 +2162,7 @@ function buildItemEditor(current: Live2DModel, internalModel: Cubism4InternalMod
   const coreModel = internalModel.coreModel
   const core = coreModel.getModel()
   const drawables: typeof core.drawables & Live2DCoreDrawableParents = core.drawables
-  const scale = { pixelsPerUnit: internalModel.pixelsPerUnit, originalWidth: internalModel.originalWidth, originalHeight: internalModel.originalHeight }
+  const scale = live2DCanvasScaleOf(internalModel)
   const hitAreaIndices = new Set(Object.values(internalModel.hitAreas).map(area => area.index))
   const names = readPartDisplayNames((internalModel.settings as { _cdiData?: unknown })._cdiData)
   return {
