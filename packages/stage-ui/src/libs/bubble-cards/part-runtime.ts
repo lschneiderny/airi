@@ -162,7 +162,7 @@ interface HeldUse {
  */
 export class CardPartRuntime {
   private timer: ReturnType<typeof setTimeout> | undefined
-  /** The time of the wake that the timer waits for. */
+  /** The time of the wake that the timer waits for, or whose event still runs. */
   private armedAt: number | undefined
   private held: HeldUse | undefined
   private calls = new AbortController()
@@ -177,10 +177,11 @@ export class CardPartRuntime {
    * Runs one event. A drag can pass the state that it draws now, so the event reads the state under the hand. An event
    * that brings a refusal is `quiet`: it makes no call. `allows` is the budget of the press that the event follows
    * from, and the event takes its calls from that same array. A `mixed` event marks the part.
+   * `wakeAt` is the time of the wake that fires.
    */
-  dispatch(event: CardEvent, origin: CardEventOrigin, options: { base?: { state: unknown, text: string }, allows?: CardCall[], quiet?: true, mixed?: boolean } = {}): Promise<CardDispatchResult> {
+  dispatch(event: CardEvent, origin: CardEventOrigin, options: { base?: { state: unknown, text: string }, allows?: CardCall[], quiet?: true, mixed?: boolean, wakeAt?: number } = {}): Promise<CardDispatchResult> {
     const allows = options.allows ?? (origin === 'hand' ? [...PRESS_ALLOWS] : [])
-    const run = this.queue.then(() => this.run(event, origin, options.base, allows, options.quiet ?? false, options.mixed ?? false))
+    const run = this.queue.then(() => this.run(event, origin, options.base, allows, options.quiet ?? false, options.mixed ?? false, options.wakeAt))
     this.queue = run.catch(() => {})
     return run
   }
@@ -223,7 +224,7 @@ export class CardPartRuntime {
     this.held = undefined
   }
 
-  private async run(event: CardEvent, origin: CardEventOrigin, base: { state: unknown, text: string } | undefined, allows: CardCall[], quiet: boolean, mixed: boolean): Promise<CardDispatchResult> {
+  private async run(event: CardEvent, origin: CardEventOrigin, base: { state: unknown, text: string } | undefined, allows: CardCall[], quiet: boolean, mixed: boolean, wakeAt: number | undefined): Promise<CardDispatchResult> {
     await this.host.load?.()
     const part = this.host.read()
     if (!part) {
@@ -231,6 +232,9 @@ export class CardPartRuntime {
       this.host.forget?.()
       return { status: 'problem', problem: 'The card takes no more events: its card ended it, or its chat is archived.' }
     }
+    // An event before this one can have replaced or removed the wake after its timer ended.
+    if (origin === 'wake' && part.wake?.at !== wakeAt)
+      return { status: 'done', changed: false, text: part.text }
     const record = await this.host.stored()
     // The one mark for all that this event does: the event brings it, the part has it, or the storage has it. The mark
     // of the storage counts also when this version of the module cannot read the value.
@@ -390,8 +394,11 @@ export class CardPartRuntime {
     this.armedAt = wake.at
     this.timer = setTimeout(() => {
       this.timer = undefined
-      this.armedAt = undefined
-      void this.dispatch({ name: wake.name, value: wake.value }, 'wake', { allows })
+      // The part keeps the wake until its event is stored, so a `resume` meanwhile must not arm it again.
+      void this.dispatch({ name: wake.name, value: wake.value }, 'wake', { allows, wakeAt: wake.at }).finally(() => {
+        if (this.armedAt === wake.at && !this.timer)
+          this.armedAt = undefined
+      })
     }, Math.max(0, wake.at - Date.now()))
   }
 
