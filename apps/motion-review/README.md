@@ -62,7 +62,7 @@ The list groups marks by review session. The first mark a browser tab makes on a
 
 A rating carries forward: the one that stands for the scenario and the model is the latest one, whichever recording it was given on. The rating control shows it when it was given on the recording on screen. Otherwise the control is empty and the line under it names the rating that stands and its recording, and any choice rates the recording on screen.
 
-Each of these is appended to the review store at once, and the store changes nothing it holds. A word, a note and "Put back" append the mark again, and "Take back" appends a retraction. The [lab-tools README](../../packages/lab-tools/README.md#scenes) describes how the store reads them. `marking.test.ts` covers how the page groups and orders marks.
+Each of these is appended to the review store at once, and the store changes nothing it holds. A word, a note and "Put back" append the mark again, and "Take back" appends a retraction. The [motion review doc](../../packages/lab-tools/docs/motion3d/review.md#scenes) describes how the store reads them. `marking.test.ts` covers how the page groups and orders marks.
 
 ### What the words mean
 
@@ -70,7 +70,7 @@ Each of these is appended to the review store at once, and the store changes not
 
 The scene or the fix review behind the help stays open and pauses. Its time, its loop, a marked moment and a note being typed are kept, and none of its keys work while the help is shown. "Back to the review", `Esc` or the header button again close the help.
 
-Build the examples into the store the site reads with `pnpm lab:motion3d review examples --model <pmx> --store <motion-review directory>`; the [lab-tools README](../../packages/lab-tools/README.md#word-examples) describes the command and what each example breaks. When the store holds no example of a word, the help says how to build them and still shows the words and their sentences. The help shows the latest example of each word. `word-examples.test.ts` covers which example a word shows and the names of the sides.
+Build the examples into the store the site reads with `pnpm lab:motion3d review examples --model <pmx> --store <motion-review directory>`; the [motion review doc](../../packages/lab-tools/docs/motion3d/review.md#word-examples) describes the command and what each example breaks. When the store holds no example of a word, the help says how to build them and still shows the words and their sentences. The help shows the latest example of each word. `word-examples.test.ts` covers which example a word shows and the names of the sides.
 
 ### Reviewing a fix
 
@@ -80,7 +80,7 @@ Make a fix review from the run before the fix, the run after it and the issue th
 pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> --fault "<the owner's words>"
 ```
 
-The [lab-tools README](../../packages/lab-tools/README.md#fix-reviews) describes the command, what it refuses and what the store keeps. The fix review appears in the page's list as "Fix review", with its scenario and its issue.
+The [motion review doc](../../packages/lab-tools/docs/motion3d/review.md#fix-reviews) describes the command, what it refuses and what the store keeps. The fix review appears in the page's list as "Fix review", with its scenario and its issue.
 
 The two recordings play on a side called "Left" and a side called "Right". A hash of the recordings decided which side shows the recording before the fix when the fix review was made, and the page does not know it. Beside the sides, the page states the fault the fix answers in the owner's own words as far as the store has them: the words given with `--fault`, or else the marks on the issue's body part that the issue cites, with their word and note. The issue's title follows.
 

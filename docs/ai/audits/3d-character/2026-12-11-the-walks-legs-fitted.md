@@ -1,6 +1,6 @@
 # The walk's legs, fitted (2026-12-11)
 
-[Issue 207](https://github.com/lschneiderny/airi/issues/207): with the pelvis's travel fitted, `walk-form`'s `knee-at-strike` line failed at 20.2 and 20.5 degrees against a bar of 20. `lab:motion3d walk-legs` reads each leg from the places of its four joints, the same way on a capture walk and on a headless run ([lab-tools README](../../../../packages/lab-tools/README.md#the-walks-legs)).
+[Issue 207](https://github.com/lschneiderny/airi/issues/207): with the pelvis's travel fitted, `walk-form`'s `knee-at-strike` line failed at 20.2 and 20.5 degrees against a bar of 20. `lab:motion3d walk-legs` reads each leg from the places of its four joints, the same way on a capture walk and on a headless run ([walk legs doc](../../../../packages/lab-tools/docs/motion3d/walk-legs.md)).
 
 The bar was not read like for like. It took the knee at the gait's own recorded strike, which a capture walk does not record, and the lab reads a strike a few frames earlier, where the foot's reach peaks. Read there, the 14 everyday 100STYLE walks bend the knee 2.7 to 15.2 degrees (P5 to P95, median 6.6), and the generated walk read 16.8 and 16.9: outside, above 13 of the 14. `walk-form` version 10 reads the knee there against that range.
 

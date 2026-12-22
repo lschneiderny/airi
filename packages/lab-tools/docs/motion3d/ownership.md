@@ -1,0 +1,11 @@
+# Ownership report
+
+C004, version 2 (revision C2.1): the gated `gesture-under-clip` version 3 runs of seeds 1 to 6, of one commit and one model, one run per seed, with six short companion `idle` runs (seeds 1 to 6, at most 60 s scored) of the same model and commit.
+They feed `gesture-timing`'s idle speed bar and the rest report.
+Fewer runs, another scenario version, commit or model, a repeated seed, a refused idle bar (including no `--idle`), or an idle run of 70 s or more (warm-up included; the performer redraws its rest at 70 s, so its recorded rest would not hold) is REFUSED with exit 2, after every run is printed.
+An apex counts as a stroke only above that bar.
+Per run, each requirement is PASS, FAIL, NOT-EXERCISED or REFUSED: the right arm and fingers written within 0.001 rad of the clip on fully owned frames, with a trace cross-check against the clip's analytic pose; no gesture activation on an owned arm, exercised when the right arm gestures at the claim; the left arm still stroking on owned peaks; no arm or trunk pop in [poke - 0.2, poke + 1] s and a stroke on the first peak 1 s after the poke, both exercised when a gesture unit runs on a free arm at the poke; no right gesture activation after the silent first release until the next unit, and after the second release (inside utterance C) none until ownership reaches 0, exercised when a unit runs at that release; after each release, `owned.rightArm` reaching 0 within 1 s (the upper layer's 0.3 s exit fade), so a clip that never lets go fails; plus penetration, pops and corrector at 0.
+Reported, not judged: every right-hand apex in [release, release + 1] s after each release (a stroke only in the bones, with activation 0, is not caught), and at release + 0.5 s the performer's arm channels, each arm's offset from its own rest compared across the arms beside the idle runs' 95th percentile.
+These are the performer's channels before the clip blend, not the posed arm: a pose held by the clip or the adapter in the bones does not appear in them, so a released arm held in the clip's pose is not caught.
+The yield is judged on the gesture layer's weight; motion of the claimed arm in the bones during the claim fade is not judged by this report.
+Pooled, a requirement that needs a case passes when no run fails it and at least 2 runs exercise it.
