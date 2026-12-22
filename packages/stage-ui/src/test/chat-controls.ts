@@ -12,6 +12,7 @@ type ForStageSession<T extends { sessionId: string }> = Omit<T, 'sessionId'> & P
 export interface ChatTurnControls {
   submitUnprompted: (payload: ForStageSession<ChatUnpromptedPayload>) => Promise<ChatUnpromptedResult>
   submitReaction: (payload: ForStageSession<ChatReactionPayload>) => Promise<ChatUnpromptedResult>
+  extractionSelection: SituationChatControls['extractionSelection']
 }
 
 /**
@@ -30,5 +31,6 @@ export function captureChatControls(): ChatTurnControls {
   return {
     submitUnprompted: payload => handed().submitUnprompted({ sessionId: handed().stageSessionId(), ...payload }),
     submitReaction: payload => handed().submitReaction({ sessionId: handed().stageSessionId(), ...payload }),
+    extractionSelection: sessionId => handed().extractionSelection(sessionId),
   }
 }

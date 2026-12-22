@@ -1650,18 +1650,19 @@ export const useChatStore = defineStore('chat', () => {
     noticeTargets: () => notices.targets(),
     cancelTurn: turn => cancelTurn(turn),
     sessionMessages: sessionId => chatSession.getSessionMessagesIfLoaded(sessionId) ?? [],
-    // Thread extraction runs on the active chat selection, like the chat itself, with the session character's name.
+    // Thread extraction runs on the provider and model of the session's character, like her replies, so the transcript
+    // reaches no other provider.
     extractionSelection: async (sessionId) => {
-      const providerId = activeProvider.value
-      const model = consciousnessStore.activeModel
+      const resolved = runtimeConfig.resolveForSession(sessionId)
+      if (!resolved)
+        return null
+      const { provider: providerId, model } = resolved.consciousness
       if (!isChatSelectionReady(providerId, model))
         return null
       const provider = await consciousnessStore.getChatProviderInstance(providerId, model)
       if (!provider)
         return null
-      const characterId = chatSession.sessionMetas[sessionId]?.characterId
-      const characterName = (runtimeConfig.resolveForCharacter(characterId) ?? runtimeConfig.resolveStageCharacter())?.card.name ?? 'the character'
-      return { provider, model, characterName }
+      return { provider, model, characterName: resolved.card.name }
     },
     stream: llmStore.stream,
   })

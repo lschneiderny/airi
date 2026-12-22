@@ -156,7 +156,7 @@ export interface SituationChatControls {
   cancelTurn: (turn: { sessionId: string, turnId: string }) => Promise<void>
   /** The loaded messages of a session, oldest first, for thread extraction; empty when it is not loaded. */
   sessionMessages: (sessionId: string) => readonly ChatHistoryItem[]
-  /** The active chat provider and model that extract threads, or `null` when none is configured. */
+  /** The provider and model of the session's character, which extract threads, or `null` when she has none. */
   extractionSelection: (sessionId: string) => Promise<ThreadExtractionSelection | null>
   /** The LLM store's stream, below the chat runtime, so an extraction fires no chat hook and stores no message. */
   stream: LlmStream

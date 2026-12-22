@@ -4182,6 +4182,17 @@ describe('chat store contract', () => {
       expect([...sessionMessages['session-1'], ...sessionMessages['session-2'] ?? []].some(message => message.id === 'late-line')).toBe(false)
     })
 
+    it('extracts threads with the provider and model of the session\'s character', async () => {
+      cardSelections.set('bob', { provider: 'bob-provider', model: 'bob-model' })
+      const chat = captureChatControls()
+      useChatStore()
+
+      expect(await chat.extractionSelection('session-1')).toMatchObject({ model: activeModelRef.value })
+      getChatProviderInstanceMock.mockClear()
+      expect(await chat.extractionSelection('session-2')).toMatchObject({ model: 'bob-model' })
+      expect(getChatProviderInstanceMock.mock.calls.map(([providerId]) => providerId)).toEqual(['bob-provider'])
+    })
+
     // The mocked `t` returns the key, so the request holds the key of the instruction that was chosen.
     function instructionKeysOf(request: string): string[] {
       return (request.match(/base\.prompt\.unprompted[\w-]*/g) ?? []).filter(key => key !== 'base.prompt.unprompted-trigger')
