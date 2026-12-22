@@ -19,7 +19,8 @@ class MotionChannels {
     this.indices = new Map(ids.map((id, index) => [id, index]))
   }
 
-  replace(ids: ReadonlySet<string>) {
+  /** `underneath` holds, by index, the values below a writer that covers this frame's; a release updates it. */
+  replace(ids: ReadonlySet<string>, underneath?: Map<number, number>) {
     const retained = new Set<number>()
     for (const id of ids) {
       const index = this.indices.get(id)
@@ -28,7 +29,7 @@ class MotionChannels {
       retained.add(index)
       const value = this.values[index]
       if (!this.owned.has(index))
-        this.owned.set(index, { base: value, lastFrame: value })
+        this.owned.set(index, { base: underneath?.get(index) ?? value, lastFrame: value })
     }
 
     for (const [index, state] of this.owned) {
@@ -36,6 +37,8 @@ class MotionChannels {
         continue
       if (this.values[index] === state.lastFrame)
         this.values[index] = state.base
+      if (underneath?.has(index))
+        underneath.set(index, state.base)
       this.owned.delete(index)
     }
   }
@@ -65,7 +68,14 @@ export class IdleMotionPose {
     this.parts = new MotionChannels(model.parts.ids, model.parts.opacities)
   }
 
-  select(curves: readonly MotionCurve[], writePartOpacity: boolean) {
+  /**
+   * Hands ownership to the parameters and parts of `curves`; an empty list releases the idle.
+   *
+   * `rigAnimationBase` holds, by parameter index, the values below a rig animation, which the scene writes back
+   * before each motion step. While one plays, the model shows its output: a parameter the idle takes over has its
+   * base there, and a parameter it releases leaves its own base there.
+   */
+  select(curves: readonly MotionCurve[], writePartOpacity: boolean, rigAnimationBase?: Map<number, number>) {
     this.observeInput()
     const parameters = new Set<string>()
     const parts = new Set<string>()
@@ -75,7 +85,7 @@ export class IdleMotionPose {
       else if (curve.type === partOpacityCurve)
         (writePartOpacity ? parts : parameters).add(curve.id)
     }
-    this.parameters.replace(parameters)
+    this.parameters.replace(parameters, rigAnimationBase)
     this.parts.replace(parts)
   }
 
