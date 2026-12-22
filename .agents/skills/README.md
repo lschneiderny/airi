@@ -44,7 +44,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 
 ## Upstream skill text
 
-The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, and the reference files named below. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
+The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, the reference files named below, and the two state steps of `use-agent-browser-for-airi`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
 
 Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It also invokes upstream skills that the fork merged into references or deleted:
 

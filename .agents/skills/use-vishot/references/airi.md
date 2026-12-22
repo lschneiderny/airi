@@ -14,6 +14,7 @@ Build Electron, then pass the model path and explicit format through the environ
 ```bash
 pnpm build:tamagotchi
 
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 APP_IGNORE_FOCUS=1 \
 AIRI_DISPLAY_MODEL_FORMAT=live2d \
 AIRI_DISPLAY_MODEL_PATH='/Users/neko/Pictures/Project AIRI 静态资产/形象 - Iru/Live2D/Iru v2.0 @ Project AIRI 运行文件.zip' \
@@ -25,6 +26,8 @@ pnpm exec vishot capture \
   --settle-ms 2500 \
   --output-dir ./.vishot/display-model/live2d
 ```
+
+Set `APP_USER_DATA_PATH` to a new empty directory with an absolute path for every run. Without it, the built app opens the user's real AIRI profile, and the scenario writes into it.
 
 `APP_IGNORE_FOCUS=1` keeps AIRI windows from taking focus from the user. `pnpm capture:tamagotchi` sets it by default. To capture focus behavior, set it to `0`.
 

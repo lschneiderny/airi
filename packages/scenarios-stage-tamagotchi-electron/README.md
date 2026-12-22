@@ -27,8 +27,11 @@ From repo root, run:
 
 ```bash
 pnpm -F @proj-airi/stage-tamagotchi build
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 pnpm exec vishot capture --target electron ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/demo-controls-settings-chat-websocket/index.ts --app-entrypoint ./apps/stage-tamagotchi --cwd . --output-dir ./packages/scenarios-stage-tamagotchi-browser/artifacts/raw --format avif
 ```
+
+The built app opens the user's real AIRI profile when `APP_USER_DATA_PATH` is not set, and a scenario writes settings into the profile that it opens. Set it to a new empty directory with an absolute path for every run, as each command in this README does.
 
 Expected result:
 
@@ -40,6 +43,7 @@ Expected result:
 Use the file-input scenario when the requested evidence must render a local Live2D, VRM, or MMD model instead of a preset:
 
 ```bash
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 AIRI_DISPLAY_MODEL_FORMAT=vrm \
 AIRI_DISPLAY_MODEL_PATH=/absolute/path/to/avatar.vrm \
 pnpm exec vishot capture \
@@ -58,6 +62,7 @@ Set `AIRI_DISPLAY_MODEL_FORMAT` to `live2d`, `vrm`, or `mmd`. The scenario skips
 The app menu of the Controls Island opens in a window of its own. This scenario opens and closes it in each way and checks the handoff between the windows:
 
 ```bash
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 APP_IGNORE_FOCUS=1 \
 pnpm exec vishot capture \
   ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/controls-menu-window.ts \
@@ -84,6 +89,7 @@ Run this scenario after the Stage Tamagotchi build. It captures the approval pic
 
 ```bash
 pnpm -F @proj-airi/stage-tamagotchi build
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 pnpm exec vishot capture \
   ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/approval-mode-picker.ts \
   --target electron \
@@ -183,6 +189,7 @@ Usage fixtures cover credits, debits, grants, balance adjustments, and speech re
 Payment API tests cover ownership, payment status, processor destinations, and nullable fields. Formatter tests cover currency units.
 
 ```bash
+mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
 pnpm exec vishot capture ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/settings-billing-and-usage.ts --target electron --app-entrypoint ./apps/stage-tamagotchi --cwd . --settle-ms 2500 --output-dir ./.vishot/billing-usage
 ```
 

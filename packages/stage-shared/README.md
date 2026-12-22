@@ -221,7 +221,7 @@ The `expression-performance/affect-trace-diagnostics` entrypoint holds the Event
 
 `storage` holds the client databases of the app: `profile-<id>`, `device`, and `blobs`. Await `bootstrapClientStorage()` before a store reads a setting. Declare each setting with `defineProfileSetting` or `defineDeviceSetting`, and read it with `useProfileSetting` or `useDeviceSetting`. New state follows [State persistence](../../docs/ai/context/state-persistence.md).
 
-`client-rows` builds JavaScript expressions that read and write those databases from outside the app. A QA run or a test that drives a page evaluates them, then reloads the page, because the app keeps settings in memory. Do not use it in the app, and give it a disposable profile only.
+`client-rows` builds JavaScript expressions that read and write those databases from outside the app. A QA run or a test that drives a page evaluates them, then reloads the page, because the app keeps settings in memory. Do not use it in the app, and give it a disposable profile only. `completedOnboardingSettings()` returns the profile settings that keep the onboarding window closed.
 
 ```ts
 import { writeClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
