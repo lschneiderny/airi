@@ -109,7 +109,8 @@ export default defineConfig({
   name: 'airi/i18n-keys',
   files: ['**/*.{ts,tsx,mts,cts,vue}'],
   ignores: ['**/*.{test,spec}.{ts,tsx,mts,cts}'],
-  plugins: { airi: { rules: { 'no-dynamic-i18n-key': noDynamicI18nKey } } },
+  // ESLint caches results per plugin version, so change the version with the rule.
+  plugins: { airi: { meta: { name: 'airi', version: '2' }, rules: { 'no-dynamic-i18n-key': noDynamicI18nKey } } },
   rules: {
     'airi/no-dynamic-i18n-key': 'error',
   },

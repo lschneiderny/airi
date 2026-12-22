@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { CHAT_MIGRATION_FLAG } from '@proj-airi/stage-ui/libs/feature-flags'
-import { useFeatureFlagsStore } from '@proj-airi/stage-ui/stores/feature-flags'
 import { useMemoryStore } from '@proj-airi/stage-ui/stores/memory'
 import { FieldCheckbox } from '@proj-airi/ui'
 import { storeToRefs } from 'pinia'
@@ -10,9 +8,8 @@ import { RouterLink } from 'vue-router'
 
 const { t } = useI18n()
 const { enabled } = storeToRefs(useMemoryStore())
-const featureFlags = useFeatureFlagsStore()
 
-/** The pages that this page opens. The import from another AI app shows only while its rollout flag is on. */
+/** The pages that this page opens. */
 const entries = computed(() => [
   {
     to: '/settings/modules/memory-long-term-memories',
@@ -26,14 +23,12 @@ const entries = computed(() => [
     title: t('settings.pages.modules.memory-long-term.recipes.entry.title'),
     description: t('settings.pages.modules.memory-long-term.recipes.entry.description'),
   },
-  ...(featureFlags.isEnabled(CHAT_MIGRATION_FLAG.key)
-    ? [{
-        to: '/settings/data/migrate',
-        icon: 'i-solar:import-bold-duotone',
-        title: t('settings.pages.data.migrate.title'),
-        description: t('settings.pages.data.migrate.description'),
-      }]
-    : []),
+  {
+    to: '/settings/data/migrate',
+    icon: 'i-solar:import-bold-duotone',
+    title: t('settings.pages.data.migrate.title'),
+    description: t('settings.pages.data.migrate.description'),
+  },
 ])
 </script>
 
