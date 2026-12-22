@@ -273,6 +273,29 @@ describe('chat session synchronization', () => {
   // ROOT CAUSE:
   // Background tasks were deleted through deleteSession, which moved the character's selected conversation to the first remaining session,
   // a hidden one included, and created a replacement when none remained.
+  it('resolves the stage session from the character on stage, whatever chat the leader window shows', async () => {
+    const context = createSyncedContext(`chat-stage-session:${crypto.randomUUID()}`, 'leader-only')
+    await vi.waitFor(() => expect(context.runtime.isLeader()).toBe(true))
+    const sessions = useChatSessionStore(context.pinia)
+    const cards = useAiriCardStore(context.pinia)
+    await sessions.initialize()
+    const shown = sessions.activeSessionId
+    expect(sessions.stageSessionId).toBe(shown)
+    expect(sessions.isStageSession(shown)).toBe(true)
+
+    // The new stage character has no conversation yet, and the open one is not hers.
+    cards.activeCardId = 'background-character'
+    expect(sessions.stageSessionId).toBe('')
+    expect(sessions.isStageSession(shown)).toBe(false)
+
+    const created = await sessions.ensureStageSession()
+    expect(sessions.stageSessionId).toBe(created)
+    expect(sessions.characterMembersOf(created)).toEqual(['background-character'])
+    expect(sessions.isStageSession(created)).toBe(true)
+    expect(sessions.isStageSession('unknown-session')).toBe(false)
+    expect(sessions.activeSessionId).toBe(shown)
+  })
+
   it('deletes a hidden task session without moving the selected conversation', async () => {
     const namespace = `chat-task-delete:${crypto.randomUUID()}`
     const leaderContext = createSyncedContext(namespace, 'leader-only')

@@ -1,11 +1,18 @@
+import type { ChatReactionPayload, ChatUnpromptedPayload, ChatUnpromptedResult } from '../stores/chat'
 import type { SituationChatControls } from '../stores/situation'
 
 import { vi } from 'vitest'
 
 import { useSituationStore } from '../stores/situation'
 
-/** The chat controls that start an unprompted or a reaction turn. */
-export type ChatTurnControls = Pick<SituationChatControls, 'submitUnprompted' | 'submitReaction'>
+/** `T` with an optional `sessionId`, which is then the stage session. */
+type ForStageSession<T extends { sessionId: string }> = Omit<T, 'sessionId'> & Partial<Pick<T, 'sessionId'>>
+
+/** The chat controls that start an unprompted or a reaction turn, by default in the stage session as the store does. */
+export interface ChatTurnControls {
+  submitUnprompted: (payload: ForStageSession<ChatUnpromptedPayload>) => Promise<ChatUnpromptedResult>
+  submitReaction: (payload: ForStageSession<ChatReactionPayload>) => Promise<ChatUnpromptedResult>
+}
 
 /**
  * Captures the controls that the chat store hands the situation store through `observeChat`, which are the only way
@@ -21,7 +28,7 @@ export function captureChatControls(): ChatTurnControls {
     return controls
   }
   return {
-    submitUnprompted: payload => handed().submitUnprompted(payload),
-    submitReaction: payload => handed().submitReaction(payload),
+    submitUnprompted: payload => handed().submitUnprompted({ sessionId: handed().stageSessionId(), ...payload }),
+    submitReaction: payload => handed().submitReaction({ sessionId: handed().stageSessionId(), ...payload }),
   }
 }

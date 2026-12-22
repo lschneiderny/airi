@@ -842,6 +842,14 @@ An image, GIF, or Live2D model drawn on her Live2D model as an expression entry 
 **Not to be confused with:** an expression of kind `prop` that the model file itself defines, which toggles her own parameters; and an MMD prop, which no stage item covers.
 **Avoid:** "accessory", "sticker".
 
+### Stage session
+
+A chat session whose character is on [stage](#stage). Several sessions of that character are stage sessions at once, and none is while the stage has no character. Which sessions are stage sessions changes when another character takes the stage, so code asks at the moment it acts. A line that she starts herself goes to her open conversation, whatever chat a window shows.
+
+**Code:** `packages/stage-ui/src/stores/chat/session-store.ts` `useChatSessionStore` (`isStageSession`, `stageSessionId`, `ensureStageSession`).
+**Not to be confused with:** a [scene session](#scene-session), which is bound to an external scene; and the active session of a window, which is the chat that the window shows.
+**Avoid:** "active session" for the session of the character on stage.
+
 ### Stance
 
 The MMD body's base pose, which the body director holds: `stand`, `sit`, or `sleep`, each played by a looping stance clip that the user assigns, or a procedural `rest` or `doze` when no clip is assigned. The character mind's idle policy settles her in after 120 s of active idle, and the director sits her or rests her at home on its `settle` intent; Natural's `asleep` maps to sleep. A performing clip other than a gesture forces a stand, and a stance holds for at least 3 s.

@@ -146,6 +146,8 @@ interface BackgroundTaskRequest {
  * decides, passes the text through `unpromptedTopicText`, which replaces a web extension topic's text with the kind of topic.
  */
 export interface ChatUnpromptedPayload {
+  /** The stage session that the line was decided for. */
+  sessionId: string
   /** Situation topic that the turn is about. A declined turn records it. */
   topicKey: string
   /** Model-facing description of the reason that the character reaches out. It is the only data in the trigger. */
@@ -164,10 +166,11 @@ export interface ChatUnpromptedPayload {
 }
 
 /**
- * A short in-character reaction to a touch on the stage. The leader sends it to its active session as an unprompted
- * turn. `topicText` is shown to the model and stored on the trigger message.
+ * A short in-character reaction to a touch on the stage, sent as an unprompted turn. `topicText` is shown to the model and stored on the trigger message.
  */
 export interface ChatReactionPayload {
+  /** The stage session that the line was decided for. */
+  sessionId: string
   /** The reaction that the touch reaction policy chose. A poke protest gets its own instruction. */
   kind: ReactionKind
   /** Model-facing description of the touch, for example `petted your head`. It is the only data in the trigger. */
@@ -1626,7 +1629,8 @@ export const useChatStore = defineStore('chat', () => {
   situationStore.observeChat(runtime.hooks, {
     sending: () => sending.value,
     pendingQueuedSendCount: () => pendingQueuedSendCount.value,
-    activeSessionId: () => activeSessionId.value,
+    stageSessionId: () => chatSession.stageSessionId,
+    ensureStageSession: () => chatSession.ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
     submitNotice: request => notices.execute(request),
@@ -2076,7 +2080,11 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  /** Starts one request. A user send first cancels the unprompted turns of its session, queued or generating. */
+  /**
+   * Starts one request. A user send first cancels the lines that the character on stage started herself, queued or
+   * generating. One to another character does too, because she never talks over the user's own chat. A background task and
+   * a scene reply do not speak to the user, so they cancel only the lines of their own session.
+   */
   function startSend(payload: ChatSendPayload, voice = false, extra: HostSendOptions = {}, unprompted?: UnpromptedSend, storedNotice?: StoredNoticeTarget): ReturnType<typeof runtime.submit> {
     const messageId = payload.messageId ?? nanoid()
     // The card that wrote the text reaches the runtime one way, in the options of the send. A press of a card names it in
@@ -2089,15 +2097,16 @@ export const useChatStore = defineStore('chat', () => {
 
     if (!unprompted) {
       // The runtime keeps a partly spoken unprompted reply as an interrupted message, like any cancelled reply.
+      const fromUser = !storedNotice && !cardSend.background && isOwnerSession(payload.sessionId)
       for (const pending of requests.values()) {
-        if (pending.origin === 'unprompted' && pending.sessionId === payload.sessionId)
+        if (pending.origin === 'unprompted' && (fromUser || pending.sessionId === payload.sessionId))
           void cancelTurn({ sessionId: pending.sessionId, turnId: pending.turnId })
       }
     }
 
     const abort = new AbortController()
     let invoked: Recipe[] = []
-    const request = trackForegroundSend({ sessionId: payload.sessionId, turnId: messageId, origin: unprompted ? 'unprompted' : 'user' }, abort, async () => {
+    const request = trackForegroundSend({ sessionId: payload.sessionId, turnId: messageId, origin: unprompted || storedNotice ? 'unprompted' : 'user' }, abort, async () => {
       // A keyword invokes its recipes like slash commands. A decision among them judges with the judgment tool.
       // An unprompted turn carries no words of the owner, so its topic text invokes nothing.
       // The recipes and the memory index come from IndexedDB, so the first send of a window waits until they are read.
@@ -2108,7 +2117,13 @@ export const useChatStore = defineStore('chat', () => {
       for (const recipe of invoked)
         noteRecipeUse(payload.sessionId, messageId, cardSend.sentByCard, recipe.id)
       return prepareSend({ ...payload, messageId }, abort.signal, voice, { ...cardSend, skills: invokedSkillsOf(invoked) }, invoked, unprompted)
-    }, options => storedNotice ? runtime.submitNotice(storedNotice, options) : runtime.submit(payload.text, options, payload.sessionId))
+    }, (options) => {
+      // Preparation waits for storage and the provider. A line of a character who left the stage meanwhile stays unsaid.
+      if ((unprompted || storedNotice) && !chatSession.isStageSession(payload.sessionId))
+        abort.abort(new DOMException('The character left the stage', 'AbortError'))
+      abort.signal.throwIfAborted()
+      return storedNotice ? runtime.submitNotice(storedNotice, options) : runtime.submit(payload.text, options, payload.sessionId)
+    })
     // A background recipe starts once the owner's message is stored, so its task never runs for a refused send.
     void request.accepted.then(() => {
       const starts = new Map<string, Promise<boolean>>()
@@ -2162,7 +2177,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * Starts a turn without user input in the leader's active session and resolves with its outcome.
+   * Starts a turn without user input in the stage session that the line was decided for, and resolves with its outcome.
    *
    * Use when:
    * - The situation store runs a line that the character mind decided. Only the controls handed to `observeChat`
@@ -2174,13 +2189,13 @@ export const useChatStore = defineStore('chat', () => {
    *
    * Returns:
    * - `spoken` with the reply text, `declined` when the model stayed silent (one control record is stored),
-   *   `cancelled` when a user turn or a cancellation replaced it, or `failed` with the error. A failure adds no
-   *   error message to the chat.
+   *   `cancelled` when a user turn or a cancellation replaced it or its character left the stage before it ran, or
+   *   `failed` with the error. A failure adds no error message to the chat.
    */
   function submitUnprompted(payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> {
     const reason = payload.reason ?? { kind: 'notify', category: 'urgent' } satisfies NonNullable<ChatUnpromptedPayload['reason']>
 
-    return startUnprompted(payload.messageId ?? nanoid(), t('base.prompt.unprompted-trigger', { reason: payload.topicText }), {
+    return startUnprompted(payload.sessionId, payload.messageId ?? nanoid(), t('base.prompt.unprompted-trigger', { reason: payload.topicText }), {
       trigger: { topicKey: payload.topicKey, text: payload.topicText, kind: reason.kind },
       instruction: unpromptedInstruction(t(payload.widget ? 'base.prompt.unprompted-widget' : unpromptedInstructionKeys[reason.category])),
       supplement: payload.supplement,
@@ -2188,7 +2203,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * Starts a short in-character reaction to a touch on the stage in the leader's active session.
+   * Starts a short in-character reaction to a touch on the stage in the stage session that the line was decided for.
    *
    * Use when:
    * - The situation leader's touch reaction policy decides that she reacts to a pet or a poke burst.
@@ -2204,15 +2219,14 @@ export const useChatStore = defineStore('chat', () => {
   function submitReaction(payload: ChatReactionPayload): Promise<ChatUnpromptedResult> {
     const protest = payload.kind === 'poke-protest'
 
-    return startUnprompted(`reaction:${payload.eventId}`, t('base.prompt.reaction-trigger', { touch: payload.topicText }), {
+    return startUnprompted(payload.sessionId, `reaction:${payload.eventId}`, t('base.prompt.reaction-trigger', { touch: payload.topicText }), {
       trigger: { topicKey: TOUCH_TOPIC_KEY, text: payload.topicText, kind: protest ? 'touch-poke' : 'touch-pet' },
       instruction: t(protest ? 'base.prompt.reaction-protest' : 'base.prompt.reaction'),
     })
   }
 
   /** Runs one unprompted turn with the trigger message `text`. */
-  function startUnprompted(messageId: string, text: string, unprompted: UnpromptedSend): Promise<ChatUnpromptedResult> {
-    const sessionId = activeSessionId.value
+  function startUnprompted(sessionId: string, messageId: string, text: string, unprompted: UnpromptedSend): Promise<ChatUnpromptedResult> {
     const key = JSON.stringify([sessionId, messageId])
     unpromptedTurns.add(key)
     const request = startSend({ sessionId, messageId, text }, false, {}, unprompted)

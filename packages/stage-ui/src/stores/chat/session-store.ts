@@ -93,6 +93,23 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const [characterId] = characterMembersOf(sessionId)
     return characterId || cards.activeCardId || 'default'
   }
+
+  /**
+   * Whether a session is a stage session: the character on stage is one of its members. Only such a session feeds her
+   * mind and her state, moves her body, and carries her situation in its prompt. The answer changes when another
+   * character takes the stage, so a caller asks again after it waited.
+   */
+  function isStageSession(sessionId: string): boolean {
+    const stageCharacterId = cards.activeCardId
+    return !!stageCharacterId && characterMembersOf(sessionId).includes(stageCharacterId)
+  }
+
+  /**
+   * The conversation that a line she starts herself goes to: the open one of the character on stage, whatever chat a
+   * window shows. Empty before she has one; {@link ensureStageSession} creates it.
+   */
+  const stageSessionId = computed(() => getCharacterIndex(cards.activeCardId)?.activeSessionId ?? '')
+
   /**
    * Append a write task to the persist queue. Tasks always run sequentially
    * regardless of whether prior tasks rejected — but rejections propagate to
@@ -1053,6 +1070,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     }
   }
 
+  /** Resolves {@link stageSessionId}, and creates and loads that conversation when the character on stage has none. */
+  function ensureStageSession(): Promise<string> {
+    return useChatSessionStore(pinia).ensureCharacterSession(cards.activeCardId)
+  }
+
   function seedWindowCharacterFromSession(sessionId: string) {
     if (!sessionId)
       return
@@ -1530,6 +1552,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     sessionMetas,
     characterMembersOf,
     personaOf,
+    isStageSession,
+    stageSessionId,
     getSessionGeneration,
     bumpSessionGeneration,
     getSessionGenerationValue,
@@ -1554,6 +1578,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     characterSessionIds,
     ensureCurrentSession,
     ensureCharacterSession,
+    ensureStageSession,
   }
 }, {
   synced: {

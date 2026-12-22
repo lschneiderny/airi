@@ -120,6 +120,10 @@ interface CatalogModel { id: string, inputModalities?: string[], contextLength?:
 const consciousnessModels = vi.hoisted(() => ({ value: [{ id: 'gpt-test', metadata: { abilities: { vision: false } } }] as CatalogModel[] }))
 
 const activeSessionIdRef = ref('session-1')
+/** The card of the character on stage. */
+const stageCard = ref('alice')
+/** The open conversation of each character, as the session index holds it. */
+const OPEN_SESSIONS: Record<string, string> = { alice: 'session-1', bob: 'session-2' }
 const activeProviderRef = ref('mock-provider')
 const cardSelections = new Map<string, { provider: string, model: string }>()
 /** Card temperatures by card id. A card without one is not in the card store, as in every other test. */
@@ -211,8 +215,11 @@ vi.mock('./chat/session-store', () => ({
     sessionMessages,
     sessionMetas,
     characterMembersOf: (sessionId: string) => characterMembersOfMeta(sessionMetas[sessionId]),
-    // The real store falls back to the active card, which the card store mock below fixes as 'alice'.
-    personaOf: (sessionId: string) => characterMembersOfMeta(sessionMetas[sessionId])[0] || 'alice',
+    // The real store falls back to the active card.
+    personaOf: (sessionId: string) => characterMembersOfMeta(sessionMetas[sessionId])[0] || stageCard.value,
+    isStageSession: (sessionId: string) => characterMembersOfMeta(sessionMetas[sessionId]).includes(stageCard.value),
+    stageSessionId: computed(() => OPEN_SESSIONS[stageCard.value] ?? ''),
+    ensureStageSession: async () => OPEN_SESSIONS[stageCard.value],
     storeMessage: async (sessionId: string, message: ChatHistoryItem & { id: string }) => {
       if (message.role === 'assistant')
         await persistAssistantMessageMock(sessionId, message)
@@ -332,7 +339,7 @@ const cardPrompt = vi.hoisted(() => ({ value: 'system prompt' }))
 vi.mock('./modules/airi-card', () => ({
   useAiriCardStore: () => ({
     activeCard: undefined,
-    activeCardId: 'alice',
+    get activeCardId() { return stageCard.value },
     // No card carries a character profile, so the character-state store uses the default one.
     cards: new Map(),
     // A leading character-state store subscribes to card deletion; no test here deletes a card.
@@ -580,6 +587,7 @@ describe('chat store contract', () => {
     traceRecords.length = 0
     stopTraceTransport = configureTraceTransport({ source: 'test', clock: 'mono:test', runtime: 'test', send: record => traceRecords.push(record) })
     activeSessionIdRef.value = 'session-1'
+    stageCard.value = 'alice'
     activeProviderRef.value = 'mock-provider'
     cardSelections.clear()
     cardTemperatures.clear()
@@ -3977,6 +3985,57 @@ describe('chat store contract', () => {
         { role: 'assistant', content: expect.stringContaining('Oh, a QA topic!') },
       ])
       expect(controlRecords).toEqual([])
+    })
+
+    it('lands in the conversation of the character on stage, not in the chat that the leader window shows', async () => {
+      llmStreamMock.mockImplementation(replyWith(['Still there?']))
+      const chat = captureChatControls()
+      useChatStore()
+
+      activeSessionIdRef.value = 'session-2'
+      expect(await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'to-alice' })).toMatchObject({ status: 'spoken' })
+      expect(sessionMessages['session-1'].some(message => message.id === 'to-alice')).toBe(true)
+
+      activeSessionIdRef.value = 'session-1'
+      stageCard.value = 'bob'
+      expect(await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'to-bob' })).toMatchObject({ status: 'spoken' })
+      expect(sessionMessages['session-2'].some(message => message.id === 'to-bob')).toBe(true)
+      expect(sessionMessages['session-1'].some(message => message.id === 'to-bob')).toBe(false)
+    })
+
+    it('gives way when the user sends to another character, but not to a scene reply', async () => {
+      const signals: AbortSignal[] = []
+      const chat = captureChatControls()
+      const store = useChatStore()
+      sessionMetas['scene-session'] = { sessionId: 'scene-session', userId: 'local', characterId: 'bob', bindings: ['discord:channel:a'], createdAt: 1, updatedAt: 1 }
+      llmStreamMock
+        .mockImplementationOnce(holdUntilAborted(signals))
+        .mockImplementation(replyWith(['Sure.']))
+
+      const line = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'yielding-line' })
+      await vi.waitFor(() => expect(signals).toHaveLength(1))
+      await store.send({ sessionId: 'scene-session', text: 'hello from a channel' })
+      expect(signals[0].aborted).toBe(false)
+
+      await store.send({ sessionId: 'session-2', text: 'hi bob' })
+      expect(signals[0].aborted).toBe(true)
+      expect(await line).toEqual({ status: 'cancelled' })
+    })
+
+    it('stays unsaid when its character leaves the stage before the turn runs', async () => {
+      const loading = Promise.withResolvers<boolean>()
+      loadSessionMock.mockImplementationOnce(() => loading.promise)
+      const chat = captureChatControls()
+      useChatStore()
+
+      const line = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'late-line' })
+      await vi.waitFor(() => expect(loadSessionMock).toHaveBeenCalled())
+      stageCard.value = 'bob'
+      loading.resolve(true)
+
+      expect(await line).toEqual({ status: 'cancelled' })
+      expect(llmStreamMock).not.toHaveBeenCalled()
+      expect([...sessionMessages['session-1'], ...sessionMessages['session-2'] ?? []].some(message => message.id === 'late-line')).toBe(false)
     })
 
     // The mocked `t` returns the key, so the request holds the key of the instruction that was chosen.

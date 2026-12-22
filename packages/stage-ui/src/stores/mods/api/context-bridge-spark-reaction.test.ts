@@ -260,7 +260,8 @@ describe('widget spark reactions', () => {
     situation.observeChat(hooks, {
       sending: () => false,
       pendingQueuedSendCount: () => 0,
-      activeSessionId: () => 'session-1',
+      stageSessionId: () => 'session-1',
+      ensureStageSession: async () => 'session-1',
       submitUnprompted: payload => submitUnprompted(payload),
       submitReaction: async () => ({ status: 'failed', error: 'No reaction turns in this test' }),
       submitNotice: async () => ({ status: 'declined' }),

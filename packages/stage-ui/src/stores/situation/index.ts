@@ -132,8 +132,13 @@ export interface SituationChatControls {
   /** Raw `sending`: any turn generates, unprompted turns included. */
   sending: () => boolean
   pendingQueuedSendCount: () => number
-  /** The chat session of this window. Only its open threads may give the gate a reason to reach out. */
-  activeSessionId: () => string
+  /**
+   * The conversation of the character on stage, where every line that she starts goes, whatever chat a window shows.
+   * Only its open threads may give the gate a reason to reach out. Empty before she has one.
+   */
+  stageSessionId: () => string
+  /** Creates that conversation for a character who has none yet. */
+  ensureStageSession: () => Promise<unknown>
   submitUnprompted: (payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>
   /** Starts a touch reaction turn. */
   submitReaction: (payload: ChatReactionPayload) => Promise<ChatUnpromptedResult>
@@ -533,19 +538,27 @@ export const useSituationStore = defineStore('situation', () => {
   /** The mind's view of this moment, which a tick and a widget request carry. Prunes the threads first. */
   function voiceView(controls: SituationChatControls): VoiceView {
     const nowMs = Date.now()
+    const sessionId = controls.stageSessionId()
+    // A character who just took the stage can have no conversation yet. The chat store shares one creation between ticks.
+    if (!sessionId) {
+      void controls.ensureStageSession().catch((error) => {
+        console.warn('[situation] The character on stage has no conversation:', errorMessageFrom(error) ?? 'unknown error')
+      })
+    }
     return {
       run: voiceRun.run,
       situation: current.value,
       threads: { threads: threadLedger.prune(nowMs) },
       local: localTimeFor(nowMs),
-      sessionId: controls.activeSessionId(),
+      sessionId,
       signals: gateSignals(controls, nowMs),
       settings: gateSettings(),
       // The bridge runs for as long as this window leads, so every tick has it. Without a reading yet the timing
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
-      // A line's turn is pending until its result arrives: after its first literal, and also after a demotion.
-      unpromptedPending: slot.pending,
+      // A line's turn is pending until its result arrives: after its first literal, and also after a demotion. No line
+      // can start without a conversation either, so a widget request waits for it like for a pending turn.
+      unpromptedPending: slot.pending || !sessionId,
       noticeTarget: controls.noticeTarget(),
     }
   }
@@ -677,18 +690,20 @@ export const useSituationStore = defineStore('situation', () => {
 
   /**
    * Folds a touch into the situation and returns what the touch reaction policy needs to see of it and of the voice
-   * channel. Returns `null` in a follower window and while the gate does not run: nobody could speak the line. The
+   * channel. Returns `null` in a follower window, while the gate does not run, and before the character on stage has a
+   * conversation: nobody could speak the line. The
    * caller must not also {@link ingest} the same touch.
    */
   function observeTouch(observation: TouchObservation): TouchVoiceView | null {
     ingest(observation)
     const controls = chat
-    if (!leading.value || !controls || gateTicker === undefined)
+    const sessionId = controls?.stageSessionId()
+    if (!leading.value || !controls || !sessionId || gateTicker === undefined)
       return null
     return touchVoiceView({
       touch: observation,
       situation: current.value,
-      sessionId: controls.activeSessionId(),
+      sessionId,
       signals: gateSignals(controls, Date.now()),
       settings: gateSettings(),
     })
@@ -727,12 +742,13 @@ export const useSituationStore = defineStore('situation', () => {
         slot.answer(turnId, { status: 'failed', error: 'The gate loop does not run' })
       return Promise.resolve('failed')
     }
-    const sessionId = controls.activeSessionId()
+    // The line stays in the conversation it was decided for, also when another character takes the stage meanwhile.
+    const sessionId = line.kind === 'notice' ? line.request.sessionId : controls.stageSessionId()
     if (line.kind === 'reaction') {
       const event = current.value.events.find(candidate => candidate.id === line.eventId)
       if (!event)
         return Promise.resolve('failed')
-      return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitReaction({ kind: line.reaction, topicText: event.text, eventId: line.eventId }), {
+      return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitReaction({ sessionId, kind: line.reaction, topicText: event.text, eventId: line.eventId }), {
         start: () => {
           current.value = markShown(current.value, [event.id], Date.now())
         },
@@ -748,6 +764,7 @@ export const useSituationStore = defineStore('situation', () => {
       // The chat message id is the request's turn id, which the widget's CALL handlers listen to. The topic is
       // addressed at the first literal, so a declined, cancelled, or failed line leaves the notify for her to raise.
       return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitUnprompted({
+        sessionId,
         widget: true,
         topicKey: line.topicKey,
         topicText: unpromptedTopicText(line.topicKey, line.topicText, true),
@@ -763,6 +780,7 @@ export const useSituationStore = defineStore('situation', () => {
     // The chat message id is the store's own; the mind's turn id names the line only between the mind and this store.
     const messageId = nanoid()
     return slot.run({ chatTurnId: messageId, sessionId, line }, () => controls.submitUnprompted({
+      sessionId,
       topicKey,
       topicText: unpromptedTopicText(topicKey, line.topicText, aboutNotify),
       reason,

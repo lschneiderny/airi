@@ -109,7 +109,8 @@ function createChatControls() {
   const controls: SituationChatControls = {
     sending: () => false,
     pendingQueuedSendCount: () => 0,
-    activeSessionId: () => 'session-1',
+    stageSessionId: () => 'session-1',
+    ensureStageSession: async () => 'session-1',
     submitUnprompted,
     submitReaction: async () => ({ status: 'spoken', text: 'Hey!' }),
     submitNotice: async () => ({ status: 'declined' }),

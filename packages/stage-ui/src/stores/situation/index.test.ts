@@ -165,15 +165,17 @@ const extractionProvider: GenerationProvider = {
  * session holds `state.messages`, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTarget: NoticeTarget | null } = { sending: false, queued: 0, messages: [], noticeTarget: null }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTarget: NoticeTarget | null, stageSession: string } = { sending: false, queued: 0, messages: [], noticeTarget: null, stageSession: 'session-1' }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
+  const ensureStageSession = vi.fn(async (): Promise<unknown> => state.stageSession)
   const stream = vi.fn<LlmStream>(async () => {})
   const controls: SituationChatControls = {
     sending: () => state.sending,
     pendingQueuedSendCount: () => state.queued,
-    activeSessionId: () => 'session-1',
+    stageSessionId: () => state.stageSession,
+    ensureStageSession: () => ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
     submitNotice: request => submitNotice(request),
@@ -183,7 +185,7 @@ function createChatControls() {
     extractionSelection: async () => ({ provider: extractionProvider, model: 'chat-model', characterName: 'Airi' }),
     stream: (...args) => stream(...args),
   }
-  return { state, controls, submitUnprompted, submitReaction, submitNotice, stream }
+  return { state, controls, ensureStageSession, submitUnprompted, submitReaction, submitNotice, stream }
 }
 
 /** Emits the hooks of one finished user turn, as the chat runtime does. */
@@ -955,6 +957,40 @@ describe('situation gate loop', () => {
     const { open: _open, ...identity } = target
     return { ...identity, turnId: messageId, messageId, source: 'recipe:Research', acceptedAtMs: Date.now() }
   }
+
+  it('reaches out in the conversation of the character on stage, and in the new one\'s after a stage switch', async () => {
+    const { chat } = startQuietLeader()
+    offerUrgentTopic('Doorbell')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + FLOOR_MS)
+    expect(chat.submitUnprompted.mock.lastCall?.[0]).toMatchObject({ sessionId: 'session-1' })
+    chat.submitUnprompted.mockClear()
+
+    chat.state.stageSession = 'session-of-the-next-character'
+    offerUrgentTopic('Parcel')
+    await vi.advanceTimersByTimeAsync(FLOOR_MS)
+    expect(chat.submitUnprompted.mock.lastCall?.[0]).toMatchObject({ sessionId: 'session-of-the-next-character' })
+  })
+
+  it('creates a conversation for a new stage character without one, and holds a widget line until it exists', async () => {
+    const { store, chat } = startQuietLeader()
+    chat.state.stageSession = ''
+    const created = Promise.withResolvers<void>()
+    chat.ensureStageSession.mockImplementation(async () => {
+      await created.promise
+      chat.state.stageSession = 'new-session'
+      return 'new-session'
+    })
+
+    const reaction = store.requestVoice({ turnId: 'spark:widget-1', topicKey: 'notify:plugin:widget:evt-1', topicText: 'Nice move', supplement: null, timeoutMs: 30_000 })
+    await nextGateTick()
+    expect(store.observeTouch({ kind: 'touch', gesture: 'poke', region: 'head', atMs: Date.now() })).toBeNull()
+    expect(chat.submitUnprompted).not.toHaveBeenCalled()
+
+    created.resolve()
+    await nextGateTick()
+    expect(await reaction).toMatchObject({ status: 'spoken' })
+    expect(chat.submitUnprompted.mock.lastCall?.[0]).toMatchObject({ sessionId: 'new-session', widget: true })
+  })
 
   it('announces a stored result with reach-outs off, without an unanswered opening', async () => {
     const { store, chat, observability } = startQuietLeader()
@@ -2191,7 +2227,7 @@ describe('situation gate loop', () => {
     await expect(store.speak(turnId, line)).resolves.toBe('spoken')
 
     expect(chat.submitReaction).toHaveBeenCalledOnce()
-    expect(chat.submitReaction).toHaveBeenCalledWith({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: line.eventId })
+    expect(chat.submitReaction).toHaveBeenCalledWith({ sessionId: 'session-1', kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: line.eventId })
     // The trigger message carries the touch, so the block of the reaction's own request does not list it again.
     expect(touchEvent(store)?.shownAtMs).toBe(Date.now())
     expect(await reactionOutcomes(observability)).toEqual({ spoken: 1, declined: 0, cancelled: 0, failed: 0, refused: 0 })
