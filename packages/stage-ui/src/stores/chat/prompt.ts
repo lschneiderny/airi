@@ -25,6 +25,11 @@ export interface ChatPromptInput {
    */
   forScript?: boolean
   /**
+   * The turn belongs to a task working set, which sends only its own history. The prompt then has no memory index, no
+   * toolset prompt, and no evidence of the conversation, because all of them come from outside the task.
+   */
+  taskScoped?: boolean
+  /**
    * Host-written text that follows the character prompt, for example the steps of a recipe in its own session.
    * It starts with its own blank line and stays the same for every run there, so the prefix stays cacheable.
    */
@@ -114,8 +119,7 @@ export function useChatPrompt() {
     if (input.forScript)
       return [format, { id: 'card', text: cardStore.getPersona(input.characterId) + (input.cardSupplement ?? '') }, register]
 
-    const memoryEntries = memory.enabled ? memory.indexEntriesFor(input.characterId) : []
-    return [
+    const contract: PromptSegment[] = [
       format,
       { id: 'card', text: cardStore.getSystemPrompt(input.characterId) + (input.cardSupplement ?? '') },
       register,
@@ -123,6 +127,13 @@ export function useChatPrompt() {
       // Empty while no clip is exposed, so the segment then renders nothing and the prompt keeps its bytes. The clips are
       // those of the body on stage, so another character does not get them.
       { id: 'actions', text: input.characterId === runtimeConfig.resolveStageCharacter()?.characterId ? stageActions.value : '' },
+    ]
+    if (input.taskScoped)
+      return [...contract, ...(input.stickers ? [stickerPromptSegment(input.stickers)] : [])]
+
+    const memoryEntries = memory.enabled ? memory.indexEntriesFor(input.characterId) : []
+    return [
+      ...contract,
       memory.enabled
         ? { id: 'memory', header: composeMemoryHeader(memoryEntries.length > 0, { approvals: input.memoryApprovals, recipes: input.recipeProposals }), text: memoryEntries }
         : { id: 'memory', text: [] },

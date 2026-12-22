@@ -1,6 +1,7 @@
 import type {} from 'pinia-plugin-synced'
 
-import type { ChatHistoryItem, ChatPartWake } from '../../types/chat'
+import type { TaskContextOwner } from '../../libs/task-context-storage'
+import type { ChatHistoryItem } from '../../types/chat'
 import type { ChatSessionImportOrigin, ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -14,6 +15,7 @@ import { withDataChange } from '../../database/lock'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { chatAssetIdsOf, inlineChatAssets } from '../../libs/chat-assets'
 import { captureAnalyticsEvent } from '../../libs/product-signals'
+import { taskContextOwner } from '../../libs/task-context-storage'
 import { useWindowCharacterStore } from '../character/window-character'
 import { useAiriCardStore } from '../modules/airi-card'
 import { characterMembersOfMeta } from './session-members'
@@ -397,25 +399,48 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   /**
    * Stores what a card wrote back to one part of a stored reply. `partId` names the part as the bubble reads it: the id
    * of a part slice, or `slice:<index>` for a stored shape of today. The questions of today keep the state as their
-   * answers. It ignores a reply that the session no longer has, and a part that holds no state.
+   * answers. `ended` marks the part as ended, and `mixed` sets the mark that no later call removes.
    *
-   * `life` marks the part as ended, or sets or removes (null) the wake that its card asked for, or sets the mark `mixed`,
-   * which no later call removes.
+   * A write of the card runtime names its version `rev` and the version `after` that its event read. The part takes it
+   * only on that version, so an older write never lands after a newer one.
+   *
+   * Resolves to `stored` after durable storage, also of a write that landed in memory before, to `stale` when the part is
+   * on another version, to `gone` when the session, the reply, or the part is not there, and to `unloaded` when the
+   * messages of a known session are not read yet, so the caller can try again.
    */
-  async function storePartState(sessionId: string, messageId: string, partId: string, state: unknown, text: string, life?: { ended?: true, wake?: ChatPartWake | null, mixed?: true }) {
+  async function storePartState(sessionId: string, messageId: string, partId: string, state: unknown, text: string, change?: { ended?: true, mixed?: true, rev?: string, after?: string }): Promise<'stored' | 'stale' | 'gone' | 'unloaded'> {
+    if (!sessionMetas.value[sessionId])
+      return 'gone'
     const messages = sessionMessages.value[sessionId]
-    const index = messages?.findIndex(message => message.id === messageId) ?? -1
-    const message = messages?.[index]
-    if (!messages || message?.role !== 'assistant' || !message.slices)
-      return
+    if (!messages)
+      return 'unloaded'
+    const index = messages.findIndex(message => message.id === messageId)
+    const message = messages[index]
+    if (message?.role !== 'assistant' || !message.slices)
+      return 'gone'
     const position = partId.startsWith('slice:') ? Number(partId.slice('slice:'.length)) : -1
+    const part = message.slices.find(slice => slice.type === 'part' && slice.id === partId)
+    if (change?.rev && part?.type === 'part') {
+      // The write is in memory already, and its save can have failed, so it saves again before it counts as stored.
+      if (part.rev === change.rev) {
+        await persistSession(sessionId)
+        return 'stored'
+      }
+      if (part.rev !== change.after)
+        return 'stale'
+    }
     let changed = false
     const slices = toRaw(message.slices).map((slice, sliceIndex) => {
       if (slice.type === 'part' && slice.id === partId) {
         changed = true
-        const { wake: storedWake, ...rest } = toRaw(slice)
-        const wake = life?.wake === undefined ? storedWake : life.wake ?? undefined
-        return { ...rest, state, text, ...(life?.ended ? { ended: true as const } : {}), ...(wake ? { wake } : {}), ...(life?.mixed ? { mixed: true as const } : {}) }
+        return {
+          ...toRaw(slice),
+          state,
+          text,
+          ...(change?.ended ? { ended: true as const } : {}),
+          ...(change?.mixed ? { mixed: true as const } : {}),
+          ...(change?.rev ? { rev: change.rev } : {}),
+        }
       }
       if (slice.type === 'choices' && sliceIndex === position && Array.isArray(state) && state.every(answer => typeof answer === 'string')) {
         changed = true
@@ -424,10 +449,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       return slice
     })
     if (!changed)
-      return
+      return 'gone'
     // Spreading a reactive message copies its nested arrays as proxies, which `structuredClone` rejects later.
     replaceSessionMessages(sessionId, toRaw(messages).with(index, { ...toRaw(message), slices }), { persist: false })
     await persistSession(sessionId)
+    return 'stored'
   }
 
   /** Replaces the history of a loaded session. Resolves after durable storage. */
@@ -671,7 +697,10 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       sessions: {},
     }
     characterIndex.sessions[sessionId] = meta
-    if (options?.setActive !== false)
+    // `setActive: false` keeps the selection of the window. A character without an opened session still opens this
+    // one, so a later call reuses it and creates no second conversation.
+    const characterHasNoSession = !sessionMetas.value[characterIndex.activeSessionId]
+    if (options?.setActive !== false || (characterHasNoSession && opensByDefault(meta) && !meta.bindings?.length && !meta.recipeId))
       characterIndex.activeSessionId = sessionId
     index.value.characters[characterId] = characterIndex
 
@@ -910,10 +939,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     await enqueuePersist(async () => {
       const deleted: string[] = []
       for (const sessionId of ids) {
-        if (!sessionMetas.value[sessionId])
+        const meta = sessionMetas.value[sessionId]
+        if (!meta)
           continue
         try {
-          await chatSessionsRepo.deleteSession(sessionId)
+          await chatSessionsRepo.deleteSession(sessionId, taskContextOwner(meta))
           deleted.push(sessionId)
         }
         catch (error) {
@@ -1237,15 +1267,15 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     // One task of the queue deletes the records and the state. What is queued meanwhile, such as a save or a pin, is
     // dropped, so it does not bring back a record or a title that is already deleted.
     resetting = enqueuePersist(async () => {
-      const sessionIds = new Set<string>()
+      const sessions = new Map<string, TaskContextOwner>()
       if (index.value?.userId === PROFILE_CHAT_SCOPE_ID) {
         for (const character of Object.values(index.value.characters)) {
-          for (const sessionId of Object.keys(character.sessions))
-            sessionIds.add(sessionId)
+          for (const [sessionId, meta] of Object.entries(character.sessions))
+            sessions.set(sessionId, taskContextOwner(meta))
         }
       }
-      for (const sessionId of sessionIds)
-        await chatSessionsRepo.deleteSession(sessionId)
+      for (const [sessionId, owner] of sessions)
+        await chatSessionsRepo.deleteSession(sessionId, owner)
 
       sessionMessages.value = {}
       sessionMetas.value = {}
@@ -1364,7 +1394,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const characterIndex = index.value?.characters[meta.characterId]
     if (characterIndex)
       delete characterIndex.sessions[sessionId]
-    await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId))
+    await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId, taskContextOwner(meta)))
     await persistIndex()
     return true
   }
@@ -1376,7 +1406,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const characterId = parentMeta.characterId
     const parentMessages = getSessionMessages(options.fromSessionId)
     const forkIndex = options.atIndex ?? parentMessages.length
-    const nextMessages = parentMessages.slice(0, forkIndex)
+    // A message id belongs to one chat, so the copies of a branch get their own ids and reply links.
+    const copiedIds = new Map(parentMessages.slice(0, forkIndex).flatMap(message => message.id ? [[message.id, nanoid()] as const] : []))
+    const nextMessages = parentMessages.slice(0, forkIndex).map(message => ({
+      ...message,
+      ...(message.id ? { id: copiedIds.get(message.id) } : {}),
+      ...(message.replyToMessageId ? { replyToMessageId: copiedIds.get(message.replyToMessageId) ?? message.replyToMessageId } : {}),
+    }))
     // A branch keeps its parent's scene. Recovery never treats it as the scene's root session.
     return await createSession(characterId, {
       setActive: false,

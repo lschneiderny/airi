@@ -1,15 +1,20 @@
-import type { ChatPartWake } from '../../types/chat'
+import type { CardLedger, CardPlace } from './card-ledger'
+import type { CardLedgerStore } from './card-timer-scheduler'
 import type { CardPartHost } from './part-runtime'
 import type { CardEffects, CardEvent, CardScript } from './script'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { placeOf } from './card-ledger'
+import { CardTimerScheduler } from './card-timer-scheduler'
 import { CardPartRuntime } from './part-runtime'
 
-/** A part in memory, whose script records each event and answers with `on`. */
-function createPart(on: (event: CardEvent) => CardEffects) {
+const place: CardPlace = { sessionId: 'chat', messageId: 'reply', partId: 'part', kind: 'recipe/timer/timer' }
+
+/** A part in memory whose timers run from a ledger in memory. Its script records each event and answers with `on`. */
+async function createPart(on: (event: CardEvent) => CardEffects) {
   const events: string[] = []
-  const part: { data: unknown, text: string, wake?: ChatPartWake } = { data: {}, text: '' }
+  const book: { ledger: CardLedger } = { ledger: { entries: [] } }
   const script = {
     explainOn: (event: CardEvent) => {
       events.push(event.name)
@@ -17,27 +22,55 @@ function createPart(on: (event: CardEvent) => CardEffects) {
     },
     storage: () => undefined,
   } as unknown as CardScript
+  const store: CardLedgerStore = {
+    read: async () => structuredClone(book.ledger),
+    transact: async (run) => {
+      const next = structuredClone(book.ledger)
+      const result = run(next)
+      book.ledger = next
+      return { result, ledger: structuredClone(next) }
+    },
+  }
+  function unless<T>(result: T | 'stale') {
+    return result === 'stale' ? undefined : result
+  }
   const host: CardPartHost = {
     script: vi.fn(async () => ({ script })),
-    read: () => ({ ...part }),
-    write: async (change) => {
-      if (change.wake !== undefined)
-        part.wake = change.wake ?? undefined
-    },
+    read: () => ({ data: {}, text: '' }),
+    apply: async (change, work) => unless(await schedulerOf().apply(place, change, {}, work, { context: 'test' })),
     capability: () => 'missing',
     purpose: () => '',
-    stored: async () => undefined,
-    store: async () => {},
-    hold: () => {},
-    allowAlways: async () => {},
+    withStored: async use => (await use(undefined)).result,
+    allowAlways: async () => false,
+    end: async (work) => {
+      await schedulerOf().end(work)
+    },
+    take: async (budget, call) => unless(await schedulerOf().take(budget, call)) ?? false,
     ask: async () => ({ error: '' }),
     fetch: async () => ({ error: '' }),
     report: () => {},
+    act: () => {},
   }
-  return { events, part, host, runtime: new CardPartRuntime(host) }
+  const runtime = new CardPartRuntime(host)
+  const scheduler: CardTimerScheduler = new CardTimerScheduler(store, {
+    context: 'test',
+    runtime: () => runtime,
+    firable: () => 'fire',
+    placeOf: async record => placeOf(record),
+    endFire: async (fire, outcome) => {
+      await scheduler.endFire(fire, outcome)
+    },
+    publish: () => {},
+  })
+  // The host reaches the scheduler through this function, because the scheduler needs the runtime of the host.
+  function schedulerOf() {
+    return scheduler
+  }
+  await scheduler.start()
+  return { events, book, host, runtime, scheduler }
 }
 
-describe('the wake of a card', () => {
+describe('the timer of a card', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
@@ -49,15 +82,15 @@ describe('the wake of a card', () => {
   // ROOT CAUSE:
   // The timer forgot its wake before the event of the wake was stored. A look for wakes at that moment, for example when
   // a character came back from the recycle bin, found the wake in the part and armed it again, so it fired twice.
-  it('fires once when the part resumes while its event still runs', async () => {
-    const { events, host, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+  it('fires once when the ledger is armed again while its event still runs', async () => {
+    const { events, host, runtime, scheduler } = await createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
     await runtime.dispatch({ name: 'start' }, 'hand')
     const script = await host.script(false)
     const loading = Promise.withResolvers<typeof script>()
     vi.mocked(host.script).mockReturnValueOnce(loading.promise)
     await vi.advanceTimersByTimeAsync(1000)
 
-    await runtime.resume()
+    await scheduler.start()
     await vi.advanceTimersByTimeAsync(0)
     loading.resolve(script)
     await vi.advanceTimersByTimeAsync(1000)
@@ -67,8 +100,8 @@ describe('the wake of a card', () => {
 
   // ROOT CAUSE:
   // A wake whose timer had ended fired also when an event before it in the queue had set another one.
-  it('does not fire a wake that an earlier event replaced', async () => {
-    const { events, host, runtime } = createPart(event => event.name === 'due' ? {} : { wake: { after: 1000, name: 'due' } })
+  it('does not fire a time that an earlier event replaced', async () => {
+    const { events, host, runtime } = await createPart(event => event.name === 'due' ? {} : { wake: { after: 1000, name: 'due' } })
     await runtime.dispatch({ name: 'start' }, 'hand')
     const script = await host.script(false)
     const loading = Promise.withResolvers<typeof script>()
@@ -85,59 +118,64 @@ describe('the wake of a card', () => {
 
   // ROOT CAUSE:
   // The event of a wake was told from another one by its time alone, so the old event also took a wake with the same time.
-  it('does not take a wake with the same time that an earlier event set', async () => {
-    const { events, host, runtime } = createPart(event => event.name === 'start'
-      ? { wake: { after: 1000, name: 'due' } }
-      : event.name === 'again' ? { wake: { after: 500, name: 'other' } } : {})
+  it('fires a timer once when an earlier event set it again to the same time', async () => {
+    const values: unknown[] = []
+    const { host, runtime } = await createPart((event) => {
+      if (event.name === 'due')
+        values.push(event.value)
+      return event.name === 'start'
+        ? { wake: { after: 2000, name: 'due', value: 'old' } }
+        : event.name === 'again' ? { wake: { after: 1000, name: 'due', value: 'new' } } : {}
+    })
     await runtime.dispatch({ name: 'start' }, 'hand')
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(1000)
     const writing = Promise.withResolvers<void>()
-    const { write } = host
-    vi.spyOn(host, 'write').mockImplementationOnce(async (change) => {
-      await write(change)
+    const { apply } = host
+    vi.spyOn(host, 'apply').mockImplementationOnce(async (change, work) => {
       await writing.promise
+      return apply(change, work)
     })
     const again = runtime.dispatch({ name: 'again' }, 'hand')
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(1000)
     writing.resolve()
     await again
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(events).toEqual(['start', 'again', 'other'])
+    expect(values).toEqual(['new'])
   })
 
-  it('does not fire a wake that the part does not hold any more, as after the import of an older backup', async () => {
-    const { events, part, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+  it('does not fire a timer that the ledger does not hold any more', async () => {
+    const { events, book, runtime } = await createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
     await runtime.dispatch({ name: 'start' }, 'hand')
-    part.wake = undefined
+    book.ledger = { entries: [] }
     await vi.advanceTimersByTimeAsync(1000)
     expect(events).toEqual(['start'])
   })
 
   // ROOT CAUSE:
   // Nothing handled the failed event of a wake, so a full device ended in an unhandled rejection.
-  it('reports an event that could not be stored, and fires again after a restart', async () => {
-    const { events, host, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+  it('reports an event that could not be stored, and keeps its timer until it is recovered', async () => {
+    const { events, book, host, runtime, scheduler } = await createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : { update: { state: 'rang' } })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await runtime.dispatch({ name: 'start' }, 'hand')
-    vi.spyOn(host, 'write').mockRejectedValueOnce(new Error('The storage failed'))
+    vi.spyOn(host, 'apply').mockRejectedValueOnce(new Error('The storage failed'))
     await vi.advanceTimersByTimeAsync(1000)
     expect(warn).toHaveBeenCalledOnce()
+    expect(book.ledger.entries).toMatchObject([{ name: 'due', stalled: 'failed' }])
 
-    await runtime.resume()
-    await vi.advanceTimersByTimeAsync(0)
+    await scheduler.recover(timer => timer.stalled === 'failed')
     expect(events).toEqual(['start', 'due', 'due'])
   })
 
-  it('fires again after a restart of the part when its event could not run', async () => {
-    const { events, host, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+  it('keeps its timer when its event could not run, and fires it once it is recovered', async () => {
+    const { events, book, host, runtime, scheduler } = await createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
     await runtime.dispatch({ name: 'start' }, 'hand')
     vi.mocked(host.script).mockResolvedValueOnce(undefined)
     await vi.advanceTimersByTimeAsync(1000)
     expect(events).toEqual(['start'])
+    expect(book.ledger.entries).toMatchObject([{ name: 'due', stalled: 'failed' }])
 
-    await runtime.resume()
-    await vi.advanceTimersByTimeAsync(0)
+    await scheduler.recover(timer => timer.stalled === 'failed')
     expect(events).toEqual(['start', 'due'])
   })
 })

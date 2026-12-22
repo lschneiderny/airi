@@ -3,6 +3,7 @@ import type { InferOutput } from 'valibot'
 import type { globalAppConfigSchema } from '../configs/global'
 import type { Config } from '../libs/electron/persistence'
 
+import { DESKTOP_ERROR_SAMPLE_RATE } from '@proj-airi/stage-shared/analytics/sentry'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sentryMock = vi.hoisted(() => ({
@@ -42,8 +43,21 @@ describe('errorReporting', async () => {
     expect(sentryMock.init).toHaveBeenCalledWith(
       expect.objectContaining({
         dsn,
+        sampleRate: DESKTOP_ERROR_SAMPLE_RATE,
       }),
     )
+  })
+
+  it('sends a repeated error of one place once and drops a cancellation', () => {
+    const errorReporting = new ErrorReporting(createMockConfig({ errorReportingEnabled: true }))
+
+    errorReporting.start(dsn)
+
+    const options = sentryMock.init.mock.calls[0][0]
+    const event = { exception: { values: [{ type: 'TypeError', stacktrace: { frames: [{ filename: 'main.js', lineno: 1, colno: 1, function: 'tick' }] } }] } }
+    expect(options.beforeSend(event, {})).toBe(event)
+    expect(options.beforeSend(event, {})).toBeNull()
+    expect(options.beforeSend({}, { originalException: new DOMException('cancelled', 'AbortError') })).toBeNull()
   })
 
   it('drops reports when error reporting is disabled', () => {

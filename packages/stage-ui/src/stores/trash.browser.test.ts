@@ -19,7 +19,7 @@ import { memoryRepo } from '../database/repos/memory.repo'
 import { recipesRepo } from '../database/repos/recipes.repo'
 import { trashRepo, withTrashItemLock } from '../database/repos/trash.repo'
 import { storage } from '../database/storage'
-import { syncedRoles } from '../libs/pinia/synced-context'
+import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { TRASH_RETENTION_DAYS } from '../libs/trash-retention'
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from './character-state'
@@ -45,6 +45,8 @@ function createWindow(namespace: string, leadership: 'leader-only' | 'follower-o
   const pinia = createPinia()
   pinia.use(runtime.plugin)
   const app = createApp({}).use(pinia).use(PiniaColada)
+  // The cards and their timers run in the window that the coordination gives them to.
+  app.provide(injectKeyPiniaSynced, runtime)
   // Every window of the app creates the chat store, because the window that speaks runs its actions.
   const chat = app.runWithContext(() => useChatStore(pinia))
   const situation = useSituationStore(pinia)
@@ -123,9 +125,9 @@ function readChats(): string[] {
 function readChatsAtFirstDeletion() {
   const known = Promise.withResolvers<string[]>()
   const deleteSession = chatSessionsRepo.deleteSession
-  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementation(async (sessionId) => {
+  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementation(async (sessionId, owner) => {
     known.resolve(readChats())
-    await deleteSession(sessionId)
+    await deleteSession(sessionId, owner)
   })
   return known.promise
 }
@@ -224,24 +226,25 @@ describe('a character in the recycle bin', () => {
     const cardRuntime = useCardRuntimeStore(leader.pinia)
     const report = vi.fn()
     cardRuntime.onReport(report)
+    // The cards run after the coordination of the windows gives them to one window.
+    await vi.waitFor(() => expect(cardRuntime.timersReady).toBe(true))
     expect(await cardRuntime.dispatch({ sessionId: luna.sessionId, messageId: 'reply', partId: 'part', kind }, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
     const state = async () => (await chatSessionsRepo.getSession(luna.sessionId))?.messages.flatMap(message => message.role === 'assistant' ? message.slices : []).map(slice => slice.type === 'part' && slice.state)
 
     await settings.cards.removeCard(luna.id)
     // The timer fires in the recycle bin.
     await new Promise(resolve => setTimeout(resolve, 1_300))
-    // A restart, which looks for the timers of every chat.
-    await cardRuntime.resumeAll()
 
     expect(report).not.toHaveBeenCalled()
     expect(await state()).toEqual(['armed'])
-    expect(await storage.getItem(`local:card-wakes/${PROFILE_CHAT_SCOPE_ID}`)).toMatchObject({ entries: [{ sessionId: luna.sessionId }] })
+    expect(await storage.getItem(`local:card-wakes/${PROFILE_CHAT_SCOPE_ID}`)).toMatchObject({ entries: [{ sessionId: luna.sessionId, stalled: 'character' }] })
 
     expect(await settings.trash.restore({ kind: 'character', itemId: luna.id })).toBe(true)
-    await cardRuntime.resumeAll()
 
-    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: luna.sessionId, text: 'Time is up.' })))
+    // The timer comes back as a missed time: its event runs, and it makes up no call or report.
     await vi.waitFor(async () => expect(await state()).toEqual(['rang']))
+    await vi.waitFor(() => expect(cardRuntime.timers).toMatchObject([{ name: 'due', stalled: 'missed' }]))
+    expect(report).not.toHaveBeenCalled()
   })
 
   // ROOT CAUSE:

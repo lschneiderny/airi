@@ -20,6 +20,9 @@ export { ConversationCompact } from './messages/conversation-compact'
 
 export { formatTimePrefix } from './messages/datetime-prefix'
 export { renderConversationPreview } from './messages/preview'
+export { assertTaskRoundProvenance, projectTaskProviderContext } from './messages/task-provider-context'
+export type { TaskCompactJournal } from './messages/task-scoped-compact'
+export { TaskScopedCompact } from './messages/task-scoped-compact'
 export type { AssistantTurn, Citation, ContentSegment, Conversation, GenerationRound, ModelDecisionRecord, ProviderContinuation, SystemTurn, ToolExecution, ToolInvocation, Turn, UserTurn } from './messages/types'
 export { createChatHooks } from './runtime/agent-hooks'
 export { canonicalCueText } from './runtime/canonical-cue-text'
@@ -53,7 +56,7 @@ export {
   modelKey,
   streamFrom,
 } from './runtime/llm-service'
-export { decisionOptions, isBackgroundRecipe, judgeDecision, matchKeywordRecipes, MODEL_DECIDES_STEPS, usableRecipes } from './runtime/recipe'
+export { decisionOptions, isBackgroundRecipe, judgeDecision, matchKeywordRecipes, MODEL_DECIDES_STEPS, RECIPE_PERMISSION_KINDS, repeatedPermissionKinds, usableRecipes } from './runtime/recipe'
 export type { DecisionAction, DecisionOption, DecisionQuestion, Recipe, RecipeCard, RecipeContent, RecipeDecision, RecipeHostLane, RecipePermission } from './runtime/recipe'
 export { ChunkInvariantError, replayReply, replayReplyAtEveryChunking } from './runtime/reply-replay'
 export type { ReplyReplay } from './runtime/reply-replay'

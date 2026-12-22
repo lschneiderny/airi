@@ -122,9 +122,14 @@ function getMessageText(message: ChatHistoryItem): string {
  * ]))
  * // => '[Replying to: Earlier turn]\n'
  */
-function formatReplyPromptPrefix(replyToMessageId: string | undefined, messagesById: Map<string, ChatHistoryItem>): string {
+function formatReplyPromptPrefix(replyToMessageId: string | undefined, messagesById: Map<string, ChatHistoryItem>, exactReplyKeys?: ReadonlyMap<string, string>): string {
   if (!replyToMessageId)
     return ''
+
+  // The exact block already contains this reply. A key links to it without copying its text into a summary.
+  const exactKey = exactReplyKeys?.get(replyToMessageId)
+  if (exactKey)
+    return `[Replying to: exact task reference ${exactKey}]\n`
 
   const target = messagesById.get(replyToMessageId)
   if (!target)
@@ -139,11 +144,11 @@ function formatReplyPromptPrefix(replyToMessageId: string | undefined, messagesB
     : `[Replying to message: ${replyToMessageId}]\n`
 }
 
-function resolveReplyTargetId(replyToMessageId: string | undefined, messages: ChatHistoryItem[]): string | undefined {
+function resolveReplyTargetId(replyToMessageId: string | undefined, messages: ChatHistoryItem[], exactReplyKeys?: ReadonlyMap<string, string>): string | undefined {
   if (!replyToMessageId)
     return undefined
 
-  return messages.some(message => message.id === replyToMessageId)
+  return exactReplyKeys?.has(replyToMessageId) || messages.some(message => message.id === replyToMessageId)
     ? replyToMessageId
     : undefined
 }
@@ -204,12 +209,24 @@ export interface ChatOrchestratorSendOptions {
   model: string
   /** Concrete chat provider implementation selected by the caller. */
   chatProvider: GenerationProvider
+  /** Optional host-owned, request-local task binding. Never serialized or inferred from old history. */
+  contextScope?: {
+    id: string
+    routeTag?: string
+    assertCurrent: () => void
+    /** Only current exact references in the selected task can supply a key for a reply. */
+    exactReplyKeys?: ReadonlyMap<string, string>
+    onEffectPossible?: NonNullable<StreamOptions['contextDispatch']>['onEffectPossible']
+    selectHistory: (messages: ChatHistoryItem[]) => ChatHistoryItem[]
+    record: (message: Extract<ChatHistoryItem, { role: 'user' | 'assistant' }> & { id: string }) => Promise<void>
+  }
   /** Provider-specific request options, currently used for headers. */
   providerConfig?: Record<string, unknown>
   /** Attachments appended to the user message content parts. */
   attachments?: ChatAttachment[]
   /** Tool definitions passed through to the LLM stream port. */
   tools?: StreamOptions['tools']
+  onLocalToolStart?: StreamOptions['onLocalToolStart']
   /**
    * Tools an unprompted turn may call before it is decided. Only tools without effects belong here,
    * for example reading memory. A user turn ignores it.
@@ -480,7 +497,7 @@ export interface ChatOrchestratorRuntimeDeps {
    * Returns the identity and format rules for the session's persona, read when the send starts.
    * With it, history carries no identity. Stored system messages are skipped, so a persona edit or switch reaches the next send of its own sessions only.
    */
-  getSystemPrompt?: (sessionId: string) => string | undefined
+  getSystemPrompt?: (sessionId: string, scoped?: boolean) => string | undefined
   /** Runtime context providers ingested immediately before prompt composition, called with the session of the send. */
   runtimeContextProviders?: Array<(sessionId: string) => ContextMessage | null | undefined>
   /**
@@ -786,7 +803,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     return fallbackCreatedAt
   }
 
-  async function buildContext(history: ChatHistoryItem[], declineMarker: string, background: boolean | undefined): Promise<Conversation> {
+  async function buildContext(history: ChatHistoryItem[], declineMarker: string, background: boolean | undefined, scope?: ChatOrchestratorSendOptions['contextScope']): Promise<Conversation> {
     const nowTs = now()
     const messagesById = new Map(history.flatMap(message => message.id ? [[message.id, message] as const] : []))
     // A reply joins the context as the turn that the model generated, so it holds nothing that happened on its cards
@@ -806,9 +823,10 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       // Only a message that a card sent for the owner's press gets this line. A report already says that it is a notice,
       // and nobody pressed the message that starts a background task.
       const cardPrefix = message.role === 'user' && message.sentByCard && !message.notice && !background ? `[The owner pressed a button of ${message.sentByCard.source}, and the card sent this text. The card wrote it, not the owner.]\n` : ''
-      const partsPrefix = message.role === 'user' && message.cards?.length ? `[Cards of your replies changed since the last message. Each card shows now:\n${message.cards.map(card => `- ${card.kind}: ${card.text}`).join('\n')}]\n` : ''
+      // A conversation can show more than one card of a kind, so each line names its part, as the card event tool takes it.
+      const partsPrefix = !scope && message.role === 'user' && message.cards?.length ? `[Cards of your replies changed since the last message. Each card shows now:\n${message.cards.map(card => `- ${card.kind} (part ${card.id}): ${card.text}`).join('\n')}]\n` : ''
       const source = message.role === 'user'
-        ? prependTextToContent(unwrapMessage(message), `${formatTimePrefix(getStablePromptTimestamp(message, nowTs))}${noticePrefix}${cardPrefix}${partsPrefix}${formatReplyPromptPrefix(message.replyToMessageId, messagesById)}`)
+        ? prependTextToContent(unwrapMessage(message), `${formatTimePrefix(getStablePromptTimestamp(message, nowTs))}${noticePrefix}${cardPrefix}${partsPrefix}${formatReplyPromptPrefix(message.replyToMessageId, messagesById, scope?.exactReplyKeys)}`)
         : unwrapMessage(message)
       const messageTurns = chatMessagesToTurns(source.role === 'assistant' && source.providerTranscript?.length ? source.providerTranscript : [source], message.id ?? `history-${historyIndex}`)
       const notice = message.role === 'user' ? message.notice : undefined
@@ -900,9 +918,15 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     const declineMarkerPattern = createDeclineMarkerPattern(declineMarker)
     const withoutDeclineMarkers = (text: string) => text.replace(declineMarkerPattern, '')
 
-    const existingSessionMessages = deps.session.getSessionMessages(sessionId)
+    const scope = options.contextScope
+    scope?.assertCurrent()
+    const selectHistory = () => {
+      const messages = deps.session.getSessionMessages(sessionId)
+      return scope ? scope.selectHistory(messages) : messages
+    }
+    const existingSessionMessages = selectHistory()
     const committedNotice = storedNotice ? readStoredNotice(storedNotice) : undefined
-    let replyToMessageId = resolveReplyTargetId(options.replyToMessageId, existingSessionMessages)
+    let replyToMessageId = resolveReplyTargetId(options.replyToMessageId, existingSessionMessages, scope?.exactReplyKeys)
     // An unprompted turn recounts both values from committed history when it is decided as spoken.
     const historyThroughTrigger = committedNotice
       ? existingSessionMessages.slice(0, existingSessionMessages.findIndex(message => message.id === committedNotice.id) + 1)
@@ -918,7 +942,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     // Message assembly prefixes each message with `[YYYY-MM-DD HH:MM]`
     // (`messages/datetime-prefix.ts`); the system prompt carries no date, so
     // its prefix stays cacheable.
-    ingestRuntimeContexts(sessionId)
+    if (!scope)
+      ingestRuntimeContexts(sessionId)
 
     const sendingCreatedAt = committedNotice?.createdAt ?? now()
 
@@ -944,7 +969,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
         ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
       },
-      contexts: deps.context.snapshot(sessionId),
+      contexts: scope ? {} : deps.context.snapshot(sessionId),
       composedMessage: [],
       input: options.input,
       ...(unprompted ? { origin: 'unprompted' as const } : {}),
@@ -977,9 +1002,17 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
     }
     // A failed store must not replace the error or the abort that interrupted the turn.
-    const storeInterruptedAssistant = () => deps.session
-      .commitAssistantMessage(sessionId, { ...cloneStreamingMessage(buildingMessage), id: assistantMessageId, interrupted: true, completedAt: now() }, roundId)
-      .catch(error => console.error('Failed to store an interrupted assistant message:', error))
+    const storeInterruptedAssistant = async () => {
+      const message = { ...cloneStreamingMessage(buildingMessage), id: assistantMessageId, interrupted: true as const, completedAt: now() }
+      try {
+        await deps.session.commitAssistantMessage(sessionId, message, roundId)
+        if (scope)
+          await scope.record(message)
+      }
+      catch (error) {
+        console.error('Failed to store an interrupted assistant message:', error)
+      }
+    }
     // Received calls and the content of finished content calls stay here until their slices join the reply. Interrupted
     // turns preserve them without waiting for token hooks.
     const pendingSlices = new Set<ChatSlicesToolCall | ChatSlicesToolContent>()
@@ -1107,15 +1140,17 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
 
       replyToMessageId = resolveReplyTargetId(
         options.replyToMessageId,
-        deps.session.getSessionMessages(sessionId),
+        selectHistory(),
+        scope?.exactReplyKeys,
       )
+      scope?.assertCurrent()
       if (replyToMessageId)
         streamingMessageContext.message.replyToMessageId = replyToMessageId
       else
         delete streamingMessageContext.message.replyToMessageId
 
-      // The cards that changed since the last message of the owner go into this message as they show now.
-      const cards = changedCardsOf(deps.session.getSessionMessages(sessionId))
+      // Card state belongs to the whole session. Do not copy it into a task's owner turn.
+      const cards = scope ? undefined : changedCardsOf(deps.session.getSessionMessages(sessionId))
       // A notice is stored with its source, so later requests still know it, and none read it as owner speech.
       const userMessage = {
         role: 'user' as const,
@@ -1129,7 +1164,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...(unprompted ? { origin: 'unprompted' as const, ...(options.trigger ? { trigger: options.trigger } : {}) } : {}),
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
         ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
-        ...(cards.length ? { cards } : {}),
+        ...(cards?.length ? { cards } : {}),
       }
 
       const announceUserTurn = () => {
@@ -1148,7 +1183,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
           })
         }
 
-        const sessionMessages = deps.session.getSessionMessages(sessionId)
+        const sessionMessages = selectHistory()
         deps.onUserTurnReady?.({
           sessionId,
           messageText: sendingMessage,
@@ -1171,6 +1206,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       }
       else {
         const receipt = await deps.session.commitUserMessage(sessionId, userMessage)
+        if (scope && receipt.status === 'inserted')
+          await scope.record(userMessage)
         accepted.resolve({ sessionId, messageId: receipt.messageId })
         if (receipt.status === 'existing' || shouldAbort()) {
           resetForegroundStream(sessionId)
@@ -1479,11 +1516,13 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       })
 
       // Identity comes from the session's persona at request time. Without a host identity, the stored history keeps its own system message.
-      const systemPrompt = deps.getSystemPrompt?.(sessionId)
+      const systemPrompt = deps.getSystemPrompt?.(sessionId, Boolean(scope))
+      const history = deps.getSystemPrompt ? sessionMessagesForSend.filter(message => message.role !== 'system') : sessionMessagesForSend
       const context = await buildContext(
-        trimConversationHistory(sessionId, generation, deps.getSystemPrompt ? sessionMessagesForSend.filter(message => message.role !== 'system') : sessionMessagesForSend, deps.getContextWindow?.(sessionId)),
+        scope ? history : trimConversationHistory(sessionId, generation, history, deps.getContextWindow?.(sessionId)),
         declineMarkerText,
         options.background,
+        scope,
       )
       if (shouldAbort())
         return
@@ -1510,7 +1549,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
           context.turns.unshift({ id: 'system-resolved', type: 'system', authority: 'system', content: [{ type: 'text', text: firstStep.systemPrompt }] })
       }
 
-      const contextsSnapshot = deps.context.snapshot(sessionId)
+      const contextsSnapshot = scope ? {} : deps.context.snapshot(sessionId)
       const entries = Object.entries(contextsSnapshot).flatMap(([source, messages]) => messages.map(message => ({ source, text: message.text })))
       if (entries.length) {
         const lastMessage = context.turns.at(-1)
@@ -1559,7 +1598,9 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
 
       await waitForProvider(deps.llm.stream(options.model, options.chatProvider, context, {
         headers,
+        ...(scope ? { contextDispatch: { scope: scope.id, routeTag: scope.routeTag, assertCurrent: scope.assertCurrent, onEffectPossible: scope.onEffectPossible } } : {}),
         providerId: activeProvider,
+        onLocalToolStart: options.onLocalToolStart,
         // The first request reuses the step that the projection shows. Later requests read the owner's settings again.
         resolveStep: resolveOwnerStep
           ? async () => {
@@ -1770,8 +1811,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       generationCompleted = true
       // A user turn answered by the decline marker before any text is wordless with an ACT, and silent without one.
       // One assistant message keeps the user's message from looking ignored. Its transcript would carry the marker,
-      // so providers receive its cue text instead.
-      if (!unprompted && silentSeen && !buildingMessage.slices.some(slice => slice.type === 'text'))
+      // so providers receive its cue text instead. A task working set reads the transcript as its receipt, so it keeps it.
+      if (!scope && !unprompted && silentSeen && !buildingMessage.slices.some(slice => slice.type === 'text'))
         buildingMessage.wordless = { cues: wordlessCues }
       else
         buildingMessage.generationTranscript = generatedTurn
@@ -1795,8 +1836,11 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       if (!silent && !shouldAbort() && (buildingMessage.slices.length > 0 || generatedTurn?.rounds.length || buildingMessage.wordless)) {
         const finalAssistant = buildingMessage
         finalAssistant.completedAt = now()
-        await deps.session.commitAssistantMessage(sessionId, { ...finalAssistant, id: assistantMessageId }, roundId)
+        const stored = { ...finalAssistant, id: assistantMessageId }
+        await deps.session.commitAssistantMessage(sessionId, stored, roundId)
         assistantStored = true
+        if (scope)
+          await scope.record(stored)
         deps.onAssistantMessageAppended?.({
           sessionId,
           roundId,

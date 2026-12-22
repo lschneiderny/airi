@@ -70,6 +70,9 @@ import { useSituationStore } from './situation'
 
 vi.hoisted(() => {
   ;(globalThis as any).window = {
+    // The working sets of tasks follow the storage events of the other windows.
+    addEventListener: () => {},
+    removeEventListener: () => {},
     location: {
       origin: 'http://localhost',
     },
@@ -178,6 +181,9 @@ vi.mock('./chat/context-store', () => ({
 
 // IndexedDB is a browser boundary. Browser tests exercise the real sticker and recipe repositories.
 vi.mock('../database/repos/chat-assets.repo')
+vi.mock('../database/repos/chat-sessions.repo', () => ({
+  chatSessionsRepo: { getTaskScope: vi.fn(async () => null) },
+}))
 vi.mock('../database/repos/memory.repo')
 vi.mock('../database/repos/character-state.repo')
 vi.mock('../database/repos/recipes.repo')

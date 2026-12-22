@@ -1,8 +1,15 @@
+import type { SentryEventHintLike } from '@proj-airi/stage-shared/analytics/sentry'
 import type { App } from 'vue'
 
 import { errorMessageFrom } from '@moeru/std'
+import { ChatSetupError } from '@proj-airi/core-agent'
+import { createSentryBeforeSend, isAbortError } from '@proj-airi/stage-shared/analytics/sentry'
 
 import { isAnalyticsAvailableInBuild } from './client'
+
+function isExpectedNonCrashError(error: unknown): boolean {
+  return isAbortError(error) || error instanceof ChatSetupError
+}
 
 /**
  * Provider contract behind error reports. Each app implements it with the Sentry SDK of its platform, after `init`.
@@ -11,10 +18,9 @@ import { isAnalyticsAvailableInBuild } from './client'
  */
 export interface ErrorReportingAdapter {
   /**
-   * The `vue` context holds `componentName` and `lifecycleHook`, where Vue caught the error, for example
-   * `setup function`. It is a record, because Sentry contexts are records.
+   * Structured extra contexts attached to the report (for example `vue` component metadata).
    */
-  captureException: (error: unknown, context: { contexts: { vue: Record<string, unknown> } }) => unknown
+  captureException: (error: unknown, context?: { contexts: Record<string, Record<string, unknown>> }) => unknown
   setUser: (user: { id: string } | null) => void
   /** Hears each change of the analytics switch. Desktop sends it to main, which sends every report. */
   setEnabled?: (enabled: boolean) => void
@@ -24,14 +30,14 @@ export interface ErrorReportingAdapter {
 export interface ErrorReportingAdapterOptions {
   /** Whether reports are on now. A native crash handler that skips `beforeSend` reads it once, at start. */
   isEnabled: () => boolean
-  /** The `beforeSend` option. It reads the switch for each event, so a change applies to the next report. */
-  beforeSend: <TEvent>(event: TEvent) => TEvent | null
+  /** The `beforeSend` option. It reads the switch and enforces session/burst rate limits for each event. */
+  beforeSend: <TEvent>(event: TEvent, hint?: SentryEventHintLike) => TEvent | null
 }
 
 /** Starts the Sentry SDK of one app. Load it with a dynamic import, so the SDK stays out of the main chunk. */
 export type ErrorReportingAdapterLoader = (options: ErrorReportingAdapterOptions) => Promise<ErrorReportingAdapter>
 
-/** Vue errors that arrive before the SDK chunk loads. Older errors are dropped. */
+/** Errors that arrive before the SDK chunk loads. Older errors are dropped. */
 const maxPendingErrors = 20
 
 /**
@@ -44,16 +50,33 @@ class ErrorReporting {
   private adapter: ErrorReportingAdapter | undefined
   private enabled: boolean | undefined
   private userId: string | null = null
-  private readonly pendingErrors: Array<{ error: unknown, vue: Record<string, unknown> }> = []
+  private readonly pendingErrors: Array<{ error: unknown, contexts: Record<string, Record<string, unknown>> }> = []
 
   start(app: App, isEnabled: () => boolean, loader: ErrorReportingAdapterLoader): void {
     if (!isAnalyticsAvailableInBuild())
       return
 
     this.installVueErrorHandler(app)
-    void loader({ isEnabled, beforeSend: event => isEnabled() ? event : null })
+    const beforeSend = createSentryBeforeSend(isEnabled, {
+      isExpectedError: isExpectedNonCrashError,
+    })
+    void loader({ isEnabled, beforeSend })
       .then(adapter => this.attach(adapter))
       .catch(error => console.warn('[error-reporting] Cannot start the SDK:', errorMessageFrom(error)))
+  }
+
+  private capture(error: unknown, contexts: Record<string, Record<string, unknown>>): void {
+    if (isExpectedNonCrashError(error))
+      return
+
+    if (this.adapter) {
+      this.adapter.captureException(error, { contexts })
+      return
+    }
+
+    if (this.pendingErrors.length === maxPendingErrors)
+      this.pendingErrors.shift()
+    this.pendingErrors.push({ error, contexts })
   }
 
   setUser(userId: string | null): void {
@@ -72,8 +95,8 @@ class ErrorReporting {
       adapter.setUser({ id: this.userId })
     if (this.enabled !== undefined)
       adapter.setEnabled?.(this.enabled)
-    for (const { error, vue } of this.pendingErrors.splice(0))
-      adapter.captureException(error, { contexts: { vue } })
+    for (const { error, contexts } of this.pendingErrors.splice(0))
+      adapter.captureException(error, { contexts })
   }
 
   /**
@@ -84,14 +107,7 @@ class ErrorReporting {
     const previous = app.config.errorHandler
     app.config.errorHandler = (error, instance, lifecycleHook) => {
       const vue = { componentName: instance?.$options.name ?? instance?.$options.__name, lifecycleHook }
-      if (this.adapter) {
-        this.adapter.captureException(error, { contexts: { vue } })
-      }
-      else {
-        if (this.pendingErrors.length === maxPendingErrors)
-          this.pendingErrors.shift()
-        this.pendingErrors.push({ error, vue })
-      }
+      this.capture(error, { vue })
 
       if (previous)
         previous(error, instance, lifecycleHook)

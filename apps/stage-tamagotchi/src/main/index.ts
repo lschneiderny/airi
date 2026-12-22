@@ -36,6 +36,7 @@ import { AppExit } from './app/exit'
 import { nullFileLoggerHandle, setupFileLogger } from './app/file-logger'
 import { resolveIsWayland } from './app/ozone'
 import { installSingleInstanceGuard } from './app/single-instance'
+import { installBrokenPipeGuard } from './app/stdout-pipe-guard'
 import { trustSystemCACertificates } from './app/system-ca'
 import { createArtistryConfig } from './configs/artistry'
 import { createGlobalAppConfig } from './configs/global'
@@ -97,6 +98,8 @@ import { setupSpotlightWindowManager } from './windows/spotlight'
 import { createStageConfig, createStageStateBroadcast, defaultStageConfig, isLinuxStageEligible, selectHostMode, setupStageWindow, setupWindowStageInvokes } from './windows/stage'
 import { setupWidgetsWindowManager } from './windows/widgets'
 import { setupWorkspaceWindowManager } from './windows/workspace'
+
+installBrokenPipeGuard([process.stdout, process.stderr])
 
 setElectronMainDirname(dirname(fileURLToPath(import.meta.url)))
 setGlobalFormat(Format.Pretty)

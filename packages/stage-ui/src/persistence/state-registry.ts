@@ -520,18 +520,33 @@ export const stateRegistry = defineStateRegistry([
     },
   },
   {
+    id: 'task-contexts',
+    owner: 'createTaskContexts',
+    writers: ['packages/stage-ui/src/stores/chat/task-contexts.ts'],
+    tier: 4,
+    upstream: 'f342d3130',
+    exception: 'Task working sets',
+    // The working sets of a chat: the names of its tasks and the ids of their messages. The chat reset removes them with
+    // each chat, and the sweep takes those of a chat that is gone.
+    locations: [
+      { area: 'localStorage', prefix: 'airi.experimental.task-context.v1:' },
+    ],
+  },
+  {
     id: 'card-wakes',
     owner: 'useCardRuntimeStore',
-    writers: ['packages/stage-ui/src/database/repos/card-wakes.repo.ts'],
+    writers: ['packages/stage-ui/src/database/repos/card-ledger.repo.ts'],
+    upstream: 'f342d3130',
     tier: 4,
     exception: 'Card wakes',
-    // Which card parts wait for a timer. The chat reset before it deletes the parts, so an armed wake finds none.
+    // The ledger of the cards: their timers, questions, work, and the parts they belong to, with their text. It took the
+    // place of the index of the wakes under the same key.
     locations: [
       { area: 'client', database: 'profile', store: 'sync_meta', prefix: 'local:card-wakes:' },
       { area: 'indexedDB', database: 'keyval-store', store: 'keyval', prefix: 'airi-local:card-wakes:', legacy: true },
     ],
-    // The chat reset already stopped the cards. A view that still showed one can have started it again, and the list that
-    // the stage window then keeps in memory goes here.
+    // The chat reset already stopped the cards and emptied the ledger. A view that still showed one can have started it
+    // again, and what it kept goes here.
     reset: ({ pinia }) => useCardRuntimeStore(pinia).resetState(),
   },
   {
@@ -540,6 +555,8 @@ export const stateRegistry = defineStateRegistry([
     writers: [
       'packages/stage-ui/src/database/repos/recipes.repo.ts',
       'packages/stage-ui/src/database/repos/recipe-storage.repo.ts',
+      // An event of a card keeps its value in the transaction of its timers.
+      'packages/stage-ui/src/database/repos/card-ledger.repo.ts',
       'packages/stage-ui/src/stores/recipes.ts',
     ],
     tier: 4,

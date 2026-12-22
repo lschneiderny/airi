@@ -1,9 +1,25 @@
+import type { TaskContextOwner } from '../../libs/task-context-storage'
 import type { ChatSessionRecord, ChatSessionsIndex } from '../../types/chat-session'
 
+import { rawLocalStorage } from '@proj-airi/stage-shared/storage'
+
+import * as v from 'valibot'
+
 import { chatAssetIdsOf, extractInlineChatAssets } from '../../libs/chat-assets'
+import { sessionTaskContextKey, taskScopeMarkerSchema } from '../../libs/task-context-storage'
 import { withLock } from '../lock'
 import { storage } from '../storage'
 import { chatAssetsRepo } from './chat-assets.repo'
+
+const taskScopeKey = (sessionId: string) => `local:chat/task-scope/${sessionId}`
+
+/** Device-local send policy, independently durable from the optional UI sidecar and index snapshots. */
+export interface ChatTaskScopeMarker {
+  version: 1
+  key: string
+  incarnation: string
+  enabled: boolean
+}
 
 /** Asset IDs that each session already owns in this window. A save adds the session as owner only for new IDs. */
 const ownedAssets = new Map<string, Set<string>>()
@@ -24,6 +40,14 @@ function withSessionLock<T>(sessionId: string, run: () => Promise<T>) {
 }
 
 export const chatSessionsRepo = {
+  async getTaskScope(sessionId: string) {
+    return await storage.getItemRaw<unknown>(taskScopeKey(sessionId))
+  },
+
+  async saveTaskScope(sessionId: string, marker: ChatTaskScopeMarker) {
+    await storage.setItemRaw(taskScopeKey(sessionId), marker)
+  },
+
   async getIndex(userId: string) {
     const key = `local:chat/index/${userId}`
     return await storage.getItemRaw<ChatSessionsIndex>(key)
@@ -82,23 +106,57 @@ export const chatSessionsRepo = {
 
   // Cleanup
   /**
+   * Deletes only the stored conversation that the caller's owner and creation time name, with its task working set.
    * Assets that no other session owns are deleted with the session. The record goes last, so a deletion that fails
    * keeps a session that a second call deletes.
    */
-  async deleteSession(sessionId: string) {
+  async deleteSession(sessionId: string, owner: TaskContextOwner) {
     await withSessionLock(sessionId, async () => {
+      const recordKey = `local:chat/sessions/${sessionId}`
+      // Read the stored identity without getSession(), which can migrate inline message assets.
+      const record = await storage.getItemRaw<Partial<Pick<ChatSessionRecord, 'meta'>>>(recordKey)
+      if (record) {
+        const key = sessionTaskContextKey(sessionId, owner)
+        if (record.meta?.sessionId !== sessionId || sessionTaskContextKey(sessionId, record.meta) !== key)
+          throw new Error('The stored chat does not match the deletion target.')
+
+        const marker = await chatSessionsRepo.getTaskScope(sessionId)
+        if (marker != null) {
+          const parsed = v.safeParse(taskScopeMarkerSchema, marker)
+          if (!parsed.success || parsed.output.key !== key)
+            throw new Error('The stored task scope does not match the deletion target.')
+        }
+
+        try {
+          const sidecars: Storage | undefined = rawLocalStorage()
+          if (!sidecars && marker != null)
+            throw new Error('Local task storage is unavailable.')
+          sidecars?.removeItem(key)
+        }
+        catch (error) {
+          // An anchored working set must keep its record and marker if removal fails.
+          if (marker != null)
+            throw error
+          // Optional localStorage must not block deletion of an ordinary conversation.
+        }
+      }
+
       ownedAssets.delete(sessionId)
       await chatAssetsRepo.releaseOwner(sessionId)
-      await storage.removeItem(`local:chat/sessions/${sessionId}`)
+      if (record) {
+        await storage.removeItem(taskScopeKey(sessionId))
+        await storage.removeItem(recordKey)
+      }
     })
   },
 
   async clear(userId: string) {
     const index = await this.getIndex(userId)
     if (index) {
-      for (const charIndex of Object.values(index.characters)) {
-        for (const sessionId of Object.keys(charIndex.sessions)) {
-          await this.deleteSession(sessionId)
+      for (const [characterId, charIndex] of Object.entries(index.characters)) {
+        for (const [sessionId, meta] of Object.entries(charIndex.sessions)) {
+          if (meta.sessionId === sessionId && meta.userId === userId && meta.characterId === characterId)
+            await this.deleteSession(sessionId, meta)
         }
       }
       await storage.removeItem(`local:chat/index/${userId}`)

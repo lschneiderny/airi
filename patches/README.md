@@ -64,10 +64,10 @@ The patch combines upstream AIRI's changes with the fork's. A comment at each pa
 - `upstream(#3323)`: drawable multiply and screen colors.
 - `upstream(#3740)`: the canvas origin that the model declares.
 - `upstream(#3804)`: adjacent drawables with the same state share one buffer upload.
+- `upstream(#3868)`: a destroyed motion manager starts no motion, in all six builds.
 - `upstream(#2219)` and `upstream(f42c56e76)`: non-ASCII archive paths, and VTube Studio's item list is not model settings.
 - `fork(live2d-stage-items)`: the render order drawn in ranges, so that stage items draw between parts. Range positions count invisible drawables. A batch of shared buffers therefore forms inside one range, over a list of its visible drawables. Do not take upstream's compaction of `_sortedDrawableIndexList`: it shifts the positions of every later range.
 - `fork(shader-per-context)`: one set of shader programs for each WebGL context.
-- `fork(motion-lifecycle)`: a destroyed motion manager starts no motion.
 
 The app loads `dist/cubism4.es.js`. The range draw, the colors, and the buffer sharing are only in that build.
 

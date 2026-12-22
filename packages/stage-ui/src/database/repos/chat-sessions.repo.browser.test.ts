@@ -20,18 +20,19 @@ async function saveOldChat() {
     meta: { sessionId, userId: 'local', characterId: 'luna', createdAt: 0, updatedAt: 0 },
     messages: [{ id: 'photo', role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${btoa(sessionId)}` } }] }],
   })
-  return { sessionId, key }
+  return { sessionId, key, owner: { userId: 'local', characterId: 'luna', createdAt: 0 } }
 }
 
 const assetIds = () => storage.getKeys('chat-assets')
 
 it('restores the desktop transcript from IndexedDB without its live delivery', async () => {
   const sessionId = crypto.randomUUID()
+  const meta = { sessionId, userId: 'test-user', characterId: 'default', createdAt: 0, updatedAt: 0 }
   const reply = liveReply()
   expect(delivered(reply)).toBe(true)
   try {
     await chatSessionsRepo.saveSession(sessionId, {
-      meta: { sessionId, userId: 'test-user', characterId: 'default', createdAt: 0, updatedAt: 0 },
+      meta,
       messages: [reply],
     })
     const saved = await chatSessionsRepo.getSession(sessionId)
@@ -42,7 +43,7 @@ it('restores the desktop transcript from IndexedDB without its live delivery', a
     expect(delivered(restored)).toBe(false)
   }
   finally {
-    await chatSessionsRepo.deleteSession(sessionId)
+    await chatSessionsRepo.deleteSession(sessionId, meta)
   }
 })
 
@@ -50,7 +51,7 @@ it('restores the desktop transcript from IndexedDB without its live delivery', a
 // Reading an old chat moves its images into the asset store and saves the chat again. A deletion that ran in between
 // was undone by that save.
 it('does not bring back a chat that is deleted while its images move into the asset store', async () => {
-  const { sessionId, key } = await saveOldChat()
+  const { sessionId, key, owner } = await saveOldChat()
   const moving = Promise.withResolvers<void>()
   const move = Promise.withResolvers<void>()
   const put = chatAssetsRepo.put
@@ -62,7 +63,7 @@ it('does not bring back a chat that is deleted while its images move into the as
 
   const reading = chatSessionsRepo.getSession(sessionId)
   await moving.promise
-  const deleting = chatSessionsRepo.deleteSession(sessionId)
+  const deleting = chatSessionsRepo.deleteSession(sessionId, owner)
   // Without the lock, the deletion ends while the images still move.
   await Promise.race([deleting, vi.waitFor(async () => expect((await navigator.locks.query()).pending?.some(lock => lock.name?.includes(sessionId))).toBe(true))])
   move.resolve()
@@ -75,15 +76,15 @@ it('does not bring back a chat that is deleted while its images move into the as
 // ROOT CAUSE:
 // The record went before its assets. When the assets failed, nothing named the session any more, so they stayed for good.
 it('keeps the chat when its images cannot be deleted, so a second deletion removes both', async () => {
-  const { sessionId } = await saveOldChat()
+  const { sessionId, owner } = await saveOldChat()
   await chatSessionsRepo.getSession(sessionId)
   expect(await assetIds()).toHaveLength(1)
   vi.spyOn(chatAssetsRepo, 'releaseOwner').mockRejectedValueOnce(new Error('The storage failed'))
 
-  await expect(chatSessionsRepo.deleteSession(sessionId)).rejects.toThrow('The storage failed')
+  await expect(chatSessionsRepo.deleteSession(sessionId, owner)).rejects.toThrow('The storage failed')
   expect(await chatSessionsRepo.getSession(sessionId)).not.toBeNull()
 
-  await chatSessionsRepo.deleteSession(sessionId)
+  await chatSessionsRepo.deleteSession(sessionId, owner)
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
   expect(await assetIds()).toEqual([])
 })

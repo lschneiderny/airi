@@ -17,6 +17,7 @@ import { DecisionStepLimitReached } from './decision-budget'
 import { createGeneration } from './generation'
 import { createContinuationScope, mergeRequestHeaders, replaceProviderConfig, supportsTools } from './request-context'
 import { RequestSwitch } from './request-switch'
+import { createTaskDispatch, trackLocalToolExecutors } from './task-dispatch'
 import { toAiriStreamEvent } from './xsai-events'
 
 type InputContent = Exclude<Extract<ItemParam, { role: 'user' }>['content'], string>
@@ -204,8 +205,11 @@ export function streamResponses(input: {
   const callerToolChoice = (steps: readonly CompletionStep[]) =>
     steps.length === 0 && !input.options?.generationRoundOffset ? input.options?.toolChoice : undefined
   let providerConfigKeys = Object.keys(input.config)
+  const dispatch = createTaskDispatch(input.options, 'responses')
+  const tools = trackLocalToolExecutors(input.tools, input.options)
   const requestOptions: ResponsesOptions = {
     ...input.config,
+    ...(dispatch ? { fetch: dispatch.fetch(input.config.fetch) } : {}),
     prepareStep: async ({ input: current, steps }: { input: ItemParam[], steps: CompletionStep[] }) => {
       const sdkInput = current
       const completed = generation.snapshot(current, steps)
@@ -227,6 +231,8 @@ export function streamResponses(input: {
           : next.chatProvider.generation(next.model)
         const nextScope = createContinuationScope(nextRequest.config, { ...input.options, providerId: next.providerId })
         if (nextRequest.protocol !== 'responses' || nextScope !== input.scope) {
+          if (dispatch)
+            throw new Error('Task working sets cannot change provider or model mid-turn')
           const partialTurn = await generation.complete(Promise.resolve(current), Promise.resolve(steps))
           throw new RequestSwitch(next, partialTurn)
         }
@@ -238,18 +244,19 @@ export function streamResponses(input: {
         // Source: @xsai-ext/responses 0.5 createReader and @xsai/shared-chat resolvePrepareStep.
         // Remove this mutation when xsAI supports typed provider options for each step.
         const toolsSupported = supportsTools(next.model, nextRequest, input.options)
+        const nextTools = toolsSupported ? trackLocalToolExecutors(next.tools, input.options) : undefined
         providerConfigKeys = replaceProviderConfig(requestOptions, providerConfigKeys, nextRequest.config)
         Object.assign(requestOptions, {
           apiKey: nextRequest.config.apiKey,
-          fetch: nextRequest.config.fetch,
+          fetch: dispatch ? dispatch.fetch(nextRequest.config.fetch) : nextRequest.config.fetch,
           reasoning: nextRequest.config.reasoning,
           temperature: next.temperature,
           topP: next.topP,
           maxOutputTokens: next.maxTokens ?? input.options?.maxTokens,
           headers: mergeRequestHeaders(nextRequest.config.headers, next.headers),
-          tools: toolsSupported
-            ? nextRequest.webSearch && hostedSearchAllowed && input.options?.providerTools !== false ? [...(next.tools ?? []), { type: 'web_search' as const }] : next.tools
-            : undefined,
+          tools: toolsSupported && nextRequest.webSearch && hostedSearchAllowed && input.options?.providerTools !== false
+            ? [...(nextTools ?? []), { type: 'web_search' as const }]
+            : nextTools,
           toolChoice: undefined,
         })
       }
@@ -302,6 +309,7 @@ export function streamResponses(input: {
         input.options?.abortSignal?.throwIfAborted()
         current = project(conversation)
       }
+      dispatch?.expectPayload(current, requestOptions.tools?.filter(tool => tool.type === 'function'))
       scopes.push(input.scope)
       generation.prepareStep({ input: sdkInput, model: next?.model })
 
@@ -315,7 +323,7 @@ export function streamResponses(input: {
     topP: input.options?.topP,
     maxOutputTokens: input.options?.maxTokens,
     headers: mergeRequestHeaders(input.config.headers, input.options?.headers),
-    tools: input.webSearch && hostedSearchAllowed ? [...(input.tools ?? []), { type: 'web_search' }] : input.tools,
+    tools: input.webSearch && hostedSearchAllowed ? [...(tools ?? []), { type: 'web_search' }] : tools,
     // A configured budget stops only after the current model step settles all tool calls.
     stopWhen: not(hasToolCall()),
     onEvent: async (event) => {

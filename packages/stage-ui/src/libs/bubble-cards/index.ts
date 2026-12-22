@@ -1,7 +1,7 @@
 import type { GenericSchema } from 'valibot'
 import type { Component, InjectionKey, Ref } from 'vue'
 
-import type { ChatCardSender, ChatPartWake } from '../../types/chat'
+import type { ChatCardSender } from '../../types/chat'
 
 import { safeParse } from 'valibot'
 import { computed, inject, shallowReactive } from 'vue'
@@ -23,8 +23,6 @@ export interface BubblePart {
   text: string
   /** True after the card said that its activity is over. */
   ended?: true
-  /** The next event that the card asked for itself. */
-  wake?: ChatPartWake
   /** The part can hold the work of another recipe. See {@link mixesRecipes}. */
   mixed?: true
 }
@@ -127,10 +125,20 @@ export function mixesRecipes(sentByCard: ChatCardSender | undefined, recipeId: s
   return sentByCard !== undefined && (sentByCard.mixed === true || sentByCard.recipeId !== recipeId)
 }
 
+/**
+ * The id of the recipe in a kind that {@link recipeCardKind} made, or an empty string for a kind of another card.
+ *
+ * @example
+ * recipeIdOfCardKind('recipe/user:abc/board')
+ * // => 'user:abc'
+ */
+export function recipeIdOfCardKind(kind: string) {
+  return kind.startsWith('recipe/') ? kind.split('/')[1] ?? '' : ''
+}
+
 /** The registration that brings a card. The table records it, and the settings page names it on the card. */
 export type BubbleCardOwner
   = | { type: 'official' }
-    | { type: 'extension', id: string }
     | { type: 'recipe', id: string }
 
 const officialOwner: BubbleCardOwner = Object.freeze({ type: 'official' })

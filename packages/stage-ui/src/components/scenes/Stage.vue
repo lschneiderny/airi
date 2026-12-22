@@ -219,13 +219,11 @@ const VRM_LIBRARY_ACTIONS: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(labe
 const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, onStreamEnd, onAssistantResponseEnd } = useChatStore()
 // This context registers the hooks that speak a reply, so chat actions must run here.
 const releaseSpeechPlayerRole = usePiniaSynced().addRole(syncedRoles.speechPlayer)
-// The runtimes of the recipe cards live where the chat turns run, so this context arms the wakes that parts wait for,
-// at the start, after the owner switches accounts, and when a character comes back from the recycle bin with its chats.
-const cardRuntime = useCardRuntimeStore()
-watch([() => useChatSessionStore().index?.userId, () => [...useAiriCardStore().cards.keys()].join()], ([userId]) => {
-  if (userId)
-    void cardRuntime.resumeAll()
-}, { immediate: true })
+// The timers of the recipe cards can run in this context, so their store exists from the start.
+// The Stage does not listen to `onAct`. An event can come from a timer that nobody pressed, and the character mind
+// decides whether she speaks unasked, so the lines and the emotions of cards stay silent until the runtime can tell a
+// press from a timer (https://github.com/lschneiderny/airi/issues/538).
+useCardRuntimeStore()
 // A proposal of the character lives as long as its card. One that a restart left without its call goes. The chat runs
 // the sweep where its turns run, because another context sees none of the calls that hold the cards.
 void useChatStore().dropOrphanProposals()

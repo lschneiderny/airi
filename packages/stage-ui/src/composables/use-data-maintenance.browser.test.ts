@@ -1252,7 +1252,6 @@ it('stops the cards of the stage window when another window deletes all data, an
   expect(cardRuntime.held).toEqual({})
   // A view that still shows a card can send it one more event.
   expect(await cardRuntime.dispatch(places[0], { name: 'press' }, 'hand')).toMatchObject({ status: 'problem' })
-  await cardRuntime.resumeAll()
   expect(await storage.getItem('local:card-wakes/profile')).toBeNull()
   expect(await storage.getKeys('recipe-storage')).toEqual([])
 })
@@ -1283,10 +1282,10 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
   expect(Object.keys(cardRuntime.held)).toHaveLength(1)
   const deleteSession = chatSessionsRepo.deleteSession
   let heldAtDeletion: unknown
-  let lateWrites: Promise<void>[] = []
-  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id) => {
+  let lateWrites: Promise<unknown>[] = []
+  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id, owner) => {
     heldAtDeletion = { ...cardRuntime.held }
-    await deleteSession(id)
+    await deleteSession(id, owner)
     // What a card wrote and what the owner changed at the last moment. Both wait in the queue of the deletions.
     lateWrites = [sessions.storePartState(sessionId, 'reply', 'one', 2, 'late'), sessions.setSessionPinned(sessionId, true)]
   })
@@ -1319,10 +1318,10 @@ it('opens a new chat and imports a backup that wait for the deletion of all chat
   /** Deletes all chats, and starts `change` while the first chat is deleted. */
   async function deleteDuring<T>(change: () => Promise<T>) {
     let changed: Promise<T> | undefined
-    vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id) => {
+    vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id, owner) => {
       changed = change()
       changed.catch(() => {})
-      await deleteSession(id)
+      await deleteSession(id, owner)
     })
     await maintenance.deleteAllChatSessions()
     return await changed!

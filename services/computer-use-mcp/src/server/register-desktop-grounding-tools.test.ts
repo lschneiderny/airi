@@ -786,7 +786,7 @@ describe('registerDesktopGroundingTools', () => {
       expect(failedObservation.content).toEqual([{ type: 'text', text: expect.stringContaining('Stale: screenshot') }])
       expect(failedObservation.content[0]).toMatchObject({ text: expect.stringContaining('Chrome page: Fixture page (https://example.com/)') })
       expect(failedObservation.content[0]).toMatchObject({ text: expect.stringContaining('No interactable targets found.') })
-      expect(failedObservation.content[0]).not.toMatchObject({ text: expect.stringContaining('  Hint:') })
+      expect(failedObservation.content[0]).toMatchObject({ text: expect.stringContaining('  Hint: No fresh image or usable target.') })
       expect(failedObservation.structuredContent).toBeUndefined()
       expect(ensureBridge).toHaveBeenCalledExactlyOnceWith(cdpUrl)
       expect(collect).toHaveBeenCalledOnce()

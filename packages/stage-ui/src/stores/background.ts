@@ -8,6 +8,7 @@ import cozyTeaCornerInPastelHuesUrl from '../assets/backgrounds/cozy-tea-corner-
 import cuteStreamingRoomWithPastelDecorUrl from '../assets/backgrounds/cute-streaming-room-with-pastel-decor.avif'
 
 import { listRawItems, storage } from '../database/storage'
+import { BACKGROUND_ID_PREFIX } from '../libs/background-ids'
 import { useAiriCardStore } from './modules/airi-card'
 
 /** A journal image that an earlier release stored under the `image-journal-` prefix. */
@@ -50,7 +51,7 @@ const BUILTIN_BACKGROUNDS = [
 // Removal condition: when this store is merged with stage-layouts' store, or
 // the string id collision is enforced at the type level.
 export const useBackgroundStore = defineStore('background-entries', () => {
-  const STORAGE_PREFIX = 'bg-'
+  const STORAGE_PREFIX = BACKGROUND_ID_PREFIX
 
   const entries = ref<Map<string, BackgroundEntry>>(new Map())
   const loading = ref(true)

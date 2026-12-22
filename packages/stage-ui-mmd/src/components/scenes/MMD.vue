@@ -1063,6 +1063,7 @@ async function syncMotions() {
   // A removed motion must not keep its binding: a later import under the same name is a different file.
   for (const name of registeredMotions.prune(availableMotions.value.map(descriptor => descriptor.name)))
     loadedClips.delete(name)
+  const registeredNow = new Set<string>()
   for (const descriptor of availableMotions.value) {
     const revision = descriptor.revision ?? 0
     if (registeredMotions.isCurrent(descriptor.name, revision)) {
@@ -1099,6 +1100,7 @@ async function syncMotions() {
         })
         registerBodyClip(descriptor.name)
         registeredMotions.mark(descriptor.name, revision)
+        registeredNow.add(descriptor.name)
         if (clip.tracks.length === 0) {
           console.warn(
             `[mmd] motion "${descriptor.name}" loaded but has 0 tracks matching this model. `
@@ -1117,7 +1119,9 @@ async function syncMotions() {
       emit('error', err)
     }
   }
-  playClassicIdle()
+  // Starting the idle motion again fades out a gesture that plays now, so do it only when its clip just loaded.
+  if (registeredNow.has(idleMotionName.value))
+    playClassicIdle()
 }
 
 /** The upstream idle selection is independent of Natural's stance slots and curation. */

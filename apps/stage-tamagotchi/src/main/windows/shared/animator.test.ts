@@ -4,7 +4,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
-import { Animator } from './animator'
+import { Animator, toWindowPixel } from './animator'
 
 vi.mock('electron', () => ({
   app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
@@ -87,5 +87,13 @@ describe('window bounds animator', () => {
 
     expect(window.setPosition).not.toHaveBeenCalled()
     expect(window.setSize).not.toHaveBeenCalled()
+  })
+
+  it('never passes -0 to Electron when a window slides to the zero edge', () => {
+    expect(Object.is(Math.round(-0.3), -0)).toBe(true)
+    expect(Object.is(toWindowPixel(-0.3), 0)).toBe(true)
+    expect(Object.is(toWindowPixel(-0), 0)).toBe(true)
+    expect(toWindowPixel(-0.6)).toBe(-1)
+    expect(toWindowPixel(12.5)).toBe(13)
   })
 })

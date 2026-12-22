@@ -714,6 +714,16 @@
       "count": 5
     }
   },
+  "packages/stage-ui/src/components/scenarios/card-timers/card-timer-list.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/card-timers/card-timer-rows.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
   "packages/stage-ui/src/components/scenarios/chat/components/background-tasks.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
@@ -725,6 +735,11 @@
     }
   },
   "packages/stage-ui/src/components/scenarios/chat/components/error-item.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/export-recovery-preview.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 2
     }
@@ -1107,6 +1122,11 @@
   "services/computer-use-mcp/src/bin/e2e-airi-discord-observable.ts": {
     "ts/no-explicit-any": {
       "count": 11
+    }
+  },
+  "services/computer-use-mcp/src/bin/task-recovery-preview-ui.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
     }
   },
   "services/computer-use-mcp/src/browser-dom/cdp-bridge.ts": {

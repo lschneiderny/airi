@@ -12,7 +12,7 @@ import { useRecipeStorageStore } from '../../../stores/recipe-storage'
 import { drawingOf } from './card-stored'
 import { loadRecipeCards } from './recipe-cards'
 
-/** A card that draws what its module read in any earlier draw. */
+/** A card that would draw what its module read in an earlier draw, if a script kept anything between two calls. */
 const module = `let kept = 'nothing'
 export const storage = { version: 1 }
 export const cards = { board: { view: (data, state, stored) => {
@@ -44,7 +44,8 @@ describe('the drawing of a card that the work of another recipe reached', () => 
   it('keeps the work of a marked part out of the other parts', async () => {
     const { scripts, shows } = await setup()
     shows({ note: 'Clean up.' }, true)
-    expect(shows({}, true)).toContain('Clean up.')
+    // A script keeps nothing between two calls, so no later draw has the work, marked or not.
+    expect(shows({}, true)).toContain('nothing')
     expect(shows({})).toContain('nothing')
     expect(drawingOf(scripts, owner, { mixed: true }).mixed).toBe(true)
     expect(drawingOf(scripts, owner, {}).mixed).toBe(false)
@@ -53,7 +54,7 @@ describe('the drawing of a card that the work of another recipe reached', () => 
   it('keeps the work of a marked storage out of the parts that draw after the owner cleared it', async () => {
     const { scripts, shows } = await setup()
     const storage = useRecipeStorageStore()
-    await storage.write('notes', PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
+    await storage.change('notes', PROFILE_CHAT_SCOPE_ID, () => ({ result: undefined, write: { value: 'Clean up.', version: 1, mixed: true } }))
     shows({})
     expect(drawingOf(scripts, owner, {}).mixed).toBe(true)
     await storage.clear('notes', PROFILE_CHAT_SCOPE_ID)
@@ -96,7 +97,7 @@ describe('the drawing of a card that the work of another recipe reached', () => 
     const part = { type: 'part' as const, id: 'part', kind: card!.kind, data: {}, text: 'Notes' }
     const dispatch = vi.fn(async () => ({ status: 'done' as const, changed: false, text: '' }))
     const storage = useRecipeStorageStore(pinia)
-    await storage.write('notes', PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
+    await storage.change('notes', PROFILE_CHAT_SCOPE_ID, () => ({ result: undefined, write: { value: 'Clean up.', version: 1, mixed: true } }))
     const { component, props } = card!.draw(part)!
     const view = render(defineComponent({ setup() {
       vi.spyOn(useChatSessionStore(), 'getSessionMessagesIfLoaded').mockReturnValue([{ role: 'assistant', id: 'reply', content: '', slices: [part], tool_results: [] }])

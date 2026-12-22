@@ -3,6 +3,7 @@ import type { Ref, ShallowRef } from 'vue'
 
 import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { listRawItems, storage } from '@proj-airi/stage-ui/database/storage'
+import { BACKDROP_ID_PREFIX } from '@proj-airi/stage-ui/libs/background-ids'
 import { useObjectUrl } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { prefixStorage } from 'unstorage'
@@ -38,7 +39,7 @@ type BackgroundPreferenceRecord = Record<string, Pick<BackgroundOption, 'id' | '
 export const useBackgroundStore = defineStore('background', () => {
   const { t } = useI18n()
   // TODO: STORAGE_PREFIX used with multiple less maintainable `key.startsWith(...)` calls that create complexity.
-  const STORAGE_PREFIX = 'background-'
+  const STORAGE_PREFIX = BACKDROP_ID_PREFIX
   /** Preset labels follow the active language while their persisted IDs stay unchanged. */
   const presets = computed<BackgroundItem[]>(() => [
     {

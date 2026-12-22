@@ -7,6 +7,18 @@ import { placeWindow } from './placement'
 
 type AnimatableWindow = Pick<BrowserWindow, 'getBounds' | 'isDestroyed' | 'setPosition' | 'setSize'>
 
+/**
+ * Rounds an animated coordinate to a window pixel.
+ *
+ * `Math.round` returns `-0` for values in `[-0.5, -0]`, for example when a window slides from a negative edge
+ * position to `0`. Electron accepts only int32 arguments, and V8 does not count `-0` as one, so `setPosition`
+ * throws on every such frame.
+ */
+export function toWindowPixel(value: number): number {
+  const rounded = Math.round(value)
+  return rounded === 0 ? 0 : rounded
+}
+
 /** Options for one window bounds animation. */
 export interface WindowBoundsAnimationOptions {
   /** Animation duration in milliseconds. @default 350 */
@@ -49,7 +61,7 @@ export class Animator {
       modifier: utils.round(0),
       onRender: () => {
         if (!this.window.isDestroyed() && windowOriginTrusted())
-          placeWindow(this.window, { x: Math.round(state.x), y: Math.round(state.y) })
+          placeWindow(this.window, { x: toWindowPixel(state.x), y: toWindowPixel(state.y) })
       },
     })
   }

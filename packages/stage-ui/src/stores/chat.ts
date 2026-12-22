@@ -11,17 +11,20 @@ import type { ChatCardSender, ChatHistoryItem, ChatToolReference, ContextMessage
 import type { ChatSessionTaskStatus, StoredUnpromptedDecline, StoredVoiceInterruption } from '../types/chat-session'
 import type { ChatPromptInput } from './chat/prompt'
 import type { DeleteChatMessagePayload } from './chat/session-store'
+import type { TaskContextRequest } from './chat/task-contexts'
+import type { TaskErrorCode } from './chat/task-errors'
 import type { ToolCallRerunPayload } from './tool-call-rerun'
 
 import { errorMessageFrom, errorNameFrom } from '@moeru/std'
 import { decodeBase64 } from '@moeru/std/base64'
 import { fileSource } from '@proj-airi/audio/encoding'
-import { assertRetainedContextFits, ChatSetupError, classifyFailure, ConversationCompact, createChatOrchestratorRuntime, createContextTokenCountCache, DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, estimateContextTokenUsage, fitsContextWindow, isBackgroundRecipe, matchKeywordRecipes, measureRequestTokenUsage, renderConversationPreview, resolveContextTokenBudget, usableRecipes } from '@proj-airi/core-agent'
+import { assertRetainedContextFits, ChatSetupError, classifyFailure, ConversationCompact, createChatOrchestratorRuntime, createContextTokenCountCache, DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, estimateContextTokenUsage, fitsContextWindow, isBackgroundRecipe, matchKeywordRecipes, measureRequestTokenUsage, projectTaskProviderContext, renderConversationPreview, resolveContextTokenBudget, usableRecipes } from '@proj-airi/core-agent'
 import { supportsResponsesAudioInputEndpoint } from '@proj-airi/provider-inference'
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
 import { renderCharacterContext } from '@proj-airi/stage-shared/character-state'
 import { heldTitles, TOUCH_TOPIC_KEY } from '@proj-airi/stage-shared/situation'
 import { composePrompt, STAGE_RUNTIME_CONFIG } from '@proj-airi/stage-shared/stage-contract'
+import { PROFILE_CHAT_SCOPE_ID } from '@proj-airi/stage-shared/storage'
 import { ATTR_GEN_AI_AGENT_ID, ATTR_GEN_AI_CONVERSATION_ID, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROVIDER_NAME, ATTR_GEN_AI_REQUEST_MODEL, ATTR_GEN_AI_TOOL_CALL_ARGUMENTS, ATTR_GEN_AI_TOOL_CALL_ID, ATTR_GEN_AI_TOOL_CALL_RESULT, ATTR_GEN_AI_TOOL_NAME, beginSpan, TraceLinkRelations, trackPath } from '@proj-airi/trace-kit'
 import { AgentAttributes, AgentIdKeys, AgentNames, AgentTracks } from '@proj-airi/trace-kit/agent'
 import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
@@ -34,8 +37,12 @@ import { useI18n } from 'vue-i18n'
 import { getTraceSink, LOCAL_AGENT_ACTOR } from '../composables/use-trace'
 import { modelDeclaresImageInput, useChatVision } from '../composables/vision/use-chat-vision'
 import { useVisionInference } from '../composables/vision/use-vision-inference'
+import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { NoticeOwner } from '../features/notice/owner'
 import { mixesRecipes } from '../libs/bubble-cards'
+import { storedFor } from '../libs/bubble-cards/card-storage'
+import { readCardNow } from '../libs/bubble-cards/recipe-card-check'
+import { recipeScriptOf } from '../libs/bubble-cards/recipe-scripts'
 import { inlineConversationAssets, storeChatAttachments } from '../libs/chat-assets'
 import { extractMessageText } from '../libs/chat-message'
 import { CONVERSATION_COMPACT_FLAG } from '../libs/feature-flags'
@@ -46,6 +53,7 @@ import { getSpeechBusContext, voiceGenerationEnded } from '../services/speech/bu
 import { projectApprovalHistory } from '../tools/approval-projection'
 import { ASK_QUESTIONS_TOOL_NAME, askQuestionsContent, composeAskQuestionsPrompt, createAskQuestionsTool } from '../tools/ask-questions'
 import { createCardEventTool } from '../tools/card-event'
+import { createTimerTools, LIST_TIMERS_TOOL_NAME, listTimersContent } from '../tools/card-timers'
 import { composeDrawCardPrompt, createDrawCardTool, DRAW_CARD_TOOL_NAME, drawCardContent } from '../tools/draw-card'
 import { createJudgeRecipeTool, judgmentSkillText } from '../tools/judge-recipe'
 import { projectMcpCatalogHistory } from '../tools/mcp-catalog-projection'
@@ -74,6 +82,9 @@ import { retryContentFrom, retrySource } from './chat/retry'
 import { useChatSessionStore } from './chat/session-store'
 import { CHARACTER_CONTEXT_ID, SITUATION_CONTEXT_ID, withoutStageContexts } from './chat/stage-contexts'
 import { useChatStreamStore } from './chat/stream-store'
+import { assertTaskMediaInput, projectTaskMedia } from './chat/task-context-media'
+import { createTaskContexts, TaskContextBusyError } from './chat/task-contexts'
+import { TaskContextError } from './chat/task-errors'
 import { useContextObservabilityStore } from './devtools/context-observability'
 import { useMemoryObservabilityStore } from './devtools/memory-observability'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
@@ -368,8 +379,8 @@ export const useChatStore = defineStore('chat', () => {
    * The system prompt of a session without request-owned parts. The runtime reads it for a send that resolves no
    * step of its own, so a card edit or switch reaches the next send and history stores no identity.
    */
-  function sessionSystemPrompt(sessionId: string) {
-    return composePrompt(sessionPromptSegments(sessionId)).text
+  function sessionSystemPrompt(sessionId: string, scoped = false) {
+    return composePrompt(sessionPromptSegments(sessionId, { taskScoped: scoped })).text
   }
   const wakeWords = useWakeWordsStore()
   const stickersStore = useStickersStore()
@@ -476,8 +487,49 @@ export const useChatStore = defineStore('chat', () => {
   // This byte threshold estimates request pressure for compaction; the provider enforces its own context limits.
   const compactBudget = { softLimitBytes: DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, retainRounds: 2 }
   const tokenCountCache = createContextTokenCountCache()
-  const conversationCompacts = new Map<string, ConversationCompact>()
   const compactPriority = createCompactPriority()
+  const conversationCompacts = new Map<string, ConversationCompact>()
+  const taskCompacts = new Map<string, { id: string, compact: ConversationCompact }>()
+  const taskRequests = new Map<string, TaskContextRequest>()
+  const taskContext = createTaskContexts({
+    activeSession: () => activeSessionId.value,
+    binding: (sessionId) => {
+      const meta = chatSession.sessionMetas[sessionId]
+      if (!meta || meta.userId !== PROFILE_CHAT_SCOPE_ID
+        || meta.hidden || meta.recipeId || meta.parentSessionId || meta.bindings?.length || meta.archivedAt !== undefined) {
+        return
+      }
+      return {
+        actor: JSON.stringify([meta.userId, meta.characterId]),
+        sessionId,
+        createdAt: meta.createdAt,
+        generation: chatSession.getSessionGeneration(sessionId),
+      }
+    },
+    messages: sessionId => chatSession.getSessionMessages(sessionId).map(message => toRaw(message)),
+    readMarker: sessionId => chatSessionsRepo.getTaskScope(sessionId),
+    writeMarker: (sessionId, marker) => chatSessionsRepo.saveTaskScope(sessionId, marker),
+  })
+  const taskContexts = taskContext.state
+
+  /**
+   * Whether a session is in task mode, where only the direct input of the owner reaches the model. A state that cannot
+   * be read counts as task mode, as the sends of the owner stop there too.
+   */
+  function inTaskMode(sessionId: string) {
+    try {
+      return taskContext.isEnabled(sessionId)
+    }
+    catch {
+      return true
+    }
+  }
+
+  function resetTaskCompact(sessionId: string) {
+    taskCompacts.get(sessionId)?.compact.reset()
+    taskCompacts.delete(sessionId)
+  }
+
   const featureFlags = useFeatureFlagsStore()
   const compactMode = computed<CompactMode>(() => {
     if (!featureFlags.isEnabled(CONVERSATION_COMPACT_FLAG.key))
@@ -514,6 +566,8 @@ export const useChatStore = defineStore('chat', () => {
       compact.reset()
     conversationCompacts.clear()
     compactPriority.reset()
+    for (const sessionId of taskCompacts.keys())
+      resetTaskCompact(sessionId)
   }
 
   /**
@@ -586,7 +640,8 @@ export const useChatStore = defineStore('chat', () => {
               characterId: chatSession.personaOf(sessionId),
               generation: chatSession.getSessionGeneration(sessionId),
               owner: isOwnerSession(sessionId) && !isTaskSession(sessionId),
-              open: chatSession.isStageSession(sessionId) && meta.archivedAt === undefined,
+              // A task working set takes no notices, so one that comes meanwhile is stored and gets no reply.
+              open: chatSession.isStageSession(sessionId) && meta.archivedAt === undefined && !inTaskMode(sessionId),
             }
           : null
       },
@@ -904,10 +959,37 @@ export const useChatStore = defineStore('chat', () => {
     const { conversationId: sessionId, turnId, sentByCard } = correlation
     const card = () => cardOfTurn(sessionId, turnId, sentByCard)
     const noteUse = (recipeId: string, mixed = false) => noteRecipeUse(sessionId, turnId, sentByCard, recipeId, mixed)
+    /** The one recipe whose timers the turn reaches, or undefined for all of them. */
+    const timerRecipe = (ownRecipe: string | undefined) => ownRecipe ?? (actsWithGrant(card()) ? sentByCard?.recipeId : undefined)
     const sourceTools = async () => typeof tools === 'function' ? await tools() ?? [] : tools ?? []
-    /** The tools of recipes in this session: the tools of their modules, their cards, and the events of their cards. */
-    const recipeTools = async (usable: readonly Recipe[]) => [
-      ...await createShowPartTool(usable, card, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind)),
+    /**
+     * A part of a card as it draws now, with the storage of its recipe. The tools of the turn keep the recipe of the
+     * turn, so it reads the recipe of now and says so when the code changed since. The storage loads first, so no await
+     * comes between taking the script and using it, and a recipe that turns off meanwhile frees no script in use.
+     * A turn that acts with a grant reads marked data as an empty storage. `mixed` says that the data has the mark.
+     */
+    const readCard = async (recipe: Recipe, name: string, part: { data: unknown, state?: unknown, mixed?: true }) => {
+      const record = await recipeStorage.load(recipe.id, PROFILE_CHAT_SCOPE_ID)
+      const now = usableIn(card()).find(entry => entry.id === recipe.id)
+      const marked = record?.mixed === true
+      if (!now || (now.module ?? '') !== (recipe.module ?? ''))
+        return { problems: [`The recipe "${recipe.name}" changed its code or turned off after this reply began. Its cards come with the next message.`], advice: [], actions: [], mixed: marked }
+      const hidden = marked && actsWithGrant(card())
+      const mixed = part.mixed === true || (marked && !hidden) || mixesRecipes(card(), recipe.id)
+      const script = await recipeScriptOf(now, mixed)
+      return { ...readCardNow(script, name, part.data, part.state ?? null, storedFor(script, hidden ? undefined : record)), mixed: marked }
+    }
+    /**
+     * The tools of recipes in this session: the tools of their modules, their cards, and the events of their cards.
+     * `ownRecipe` limits the timers to the ones of that recipe, for a recipe that runs in its own session.
+     */
+    const recipeTools = async (usable: readonly Recipe[], ownRecipe?: string) => [
+      // A new part has no state yet.
+      ...await createShowPartTool(usable, card, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind), async (recipe, name, data) => {
+        const read = await readCard(recipe, name, { data })
+        noteUse(recipe.id, read.mixed)
+        return read
+      }),
       ...await createCardEventTool({
         recipes: usable,
         card,
@@ -919,24 +1001,47 @@ export const useChatStore = defineStore('chat', () => {
           noteUse(recipeId, result.mixed)
           return result
         },
+        noteRead: noteUse,
+        read: (recipe, name, part) => readCard(recipe, name, part),
+        runner: () => cardRuntime.partRunner(),
         partsInReply: () => cardRuntime.partsInReply(turnId),
         dispatchAfterReply: (partId, event, mixed) => cardRuntime.dispatchAfterReply(turnId, partId, event, mixed),
       }),
-      ...await createRecipeTools(usable, async (recipe) => {
-        const userId = chatSession.index?.userId
-        const record = userId ? await recipeStorage.load(recipe.id, userId) : undefined
+      ...await createRecipeTools(usable, id => usableIn(card()).find(recipe => recipe.id === id), async (recipe) => {
+        const record = await recipeStorage.load(recipe.id, PROFILE_CHAT_SCOPE_ID)
         if (record?.mixed && actsWithGrant(card()))
           throw new Error('A card started this turn, and the stored data of this recipe can hold the work of another recipe, so the tool cannot read it here.')
         const mixed = record?.mixed === true || mixesRecipes(card(), recipe.id)
         noteUse(recipe.id, record?.mixed)
         return { record, mixed }
       }),
+      // Only cards set timers, so the timers of every conversation come with the cards of usable recipes. The context
+      // that runs the timers checks the recipe of a stop again.
+      ...usable.some(recipe => recipe.module && recipe.cards?.length)
+        ? await createTimerTools({
+            timers: () => {
+              const own = timerRecipe(ownRecipe)
+              // The list carries the text of the cards, so a turn that acts with a grant sees no marked one.
+              const listed = cardRuntime.timers.filter(timer => (own === undefined || timer.recipeId === own) && (!timer.mixed || !actsWithGrant(card())))
+              listed.forEach(timer => noteUse(timer.recipeId, timer.mixed))
+              return listed
+            },
+            state: () => {
+              if (cardRuntime.timersProblem)
+                return { problem: cardRuntime.timersProblem }
+              return cardRuntime.timersReady ? 'ready' : 'loading'
+            },
+            stop: key => cardRuntime.stopTimer(key, timerRecipe(ownRecipe)),
+            recipeName: id => recipes.recipes.find(recipe => recipe.id === id)?.name,
+            conversation: id => chatSession.sessionMetas[id]?.title,
+          })
+        : [],
     ]
     // A recipe's own session runs only that recipe, with its tools and its cards. It cannot start recipes, save them, or
     // choose silence.
     if (isTaskSession(sessionId)) {
       const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
-      return async () => [...await sourceTools(), ...await recipeTools(usableIn(card()).filter(recipe => recipe.id === recipeId))]
+      return async () => [...await sourceTools(), ...await recipeTools(usableIn(card()).filter(recipe => recipe.id === recipeId), recipeId)]
     }
     // Only the owner's private conversations start or save recipes. Each recipe runs in its own space.
     const ownerOnly = isOwnerSession(sessionId)
@@ -1015,6 +1120,8 @@ export const useChatStore = defineStore('chat', () => {
     // The runtime always correlates its turns. A call without correlation has no settle event, so it starts no turn span,
     // and its LLM span starts a trace of its own.
     const correlation = options?.requestCorrelation
+    const task = correlation ? taskRequests.get(JSON.stringify([correlation.conversationId, correlation.turnId])) : undefined
+    task?.assertCurrent()
     const turnSpan = correlation
       ? openTurnSpan({ sessionId: correlation.conversationId, turnId: correlation.turnId })
       : undefined
@@ -1030,7 +1137,8 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     // Stored messages reference their images and recordings. The provider request carries the bytes.
-    context = await inlineConversationAssets(context)
+    if (!task)
+      context = await inlineConversationAssets(context)
 
     // NOTICE:
     // These image decisions read the model of the first step and hold for the stream.
@@ -1038,7 +1146,7 @@ export const useChatStore = defineStore('chat', () => {
     // through `prepareConversation`, but image reading runs once before the stream.
     // Move image projection into `prepareConversation` to decide it for each step.
     const visionSelection = chatVision.selectionOf(options?.requestCorrelation?.conversationId, model)
-    const describeToolImage = chatVision.toolImageReader(visionSelection, options?.abortSignal)
+    const describeToolImage = task ? undefined : chatVision.toolImageReader(visionSelection, options?.abortSignal)
     // The vision model reads new tool images, so stored ones follow the same
     // decision. Without a reader, stored tool images replay as they are.
     let providerContext = describeToolImage
@@ -1046,7 +1154,7 @@ export const useChatStore = defineStore('chat', () => {
       : context
     const hasImages = context.turns.some(turn => turn.type === 'user' && turn.content.some(part => part.type === 'image'))
 
-    if (hasImages) {
+    if (!task && hasImages) {
       if (chatVision.readsAttachedImages(visionSelection)) {
         const { runVisionInference } = useVisionInference()
         const currentTurnId = lastUserTurnIdOf(context)
@@ -1203,7 +1311,7 @@ export const useChatStore = defineStore('chat', () => {
 
     // The first request is projected before the LLM span starts, so transcription time stays outside model latency.
     // Its transcripts are stored, so a later projection for another model reuses them.
-    const initialProjection = options?.supportsAudioInput ? providerContext : await prepareTextOnlyAudioContext(providerContext)
+    const initialProjection = task || options?.supportsAudioInput ? providerContext : await prepareTextOnlyAudioContext(providerContext)
     const isInitialTarget = (target: { model: string, providerId?: string }) => target.model === model && target.providerId === options?.providerId
 
     const providerMessages = renderConversationPreview(initialProjection)
@@ -1256,9 +1364,10 @@ export const useChatStore = defineStore('chat', () => {
       await llmStore.stream(model, chatProvider, providerContext, {
         ...options,
         // An unprompted turn may only speak or decline, so it keeps its read-only tools and gains no run tool.
-        tools: options?.origin === 'unprompted' ? options.tools : withRunTools(options?.tools, options?.requestCorrelation),
-        stageTools: () => chatSession.isStageSession(options?.requestCorrelation?.conversationId ?? ''),
-        prepareStringContent: prepareTextOnlyAudioContext,
+        // A task working set offers only the tools that its request names.
+        tools: task || options?.origin === 'unprompted' ? options?.tools : withRunTools(options?.tools, options?.requestCorrelation),
+        stageTools: () => !task && chatSession.isStageSession(options?.requestCorrelation?.conversationId ?? ''),
+        prepareStringContent: task ? undefined : prepareTextOnlyAudioContext,
         headers: requestHeaders(options?.providerId),
         resolveStep: resolveStep
           ? async () => {
@@ -1268,12 +1377,40 @@ export const useChatStore = defineStore('chat', () => {
           : undefined,
         // Audio projection follows the model of each request. A tool step can switch between audio and text models.
         prepareConversation: async (conversation, target) => {
-          const mediaProjected = conversation === providerContext && isInitialTarget(target)
-            ? initialProjection
-            : target.providerId && await supportsAudioInput(target.providerId, target.model, target.request)
-              ? conversation
-              : await prepareTextOnlyAudioContext(conversation)
-          const projected = projectApprovalHistory(projectMcpCatalogHistory(mediaProjected))
+          if (task) {
+            await task.assertProvider(target.scope, { request: target.request, providerId: target.providerId, headers: requestHeaders(target.providerId) })
+            for (const turn of conversation.turns) {
+              if (turn.type === 'assistant' && turn.rounds.some(round => round.toolInvocations.some(call =>
+                call.execution.status === 'pending' || ('output' in call.execution && call.execution.output.some(part => part.type !== 'text'))))) {
+                throw new TaskContextError('unsettled-tool-receipt', 'Task working sets cannot send an unsettled or non-text tool receipt')
+              }
+            }
+          }
+          let mediaProjected: Conversation
+          if (task && sessionId) {
+            mediaProjected = await projectTaskMedia(conversation, {
+              sessionId,
+              userMessages: task.selectHistory(chatSession.getSessionMessages(sessionId).map(message => toRaw(message))),
+              supportsVisionInput: target.supportsVisionInput,
+              signal: options?.abortSignal,
+            })
+          }
+          else {
+            mediaProjected = conversation === providerContext && isInitialTarget(target)
+              ? initialProjection
+              : target.providerId && await supportsAudioInput(target.providerId, target.model, target.request)
+                ? conversation
+                : await prepareTextOnlyAudioContext(conversation)
+          }
+          const taskProjected = task && sessionId
+            ? projectTaskProviderContext(mediaProjected, {
+                scope: target.scope,
+                taskScope: task.id,
+                sessionId,
+                protocol: target.request.protocol,
+              })
+            : projectMcpCatalogHistory(mediaProjected)
+          const projected = projectApprovalHistory(taskProjected)
           const tokenBudget = resolveContextTokenBudget({
             contextWindowTokens: target.contextWindowTokens,
             modelMaxOutputTokens: target.modelMaxOutputTokens,
@@ -1291,7 +1428,19 @@ export const useChatStore = defineStore('chat', () => {
             model: target.model,
             headers: requestHeaders(target.providerId),
           })
-          const projectedRequest = (value: Conversation) => target.readProjectedRequest?.(value) ?? value
+          const includeExact = (value: Conversation): Conversation => {
+            if (!task?.exactEvidence)
+              return value
+            // Keep the real owner's current input as the last user message. The reference
+            // is context, not a separate request to be answered by the model.
+            const own = value.turns.findLastIndex(turn => turn.type === 'user')
+            const before = own < 0 ? value.turns.length : own
+            return { turns: [...value.turns.slice(0, before), task.exactEvidence, ...value.turns.slice(before)] }
+          }
+          const projectedRequest = (value: Conversation) => {
+            const exact = includeExact(value)
+            return target.readProjectedRequest?.(exact) ?? exact
+          }
           const measurements = new WeakMap<Conversation, ReturnType<typeof measureRequestTokenUsage>>()
           const measureTokens = (value: Conversation) => {
             const existing = measurements.get(value)
@@ -1314,14 +1463,32 @@ export const useChatStore = defineStore('chat', () => {
               assertRetainedContextFits(await measureTokens(projected))
             return projected
           }
-          let compact = conversationCompacts.get(sessionId)
+          let compact = task ? taskCompacts.get(sessionId)?.compact : conversationCompacts.get(sessionId)
+          if (task && taskCompacts.get(sessionId)?.id !== task.id) {
+            resetTaskCompact(sessionId)
+            compact = undefined
+          }
           if (!compact) {
             compact = new ConversationCompact({ ...compactBudget, onEvent: event => console.info('[chat:compact]', JSON.stringify({ sessionId, ...event })) })
-            compact.setMode(compactMode.value)
-            conversationCompacts.set(sessionId, compact)
+            compact.setMode(task ? 'background' : compactMode.value)
+            if (task)
+              taskCompacts.set(sessionId, { id: task.id, compact })
+            else
+              conversationCompacts.set(sessionId, compact)
           }
           const request = target.request
+          const background = Boolean(task) || compactMode.value === 'background'
           const summarize = async (snapshot: Conversation, signal: AbortSignal) => {
+            signal.throwIfAborted()
+            if (task) {
+              task.assertSummaryCurrent()
+              if (resolveStep) {
+                const live = await resolveStep()
+                await task.assertSummaryProvider({ request: live.chatProvider.generation(live.model), providerId: live.providerId, headers: requestHeaders(live.providerId) })
+              }
+              task.assertSummaryCurrent()
+              signal.throwIfAborted()
+            }
             const controller = new AbortController()
             let summary = ''
             await llmStore.stream(target.model, { generation: () => request }, { turns: [
@@ -1354,27 +1521,42 @@ export const useChatStore = defineStore('chat', () => {
           const scheduleTokens = tokenBudget.inputBudgetTokens !== undefined
           const prepared = await compact.prepare(projected, {
             ...target,
+            // Never mix exact-reference revisions in a summary cache. The native provider
+            // continuation scope remains the original target.scope.
+            scope: task ? JSON.stringify([target.scope, task.exactRevision]) : target.scope,
+            measureContextBytes: value => target.measureContextBytes(includeExact(value)),
+            measureContextBudget: target.measureContextBudget ? value => target.measureContextBudget!(includeExact(value)) : undefined,
             tokenSoftLimit: tokenBudget.inputBudgetTokens,
             estimateContextTokens: scheduleTokens ? estimateTokens : undefined,
             measureContextTokens: scheduleTokens ? measureTokens : undefined,
-            summarize: (snapshot, signal) => compactMode.value === 'background'
+            summarize: (snapshot, signal) => background
               ? compactPriority.summarize(currentSignal => summarize(snapshot, currentSignal), signal)
               : summarize(snapshot, signal),
           }, options?.abortSignal)
           const measured = await measureTokens(prepared)
-          if (!fitsContextWindow(measured)) {
+          if (task) {
+            // A verified count is authoritative. With exact references, a known-window estimate
+            // may conservatively refuse apparent overflow; it must never silently omit the references.
+            if (task.exactEvidence && measured.source === 'estimated' && tokenBudget.contextWindowTokens
+              && measured.inputTokens + tokenBudget.outputReserveTokens > tokenBudget.contextWindowTokens) {
+              throw new Error('This task and its exact references may exceed the current model context. Use a larger context or revoke an optional reference.')
+            }
+            assertRetainedContextFits(measured)
+          }
+          else if (!fitsContextWindow(measured)) {
             const floor = compactMode.value === 'off' ? prepared : compact.retainedFloor(projected)
             assertRetainedContextFits(await measureTokens(floor))
           }
           const estimated = estimateTokens(prepared)
-          latestMeasuredProjection = contextObservability.captureProviderPromptProjection(sessionId, renderConversationPreview(prepared), {
+          const foreground = includeExact(prepared)
+          latestMeasuredProjection = contextObservability.captureProviderPromptProjection(sessionId, renderConversationPreview(foreground), {
             model: target.model,
             providerId: target.providerId,
             contextWindowTokens: target.contextWindowTokens,
             modelMaxOutputTokens: target.modelMaxOutputTokens,
             requestedOutputTokens: target.requestedOutputTokens,
             budgetLimits: target.contextBudgetLimits,
-            serializedProjection: target.readProjectedRequest?.(prepared),
+            serializedProjection: target.readProjectedRequest?.(foreground),
             ...promptTag,
             measuredUsage: {
               ...measured,
@@ -1382,7 +1564,7 @@ export const useChatStore = defineStore('chat', () => {
             },
           })
           measuredSteps++
-          return prepared
+          return foreground
         },
         describeToolImage,
         onGeneratedTurn: async (turn) => {
@@ -1576,7 +1758,16 @@ export const useChatStore = defineStore('chat', () => {
     getSystemPrompt: sessionSystemPrompt,
     runtimeContextProviders: [situationContextMessage, characterContextMessage],
     // A card that the model draws and the questions that it asks are part of its reply, so the reply shows them, not the calls.
-    toolContents: { [DRAW_CARD_TOOL_NAME]: drawCardContent, [ASK_QUESTIONS_TOOL_NAME]: askQuestionsContent, [SHOW_PART_TOOL_NAME]: showPartContent },
+    toolContents: {
+      [DRAW_CARD_TOOL_NAME]: drawCardContent,
+      [ASK_QUESTIONS_TOOL_NAME]: askQuestionsContent,
+      // A part of a recipe records the ledger of this device, which runs it. Another device that sync brings it to shows it.
+      [SHOW_PART_TOOL_NAME]: { ...showPartContent, contentOf: (args, result) => showPartContent.contentOf(args, result).map((part) => {
+        const runner = cardRuntime.partRunner()
+        return part.type === 'part' && runner ? { ...part, runner } : part
+      }) },
+      [LIST_TIMERS_TOOL_NAME]: listTimersContent,
+    },
     createId: nanoid,
     unwrapMessage: message => toRaw(message),
     onStateChange: syncRuntimeState,
@@ -1622,14 +1813,14 @@ export const useChatStore = defineStore('chat', () => {
       }
     },
     onUserTurnReady: ({ sessionId, messageText, sessionMessages }) => {
-      if (!isOwnerTurn(sessionId, sessionMessages))
+      if (taskContext.isEnabled(sessionId) || !isOwnerTurn(sessionId, sessionMessages))
         return
       const artistry = runtimeConfig.resolveForSession(sessionId)?.artistry
       if (artistry?.autonomousEnabled && artistry.autonomousTarget === 'user')
         void artistryAutonomousStore.runArtistTask(messageText, toProviderHistory(sessionMessages), undefined, sessionId)
     },
     onAssistantTurnReady: ({ sessionId, messageText, sessionMessages }) => {
-      if (!isOwnerTurn(sessionId, sessionMessages))
+      if (taskContext.isEnabled(sessionId) || !isOwnerTurn(sessionId, sessionMessages))
         return
       const artistry = runtimeConfig.resolveForSession(sessionId)?.artistry
       if (artistry?.autonomousEnabled && artistry.autonomousTarget === 'assistant')
@@ -1652,6 +1843,9 @@ export const useChatStore = defineStore('chat', () => {
     sessionMessages: sessionId => chatSession.getSessionMessagesIfLoaded(sessionId) ?? [],
     // Thread extraction runs on the active chat selection, like the chat itself, with the session character's name.
     extractionSelection: async (sessionId) => {
+      // A turn of a task working set reaches no other request.
+      if (inTaskMode(sessionId))
+        return null
       const providerId = activeProvider.value
       const model = consciousnessStore.activeModel
       if (!isChatSelectionReady(providerId, model))
@@ -1675,6 +1869,7 @@ export const useChatStore = defineStore('chat', () => {
     origin: 'user' | 'unprompted'
     abort: AbortController
     request: ReturnType<typeof runtime.submit>
+    taskScoped: boolean
   }>()
   // One Retry owns the cut and its rollback until the new user message is stored.
   const retryHistoryWrites = new Map<string, { key: string, released: Promise<void>, abort: AbortController }>()
@@ -1711,6 +1906,40 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function changeTaskContext<T>(sessionId: string, change: () => Promise<T>) {
+    if (!await chatSession.loadSession(sessionId))
+      throw new Error('Task working sets require a loaded local chat session')
+    if (retryHistoryWrites.has(sessionId) || [...requests.values()].some(request => request.sessionId === sessionId && !request.taskScoped))
+      throw new TaskContextBusyError('Wait for the active chat turn to settle before changing task working sets')
+    const result = await change()
+    resetTaskCompact(sessionId)
+    return result
+  }
+
+  async function enableTaskContexts(sessionId = activeSessionId.value) {
+    await changeTaskContext(sessionId, () => taskContext.enable(sessionId))
+  }
+
+  async function disableTaskContexts(sessionId = activeSessionId.value) {
+    await changeTaskContext(sessionId, () => taskContext.disable(sessionId))
+  }
+
+  async function createTaskContext(label: string, sessionId = activeSessionId.value) {
+    return changeTaskContext(sessionId, () => taskContext.create(sessionId, label))
+  }
+
+  async function selectTaskContext(id: string, sessionId = activeSessionId.value) {
+    await changeTaskContext(sessionId, () => taskContext.select(sessionId, id))
+  }
+
+  async function pinTaskEvidence(key: string, sourceId: string, sessionId = activeSessionId.value) {
+    await changeTaskContext(sessionId, () => taskContext.pinEvidence(sessionId, key, sourceId))
+  }
+
+  async function revokeTaskEvidence(key: string, sessionId = activeSessionId.value) {
+    await changeTaskContext(sessionId, () => taskContext.revokeEvidence(sessionId, key))
+  }
+
   /** Hold queued sends through local persistence, even after the provider stream ends. */
   function trackForegroundSend(
     turn: { sessionId: string, turnId: string, origin: 'user' | 'unprompted' },
@@ -1718,6 +1947,7 @@ export const useChatStore = defineStore('chat', () => {
     prepare: () => Promise<ChatOrchestratorSendOptions>,
     submit: (options: ChatOrchestratorSendOptions) => ReturnType<typeof runtime.submit>,
     signal = abort.signal,
+    task?: ReturnType<typeof taskContext.capture>,
   ): ReturnType<typeof runtime.submit> {
     const key = JSON.stringify([turn.sessionId, turn.turnId])
     const retryWrite = retryHistoryWrites.get(turn.sessionId)
@@ -1733,15 +1963,17 @@ export const useChatStore = defineStore('chat', () => {
         await waitWithSignal(retryWrite.released, signal)
       // Other sends start preparation here. Without a cut, they still read synchronous preferences on this call.
       const options = await prepare()
-      signal.throwIfAborted()
-      signal.removeEventListener('abort', release)
-      return submit(options)
+      return submitWithTaskContext(options, turn.sessionId, task, (scopedOptions) => {
+        signal.throwIfAborted()
+        signal.removeEventListener('abort', release)
+        return submit(scopedOptions)
+      })
     })()
     const request = {
       accepted: prepared.then(value => value.accepted),
       done: prepared.then(value => value.done),
     }
-    requests.set(key, { ...turn, abort, request })
+    requests.set(key, { ...turn, abort, request, taskScoped: Boolean(task) })
     void request.accepted.catch(() => {})
     void request.done.finally(() => {
       signal.removeEventListener('abort', release)
@@ -1749,6 +1981,46 @@ export const useChatStore = defineStore('chat', () => {
       requests.delete(key)
     }).catch(() => {})
     return request
+  }
+
+  function assertTaskInputSupported(options: Pick<ChatOrchestratorSendOptions, 'notice' | 'background' | 'scene' | 'skills' | 'input' | 'sentByCard'>) {
+    if (options.notice || options.background || options.scene || options.sentByCard || options.skills?.length
+      || (options.input && !['input:text', 'input:voice', 'input:text:voice'].includes(options.input.type))) {
+      throw new TaskContextError('owner-input-only', 'Task working sets support only direct owner input, not scenes, notices or recipes')
+    }
+  }
+
+  async function submitWithTaskContext(
+    options: ChatOrchestratorSendOptions,
+    sessionId: string,
+    captured: ReturnType<typeof taskContext.capture>,
+    start: (options: ChatOrchestratorSendOptions) => ReturnType<typeof runtime.submit>,
+  ) {
+    if (!captured)
+      return taskContext.runOrdinary(sessionId, onLocalToolStart => start({ ...options, onLocalToolStart }))
+    assertTaskInputSupported(options)
+    await assertTaskMediaInput(options.attachments, { sessionId, stored: true, signal: options.signal })
+    const providerId = options.providerId ?? activeProvider.value
+    const scope = await taskContext.begin(captured, {
+      providerId,
+      request: options.chatProvider.generation(options.model),
+      headers: options.providerConfig?.headers as HeadersInit | undefined,
+    })
+    const key = JSON.stringify([sessionId, options.messageId])
+    taskRequests.set(key, scope)
+    try {
+      const request = start({ ...options, contextScope: scope })
+      void request.done.finally(() => {
+        taskRequests.delete(key)
+        scope.release()
+      }).catch(() => {})
+      return request
+    }
+    catch (error) {
+      taskRequests.delete(key)
+      scope.release()
+      throw error
+    }
   }
 
   /** Whether this window runs a request of the session. */
@@ -1775,6 +2047,7 @@ export const useChatStore = defineStore('chat', () => {
   ) {
     const sessionId = targetSessionId ?? activeSessionId.value
     const generation = chatSession.getSessionGeneration(sessionId)
+    const task = taskContext.capture(sessionId)
     const messageId = options.messageId ?? nanoid()
     const key = JSON.stringify([sessionId, messageId])
     const existing = requests.get(key)
@@ -1790,7 +2063,7 @@ export const useChatStore = defineStore('chat', () => {
     }
     // The prompt parts belong to the request, so they are read before waiting for the sticker library.
     // A direct request carries no memory tools, so its prompt offers no approval either.
-    const promptSegments = sessionPromptSegments(sessionId, { memoryApprovals: false })
+    const promptSegments = sessionPromptSegments(sessionId, { memoryApprovals: false, taskScoped: Boolean(task) })
     return trackForegroundSend({ sessionId, turnId: messageId, origin: options.origin ?? 'user' }, abort, async () => {
       const stickers = captured.stickers ?? await stickersStore.selectCatalogForReply()
       captured.signal.throwIfAborted()
@@ -1803,8 +2076,13 @@ export const useChatStore = defineStore('chat', () => {
         temperature: captured.temperature,
         topP: captured.topP,
       })
-      return { ...captured, stickers, resolveStep }
-    }, prepared => runtime.submit(sendingMessage, prepared, sessionId), captured.signal).done
+      let attachments = captured.attachments
+      if (task && attachments?.length) {
+        await assertTaskMediaInput(attachments, { sessionId, signal: captured.signal })
+        attachments = await storeChatAttachments(attachments, sessionId)
+      }
+      return { ...captured, attachments, stickers, resolveStep }
+    }, prepared => runtime.submit(sendingMessage, prepared, sessionId), captured.signal, task).done
   }
 
   function requiresToolSelection(name: string) {
@@ -1916,13 +2194,70 @@ export const useChatStore = defineStore('chat', () => {
     return name === 'AbortError' || name === SHOWN_SEND_ERROR_NAME
   }
 
+  /** The full key of each code, so the check of the translations finds them. */
+  const taskErrorMessages: Record<TaskErrorCode, () => string> = {
+    'provider-url': () => t('stage.chat.task-contexts.errors.provider-url'),
+    'provider-private': () => t('stage.chat.task-contexts.errors.provider-private'),
+    'provider-tools': () => t('stage.chat.task-contexts.errors.provider-tools'),
+    'route-changed': () => t('stage.chat.task-contexts.errors.route-changed'),
+    'no-task-selected': () => t('stage.chat.task-contexts.errors.no-task-selected'),
+    'task-changed': () => t('stage.chat.task-contexts.errors.task-changed'),
+    'history-reordered': () => t('stage.chat.task-contexts.errors.history-reordered'),
+    'history-edited': () => t('stage.chat.task-contexts.errors.history-edited'),
+    'history-changed': () => t('stage.chat.task-contexts.errors.history-changed'),
+    'state-unavailable': () => t('stage.chat.task-contexts.errors.state-unavailable'),
+    'state-lost': () => t('stage.chat.task-contexts.errors.state-lost'),
+    'storage-unavailable': () => t('stage.chat.task-contexts.errors.storage-unavailable'),
+    'storage-unverifiable': () => t('stage.chat.task-contexts.errors.storage-unverifiable'),
+    'session-unavailable': () => t('stage.chat.task-contexts.errors.session-unavailable'),
+    'session-changed': () => t('stage.chat.task-contexts.errors.session-changed'),
+    'locking-unavailable': () => t('stage.chat.task-contexts.errors.locking-unavailable'),
+    'already-sending': () => t('stage.chat.task-contexts.errors.already-sending'),
+    'mode-changed': () => t('stage.chat.task-contexts.errors.mode-changed'),
+    'invalid-index': () => t('stage.chat.task-contexts.errors.invalid-index'),
+    'notice-or-recipe': () => t('stage.chat.task-contexts.errors.notice-or-recipe'),
+    'owner-input-only': () => t('stage.chat.task-contexts.errors.owner-input-only'),
+    'unsettled-turn': () => t('stage.chat.task-contexts.errors.unsettled-turn'),
+    'turn-unsettled': () => t('stage.chat.task-contexts.errors.turn-unsettled'),
+    'nonportable-receipt': () => t('stage.chat.task-contexts.errors.nonportable-receipt'),
+    'unsettled-tool-receipt': () => t('stage.chat.task-contexts.errors.unsettled-tool-receipt'),
+    'ambiguous-message': () => t('stage.chat.task-contexts.errors.ambiguous-message'),
+    'request-settled': () => t('stage.chat.task-contexts.errors.request-settled'),
+    'state-changed': () => t('stage.chat.task-contexts.errors.state-changed'),
+    'journal-changed': () => t('stage.chat.task-contexts.errors.journal-changed'),
+    'voice-transcript': () => t('stage.chat.task-contexts.errors.voice-transcript'),
+    'media-unsupported': () => t('stage.chat.task-contexts.errors.media-unsupported'),
+    'media-too-large': () => t('stage.chat.task-contexts.errors.media-too-large'),
+    'media-missing': () => t('stage.chat.task-contexts.errors.media-missing'),
+    'media-mismatch': () => t('stage.chat.task-contexts.errors.media-mismatch'),
+    'vision-unsupported': () => t('stage.chat.task-contexts.errors.vision-unsupported'),
+    'evidence-limit': () => t('stage.chat.task-contexts.errors.evidence-limit'),
+    'evidence-key': () => t('stage.chat.task-contexts.errors.evidence-key'),
+    'evidence-source-missing': () => t('stage.chat.task-contexts.errors.evidence-source-missing'),
+    'evidence-mismatch': () => t('stage.chat.task-contexts.errors.evidence-mismatch'),
+    'evidence-budget': () => t('stage.chat.task-contexts.errors.evidence-budget'),
+  }
+
+  function taskErrorMessage(error: unknown) {
+    return error instanceof TaskContextError ? taskErrorMessages[error.code]() : undefined
+  }
+
+  function localizeTaskError(error: unknown) {
+    const message = taskErrorMessage(error)
+    if (message === undefined)
+      return error
+    const localized = new Error(message, { cause: error })
+    localized.name = errorNameFrom(error) ?? 'Error'
+    return localized
+  }
+
   /** Stores a send error in the history, and returns the error that the action rejects with. */
   function appendSendError(sessionId: string, error: unknown): unknown {
     // A store that did not load the session, for example one that never initialized, cannot show the error.
     if (errorNameFrom(error) === 'AbortError' || !chatSession.getSessionMessagesIfLoaded(sessionId))
       return error
 
-    const content = errorMessageFrom(error) ?? 'Unknown chat operation failure'
+    const content = taskErrorMessage(error) ?? errorMessageFrom(error) ?? 'Unknown chat operation failure'
     const failure = classifyFailure(error)
     void chatSession.storeMessage(sessionId, {
       role: 'error',
@@ -1944,12 +2279,18 @@ export const useChatStore = defineStore('chat', () => {
    * Freeze request settings before asynchronous provider and session startup.
    * Each step composes its system prompt from the session character's card and memory index, and the memory tools join
    * the run. `invoked` holds the recipes that this message invoked by keyword. An `unprompted` send adds its
-   * instruction and plugin text to the prompt and marks the request with its trigger.
+   * instruction and plugin text to the prompt and marks the request with its trigger. `scoped` prepares a send of a
+   * task working set, which carries only the owner's input and the tools that it names.
    */
-  async function prepareSend(payload: ChatSendPayload & { messageId: string }, signal: AbortSignal, voice: boolean, extra: HostSendOptions = {}, invoked: readonly Recipe[] = [], unprompted?: UnpromptedSend): Promise<ChatOrchestratorSendOptions> {
+  async function prepareSend(payload: ChatSendPayload & { messageId: string }, signal: AbortSignal, voice: boolean, extra: HostSendOptions = {}, invoked: readonly Recipe[] = [], unprompted?: UnpromptedSend, scoped = false): Promise<ChatOrchestratorSendOptions> {
     if (!await chatSession.loadSession(payload.sessionId))
       throw new Error('Failed to load the target chat session')
-    const reachable = reachableRecipesFor(payload, extra, invoked)
+    await taskContext.assertMode(payload.sessionId, scoped)
+    if (scoped) {
+      assertTaskInputSupported({ input: payload.input, ...extra })
+      await assertTaskMediaInput(payload.attachments, { sessionId: payload.sessionId, audioTranscriptPending: payload.audioTranscriptPending, signal })
+    }
+    const reachable = scoped ? [] : reachableRecipesFor(payload, extra, invoked)
     const decisions = reachable.filter(recipe => recipe.decision)
     const card = () => cardOfTurn(payload.sessionId, payload.messageId, extra.sentByCard)
 
@@ -1967,7 +2308,7 @@ export const useChatStore = defineStore('chat', () => {
     await cardStore.ensureLive2DModelControlsForCharacter(characterId)
     signal.throwIfAborted()
 
-    const rawMemoryTools = memory.enabled
+    const rawMemoryTools = memory.enabled && !scoped
       ? await createMemoryTools({
           read: id => memory.read(id, characterId),
           write: entry => memory.write(entry, characterId),
@@ -1981,7 +2322,7 @@ export const useChatStore = defineStore('chat', () => {
     const memoryTools = memoryObservability.observeMemoryTools(rawMemoryTools, { sessionId: payload.sessionId, origin: unprompted ? 'unprompted' : 'user' })
     // A change that the run cannot make alone waits on a card for the owner. The card is part of the chat, so the card
     // settings do not turn it off.
-    const approvalTools = memory.enabled && asksApprovals(payload.sessionId)
+    const approvalTools = memory.enabled && !scoped && asksApprovals(payload.sessionId)
       ? await createMemoryApprovalTools({ read: id => memory.read(id, characterId), nameOf: owner => cardStore.cards.get(owner)?.name || owner, makeGeneral: id => memory.makeGeneral({ id }), changeGeneral: changes => memory.changeGeneral(changes) })
       : []
     const { provider: providerId, model: modelId, temperature: resolvedTemperature, topP: resolvedTopP } = resolved.consciousness
@@ -1992,7 +2333,7 @@ export const useChatStore = defineStore('chat', () => {
       ?? normalizeTemperature(resolved.card.extensions.airi.temperature)
       ?? resolvedTemperature
     const topP = payload.topP ?? resolvedTopP
-    const controlEvents = voice ? chatSession.sessionMetas[payload.sessionId]?.controlEvents?.filter(isVoiceInterruption) : undefined
+    const controlEvents = voice && !scoped ? chatSession.sessionMetas[payload.sessionId]?.controlEvents?.filter(isVoiceInterruption) : undefined
 
     // The active-selection readiness check does not cover the session character's selection.
     if (!isChatSelectionReady(providerId, modelId))
@@ -2006,6 +2347,12 @@ export const useChatStore = defineStore('chat', () => {
 
     if (!chatProvider)
       throw new ChatSetupError(`Failed to resolve chat provider "${providerId}"`)
+
+    if (scoped) {
+      const requested = chatProvider.generation(modelId)
+      if (requested.protocol === 'responses' && requested.webSearch)
+        throw new TaskContextError('provider-tools', 'Task-scoped Responses cannot resume provider-managed tools')
+    }
 
     const selectedModel = (await consciousnessStore.getModelsForProvider(providerId)).find(model => model.id === modelId)
 
@@ -2034,6 +2381,7 @@ export const useChatStore = defineStore('chat', () => {
         unprompted: unprompted?.instruction,
         plugin: unprompted?.supplement,
         stickers: stickers ?? [],
+        taskScoped: scoped,
       }),
       temperature,
       topP,
@@ -2069,11 +2417,11 @@ export const useChatStore = defineStore('chat', () => {
           }
         : {}),
       tools: async () => {
-        const references = collectToolReferences(payload.sessionId, payload.tools)
+        const references = scoped ? payload.tools ?? [] : collectToolReferences(payload.sessionId, payload.tools)
         const tools = llmToolsStore.getToolsByNames(...references.map(tool => tool.name))
         return [
           ...tools,
-          await createWakeWordTool({ characterId, setWords: wakeWords.setWords }),
+          ...scoped ? [] : [await createWakeWordTool({ characterId, setWords: wakeWords.setWords })],
           ...memoryTools,
           ...approvalTools,
           ...(decisions.length
@@ -2114,6 +2462,7 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     const abort = new AbortController()
+    const task = retryHistoryWrites.has(payload.sessionId) ? undefined : taskContext.capture(payload.sessionId)
     let invoked: Recipe[] = []
     const request = trackForegroundSend({ sessionId: payload.sessionId, turnId: messageId, origin: unprompted || storedNotice ? 'unprompted' : 'user' }, abort, async () => {
       // A keyword invokes its recipes like slash commands. A decision among them judges with the judgment tool.
@@ -2121,18 +2470,19 @@ export const useChatStore = defineStore('chat', () => {
       // The recipes and the memory index come from IndexedDB, so the first send of a window waits until they are read.
       await Promise.all([recipes.ready(), memory.ready()])
       abort.signal.throwIfAborted()
-      invoked = unprompted ? [] : keywordRecipesFor(payload, cardSend)
+      // A task working set uses only its explicit input, so it invokes none either.
+      invoked = unprompted || task ? [] : keywordRecipesFor(payload, cardSend)
       // Their steps are in the message, so the turn has read them from its start.
       for (const recipe of invoked)
         noteRecipeUse(payload.sessionId, messageId, cardSend.sentByCard, recipe.id)
-      return prepareSend({ ...payload, messageId }, abort.signal, voice, { ...cardSend, skills: invokedSkillsOf(invoked) }, invoked, unprompted)
+      return prepareSend({ ...payload, messageId }, abort.signal, voice, { ...cardSend, skills: invokedSkillsOf(invoked) }, invoked, unprompted, Boolean(task))
     }, (options) => {
       // Preparation waits for storage and the provider. A line of a character who left the stage meanwhile stays unsaid.
       if ((unprompted || storedNotice) && !chatSession.isStageSession(payload.sessionId))
         abort.abort(new DOMException('The character left the stage', 'AbortError'))
       abort.signal.throwIfAborted()
       return storedNotice ? runtime.submitNotice(storedNotice, options) : runtime.submit(payload.text, options, payload.sessionId)
-    })
+    }, abort.signal, task)
     // A background recipe starts once the owner's message is stored, so its task never runs for a refused send.
     void request.accepted.then(() => {
       const starts = new Map<string, Promise<boolean>>()
@@ -2166,18 +2516,25 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Returns the storage receipt while generation continues in the elected leader. */
   async function submit(payload: ChatSendPayload & { messageId: string }) {
-    assertSessionOpen(payload.sessionId)
-    assertChatReady(payload.sessionId)
-    const key = JSON.stringify([payload.sessionId, payload.messageId])
-    if (payload.audioTranscriptPending && !liveTranscripts.has(key))
-      liveTranscripts.set(key, Promise.withResolvers<void>())
-    const request = startSend(payload, true)
-    void request.done.catch((error) => {
-      if (!droppedTurns.has(key))
-        appendSendError(payload.sessionId, error)
-    })
+    try {
+      if (payload.audioTranscriptPending && taskContext.isEnabled(payload.sessionId))
+        throw new TaskContextError('voice-transcript', 'Task voice input requires a completed transcript')
+      assertSessionOpen(payload.sessionId)
+      assertChatReady(payload.sessionId)
+      const key = JSON.stringify([payload.sessionId, payload.messageId])
+      if (payload.audioTranscriptPending && !liveTranscripts.has(key))
+        liveTranscripts.set(key, Promise.withResolvers<void>())
+      const request = startSend(payload, true)
+      void request.done.catch((error) => {
+        if (!droppedTurns.has(key))
+          appendSendError(payload.sessionId, error)
+      })
 
-    return request.accepted
+      return await request.accepted
+    }
+    catch (error) {
+      throw localizeTaskError(error)
+    }
   }
 
   /** An unprompted instruction, followed by the pointed sentence while her mood is pointed. */
@@ -2236,6 +2593,11 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Runs one unprompted turn with the trigger message `text`. */
   function startUnprompted(sessionId: string, messageId: string, text: string, unprompted: UnpromptedSend): Promise<ChatUnpromptedResult> {
+    // A task working set takes only the input of the owner, so she starts no line of her own there.
+    if (inTaskMode(sessionId)) {
+      situationObservability.recordUnpromptedOutcome(sessionId, 'cancelled')
+      return Promise.resolve({ status: 'cancelled' })
+    }
     const key = JSON.stringify([sessionId, messageId])
     unpromptedTurns.add(key)
     const request = startSend({ sessionId, messageId, text }, false, {}, unprompted)
@@ -2351,7 +2713,16 @@ export const useChatStore = defineStore('chat', () => {
     assertChatReady(sessionId)
     if (!await chatSession.loadSession(sessionId))
       throw new Error('Failed to load the target chat session')
+    const request = await taskContext.runOrdinary(
+      sessionId,
+      () => ({ done: retryOrdinary(payload) }),
+      t('stage.chat.task-contexts.errors.retry-unsupported'),
+    )
+    return request.done
+  }
 
+  async function retryOrdinary(payload: ChatRetryPayload): Promise<ChatSendResult> {
+    const { sessionId } = payload
     assertSessionOpen(sessionId)
     // The send queue only serializes generation. Retry edits history before its request enters the queue.
     if (hasLocalRequest(sessionId) || retryHistoryWrites.has(sessionId))
@@ -2434,6 +2805,15 @@ export const useChatStore = defineStore('chat', () => {
     if (!await chatSession.loadSession(payload.sessionId))
       throw new Error('Failed to load the target chat session')
 
+    const request = await taskContext.runOrdinary(
+      payload.sessionId,
+      () => ({ done: rerunOrdinaryToolCall(payload) }),
+      'Historical tool rerun is not supported inside experimental task working sets',
+    )
+    await request.done
+  }
+
+  async function rerunOrdinaryToolCall(payload: ChatToolCallRerunPayload) {
     // NOTICE:
     // A rerun has no submission, so a Host cannot admit its tools by an earlier
     // turn. Give it its own turn label and announce it, so a listener can open
@@ -2477,6 +2857,7 @@ export const useChatStore = defineStore('chat', () => {
     failedAudioReads.delete(sessionId)
     conversationCompacts.get(sessionId)?.reset()
     conversationCompacts.delete(sessionId)
+    resetTaskCompact(sessionId)
     await chatSession.clearSessionMessages(sessionId)
     chatContext.resetContexts()
     await cancelPendingSends(sessionId)
@@ -2495,6 +2876,7 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function deleteSessions(sessionIds: string[], options?: { leaveEmpty?: boolean }): Promise<void> {
     for (const sessionId of sessionIds) {
+      resetTaskCompact(sessionId)
       failedImageReads.delete(sessionId)
       failedAudioReads.delete(sessionId)
       conversationCompacts.get(sessionId)?.reset()
@@ -2517,6 +2899,11 @@ export const useChatStore = defineStore('chat', () => {
     forkOptions?: ForkOptions,
   ) {
     const baseSessionId = forkOptions?.fromSessionId ?? activeSessionId.value
+    if (forkOptions) {
+      if (!await chatSession.loadSession(baseSessionId))
+        throw new Error('Failed to load the target chat session')
+      await taskContext.assertMode(baseSessionId, false, 'Forking a task working set is not supported')
+    }
     if (!forkOptions)
       return ingest(sendingMessage, options, baseSessionId)
 
@@ -2576,6 +2963,41 @@ export const useChatStore = defineStore('chat', () => {
     return chatSession.getSessionMessagesIfLoaded(sessionId)
   }
 
+  /** Return the projection and its provider guard from the same live task request. */
+  async function getAutoReviewContext(sessionId: string, turnId?: string) {
+    const key = JSON.stringify([sessionId, turnId])
+    const task = turnId ? taskRequests.get(key) : undefined
+    await taskContext.assertMode(sessionId, Boolean(task))
+    const messages = getSessionMessagesIfLoaded(sessionId)
+    if (!task) {
+      if (requests.get(key)?.taskScoped)
+        throw new Error('The task request is unavailable for Auto review')
+      return { messages: messages ?? [], binding: undefined }
+    }
+    const assertCurrent = () => {
+      const active = requests.get(key)
+      if (!active?.taskScoped || taskRequests.get(key) !== task)
+        throw new Error('The task request is unavailable for Auto review')
+      active.abort.signal.throwIfAborted()
+      task.assertCurrent()
+    }
+    assertCurrent()
+    const { providerId, model } = task.reviewRoute
+    if (!messages || !providerId || !model)
+      throw new Error('The task history or provider is unavailable for Auto review')
+    return {
+      messages: task.selectHistory(messages),
+      binding: {
+        providerId,
+        model,
+        guard: {
+          contextDispatch: { scope: task.id, routeTag: task.routeTag, assertCurrent },
+          assertProvider: task.assertReviewProvider,
+        },
+      },
+    }
+  }
+
   return {
     sending,
     stageAnswering,
@@ -2584,10 +3006,18 @@ export const useChatStore = defineStore('chat', () => {
     activeChatArchived,
     chatReadyFor,
     getSessionMessagesIfLoaded,
+    getAutoReviewContext,
     isSendErrorHandled,
     activeSendSessionId,
     activeStreamingMessage,
     backgroundTasks,
+    taskContexts,
+    enableTaskContexts,
+    disableTaskContexts,
+    createTaskContext,
+    selectTaskContext,
+    pinTaskEvidence,
+    revokeTaskEvidence,
     pendingQueuedSendCount,
 
     initialize,
@@ -2655,6 +3085,12 @@ export const useChatStore = defineStore('chat', () => {
       receiveInterruption: inSpeechPlayer,
       cancelPendingSends: inSpeechPlayer,
       cleanup: inSpeechPlayer,
+      createTaskContext: inSpeechPlayer,
+      disableTaskContexts: inSpeechPlayer,
+      enableTaskContexts: inSpeechPlayer,
+      selectTaskContext: inSpeechPlayer,
+      pinTaskEvidence: inSpeechPlayer,
+      revokeTaskEvidence: inSpeechPlayer,
       deleteSession: inSpeechPlayer,
       deleteSessions: inSpeechPlayer,
       dismissBackgroundTask: inSpeechPlayer,

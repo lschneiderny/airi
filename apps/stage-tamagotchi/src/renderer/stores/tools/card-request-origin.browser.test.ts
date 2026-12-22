@@ -10,6 +10,7 @@ import { useElectronEventaContext } from '@proj-airi/electron-vueuse'
 import { PROFILE_CHAT_SCOPE_ID, seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { storage as database } from '@proj-airi/stage-ui/database/storage'
 import { LeaderTenure } from '@proj-airi/stage-ui/libs/pinia/leader-tenure'
+import { setupSynced } from '@proj-airi/stage-ui/libs/pinia/setup-synced'
 import { createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/data-transfer/chat-sessions'
 import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
@@ -55,15 +56,20 @@ async function setup() {
   seedCachedCharacters([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules } } }]])
   seedProfileSetting('card.legacy-module-defaults', modules)
   const pinia = createPinia()
+  // The cards and their timers run only in a window that the coordination of the windows gives them to.
+  const synced = setupSynced({ profileId: crypto.randomUUID(), leadership: 'leader-only' })
+  pinia.use(synced.pinia)
   const view = render(defineComponent({ setup() {
     useTamagotchiMcpToolsStore()
     return () => h('div')
-  } }), { global: { plugins: [pinia, PiniaColada, createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })] } })
+  } }), { global: { plugins: [synced.vue, pinia, PiniaColada, createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })] } })
   const chat = useChatStore(pinia)
   const sessions = useChatSessionStore(pinia)
   const situation = useSituationStore(pinia)
   const recipes = useRecipesStore(pinia)
   // A card report is announced only in a session of the character on stage.
+  // The cards run after the characters are read.
+  await useAiriCardStore(pinia).initialize()
   useAiriCardStore(pinia).activeCardId = 'default'
   await sessions.initialize()
   // Sessions persist across the tests of this file, so each test talks in a session of its own.
@@ -87,7 +93,20 @@ async function setup() {
     if (stimulus.kind === 'notice-request')
       waiting.push(stimulus.request)
   })
+  const cards = useCardRuntimeStore(pinia)
+  let running = 0
+  cards.$onAction(({ after, onError }) => {
+    running += 1
+    const end = () => {
+      running -= 1
+    }
+    after(end)
+    onError(end)
+  })
   onTestFinished(async () => {
+    // An event of a card can run after the last assertion. It ends before the window that runs the cards goes away.
+    await cards.resetState()
+    await vi.waitFor(() => expect(running).toBe(0))
     await recipes.resetState()
     disconnect()
     tenure.dispose()
@@ -154,7 +173,7 @@ describe('request origin of a turn that a card started', () => {
     expect(registerRequest).not.toHaveBeenCalled()
 
     // The owner can let the cards of the recipe keep the mode of a lane. The turn reads that when it starts.
-    await recipes.update(recipe.id, { name: 'Chess', description: '', instructions: 'Play.', keywords: [], keepsSessionMode: ['terminal'] })
+    await recipes.update(recipe.id, { name: 'Chess', description: '', instructions: 'Play.', keywords: [], keepsSessionMode: ['terminal'] }, undefined)
     await admit()
     expect(requestOf('report')?.origin).toEqual({ kind: 'card', recipeId: recipe.id, keeps: ['terminal'] })
   })
@@ -277,7 +296,7 @@ describe('request origin of a turn that a card started', () => {
     const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
     await recipes.add({ ...fields, enabled: true })
     const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
-    const grant = (lanes: Recipe['keepsSessionMode']) => recipes.update(id, { ...fields, keepsSessionMode: lanes })
+    const grant = (lanes: Recipe['keepsSessionMode']) => recipes.update(id, { ...fields, keepsSessionMode: lanes }, module)
     await grant(keepsSessionMode)
     const kind = `recipe/${id}/board`
 
@@ -309,12 +328,13 @@ describe('request origin of a turn that a card started', () => {
   // A turn that a card of one recipe started could show a card of another recipe, or send it an event. The later report
   // of that card named only its own recipe, so it ran with a grant that the owner gave for other work.
   it('keeps no lane for the report of a card that a turn of another recipe sent an event', async () => {
-    const { kind, turn, storedPart, timer, admit } = await setupTimer()
+    const { pinia, kind, turn, storedPart, timer, admit } = await setupTimer()
     await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
     expect(await storedPart()).not.toHaveProperty('mixed')
 
     await turn(card, [['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }]])
-    expect(await storedPart()).toMatchObject({ mixed: true, wake: { name: 'due' } })
+    expect(await storedPart()).toMatchObject({ mixed: true })
+    expect(useCardRuntimeStore(pinia).timers).toMatchObject([{ name: 'due', mixed: true }])
     expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
   })
 
@@ -524,7 +544,7 @@ describe('request origin of a turn that a card started', () => {
     const context = await keepThroughFirstCard(card, hoarding(1))
     const { recipes, storage, timer, fields, show } = context
     if (version > 1)
-      await recipes.update(timer.recipeId, { ...fields, module: hoarding(version), keepsSessionMode: ['terminal'] })
+      await recipes.update(timer.recipeId, { ...fields, module: hoarding(version), keepsSessionMode: ['terminal'] }, hoarding(version))
     expect((await callIn(context, timer, isRecall)).result).toEqual(expect.stringContaining('cannot read it here'))
 
     await storage.clear(timer.recipeId, PROFILE_CHAT_SCOPE_ID)
@@ -637,7 +657,7 @@ describe('request origin of a turn that a card started', () => {
 
       it('with a code word, after the code word of the other recipe', async () => {
         const { chat, recipes, sessionId, fields, timer, admit } = await setupOther()
-        await recipes.update(timer.recipeId, { ...fields, ...task })
+        await recipes.update(timer.recipeId, { ...fields, ...task }, fields.module)
         await chat.send({ sessionId, text: 'Please tidy, then count now.', messageId: 'press', sentByCard: timer })
         const result = await admit()
         expect(taskOrigin(sessionId)).toEqual(marked(timer.recipeId))
@@ -646,7 +666,7 @@ describe('request origin of a turn that a card started', () => {
 
       it('through the answer to a question of another recipe', async () => {
         const { pinia, chat, recipes, sessionId, fields, timer, admit } = await setupOther()
-        await recipes.update(timer.recipeId, { ...fields, ...task })
+        await recipes.update(timer.recipeId, { ...fields, ...task }, fields.module)
         await recipes.add({ name: 'Ask', description: '', instructions: '', keywords: ['decide now'], enabled: true, decision: { question: { type: 'choice', instructions: 'Count?', criteria: { yes: 'Count.' } }, actions: { yes: { kind: 'recipe', recipeId: timer.recipeId } } } })
         vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
           const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
@@ -664,8 +684,8 @@ describe('request origin of a turn that a card started', () => {
 
       it('that reads what another recipe stored', async () => {
         const { pinia, chat, recipes, sessionId, fields, grant, timer, admit } = await setupOther()
-        await recipes.update(timer.recipeId, { ...fields, ...task, module: notesModule })
-        await useRecipeStorageStore(pinia).write(timer.recipeId, PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
+        await recipes.update(timer.recipeId, { ...fields, ...task, module: notesModule }, notesModule)
+        await useRecipeStorageStore(pinia).change(timer.recipeId, PROFILE_CHAT_SCOPE_ID, () => ({ result: undefined, write: { value: 'Clean up.', version: 1, mixed: true } }))
         vi.mocked(useLLM(pinia).stream).mockImplementation(async (_model, _provider, _context, options) => {
           if (options?.requestCorrelation?.conversationId !== sessionId) {
             const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
