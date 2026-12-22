@@ -20,6 +20,9 @@ export interface ClientDataOptions {
 export async function openClientData({ leadership, goClient, readLegacyArtistry }: ClientDataOptions): Promise<LocalProfile> {
   const legacyDesktopArtistry = await readLegacyArtistry().catch(() => null)
   const { profile } = await bootstrapClientStorage({ legacyDesktopArtistry })
+  // The state registry names these settings and pulls in every store, so it loads apart from the entry of the window.
+  const { moveUnscopedModelSettings } = await import('@proj-airi/stage-ui/persistence/unscoped-model-settings')
+  await moveUnscopedModelSettings(profile.id)
   if (leadership === 'leader-only') {
     try {
       await migrateGoCredentials(goClient)
