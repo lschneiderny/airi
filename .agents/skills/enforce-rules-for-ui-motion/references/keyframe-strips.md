@@ -370,12 +370,14 @@ Before you record, check the screen:
 1. Run the scenario once for each build, with a separate `KEYFRAMES_OUT`. The other arguments follow [`use-vishot-with-electron`](../../use-vishot-with-electron/SKILL.md).
 
    ```sh
+   mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
    KEYFRAMES_OUT=.vishot/<branch>/keyframes/head pnpm exec vishot capture <scenario.mjs> --target electron \
      --app-entrypoint ./apps/stage-tamagotchi/out/launcher/index.mjs --cwd . \
      --electron-executable "$PWD/apps/stage-tamagotchi/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" \
      --output-dir .vishot/<branch>/keyframes/vishot
    ```
 
+   - Set `APP_USER_DATA_PATH` to a new empty directory with an absolute path for every run. Without it, the built app opens the user's real AIRI profile.
    - For the merge base, pass the launcher and the `--cwd` of the worktree, and the Electron executable of the main checkout.
    - On Windows and Linux, pass the Electron executable under `node_modules/electron/dist` of the main checkout.
 
