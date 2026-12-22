@@ -13,9 +13,9 @@ import { initializeAnalyticsConsent } from './bridges/analytics-consent'
  * Owns renderer election, store registration, and acknowledged settings initialization. Configure is synchronous.
  * There is no await before mount: App setup must register all action owners before election can expose the API.
  */
-export async function mountRenderer(app: App, leadership: LeadershipMode, configure: () => void, target: Parameters<App['mount']>[0]): Promise<void> {
+export async function mountRenderer(app: App, { leadership, profileId }: { leadership: LeadershipMode, profileId: string }, configure: () => void, target: Parameters<App['mount']>[0]): Promise<void> {
   const pinia = createPinia()
-  const synced = setupSynced({ leadership })
+  const synced = setupSynced({ leadership, profileId })
   pinia.use(synced.pinia)
   if (import.meta.env.DEV)
     pinia.use(piniaPluginTracing)

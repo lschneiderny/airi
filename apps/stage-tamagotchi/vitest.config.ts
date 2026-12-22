@@ -59,6 +59,7 @@ export default defineConfig({
           execArgv: domStorageExecArgv,
           include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
           exclude: ['src/**/*.browser.test.ts', '**/node_modules/**', '**/.git/**'],
+          setupFiles: ['../../packages/stage-ui/src/test/setup-client-storage.ts'],
           fileParallelism: false,
           maxWorkers: 1,
           // Main-process tests read desktop sensors, so they must never reach the user's display or buses.
@@ -84,7 +85,10 @@ export default defineConfig({
           name: 'browser',
           include: ['src/**/*.browser.test.ts'],
           exclude: ['**/node_modules/**', '**/.git/**'],
-          setupFiles: ['./src/test/setup-live2d.browser.ts'],
+          setupFiles: [
+            './src/test/setup-client-storage.browser.ts',
+            './src/test/setup-live2d.browser.ts',
+          ],
           browser: {
             enabled: true,
             headless: true,

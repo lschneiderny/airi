@@ -321,7 +321,7 @@ While no listener runs, the preparation is `unconfigured`.
 The tracker enrolls the saved voiceprint as speaker 0, and follows each change of it. `release` terminates the Worker.
 `preparation` reports `idle`, `preparing`, `ready`, or `error` for UI. No feature acquires the tracker yet.
 
-`useVoiceprintStore` keeps the voiceprint of the device owner in local storage. Only one person can enroll.
+`useVoiceprintStore` keeps the voiceprint of the device owner in the `device` database. Only one person can enroll.
 `useVoiceEnrollment` records one enrollment from the speech input of the calling window, keeps only the speech that Silero VAD finds, and saves the voiceprint.
 The enrollment belongs to the calling component, so it ends when the component unmounts.
 While it records, it holds a capture lease (`holdCaptureLease`). The voice host follows leases with `useVoiceCaptureLeaseStore`.
@@ -796,7 +796,7 @@ The [layered character state ADR](../../docs/ai/adr/2026-11-03-layered-character
 
 ## Long-term memory
 
-`useMemoryStore` in `stores/memory.ts` keeps entries in IndexedDB, in the database `airi-memory` and its store `entries`, through the unstorage mount in `database/storage.ts`. It uses the `airi:memory` BroadcastChannel to reload changes in other windows and stores the toggle at `memory/enabled`.
+`useMemoryStore` in `stores/memory.ts` keeps entries in IndexedDB, in the `memories` store of the profile database, through the unstorage mount in `database/storage.ts`. It uses the `airi:memory` BroadcastChannel to reload changes in other windows and stores the toggle in the setting `memory.enabled`.
 
 `tools/memory.ts` defines `builtIn_readMemory`, `builtIn_writeMemory`, and `builtIn_forgetMemory`. `composeMemoryHeader` renders the memory rules, and `composeMemoryPrompt` adds the index below them. The index lists one line per entry, oldest change first, and marks general entries with `(general)`. Card selection does not change the character bound to a queued turn.
 `memoryWriteRefusal` checks every entry of a `builtIn_writeMemory` call. It refuses an entry that repeats a window or page title the situation holds, unless the user's message of the same turn contains that title, and it always refuses an entry that matches a credential shape. The tool result gives the model the reason. Pass `guard` to `createMemoryTools` with the held titles and the user's message of the turn.

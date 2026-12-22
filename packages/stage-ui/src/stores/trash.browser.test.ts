@@ -6,6 +6,7 @@ import type { MigrationBatch } from './chat-migration'
 
 import { PiniaColada } from '@pinia/colada'
 import { DEFAULT_CHARACTER_PROFILE, initialCharacterState } from '@proj-airi/stage-shared/character-state'
+import { getBootProfileId, getProfileSettingValue, PROFILE_CHAT_SCOPE_ID, profileDatabaseName, resetClientStorageForTesting } from '@proj-airi/stage-shared/storage'
 import { addDays, subDays } from 'date-fns'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
@@ -133,11 +134,35 @@ async function memoriesOf(cardId: string) {
   return (await memoryRepo.list()).filter(entry => entry.persona === cardId).map(entry => entry.body)
 }
 
+/** The list of imports as another window of the app stores it, through a connection of its own on real storage. */
+async function openStoredImports() {
+  await resetClientStorageForTesting()
+  const opening = indexedDB.open(profileDatabaseName(getBootProfileId()))
+  const connection = await new Promise<IDBDatabase>((resolve, reject) => {
+    opening.onsuccess = () => resolve(opening.result)
+    opening.onerror = () => reject(opening.error)
+  })
+  cleanups.push(() => connection.close())
+  /** Changes the list in one transaction, which starts at the call. A window learns of it only from its next read. */
+  return (change: (stored: MigrationBatch[]) => MigrationBatch[] = stored => stored) => new Promise<MigrationBatch[]>((resolve, reject) => {
+    const transaction = connection.transaction('settings', 'readwrite')
+    const store = transaction.objectStore('settings')
+    const reading = store.get('chat-migration.batches')
+    let value: MigrationBatch[] = []
+    reading.onsuccess = () => {
+      value = change(reading.result.value)
+      store.put({ ...reading.result, value })
+    }
+    transaction.oncomplete = () => resolve(value)
+    transaction.onabort = () => reject(transaction.error)
+  })
+}
+
 const afterRetention = () => addDays(new Date(), TRASH_RETENTION_DAYS + 1)
 
 async function clearStorage() {
   localStorage.clear()
-  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear(), chatSessionsRepo.clear('local'), recipesRepo.clear()])
+  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear(), chatSessionsRepo.clear(PROFILE_CHAT_SCOPE_ID), recipesRepo.clear()])
 }
 
 describe('a character in the recycle bin', () => {
@@ -211,7 +236,7 @@ describe('a character in the recycle bin', () => {
 
     expect(report).not.toHaveBeenCalled()
     expect(await state()).toEqual(['armed'])
-    expect(await storage.getItem('local:card-wakes/local')).toMatchObject({ entries: [{ sessionId: luna.sessionId }] })
+    expect(await storage.getItem(`local:card-wakes/${PROFILE_CHAT_SCOPE_ID}`)).toMatchObject({ entries: [{ sessionId: luna.sessionId }] })
 
     expect(await settings.trash.restore({ kind: 'character', itemId: luna.id })).toBe(true)
     await cardRuntime.resumeAll()
@@ -270,7 +295,7 @@ describe('a character in the recycle bin', () => {
     expect(await trashRepo.get('character', luna.id)).toBeDefined()
     expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
     // A restart reads the stored index, so the next purge finds the chat that is still stored.
-    expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters[luna.id]?.sessions ?? {})).toEqual([luna.sessionId])
+    expect(Object.keys((await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))?.characters[luna.id]?.sessions ?? {})).toEqual([luna.sessionId])
 
     await settings.trash.purgeExpired(afterRetention())
 
@@ -490,10 +515,10 @@ describe('the undo of a chat import', () => {
   // The undo read the record from the copy of its window, which follows a deletion in another window only after an event.
   // It then stored a record of each deleted memory again.
   it('writes nothing for an import whose record another window just deleted', async () => {
+    const changeElsewhere = await openStoredImports()
     const { settings } = await createWindows()
     const batch = await settings.migration.run(plan, { source: 'chatgpt' })
-    // A write in the same document sends no storage event, so the copy of the window stays old.
-    localStorage.setItem('chat-migration/batches', '[]')
+    await changeElsewhere(() => [])
     expect(settings.migration.batches).toHaveLength(1)
     const removeMemories = vi.spyOn(memoryRepo, 'remove')
 
@@ -506,23 +531,22 @@ describe('the undo of a chat import', () => {
   // Each window wrote the whole list of imports from its own copy, which follows another window only after an event. An
   // import or an undo erased the record that another window had just written, so the owner could not undo that import.
   it('keeps the record that another window writes while an import runs, and while its undo runs', async () => {
+    const changeElsewhere = await openStoredImports()
     const { settings } = await createWindows()
-    const listed = () => (JSON.parse(localStorage.getItem('chat-migration/batches')!) as MigrationBatch[]).map(item => item.id)
-    // A write in the same document sends no storage event, so the copy of the window stays old.
-    const recordElsewhere = (id: string) => {
-      const stored: MigrationBatch[] = JSON.parse(localStorage.getItem('chat-migration/batches')!)
-      localStorage.setItem('chat-migration/batches', JSON.stringify([...stored, { id, source: 'claude', importedAt: 1, characterIds: ['luna'], memoryIds: [] }]))
-    }
+    const listed = async () => (await changeElsewhere()).map(item => item.id)
+    const recordElsewhere = (id: string) => changeElsewhere(stored => [...stored, { id, source: 'claude', importedAt: 1, characterIds: ['luna'], memoryIds: [] }])
 
+    let recorded: Promise<unknown> | undefined
     const batch = await settings.migration.run(plan, { source: 'chatgpt' }, ({ done }) => {
       if (done === 1)
-        recordElsewhere('elsewhere')
+        recorded = recordElsewhere('elsewhere')
     })
-    expect(listed().sort()).toEqual([batch.id, 'elsewhere'].sort())
+    await recorded
+    expect((await listed()).sort()).toEqual([batch.id, 'elsewhere'].sort())
 
-    recordElsewhere('later')
+    await recordElsewhere('later')
     await settings.migration.remove(batch.id)
-    expect(listed()).toEqual(['elsewhere', 'later'])
+    expect(await listed()).toEqual(['elsewhere', 'later'])
   })
 
   // ROOT CAUSE:
@@ -534,7 +558,7 @@ describe('the undo of a chat import', () => {
     const addCard = cards.addCard
     const recorded: string[][] = []
     vi.spyOn(cards, 'addCard').mockImplementation(async (...args) => {
-      recorded.push(JSON.parse(localStorage.getItem('chat-migration/batches')!)[0].characterIds)
+      recorded.push([...getProfileSettingValue<MigrationBatch[]>('chat-migration.batches')![0]!.characterIds])
       return await addCard(...args)
     })
 

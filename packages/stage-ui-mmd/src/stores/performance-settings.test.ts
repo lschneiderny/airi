@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { resetModelScopedLocalStorageForTesting, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/composables'
+import { resetClientStorageMemoryForTesting, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -20,7 +20,7 @@ function oldDriver(id: string, driver: string) {
 
 afterEach(() => {
   contexts.splice(0).forEach(disposePinia)
-  resetModelScopedLocalStorageForTesting()
+  resetClientStorageMemoryForTesting()
   localStorage.clear()
   vi.restoreAllMocks()
 })

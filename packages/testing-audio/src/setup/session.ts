@@ -6,6 +6,7 @@ import type { AudioInputChatMessage, AudioInputSession, AudioInputSpan, AudioInp
 
 import { Buffer } from 'node:buffer'
 
+import { readClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
 import { piniaActionTracingChannelName } from '@proj-airi/stage-shared/types/pinia-action-event'
 import { AgentAttributes, AgentNames } from '@proj-airi/trace-kit/agent'
 import { VoiceAttributes, VoiceIdKeys, VoiceNames } from '@proj-airi/trace-kit/voice'
@@ -36,22 +37,21 @@ export function createSession(options: {
       }
       catch (error) {
         const runtimeState = await options.page.evaluate(async () => ({
-          activeModel: localStorage.getItem('settings/hearing/active-model'),
-          activeProvider: localStorage.getItem('settings/hearing/active-provider'),
           devices: (await navigator.mediaDevices.enumerateDevices()).map(device => ({
             deviceId: device.deviceId,
             kind: device.kind,
             label: device.label,
           })),
-          microphoneEnabled: localStorage.getItem('settings/audio/input/enabled'),
-          microphoneInput: localStorage.getItem('settings/audio/input'),
           microphoneOffIconVisible: Boolean(document.querySelector('[i-ph\\:microphone-slash]')),
           piniaActionEvents: window.__airiAudioInputE2E?.piniaActionEvents ?? [],
           probeInstalled: Boolean(window.__airiAudioInputE2E),
           streamingTranscriptionReady: window.__airiAudioInputE2E?.streamingTranscriptionReady ?? false,
           url: window.location.href,
         }))
-        throw new Error(`Timed out waiting for captured transcription audio: ${JSON.stringify(runtimeState)}`, { cause: error })
+        const inputSettings = await options.page.evaluate<Record<string, unknown>>(
+          readClientSettingsExpression(['hearing.active-model', 'hearing.active-provider', 'audio.input-enabled', 'audio.input']),
+        )
+        throw new Error(`Timed out waiting for captured transcription audio: ${JSON.stringify({ ...runtimeState, ...inputSettings })}`, { cause: error })
       }
       const capturedAudio = await options.page.evaluate(() => window.__airiAudioInputE2E?.transcriptionAudio ?? [])
       return capturedAudio.map(audio => ({

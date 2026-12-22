@@ -7,6 +7,8 @@ import { useAiriCardStore } from '../modules'
 export * from './avatar-touch'
 export * from './notebook'
 export * from './orchestrator'
+export * from './runtime-config'
+export * from './window-character'
 
 export interface CharacterSparkNotifyReaction {
   id: string

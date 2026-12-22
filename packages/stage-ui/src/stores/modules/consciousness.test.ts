@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { streamFrom } from '@proj-airi/core-agent'
 import { REASONING_REPLY_MAX_TOKENS, REPLY_MAX_TOKENS } from '@proj-airi/stage-shared/stage-contract'
+import { getProfileSettingValue, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -35,8 +36,8 @@ describe('consciousness store provider selection', () => {
   })
 
   it('does not treat previously saved sampling values as opt-in (Issue #2628)', () => {
-    localStorage.setItem('settings/consciousness/active-temperature', '0.3')
-    localStorage.setItem('settings/consciousness/active-top-p', '0.8')
+    seedProfileSetting('consciousness.active-temperature', 0.3)
+    seedProfileSetting('consciousness.active-top-p', 0.8)
     const store = useConsciousnessStore()
 
     expect(store.activeTemperature).toBeUndefined()
@@ -88,10 +89,10 @@ describe('consciousness store provider selection', () => {
   })
 
   it('restores explicit sampling opt-in and clears it when reset', async () => {
-    localStorage.setItem('settings/consciousness/temperature-enabled', 'true')
-    localStorage.setItem('settings/consciousness/top-p-enabled', 'true')
-    localStorage.setItem('settings/consciousness/active-temperature', '0')
-    localStorage.setItem('settings/consciousness/active-top-p', '0.8')
+    seedProfileSetting('consciousness.temperature-enabled', true)
+    seedProfileSetting('consciousness.top-p-enabled', true)
+    seedProfileSetting('consciousness.active-temperature', 0)
+    seedProfileSetting('consciousness.active-top-p', 0.8)
     const store = useConsciousnessStore()
 
     expect(store.activeTemperature).toBe(0)
@@ -101,8 +102,8 @@ describe('consciousness store provider selection', () => {
 
     expect(store.activeTemperature).toBeUndefined()
     expect(store.activeTopP).toBeUndefined()
-    expect(localStorage.getItem('settings/consciousness/temperature-enabled')).toBe('false')
-    expect(localStorage.getItem('settings/consciousness/top-p-enabled')).toBe('false')
+    expect(getProfileSettingValue('consciousness.temperature-enabled')).toBe(false)
+    expect(getProfileSettingValue('consciousness.top-p-enabled')).toBe(false)
   })
 
   // ROOT CAUSE:

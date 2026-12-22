@@ -1,12 +1,21 @@
 import type { createContext } from '@moeru/eventa/adapters/electron/main'
 import type { BrowserWindow } from 'electron'
 
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
 import { activeBundle } from '@ergosphere-it/electron/main'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { app, shell } from 'electron'
 import { isLinux, isMacOS, isWindows } from 'std-env'
 
-import { electron, electronAppGetVersion, electronAppOpenUserDataFolder, electronAppQuit } from '../../../shared/eventa'
+import {
+  electron,
+  electronAppGetLegacyArtistryConfig,
+  electronAppGetVersion,
+  electronAppOpenUserDataFolder,
+  electronAppQuit,
+} from '../../../shared/eventa'
 import { createWindowContext } from '../../libs/electron/window-context'
 
 export function createAppService(params: { context: ReturnType<typeof createContext>['context'], window: BrowserWindow }) {
@@ -22,6 +31,21 @@ export function createAppService(params: { context: ReturnType<typeof createCont
     return { path }
   })
   defineInvokeHandler(params.context, electronAppQuit, () => app.quit())
+  defineInvokeHandler(params.context, electronAppGetLegacyArtistryConfig, async () => {
+    try {
+      const raw = await readFile(join(app.getPath('userData'), 'artistry', 'options.json'), 'utf-8')
+      const parsed = JSON.parse(raw) as { artistryProvider?: unknown, artistryGlobals?: unknown }
+      return {
+        artistryProvider: typeof parsed?.artistryProvider === 'string' ? parsed.artistryProvider : undefined,
+        artistryGlobals: parsed?.artistryGlobals && typeof parsed.artistryGlobals === 'object'
+          ? parsed.artistryGlobals as Record<string, unknown>
+          : undefined,
+      }
+    }
+    catch {
+      return null
+    }
+  })
 }
 
 /**

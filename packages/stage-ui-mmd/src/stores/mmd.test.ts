@@ -2,7 +2,7 @@
 
 import type { DerivedClipMeta } from '@proj-airi/motion-driver-humanoid/clip-meta'
 
-import { resetModelScopedLocalStorageForTesting } from '@proj-airi/stage-shared/composables'
+import { resetClientStorageMemoryForTesting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -11,18 +11,18 @@ import { useMMDClipMetadata } from './clip-metadata'
 import { useMMD } from './mmd'
 import { useMMDPerformanceSettings } from './performance-settings'
 
-// Node has no IndexedDB. An in-memory driver replaces the store of the motion files.
-const files = vi.hoisted(() => ({ clear: () => {} }))
-vi.mock('unstorage/drivers/indexedb', async () => {
-  const { default: memoryDriver } = await import('unstorage/drivers/memory')
-  return {
-    default: () => {
-      const driver = memoryDriver()
-      files.clear = () => void driver.clear?.('', {})
-      return driver
+// Node has no IndexedDB. A map replaces the table of the motion files.
+const files = vi.hoisted(() => new Map<string, { key: string, value: unknown }>())
+vi.mock('@proj-airi/stage-shared/storage', async importOriginal => ({
+  ...await importOriginal<typeof import('@proj-airi/stage-shared/storage')>(),
+  blobsDatabase: () => ({
+    files: {
+      get: async (key: string) => files.get(key),
+      put: async (row: { key: string, value: unknown }) => void files.set(row.key, row),
+      delete: async (key: string) => void files.delete(key),
     },
-  }
-})
+  }),
+}))
 
 const MODEL = 'model-a'
 
@@ -46,7 +46,7 @@ function freshStore() {
 
 beforeEach(() => {
   localStorage.clear()
-  resetModelScopedLocalStorageForTesting()
+  resetClientStorageMemoryForTesting()
   files.clear()
   pinias = []
 })

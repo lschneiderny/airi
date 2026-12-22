@@ -5,7 +5,7 @@ import type { NotifyObservation } from '@proj-airi/stage-shared/situation'
 import { createSparkNotifyAgent } from '@proj-airi/core-agent/agents/spark-notify'
 import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
 import { composePrompt } from '@proj-airi/stage-shared/stage-contract'
-import { defineStore, storeToRefs } from 'pinia'
+import { defineStore } from 'pinia'
 import { onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -20,6 +20,7 @@ import { useAiriCardStore } from '../../modules/airi-card'
 import { useConsciousnessStore } from '../../modules/consciousness'
 import { useSituationStore } from '../../situation'
 import { ingestSparkNotify, notifyObservationFrom, TASK_SCHEDULER_SOURCE } from '../../situation/sensors/notify'
+import { useCharacterRuntimeConfig } from '../runtime-config'
 
 export { sparkNotifyCommandSchema } from '@proj-airi/core-agent/agents/spark-notify'
 
@@ -31,12 +32,22 @@ export { sparkNotifyCommandSchema } from '@proj-airi/core-agent/agents/spark-not
  */
 const SPARK_NOTIFY_IDS_MAX = 256
 
+export interface SparkNotifyTarget {
+  sessionId?: string
+  characterId?: string
+}
+
+function readMetadataString(metadata: Record<string, unknown> | undefined, key: string): string | undefined {
+  const value = metadata?.[key]
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
 export const useCharacterOrchestratorStore = defineStore('character-orchestrator', () => {
   const { stream } = useLLM()
   const consciousnessStore = useConsciousnessStore()
-  const { activeProvider, activeModel } = storeToRefs(consciousnessStore)
   const { t } = useI18n()
   const cardStore = useAiriCardStore()
+  const runtimeConfig = useCharacterRuntimeConfig()
   const notebookStore = useCharacterNotebookStore()
   const chatSession = useChatSessionStore()
   const { buildChatPromptSegments } = useChatPrompt()
@@ -49,7 +60,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
 
   const scheduledNotifies = ref<Array<{
     event: WebSocketEventOf<'spark:notify'>
-    control?: SparkNotifyResponseControl
+    control?: SparkNotifyResponseControl & SparkNotifyTarget
     enqueuedAt: number
     nextRunAt: number
     attempts: number
@@ -146,7 +157,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
       reason?: string
       nextRunAt?: number
       maxAttempts?: number
-      control?: SparkNotifyResponseControl
+      control?: SparkNotifyResponseControl & SparkNotifyTarget
     },
   ) {
     if (!pendingNotifies.value.some(item => item.data.id === event.data.id)) {
@@ -164,19 +175,32 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     })
   }
 
-  async function processSparkNotify(event: WebSocketEventOf<'spark:notify'>, control?: SparkNotifyResponseControl) {
-    const providerId = activeProvider.value
-    const model = activeModel.value
+  async function processSparkNotify(
+    event: WebSocketEventOf<'spark:notify'>,
+    control?: SparkNotifyResponseControl & SparkNotifyTarget,
+  ) {
+    const metadata = event.data.metadata as Record<string, unknown> | undefined
+    const targetSessionId = control?.sessionId ?? readMetadataString(metadata, 'sessionId')
+    const targetCharacterId = control?.characterId ?? readMetadataString(metadata, 'characterId')
+    const resolved = (targetSessionId ? runtimeConfig.resolveForSession(targetSessionId) : undefined)
+      ?? (targetCharacterId ? runtimeConfig.resolveForCharacter(targetCharacterId) : undefined)
+      // A notify without a target is for the character of the open chat, as on the spoken route.
+      ?? runtimeConfig.resolveForSession(chatSession.activeSessionId)
+      ?? runtimeConfig.resolveStageCharacter()
+
+    // A device without characters has nobody to answer with.
+    if (!resolved) {
+      console.warn('Spark notify ignored: no target character')
+      return undefined
+    }
+
+    const { provider: providerId, model } = resolved.consciousness
     if (!providerId || !model) {
       console.warn('Spark notify ignored: missing active provider or model')
       return undefined
     }
-    // A device without characters has nobody to answer with.
-    if (!cardStore.activeCard) {
-      console.warn('Spark notify ignored: no active character')
-      return undefined
-    }
 
+    await cardStore.ensureLive2DModelControlsForCharacter(resolved.characterId)
     const provider = await consciousnessStore.getChatProviderInstance(providerId, model)
     processing.value = true
 
@@ -189,9 +213,9 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
           provider,
         },
         // The stable stage contract belongs to the system prompt. Only the live state rides with the notify.
-        // The agent reads the prompt and memory of the active session's character, as the spoken route does.
+        // The agent reads the prompt and memory of the character that the notify is for, as the spoken route does.
         systemPrompt: composePrompt(buildChatPromptSegments({
-          characterId: chatSession.personaOf(chatSession.activeSessionId),
+          characterId: resolved.characterId,
           // The caller's system instructions are plugin text, so the composer caps them as on the spoken route.
           plugin: pluginInstructionsText(control?.messageOverride?.appendSystemInstructions),
           spark: t('base.prompt.spark-notify', { moduleName: getPromptSourceKey(event) }),
@@ -224,7 +248,10 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
    * immediate run, or `undefined`. A notify from a source the user does not share, such as the web extension while
    * browser sharing is off, is dropped before either step, so it reaches no model.
    */
-  async function handleIncomingSparkNotify(event: WebSocketEventOf<'spark:notify'>, control?: SparkNotifyResponseControl) {
+  async function handleIncomingSparkNotify(
+    event: WebSocketEventOf<'spark:notify'>,
+    control?: SparkNotifyResponseControl & SparkNotifyTarget,
+  ) {
     if (!situationStore.sharesSource(getEventSourceKey(event)))
       return undefined
     rememberSparkNotifyId(event, ingestSparkNotify(event))

@@ -1,6 +1,7 @@
 import type { VoiceHostSnapshot, VoiceMessageCommand } from '../../../../services/speech/bus'
 
 import { defineInvokeHandler } from '@moeru/eventa'
+import { seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createApp, nextTick } from 'vue'
@@ -21,7 +22,6 @@ const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse())
     await cleanup()
-  localStorage.clear()
 })
 
 function mountComposer(options: {
@@ -31,7 +31,7 @@ function mountComposer(options: {
   transcribeError?: Error
   transcribeAfter?: Promise<void>
 } = {}) {
-  localStorage.setItem('settings/hearing/active-provider', 'browser-web-speech-api')
+  seedProfileSetting('hearing.active-provider', 'browser-web-speech-api')
   const commands: VoiceMessageCommand[] = []
   const transcripts: string[] = []
   const errors: string[] = []

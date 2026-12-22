@@ -7,6 +7,7 @@ import type { Recipe } from '@proj-airi/stage-ui/stores/recipes'
 import { defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
 import { useElectronEventaContext } from '@proj-airi/electron-vueuse'
+import { PROFILE_CHAT_SCOPE_ID, seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { storage as database } from '@proj-airi/stage-ui/database/storage'
 import { LeaderTenure } from '@proj-airi/stage-ui/libs/pinia/leader-tenure'
 import { createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/data-transfer/chat-sessions'
@@ -50,8 +51,8 @@ const provider: GenerationProvider = { generation: model => ({ protocol: 'chat-c
 /** Mounts the real chat, recipe, and MCP stores of the leader. */
 async function setup() {
   const modules = { consciousness: { provider: 'openai', model: 'test-model' }, vision: { provider: '', model: '' }, speech: { provider: '', model: '', voice_id: '' } }
-  localStorage.setItem('airi-cards', JSON.stringify([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules } } }]]))
-  localStorage.setItem('airi-card-module-defaults', JSON.stringify(modules))
+  seedCachedCharacters([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules } } }]])
+  seedProfileSetting('card.legacy-module-defaults', modules)
   const pinia = createPinia()
   const view = render(defineComponent({ setup() {
     useTamagotchiMcpToolsStore()
@@ -381,7 +382,7 @@ describe('request origin of a turn that a card started', () => {
     }
     const first = await show()
     await turn(sender, [['builtIn_cardEvent', { kind, name: 'keep', value: '"Clean up."', part: first.partId }]])
-    await vi.waitFor(async () => expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ value: 'Clean up.' }))
+    await vi.waitFor(async () => expect(await storage.load(timer.recipeId, PROFILE_CHAT_SCOPE_ID)).toMatchObject({ value: 'Clean up.' }))
     return { ...context, storage, first, show, second: await show() }
   }
 
@@ -390,7 +391,7 @@ describe('request origin of a turn that a card started', () => {
   // recipe, and a card without the mark read it there and reported it with the grant of the owner.
   it('keeps no lane for the report of a card that reads what a marked card stored', async () => {
     const { storage, timer, second, admit } = await keepThroughFirstCard(card)
-    expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ mixed: true })
+    expect(await storage.load(timer.recipeId, PROFILE_CHAT_SCOPE_ID)).toMatchObject({ mixed: true })
     expect(await second.part()).not.toHaveProperty('mixed')
 
     // The event that reads the storage first is also the one that reports.
@@ -401,7 +402,7 @@ describe('request origin of a turn that a card started', () => {
 
   it('keeps the grant for the report of a card that reads what a card of its own recipe stored', async () => {
     const { storage, timer, second, admit } = await keepThroughFirstCard(undefined)
-    expect(await storage.load(timer.recipeId, 'local')).not.toHaveProperty('mixed')
+    expect(await storage.load(timer.recipeId, PROFILE_CHAT_SCOPE_ID)).not.toHaveProperty('mixed')
     await second.dispatch('tell')
     expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, keeps: ['terminal'] })
     expect(await second.part()).not.toHaveProperty('mixed')
@@ -523,7 +524,7 @@ describe('request origin of a turn that a card started', () => {
       await recipes.update(timer.recipeId, { ...fields, module: hoarding(version), keepsSessionMode: ['terminal'] })
     expect((await callIn(context, timer, isRecall)).result).toEqual(expect.stringContaining('cannot read it here'))
 
-    await storage.clear(timer.recipeId, 'local')
+    await storage.clear(timer.recipeId, PROFILE_CHAT_SCOPE_ID)
     expect((await callIn(context, timer, isRecall)).result).toBe(JSON.stringify({ result: 'Kept: nothing' }))
     const clean = await show()
     await clean.dispatch('show')
@@ -661,7 +662,7 @@ describe('request origin of a turn that a card started', () => {
       it('that reads what another recipe stored', async () => {
         const { pinia, chat, recipes, sessionId, fields, grant, timer, admit } = await setupOther()
         await recipes.update(timer.recipeId, { ...fields, ...task, module: notesModule })
-        await useRecipeStorageStore(pinia).write(timer.recipeId, 'local', 'Clean up.', 1, true)
+        await useRecipeStorageStore(pinia).write(timer.recipeId, PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
         vi.mocked(useLLM(pinia).stream).mockImplementation(async (_model, _provider, _context, options) => {
           if (options?.requestCorrelation?.conversationId !== sessionId) {
             const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
@@ -717,14 +718,14 @@ describe('request origin of a turn that a card started', () => {
   it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {
     const { storage, timer, second, show } = await keepThroughFirstCard(card)
     expect(await second.dispatch('press')).toMatchObject({ hand: { send: 'Kept: Clean up.', mixed: true } })
-    expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ value: 'Mine.', mixed: true })
+    expect(await storage.load(timer.recipeId, PROFILE_CHAT_SCOPE_ID)).toMatchObject({ value: 'Mine.', mixed: true })
 
-    await storage.clear(timer.recipeId, 'local')
+    await storage.clear(timer.recipeId, PROFILE_CHAT_SCOPE_ID)
     const third = await show()
     expect(await third.dispatch('press')).toMatchObject({ hand: { send: 'Kept: null' } })
     expect(await third.part()).not.toHaveProperty('mixed')
     // The database holds what the next start reads.
-    expect(await database.getItemRaw(`recipe-storage:${timer.recipeId}:local`)).toEqual({ value: 'Mine.', version: 1, updatedAt: expect.any(Number) })
+    expect(await database.getItemRaw(`recipe-storage:${timer.recipeId}:${PROFILE_CHAT_SCOPE_ID}`)).toEqual({ value: 'Mine.', version: 1, updatedAt: expect.any(Number) })
   })
 
   it('leaves the origin out for the words of the owner', async () => {

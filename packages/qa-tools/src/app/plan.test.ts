@@ -17,7 +17,7 @@ describe('app session planning', () => {
     expect(plan.messages).toEqual(['hello', 'again'])
     expect(plan.env.APP_USER_DATA_PATH).toBe('/run/profile')
     expect(JSON.stringify(plan)).not.toContain('"apiKey":"replay"')
-    expect(plan.seed.entries['settings/providers/configured']).toContain('[REDACTED]')
+    expect(JSON.stringify(plan.seed.entries['providers.configured'])).toContain('[REDACTED]')
     expect(plan.steps).toContain('teardown owned processes and remove temporary profile')
   })
 
@@ -67,13 +67,12 @@ describe('app session planning', () => {
     expect(parseAppArgs(['run', '--model', path, '--say', 'hi'], '/work').kind).toBe(kind)
   })
 
-  it('seeds compatible chat and speech using storage encodings that the stores read', () => {
+  it('seeds compatible chat and speech as the settings that the stores read', () => {
     const entries = buildSeedEntries('http://127.0.0.1:1234/v1/')
-    const providers = JSON.parse(entries['settings/providers/configured'])
-    expect(providers['openai-compatible'].config).toMatchObject({ api: 'chat-completions', baseUrl: 'http://127.0.0.1:1234/v1/', apiKey: 'replay', model: 'airi-replay' })
-    expect(entries['settings/consciousness/active-model']).toBe('airi-replay')
-    expect(entries['settings/speech/voice']).toBe('alloy')
-    expect(entries['settings/speech/enabled']).toBe('true')
+    expect(entries['providers.configured']['openai-compatible'].config).toMatchObject({ api: 'chat-completions', baseUrl: 'http://127.0.0.1:1234/v1/', apiKey: 'replay', model: 'airi-replay' })
+    expect(entries['consciousness.active-model']).toBe('airi-replay')
+    expect(entries['speech.voice']).toBe('alloy')
+    expect(entries['speech.enabled']).toBe(true)
   })
 })
 

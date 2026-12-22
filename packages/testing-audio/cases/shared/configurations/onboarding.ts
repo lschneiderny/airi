@@ -18,8 +18,7 @@ export function configureOnboarding(resolve: OnboardingResolver): AudioInputPref
       return
 
     await configureStorage(context.runtime, {
-      'onboarding/completed': String(configuration.completed),
-      'onboarding/skipped': String(configuration.skipped ?? false),
+      profile: { 'onboarding.legacy-completed': configuration.completed, 'onboarding.legacy-skipped': configuration.skipped ?? false },
     })
 
     if (configuration.completed || configuration.skipped) {

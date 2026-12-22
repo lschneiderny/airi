@@ -2,7 +2,7 @@ import type {} from 'pinia-plugin-synced'
 
 import type { InferenceServiceProvider, ProviderValidationStatus } from '../../libs/providers/types'
 
-import { useLocalStorage } from '@vueuse/core'
+import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
 import { computed, toRaw } from 'vue'
@@ -10,17 +10,22 @@ import { computed, toRaw } from 'vue'
 import { providerStorageKeys } from '../../constants/settings-storage'
 import { getDefinedProvider } from '../../libs/providers'
 
+// The settings that this module reads and writes.
+defineProfileSetting('providers', 'configured', { syncGroup: 'providers', secret: true })
+defineProfileSetting('providers', 'added', { syncGroup: 'providers' })
+defineProfileSetting('providers', 'legacy-credentials', { syncGroup: 'none', secret: true })
+
 const providerStorageOptions = {
   // pinia-plugin-synced is the only cross-window propagation channel for this
-  // store. Listening to storage events would feed replicated state back into
+  // store. Listening to broadcast changes would feed replicated state back into
   // the leader as a new state proposal.
-  listenToStorageChanges: false,
+  listenToChanges: false,
 } as const
 
 export const useProviderConfigStore = defineStore('provider-config', () => {
-  const providers = useLocalStorage<Record<string, InferenceServiceProvider>>(providerStorageKeys.configured, {}, providerStorageOptions)
-  const addedProviders = useLocalStorage<Record<string, boolean>>(providerStorageKeys.added, {}, providerStorageOptions)
-  const legacyConfigs = useLocalStorage<Record<string, Record<string, unknown>>>('settings/credentials/providers', {}, providerStorageOptions)
+  const providers = useProfileSetting<Record<string, InferenceServiceProvider>>(providerStorageKeys.configured, () => ({}), providerStorageOptions)
+  const addedProviders = useProfileSetting<Record<string, boolean>>(providerStorageKeys.added, () => ({}), providerStorageOptions)
+  const legacyConfigs = useProfileSetting<Record<string, Record<string, unknown>>>('providers.legacy-credentials', () => ({}), providerStorageOptions)
 
   // Import the previous provider configuration shape once. Provider ids remain
   // stable, so existing model selections keep pointing at the same provider.

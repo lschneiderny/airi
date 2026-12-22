@@ -7,7 +7,7 @@ import type { VoiceCatalogConfiguration, VoiceCatalogIdentity, VoiceInfo } from 
 
 import { errorMessageFrom } from '@moeru/std'
 import { decodePcm16, detectEncodedAudio, ENCODED_AUDIO_HEADER_BYTES, readHead } from '@proj-airi/audio/encoding'
-import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
+import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { refManualReset } from '@vueuse/core'
 import { generateSpeech } from '@xsai/generate-speech'
 import { postJSON } from '@xsai/shared'
@@ -22,6 +22,15 @@ import { injectKeyPiniaSynced } from '../../libs/pinia/synced-context'
 import { getDefinedProvider } from '../../libs/providers/providers'
 import { useProviderConfigStore } from '../providers/config'
 import { useProviderStore } from '../providers/provider'
+
+// The settings that this module reads and writes.
+defineProfileSetting('speech', 'enabled', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'active-provider', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'active-model', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'voice', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'pitch', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'rate', { syncGroup: 'preferences' })
+defineProfileSetting('speech', 'ssml-enabled', { syncGroup: 'preferences' })
 
 export function toSignedPercent(value: number): string {
   if (value > 0)
@@ -137,11 +146,11 @@ export const useSpeechStore = defineStore('speech', () => {
 
   // Pinia synchronization owns live cross-window state. localStorage only
   // loads and saves durable values for this synchronized store.
-  const persistenceOptions = { listenToStorageChanges: false }
+  const persistenceOptions = { listenToChanges: false }
 
   // State
-  const activeSpeechProvider = useLocalStorageManualReset<string>(speechStorageKeys.provider, 'speech-noop', persistenceOptions)
-  const enabled = useLocalStorageManualReset(speechStorageKeys.enabled, true, persistenceOptions)
+  const activeSpeechProvider = useProfileSetting<string>(speechStorageKeys.provider, 'speech-noop', persistenceOptions)
+  const enabled = useProfileSetting(speechStorageKeys.enabled, true, persistenceOptions)
   // Disabling invalidates synthesis captured by an open response, including requests that have not started yet.
   let synthesis = new AbortController()
   watch(enabled, (value) => {
@@ -151,13 +160,13 @@ export const useSpeechStore = defineStore('speech', () => {
       synthesis.abort(new DOMException('Speech is disabled', 'AbortError'))
   }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => synthesis.abort())
-  const activeSpeechModel = useLocalStorageManualReset<string>(speechStorageKeys.model, '', persistenceOptions)
-  const activeSpeechVoiceId = useLocalStorageManualReset<string>(speechStorageKeys.voice, '', persistenceOptions)
+  const activeSpeechModel = useProfileSetting<string>(speechStorageKeys.model, '', persistenceOptions)
+  const activeSpeechVoiceId = useProfileSetting<string>(speechStorageKeys.voice, '', persistenceOptions)
   const activeSpeechVoice = refManualReset<VoiceInfo | undefined>(undefined)
 
-  const pitch = useLocalStorageManualReset<number>('settings/speech/pitch', 0, persistenceOptions)
-  const rate = useLocalStorageManualReset<number>('settings/speech/rate', 1, persistenceOptions)
-  const ssmlEnabled = useLocalStorageManualReset<boolean>(speechStorageKeys.ssml, false, persistenceOptions)
+  const pitch = useProfileSetting<number>('speech.pitch', 0, persistenceOptions)
+  const rate = useProfileSetting<number>('speech.rate', 1, persistenceOptions)
+  const ssmlEnabled = useProfileSetting<boolean>(speechStorageKeys.ssml, false, persistenceOptions)
   // Each provider owns its latest request status. Settings for the active
   // provider and background provider editors must not consume each other's IO.
   const isLoadingSpeechProviderVoices = computed(() => voiceCatalogStatus.value[activeSpeechProvider.value]?.loading ?? false)

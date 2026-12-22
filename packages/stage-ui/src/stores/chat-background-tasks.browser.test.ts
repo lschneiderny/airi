@@ -5,6 +5,7 @@ import type { LlmStreamOptions } from './ai/chat-llm/llm'
 
 import en from '@proj-airi/i18n/locales/en'
 
+import { seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-activity'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { createPinia, disposePinia } from 'pinia'
@@ -47,8 +48,8 @@ async function setupChat(reply: (prompt: string, options?: LlmStreamOptions) => 
     vision: { provider: '', model: '' },
     speech: { provider: '', model: '', voice_id: '' },
   }
-  localStorage.setItem('airi-cards', JSON.stringify([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules, contextWindow } } }]]))
-  localStorage.setItem('airi-card-module-defaults', JSON.stringify(modules))
+  seedCachedCharacters([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules, contextWindow } } }]])
+  seedProfileSetting('card.legacy-module-defaults', modules)
   const pinia = createPinia()
   pinias.push(pinia)
   render(defineComponent({

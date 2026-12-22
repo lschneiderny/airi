@@ -11,7 +11,7 @@ import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
 import { useBroadcastChannel } from '@vueuse/core'
 import { Mutex } from 'es-toolkit'
 import { nanoid } from 'nanoid'
-import { defineStore, storeToRefs } from 'pinia'
+import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, toRaw, watch } from 'vue'
 
 import { ChatAssetTooLargeError, chatEventAttachmentsOf, MAX_CHAT_ASSET_BYTES, readChatAsset } from '../../../libs/chat-assets'
@@ -19,12 +19,12 @@ import { getSpeechBusContext, voiceGenerationEnded } from '../../../services/spe
 import { getEventSourceKey, getMetadataSourceLabel } from '../../../utils/event-source'
 import { useLlmStreamingControlStore } from '../../ai/chat-llm/streaming-control'
 import { useCharacterOrchestratorStore, useCharacterStore } from '../../character'
+import { useCharacterRuntimeConfig } from '../../character/runtime-config'
 import { useChatStore } from '../../chat'
 import { pluginInstructionsText } from '../../chat/prompt'
 import { useChatSessionStore } from '../../chat/session-store'
 import { useChatStreamStore } from '../../chat/stream-store'
 import { useContextObservabilityStore } from '../../devtools/context-observability'
-import { useConsciousnessStore } from '../../modules/consciousness'
 import { useSituationStore } from '../../situation'
 import { clearContextSource, ingestContextMessage } from '../../situation/sensors/context'
 import { startMinecraftSensor } from '../../situation/sensors/minecraft'
@@ -66,8 +66,7 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
   const characterOrchestratorStore = useCharacterOrchestratorStore()
   const characterStore = useCharacterStore()
   const situation = useSituationStore()
-  const consciousnessStore = useConsciousnessStore()
-  const { activeTopP } = storeToRefs(consciousnessStore)
+  const runtimeConfig = useCharacterRuntimeConfig()
   const streamingControl = useLlmStreamingControlStore()
 
   /**
@@ -1085,12 +1084,13 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
             // An input for a session without a usable chat model gets no reply.
             if (!chatOrchestrator.chatReadyFor(targetSessionId))
               return
+            const consciousness = (runtimeConfig.resolveForSession(targetSessionId) ?? runtimeConfig.resolveAccountDefaults()).consciousness
             await chatOrchestrator.send({
               sessionId: targetSessionId,
               text: messageText,
               // No temperature here: a value would be a request override that outranks the session character's
               // card. The chat store resolves it from the card, then from the Consciousness setting.
-              topP: activeTopP.value,
+              topP: consciousness.topP,
               input: event.type === 'input:text:voice'
                 ? {
                     type: 'input:text:voice',

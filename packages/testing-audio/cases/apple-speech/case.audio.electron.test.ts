@@ -1,5 +1,7 @@
 import type { Page } from 'playwright'
 
+import { readClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
+
 import { describe, expect, it } from '../../src'
 import { configureModuleHearing, configureOnboarding } from '../shared/configurations'
 import { enableHearingPlaygroundMicrophone, openHearingPlayground, readHearingPlaygroundTranscriptions } from '../shared/interactions'
@@ -26,14 +28,15 @@ const preflight = [
   }),
 ]
 
+function readHearingSettings(page: Page) {
+  return page.evaluate<Record<string, unknown>>(readClientSettingsExpression(['hearing.active-model', 'hearing.active-provider', 'providers.configured']))
+}
+
 async function waitForStoredLocale(page: Page, locale: string) {
-  await page.waitForFunction((expectedLocale) => {
-    const stored = localStorage.getItem('settings/providers/configured')
-    if (!stored)
-      return false
-    const providers = JSON.parse(stored) as Record<string, { config?: { locale?: string } }>
-    return providers['apple-speech-transcription']?.config?.locale === expectedLocale
-  }, locale)
+  await expect.poll(async () => {
+    const settings = await page.evaluate<Record<string, Record<string, { config?: { locale?: string } }> | undefined>>(readClientSettingsExpression())
+    return settings['providers.configured']?.['apple-speech-transcription']?.config?.locale
+  }, { timeout: 30_000 }).toBe(locale)
 }
 
 describe('Apple Speech audio input', () => {
@@ -46,12 +49,10 @@ describe('Apple Speech audio input', () => {
     }
     catch (error) {
       const diagnostics = await page.evaluate(() => ({
-        activeProvider: localStorage.getItem('settings/hearing/active-provider'),
-        configuredProviders: localStorage.getItem('settings/providers/configured'),
         localeFieldCount: document.querySelectorAll('[data-testid="apple-speech-locale"]').length,
         localeTextVisible: document.body.textContent?.includes('Locale') ?? false,
       }))
-      throw new Error(`Apple Speech locale field is unavailable: ${JSON.stringify(diagnostics)}`, { cause: error })
+      throw new Error(`Apple Speech locale field is unavailable: ${JSON.stringify({ ...diagnostics, settings: await readHearingSettings(page) })}`, { cause: error })
     }
     await localeCombobox.click()
     const localeOptions = await page.getByRole('option').allTextContents()
@@ -72,15 +73,12 @@ describe('Apple Speech audio input', () => {
     }
     catch (error) {
       const diagnostics = await page.evaluate(() => ({
-        activeModel: localStorage.getItem('settings/hearing/active-model'),
-        activeProvider: localStorage.getItem('settings/hearing/active-provider'),
-        configuredProviders: localStorage.getItem('settings/providers/configured'),
         piniaActionEvents: window.__airiAudioInputE2E?.piniaActionEvents ?? [],
         probeInstalled: Boolean(window.__airiAudioInputE2E),
         streamingTranscriptionReady: window.__airiAudioInputE2E?.streamingTranscriptionReady ?? false,
         streamingTranscriptionUpdates: window.__airiAudioInputE2E?.streamingTranscriptionUpdates ?? [],
       }))
-      throw new Error(`Apple Speech did not produce a transcript: ${JSON.stringify(diagnostics)}`, { cause: error })
+      throw new Error(`Apple Speech did not produce a transcript: ${JSON.stringify({ ...diagnostics, settings: await readHearingSettings(page) })}`, { cause: error })
     }
 
     await expect.poll(async () => (

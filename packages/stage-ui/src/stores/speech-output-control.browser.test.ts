@@ -1,6 +1,7 @@
 import type { VoiceStopRequest } from '../services/speech/bus'
 
 import { defineInvokeHandler } from '@moeru/eventa'
+import { getDeviceSettingValue, seedDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -261,9 +262,8 @@ describe('speech output control', () => {
     expect(store.speechVolume).toBe(1)
     store.setSpeechVolume(0.42)
     expect(store.speechVolume).toBe(0.42)
-    // useLocalStorage persists on the next tick.
     await nextTick()
-    expect(localStorage.getItem('settings/speech/output-volume')).toBe('0.42')
+    expect(getDeviceSettingValue('audio.speech-output-volume')).toBe(0.42)
     store.setSpeechVolume(7)
     expect(store.speechVolume).toBe(1)
     store.setSpeechVolume(-1)
@@ -286,11 +286,11 @@ describe('speech output control', () => {
   })
 
   it('clamps out-of-range persisted values on hydration, before the setter runs', () => {
-    localStorage.setItem('settings/speech/output-volume', '7')
+    seedDeviceSetting('audio.speech-output-volume', 7)
     expect(createStore().speechVolume).toBe(1)
 
-    localStorage.setItem('settings/speech/output-volume', '0')
-    localStorage.setItem('settings/speech/output-volume-last-audible', '-2')
+    seedDeviceSetting('audio.speech-output-volume', 0)
+    seedDeviceSetting('audio.speech-output-volume-last-audible', -2)
     const store = createStore()
     store.setSpeechMuted(false)
     expect(store.speechVolume).toBe(1)

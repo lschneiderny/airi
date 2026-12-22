@@ -1,8 +1,8 @@
 import type { ExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
 
 import { createMemoryExpressionDocumentStorage, setExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
-import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DisplayModelFormat, useDisplayModelsStore } from './display-models'
 
@@ -42,12 +42,21 @@ vi.mock('@proj-airi/stage-ui-mmd/utils/mmd-preview', () => ({ loadMMDModelPrevie
 describe('display models store', () => {
   // Model removal deletes the model's expression documents, which these tests keep in memory.
   let expressionDocuments: ExpressionDocumentStorage
+  let activePinia: ReturnType<typeof createPinia> | undefined
   beforeEach(() => {
-    setActivePinia(createPinia())
+    activePinia = createPinia()
+    setActivePinia(activePinia)
     vi.clearAllMocks()
     records.clear()
     expressionDocuments = createMemoryExpressionDocumentStorage()
     setExpressionDocumentStorage(expressionDocuments)
+  })
+
+  afterEach(() => {
+    if (activePinia) {
+      disposePinia(activePinia)
+      activePinia = undefined
+    }
   })
 
   it('resolves newly imported display models from memory before IndexedDB', async () => {

@@ -5,10 +5,9 @@ import { readJsonReply } from '@proj-airi/agents'
 import { composePrompt } from '@proj-airi/stage-shared/stage-contract'
 
 import { useTextGeneration } from '../../composables/text-generation'
-import { useAiriCardStore } from '../modules/airi-card'
+import { useCharacterRuntimeConfig } from '../character/runtime-config'
 import { useChatPrompt } from './prompt'
 import { composeCardAskPrompt } from './prompt-recipe'
-import { useChatSessionStore } from './session-store'
 
 /** What the card asks, and where the card is. */
 export interface CardAsk {
@@ -51,19 +50,20 @@ export function answerOf(reply: string): unknown {
  * the conversation does not see the ask. The caller checks the capability `model` first.
  */
 export function useCardAsk() {
-  const sessions = useChatSessionStore()
-  const characters = useAiriCardStore()
+  const runtimeConfig = useCharacterRuntimeConfig()
   const { buildChatPromptSegments } = useChatPrompt()
   const { generateText } = useTextGeneration()
 
   async function ask(request: CardAsk, signal?: AbortSignal): Promise<{ value: unknown } | { error: string }> {
     try {
-      const characterId = request.sessionId ? sessions.personaOf(request.sessionId) : characters.activeCardId
-      const { provider, model } = characters.getModules(characterId).consciousness
+      const resolved = request.sessionId
+        ? runtimeConfig.resolveForSession(request.sessionId)
+        : runtimeConfig.resolveStageCharacter()
+      const { provider, model } = (resolved ?? runtimeConfig.resolveAccountDefaults()).consciousness
       // The provider `prompt-api` runs without a selected model.
       if (!provider || (!model && provider !== 'prompt-api'))
         return { error: 'No chat model is configured.' }
-      const system = composePrompt(buildChatPromptSegments({ characterId, forScript: true, cardSupplement: composeCardAskPrompt(request.recipe) })).text
+      const system = composePrompt(buildChatPromptSegments({ characterId: resolved?.characterId ?? '', forScript: true, cardSupplement: composeCardAskPrompt(request.recipe) })).text
       const reply = await generateText({ providerId: provider, model })({ turns: [
         { id: 'card-ask-instructions', type: 'system', authority: 'system', content: [{ type: 'text', text: system }] },
         { id: 'card-ask-request', type: 'user', content: [{ type: 'text', text: `The card "${request.card}" shows:\n${request.text}\n\nIt asks you:\n${request.prompt}` }] },

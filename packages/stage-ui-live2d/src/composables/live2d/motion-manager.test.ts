@@ -2,6 +2,7 @@ import type { Live2DBreathControlState } from '../../stores/motion-control'
 import type { MotionManagerPluginContext, PixiLive2DInternalModel } from './motion-manager'
 
 import { EventEmitter } from '@pixi/utils'
+import { resetClientStorageMemoryForTesting, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
@@ -147,13 +148,14 @@ describe('live2d motion manager plugins', () => {
 
   it('takes only the selected motion of another group for idle playback', () => {
     const manager = { groups: { idle: 'Idle' } } as Parameters<typeof isIdlePlayback>[0]
-    const stored = new Map([['selected-runtime-motion-group', 'Dance'], ['selected-runtime-motion-index', '1']])
-    vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null })
+    resetClientStorageMemoryForTesting()
+    seedProfileSetting('avatar.selected-runtime-motion-group', 'Dance')
+    seedProfileSetting('avatar.selected-runtime-motion-index', '1')
 
     expect(isIdlePlayback(manager, 'Idle', 0)).toBe(true)
     expect(isIdlePlayback(manager, 'Dance', 1)).toBe(true)
     expect(isIdlePlayback(manager, 'Dance', 0)).toBe(false)
-    vi.unstubAllGlobals()
+    resetClientStorageMemoryForTesting()
   })
 
   it('keeps SDK breath from changing AIRI-owned idle parameters', () => {

@@ -30,10 +30,12 @@ export function configureModuleSpeech(resolve: SpeechModuleResolver): AudioInput
       },
     })
     await configureStorage(context.runtime, {
-      'settings/speech/active-provider': configuration.provider.id,
-      'settings/speech/active-model': configuration.provider.model,
-      'settings/speech/voice': configuration.voice,
-      'settings/speech/output-muted': String(configuration.muted ?? false),
+      device: { 'audio.speech-output-muted': configuration.muted ?? false },
+      profile: {
+        'speech.active-provider': configuration.provider.id,
+        'speech.active-model': configuration.provider.model,
+        'speech.voice': configuration.voice,
+      },
     })
   }
 }

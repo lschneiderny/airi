@@ -58,7 +58,7 @@ const macosAccessibilityDenied: HostCapabilities = (() => {
 
 async function mountNotice(page: 'index' | 'stage', capabilities: HostCapabilities | HostId) {
   const pinia = createPinia()
-  const synced = setupSynced({ leadership: 'leader-only' })
+  const synced = setupSynced({ leadership: 'leader-only', profileId: 'test-profile' })
   pinia.use(synced.pinia)
   const snapshot = typeof capabilities === 'string' ? capabilitiesForHost(capabilities) : capabilities
   useHostCapabilitiesStore(pinia).set(snapshot)

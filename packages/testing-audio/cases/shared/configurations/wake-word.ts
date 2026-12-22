@@ -1,10 +1,10 @@
 import type { WakeWord } from '@proj-airi/stage-ui/libs/voice/wake-words'
-import type { AiriCard } from '@proj-airi/stage-ui/types'
 
 import type { AudioInputPreflightCallback, AudioInputPreflightContext } from '../../../src/types'
 
 import { kwsModel } from '@proj-airi/stage-ui/libs/voice/kws-model-info'
 
+import { readStoredCards, writeStoredCards } from './active-card'
 import { configureStorage } from './storage'
 
 export interface WakeWordConfiguration {
@@ -36,30 +36,16 @@ export function configureWakeWord(resolve: WakeWordResolver): AudioInputPrefligh
       cardId: configuration.targetCardId,
       wakeWord: { text: configuration.text, modelId: kwsModel.id, pronunciations: configuration.pronunciations } satisfies WakeWord,
     }))
-    await context.runtime.runtimePage.evaluate((configuredTargets) => {
-      const serializedCards = localStorage.getItem('airi-cards')
-      if (!serializedCards)
-        throw new Error('The AIRI Card store is not initialized.')
+    const { active, cards } = await readStoredCards(context.runtime)
+    await writeStoredCards(context.runtime, targets.map((target) => {
+      if (cards.some(row => row.id === target.cardId))
+        throw new Error(`The AIRI Card "${target.cardId}" already exists.`)
 
-      const activeCardId = localStorage.getItem('airi-card-active-id')
-      if (!activeCardId)
-        throw new Error('The AIRI Card store has no active card.')
-      const cards = JSON.parse(serializedCards) as Array<[string, AiriCard]>
-      const activeCard = cards.find(([cardId]) => cardId === activeCardId)?.[1]
-      if (!activeCard)
-        throw new Error(`The active AIRI Card "${activeCardId}" does not exist.`)
-
-      for (const target of configuredTargets) {
-        if (cards.some(([cardId]) => cardId === target.cardId))
-          throw new Error(`The AIRI Card "${target.cardId}" already exists.`)
-
-        // The copy keeps valid Provider modules. Only the wake word separates the target from the active card.
-        const targetCard = structuredClone(activeCard)
-        targetCard.extensions.airi.wakeWords = [target.wakeWord]
-        cards.push([target.cardId, targetCard])
-      }
-      localStorage.setItem('airi-cards', JSON.stringify(cards))
-    }, targets)
+      // The copy keeps valid Provider modules. Only the wake word separates the target from the active card.
+      const card = structuredClone(active.card)
+      card.extensions.airi.wakeWords = [target.wakeWord]
+      return { ...active, id: target.cardId, card }
+    }))
 
     const microphoneInput = await context.runtime.runtimePage.evaluate(async () => {
       const devices = await navigator.mediaDevices.enumerateDevices()
@@ -68,12 +54,9 @@ export function configureWakeWord(resolve: WakeWordResolver): AudioInputPrefligh
     if (!microphoneInput)
       throw new Error('Chromium did not expose the file-backed fake microphone.')
 
-    const settings: Record<string, string> = {
-      'settings/audio/input': microphoneInput,
-      'settings/audio/input/enabled': 'true',
-      'settings/hearing/input-mode': 'wake-word',
-    }
-
-    await configureStorage(context.runtime, settings)
+    await configureStorage(context.runtime, {
+      device: { 'audio.input': microphoneInput, 'audio.input-enabled': true },
+      profile: { 'hearing.input-mode': 'wake-word' },
+    })
   }
 }

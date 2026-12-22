@@ -1,5 +1,7 @@
 import type { ElectronApplication, Page } from 'playwright'
 
+import { writeClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
+
 import { defineStageTamagotchiScenario } from '../context'
 
 export default defineStageTamagotchiScenario({
@@ -34,10 +36,9 @@ export default defineStageTamagotchiScenario({
 
 async function skipOnboarding(electronApp: ElectronApplication): Promise<void> {
   const mainPage = await waitForMainRenderer(electronApp)
-  await mainPage.evaluate(() => {
-    globalThis.localStorage.setItem('onboarding/completed', 'true')
-    globalThis.localStorage.setItem('onboarding/skipped', 'false')
-  })
+  await mainPage.evaluate(writeClientSettingsExpression({
+    profile: { 'onboarding.legacy-completed': true, 'onboarding.legacy-skipped': false },
+  }))
 
   for (const page of electronApp.windows()) {
     if (hashRoute(page.url()).startsWith('/onboarding'))

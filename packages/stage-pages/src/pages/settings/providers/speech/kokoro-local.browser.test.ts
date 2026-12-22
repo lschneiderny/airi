@@ -38,7 +38,7 @@ afterEach(() => {
 it('loads Kokoro voices in a fresh follower without sending an absent model configuration', async () => {
   localStorage.clear()
   const errors = vi.spyOn(console, 'error')
-  const leaderSync = setupSynced({ leadership: 'leader-only' })
+  const leaderSync = setupSynced({ leadership: 'leader-only', profileId: 'test-profile' })
   const leaderPinia = createPinia().use(leaderSync.pinia)
   let leaderRuntime: ReturnType<typeof usePiniaSynced> | undefined
   const leader = createApp({
@@ -56,7 +56,7 @@ it('loads Kokoro voices in a fresh follower without sending an absent model conf
   })
   await vi.waitFor(() => expect(leaderRuntime?.isLeader()).toBe(true))
 
-  const followerSync = setupSynced({ leadership: 'follower-only' })
+  const followerSync = setupSynced({ leadership: 'follower-only', profileId: 'test-profile' })
   const followerPinia = createPinia().use(followerSync.pinia)
   const router = createRouter({
     history: createMemoryHistory(),

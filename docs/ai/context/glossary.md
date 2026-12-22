@@ -581,7 +581,7 @@ A character's baseline amount of extra motion under Natural, a number in [0, 1].
 
 ### Persistence tier
 
-The six places that client state may live, chosen in order: 1, a synced settings document; 2, leader-only localStorage written by explicit command with a leadership token; 3, localStorage keyed by display model id and written by the stage window; 4, IndexedDB; 5, synced Pinia memory, replicated and not persisted; 6, per-window memory. Plain localStorage refs and a main-process ring with disk recording are closed to new state. Upstream's per-model display settings are plain refs stored once for each display model, under `settings/models/<model id>/`; they are not tier 3. A copy that the app can download or rebuild is a cache, not a tier. A store that persists anything registers in the state registry.
+The six places that client state may live, chosen in order: 1, a synced settings document; 2, leader-only localStorage written by explicit command with a leadership token; 3, localStorage keyed by display model id and written by the stage window; 4, IndexedDB; 5, synced Pinia memory, replicated and not persisted; 6, per-window memory. Plain refs, in localStorage or in the client databases, and a main-process ring with disk recording are closed to new state. Upstream's per-model display settings are plain refs stored once for each display model, under `avatar-model.<model id>.`; they are not tier 3. A copy that the app can download or rebuild is a cache, not a tier. A store that persists anything registers in the state registry.
 
 An upstream plain-state exception names its adopted revision, writers, and exact keys in that registry. A mixed owner registers its settings separately from its repository so that a tier describes the locations it actually owns. An exception preserves upstream behavior; it does not claim that snapshots have one persistence writer.
 
@@ -873,7 +873,7 @@ An observation the character mind answers. Alongside declaration and behavior up
 The persistence tier for one feature's user-facing settings: one Valibot-validated document in a synced Pinia store, persisted privately to localStorage, whose `update` and `reset` actions are leader-routed so followers never write storage. Each stored field is validated on its own, so an invalid field falls back to its default while valid siblings survive.
 
 **Code:** `packages/stage-shared/src/composables/use-settings-document/index.ts` `useSettingsDocument`, `SettingsDocument`; examples `packages/stage-ui-live2d/src/composables/live2d/natural-settings.ts` `Live2DNaturalSettings`, `packages/stage-ui-mmd/src/stores/natural-settings.ts` `MMDNaturalSettings`, and `packages/stage-ui/src/features/performance/settings.ts` `useExpressionPerformanceSettings`.
-**Not to be confused with:** synced Pinia memory (runtime state replicated but not persisted) and plain `useLocalStorageManualReset` refs, a tier closed to new state.
+**Not to be confused with:** synced Pinia memory (runtime state replicated but not persisted) and plain refs such as `useProfileSetting`, a tier closed to new state.
 **Avoid:** "settings store" for the document (a store may hold other state too).
 
 ### Touch reaction

@@ -5,6 +5,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { PiniaColada } from '@pinia/colada'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { settingsSearchModules } from '@proj-airi/stage-pages/settings-search'
+import { bootstrapClientStorage } from '@proj-airi/stage-shared/storage'
 import { backdropSurfaceHostKey } from '@proj-airi/stage-ui/composables/backdrop-surface'
 import { hostDataDeletionKey } from '@proj-airi/stage-ui/composables/host-data-deletion'
 import { pushToTalkTriggerKey } from '@proj-airi/stage-ui/composables/push-to-talk-trigger'
@@ -19,7 +20,7 @@ import { handleHotUpdate, routes } from 'vue-router/auto-routes'
 
 import App from './App.vue'
 
-import { electronWindowBackdropUpdate } from '../shared/eventa'
+import { electronAppGetLegacyArtistryConfig, electronWindowBackdropUpdate } from '../shared/eventa'
 import { installGoNetwork } from './bridges/opencode-go'
 import { migrateGoCredentials } from './bridges/opencode-go-migration'
 import { nestFullscreenSurfaces } from './components/fullscreen/surfaces'
@@ -74,6 +75,7 @@ if (import.meta.env.DEV && windowContext.motionQaBridge) {
 }
 
 const goNetwork = installGoNetwork()
+const getLegacyArtistryConfig = useElectronEventaInvoke(electronAppGetLegacyArtistryConfig)
 
 /** The app routes with layouts. A window that hosts the fullscreen mode also routes the surfaces under its own page. */
 function windowRoutes(appRoutes: RouteRecordRaw[]) {
@@ -95,9 +97,9 @@ if (import.meta.hot) {
   })
 }
 
-async function mount() {
+async function mount(profileId: string) {
   const app = createApp(App)
-  await mountRenderer(app, windowContext.leadership, () => {
+  await mountRenderer(app, { leadership: windowContext.leadership, profileId }, () => {
     app
       .use(MotionPlugin)
       .use(autoAnimatePlugin)
@@ -125,7 +127,11 @@ async function start() {
       console.warn('OpenCode Go credential transfer failed. Existing local copies were retained. Open Go settings to save the key again.')
     }
   }
-  await mount()
+  // After the credential transfer: the move of the old data copies the provider list, and must not copy a raw key.
+  const legacyDesktopArtistry = await getLegacyArtistryConfig().catch(() => null)
+  // Every store reads the client databases synchronously at setup, so nothing mounts before they are open.
+  const { profile } = await bootstrapClientStorage({ legacyDesktopArtistry })
+  await mount(profile.id)
 }
 
-void start()
+void start().catch(error => console.error('[start] The window could not open its data:', errorMessageFrom(error) ?? 'unknown error'))

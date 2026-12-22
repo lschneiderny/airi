@@ -2287,7 +2287,7 @@ Eight commands drive the real app through one rendered run, `AppSessionCore` in 
 2. Connect to the stage window over CDP (`connectStage`) and record the process tree (`trackTree`).
 3. Optionally start a `PageErrorCollector` over every window.
 4. Run the command's own preparation, such as waiting for the dispatcher.
-5. Seed the replay LLM's provider settings in local storage, when the run has one.
+5. Seed the replay LLM's provider settings in the client databases, when the run has one.
 6. Complete onboarding (`completeOnboarding`), unless the command skips it.
 7. Optionally wait for the motion QA bridge (`MotionQaBridgeClient.waitForBridge`). The wait fails as soon as the app exits.
 

@@ -15,6 +15,7 @@ import { dirname, extname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
+import { writeClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
 import { consciousnessStorageKeys, providerStorageKeys, speechStorageKeys } from '@proj-airi/stage-ui/constants/settings-storage'
 
 import { killTree, listLiveProcesses, runGroupMembers } from '../env/processes'
@@ -37,8 +38,8 @@ export async function refuseIfWorktreeBusy(repoRoot: string, list: ProcessLister
     throw new WorktreeBusyError('Refusing to launch while this worktree already has an Electron session')
 }
 
-/** Strings use VueUse's raw string serializer; objects and booleans use JSON. Only a disposable profile receives this. */
-export function buildSeedEntries(baseURL: string, redact = false): Record<string, string> {
+/** The profile settings that point the app at the replay LLM, by key. Only a disposable profile receives this. */
+export function buildSeedEntries(baseURL: string, redact = false) {
   const providers = Object.fromEntries([
     ['openai-compatible', replayModel],
     ['openai-compatible-audio-speech', speechModel],
@@ -50,16 +51,16 @@ export function buildSeedEntries(baseURL: string, redact = false): Record<string
     config: { api: 'chat-completions', apiKey: redact ? '[REDACTED]' : 'replay', baseUrl: baseURL, model, voice: 'alloy', responseFormat: 'wav' },
   }]))
   return {
-    [providerStorageKeys.configured]: JSON.stringify(providers),
-    [providerStorageKeys.added]: JSON.stringify({ 'openai-compatible': true, 'openai-compatible-audio-speech': true }),
+    [providerStorageKeys.configured]: providers,
+    [providerStorageKeys.added]: { 'openai-compatible': true, 'openai-compatible-audio-speech': true },
     [consciousnessStorageKeys.provider]: 'openai-compatible',
     [consciousnessStorageKeys.model]: replayModel,
     [consciousnessStorageKeys.customModel]: replayModel,
     [speechStorageKeys.provider]: 'openai-compatible-audio-speech',
     [speechStorageKeys.model]: speechModel,
     [speechStorageKeys.voice]: 'alloy',
-    [speechStorageKeys.enabled]: 'true',
-    [speechStorageKeys.ssml]: 'false',
+    [speechStorageKeys.enabled]: true,
+    [speechStorageKeys.ssml]: false,
   }
 }
 
@@ -353,10 +354,7 @@ export class AppSessionCore<Stage extends SessionStage> {
       await this.bounded(options.beforeOnboarding({ stage: connected.stage, app, targetUrl: connected.targetUrl }))
     const replay = this.openedReplay
     if (replay) {
-      await this.bounded(connected.stage.evaluate(`(() => {
-        for (const [key, value] of Object.entries(${JSON.stringify(buildSeedEntries(replay.info.baseURL))}))
-          localStorage.setItem(key, value)
-      })()`, replay.seedTimeoutMs))
+      await this.bounded(connected.stage.evaluate(writeClientSettingsExpression({ profile: buildSeedEntries(replay.info.baseURL) }), replay.seedTimeoutMs))
     }
     if (options.onboarding ?? true)
       await this.bounded(this.deps.completeOnboarding(connected.stage))

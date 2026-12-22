@@ -4,6 +4,7 @@ import type { ChatHistoryItem, ChatPartWake } from '../../types/chat'
 import type { ChatSessionImportOrigin, ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
 
 import { errorMessageFrom } from '@moeru/std'
+import { PROFILE_CHAT_SCOPE_ID } from '@proj-airi/stage-shared/storage'
 import { cloneDeep } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia, storeToRefs } from 'pinia'
@@ -13,6 +14,7 @@ import { withDataChange } from '../../database/lock'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { chatAssetIdsOf, inlineChatAssets } from '../../libs/chat-assets'
 import { captureAnalyticsEvent } from '../../libs/product-signals'
+import { useWindowCharacterStore } from '../character/window-character'
 import { useAiriCardStore } from '../modules/airi-card'
 import { characterMembersOfMeta } from './session-members'
 import { mergeLoadedSessionMessages } from './session-message-merge'
@@ -45,6 +47,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   // Pinia can then be another one, so keep the Pinia that owns this store.
   const pinia = getActivePinia()
   const cards = useAiriCardStore()
+  const windowCharacter = useWindowCharacterStore()
   const { activeCardId } = storeToRefs(cards)
 
   const chatSessionSelection = useChatSessionSelectionStore()
@@ -65,7 +68,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   const isReady = computed(() => ready.value)
   const initializing = ref(false)
   let initializePromise: Promise<void> | null = null
-  let ensureActivePromise: Promise<string> | null = null
+  const ensureActivePromises = new Map<string, Promise<string>>()
   const characterSessionRequests = new Map<string, Promise<string>>()
   let persistQueue = Promise.resolve()
   /** Counts the resets of all sessions. See `enqueuePersist`. */
@@ -77,7 +80,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   const loadingSessions = new Map<string, Promise<boolean>>()
 
   function getCurrentCharacterId() {
-    return activeCardId.value
+    return windowCharacter.windowCharacterId || activeCardId.value
   }
 
   /** The ids of the characters that are members of a session. See {@link characterMembersOfMeta}. */
@@ -144,10 +147,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       sessionGenerations.value[sessionId] = 0
   }
 
-  async function loadIndexForUser(currentUserId: string) {
-    const stored = await chatSessionsRepo.getIndex(currentUserId)
+  /** Reads the index of this profile. Every chat of the profile is in it, so no reader filters by a user id. */
+  async function loadStoredIndex() {
+    const stored = await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID)
     index.value = stored ?? {
-      userId: currentUserId,
+      userId: PROFILE_CHAT_SCOPE_ID,
       characters: {},
     }
     // Hydrate `sessionMetas` from the index so consumers like the sessions
@@ -618,12 +622,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       if (options?.messages?.length || options?.parentSessionId || !cards.cards.has(characterId))
         throw new Error('All chats were deleted before this chat could start')
     }
-    const currentUserId = 'local'
     const sessionId = nanoid()
     const now = Date.now()
     const meta: ChatSessionMeta = {
       sessionId,
-      userId: currentUserId,
+      userId: PROFILE_CHAT_SCOPE_ID,
       characterId,
       title: options?.title,
       // A caller can pass reactive bindings, such as a parent session's. IndexedDB stores only a plain copy.
@@ -644,7 +647,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     ensureGeneration(sessionId)
 
     if (!index.value)
-      index.value = { userId: currentUserId, characters: {} }
+      index.value = { userId: PROFILE_CHAT_SCOPE_ID, characters: {} }
 
     const characterIndex = index.value.characters[characterId] ?? {
       activeSessionId: sessionId,
@@ -688,10 +691,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     if (!ready.value)
       await initialize()
 
-    const currentUserId = 'local'
     const now = Date.now()
     if (!index.value)
-      index.value = { userId: currentUserId, characters: {} }
+      index.value = { userId: PROFILE_CHAT_SCOPE_ID, characters: {} }
     const characterIndex = index.value.characters[characterId] ?? { activeSessionId: '', sessions: {} }
 
     const records: ChatSessionRecord[] = chats.map((chat) => {
@@ -701,7 +703,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       return {
         meta: {
           sessionId: nanoid(),
-          userId: currentUserId,
+          userId: PROFILE_CHAT_SCOPE_ID,
           characterId,
           title: chat.title,
           createdAt,
@@ -844,12 +846,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
    * the sessions of the character must still go.
    */
   async function characterSessionIds(characterId: string): Promise<string[]> {
-    const currentUserId = 'local'
-    if (!index.value || index.value.userId !== currentUserId)
-      await loadIndexForUser(currentUserId)
+    if (!index.value || index.value.userId !== PROFILE_CHAT_SCOPE_ID)
+      await loadStoredIndex()
     const sessionIds = new Set(Object.keys(index.value?.characters[characterId]?.sessions ?? {}))
     for (const meta of Object.values(sessionMetas.value)) {
-      if (meta.userId === currentUserId && meta.characterId === characterId)
+      if (meta.characterId === characterId)
         sessionIds.add(meta.sessionId)
     }
     return [...sessionIds]
@@ -976,22 +977,24 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
-   * Load the local index, pick (or mint) the active session for the
-   * current character, and hydrate it into memory. Reentrant: concurrent
-   * callers share a single in-flight promise so a rapid character
-   * change burst does not produce duplicate sessions.
+   * Load the local index, pick (or mint) the active session for a
+   * character, and hydrate it into memory. Reentrant: concurrent
+   * callers for one character share a single in-flight promise so a rapid
+   * character change burst does not produce duplicate sessions.
+   *
+   * A window passes its own character. Without one, the character of the window that runs the call applies.
    */
-  async function ensureActiveSessionForCharacter(): Promise<string> {
-    if (ensureActivePromise)
-      return ensureActivePromise
-    ensureActivePromise = (async () => {
-      const currentUserId = 'local'
+  async function ensureActiveSessionForCharacter(requestedCharacterId = ''): Promise<string> {
+    const existing = ensureActivePromises.get(requestedCharacterId)
+    if (existing)
+      return existing
+    const pending = (async () => {
       // The index loads without a character too, because an export reads every stored session from it.
-      if (!index.value || index.value.userId !== currentUserId)
-        await loadIndexForUser(currentUserId)
+      if (!index.value || index.value.userId !== PROFILE_CHAT_SCOPE_ID)
+        await loadStoredIndex()
 
       // Read after the load: the first character can be selected while it runs.
-      const characterId = getCurrentCharacterId()
+      const characterId = requestedCharacterId || getCurrentCharacterId()
       // The card store selects a character in `initialize`. Before that, no conversation is open.
       if (!characterId)
         return ''
@@ -1010,22 +1013,23 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       await useChatSessionStore(pinia).loadSession(characterIndex.activeSessionId)
       return characterIndex.activeSessionId
     })()
+    ensureActivePromises.set(requestedCharacterId, pending)
     try {
-      return await ensureActivePromise
+      return await pending
     }
     finally {
-      ensureActivePromise = null
+      ensureActivePromises.delete(requestedCharacterId)
     }
   }
 
   /** Resolves the canonical local session through the elected renderer. */
-  async function ensureCurrentSession(): Promise<string> {
-    return ensureActiveSessionForCharacter()
+  async function ensureCurrentSession(characterId?: string): Promise<string> {
+    return ensureActiveSessionForCharacter(characterId)
   }
 
   /** Wake routing resolves a character's conversation without navigating any window or draft. */
   async function ensureCharacterSession(characterId: string): Promise<string> {
-    if (!ready.value || !index.value || index.value.userId !== 'local')
+    if (!ready.value || !index.value || index.value.userId !== PROFILE_CHAT_SCOPE_ID)
       throw new Error('Chat sessions are not ready')
     if (!cards.getCard(characterId))
       throw new Error('The requested character is unavailable')
@@ -1034,7 +1038,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     if (existing)
       return existing
     const pending = (async () => {
-      const sessionId = getCharacterIndex(characterId)?.activeSessionId ?? await createSession(characterId, { setActive: false })
+      const sessionId = getCharacterIndex(characterId)?.activeSessionId || await createSession(characterId, { setActive: false })
       if (!await loadSession(sessionId))
         throw new Error('Failed to load the character session')
       return sessionId
@@ -1049,6 +1053,14 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     }
   }
 
+  function seedWindowCharacterFromSession(sessionId: string) {
+    if (!sessionId)
+      return
+    const [characterId] = characterMembersOf(sessionId)
+    if (characterId && cards.getCard(characterId))
+      windowCharacter.selectWindowCharacter(characterId)
+  }
+
   async function initialize() {
     if (ready.value) {
       return
@@ -1058,11 +1070,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     }
     initializing.value = true
     initializePromise = (async () => {
-      const sessionId = await useChatSessionStore(pinia).ensureCurrentSession()
+      const sessionId = await useChatSessionStore(pinia).ensureCurrentSession(getCurrentCharacterId())
       if (sessionId)
         activeSessionId.value = sessionId
       else
         selectWindowSessionFromIndex()
+      seedWindowCharacterFromSession(activeSessionId.value)
 
       ready.value = true
     })()
@@ -1090,8 +1103,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
 
   /** Selects the persisted session for this window without changing synchronized session data. */
   function selectWindowSessionFromIndex() {
-    const currentUserId = 'local'
-    if (!index.value || index.value.userId !== currentUserId) {
+    if (!index.value || index.value.userId !== PROFILE_CHAT_SCOPE_ID) {
       activeSessionId.value = ''
       return
     }
@@ -1119,12 +1131,16 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   /**
    * Selects and hydrates one conversation only in the current window.
    *
-   * The chat selects the character: the character of the selected session becomes the active character.
-   * The stage, the prompt controls, the background, and the settings pages read the active character, so they follow the chat.
-   * See `docs/ai/adr/2026-11-13-chat-selects-character.md`.
+   * Window character selection stays local to this window so switching
+   * conversations never moves other windows or swaps the desktop stage pet.
+   * See `docs/ai/adr/2026-12-17-character-scoped-runtime-and-window-selection.md`.
    */
   async function setActiveSession(sessionId: string) {
     activeSessionId.value = sessionId
+
+    const [knownCharacterId] = characterMembersOf(sessionId)
+    if (knownCharacterId && cards.getCard(knownCharacterId))
+      windowCharacter.selectWindowCharacter(knownCharacterId)
 
     if (!ready.value) {
       if (!hasKnownSession(sessionId))
@@ -1133,23 +1149,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     }
 
     await useChatSessionStore(pinia).loadSession(sessionId)
-    // The load can take time, and the user can select another session during it. Only the newest selection activates
-    // its character. An older one would move every window to the index session of its character.
     if (activeSessionId.value !== sessionId)
       return
 
     const [characterId] = characterMembersOf(sessionId)
-    // A session of a character that this device does not have keeps the active character.
-    if (!characterId || characterId === getCurrentCharacterId() || !cards.getCard(characterId))
-      return
-
-    try {
-      await cards.activateCard(characterId)
-    }
-    catch (error) {
-      // The window keeps the selected session. Only the stage and the settings stay on the earlier character.
-      console.error('[chat-session] Failed to activate the character of the selected session:', error)
-    }
+    if (characterId && cards.getCard(characterId))
+      windowCharacter.selectWindowCharacter(characterId)
   }
 
   function applyRemoteSnapshot(snapshot: {
@@ -1205,14 +1210,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   async function resetAllSessions() {
-    const currentUserId = 'local'
     const characterId = getCurrentCharacterId()
 
     // One task of the queue deletes the records and the state. What is queued meanwhile, such as a save or a pin, is
     // dropped, so it does not bring back a record or a title that is already deleted.
     resetting = enqueuePersist(async () => {
       const sessionIds = new Set<string>()
-      if (index.value?.userId === currentUserId) {
+      if (index.value?.userId === PROFILE_CHAT_SCOPE_ID) {
         for (const character of Object.values(index.value.characters)) {
           for (const sessionId of Object.keys(character.sessions))
             sessionIds.add(sessionId)
@@ -1229,7 +1233,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       loadingSessions.clear()
 
       index.value = {
-        userId: currentUserId,
+        userId: PROFILE_CHAT_SCOPE_ID,
         characters: {},
       }
       resets += 1
@@ -1273,28 +1277,32 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
-   * Recovers one external scene without changing the window's selected conversation.
-   * Only a root session of the scene can serve it. Otherwise the scene starts a new session.
+   * Recovers one external scene without changing any window's selected conversation.
+   * An existing root session for the binding keeps its character even when the stage
+   * or chat windows switch characters. Only a brand-new binding (or one whose character
+   * was deleted) starts a new root session.
    */
-  async function ensureBoundSession(binding: string): Promise<string> {
+  async function ensureBoundSession(binding: string, options?: { characterId?: string }): Promise<string> {
     if (!binding.trim())
       throw new Error('An external session binding must not be empty')
     if (!ready.value)
       await initialize()
 
-    const characterId = getCurrentCharacterId()
-    // An external input has no character to talk to on a device without characters.
-    if (!characterId)
-      throw new Error('No character can take this input')
     const existing = Object.values(sessionMetas.value)
-      .filter(meta => meta.userId === 'local' && meta.characterId === characterId && !meta.parentSessionId
-        && meta.bindings?.includes(binding))
+      .filter(meta => !meta.parentSessionId
+        && meta.bindings?.includes(binding)
+        && Boolean(cards.getCard(meta.characterId)))
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]
     if (existing) {
       if (!await loadSession(existing.sessionId))
         throw new Error('Failed to recover the bound chat session')
       return existing.sessionId
     }
+
+    const characterId = options?.characterId || activeCardId.value
+    // An external input has no character to talk to on a device without characters.
+    if (!characterId || !cards.getCard(characterId))
+      throw new Error('No character can take this input')
 
     return createSession(characterId, { setActive: false, bindings: [binding] })
   }
@@ -1364,7 +1372,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     if (!index.value) {
       return {
         format: 'chat-sessions-index:v1',
-        index: { userId: 'local', characters: {} },
+        index: { userId: PROFILE_CHAT_SCOPE_ID, characters: {} },
         sessions: {},
       }
     }
@@ -1447,7 +1455,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       ? lastActiveSessionMeta.characterId
       : getCurrentCharacterId()
     const fallbackSessionId = metas
-      .find(candidate => candidate.characterId === characterId && candidate.userId === 'local' && opensByDefault(candidate))
+      .find(candidate => candidate.characterId === characterId && opensByDefault(candidate))
       ?.sessionId
 
     if (fallbackSessionId) {
@@ -1458,26 +1466,34 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     // every follower would fan one deletion out into several empty chats.
   })
 
-  watch(activeCardId, async () => {
+  // Keep each window on its own character when the stage character changes.
+  // Repair this window only when all characters are deleted, this window's
+  // character is deleted, or this window had no session yet.
+  // The leader deletes a card in place, so the size tells it of a deletion that replaces no map.
+  watch([() => cards.cards, () => cards.cards.size, activeCardId], async () => {
     if (!ready.value)
       return
-    // The last character is gone. The window must not keep the chat of a deleted character open.
-    if (!getCurrentCharacterId()) {
+
+    const currentCharacterId = getCurrentCharacterId()
+    if (!currentCharacterId) {
       activeSessionId.value = ''
+      windowCharacter.resetWindowCharacter()
       return
     }
-    // This window already shows a chat of the new active character. Its user selected that chat, and the selection
-    // activated the character. Keep the chat. Every other window moves to the index session of the character.
-    if (characterMembersOf(activeSessionId.value).includes(getCurrentCharacterId()))
+
+    const [openSessionCharacterId] = activeSessionId.value ? characterMembersOf(activeSessionId.value) : []
+    if (openSessionCharacterId && cards.getCard(openSessionCharacterId))
       return
 
     try {
-      const sessionId = await useChatSessionStore(pinia).ensureCurrentSession()
-      if (sessionId)
+      const sessionId = await useChatSessionStore(pinia).ensureCharacterSession(currentCharacterId)
+      if (sessionId) {
         activeSessionId.value = sessionId
+        windowCharacter.selectWindowCharacter(currentCharacterId)
+      }
     }
     catch (error) {
-      console.error('[chat-session] Failed to select a session for the current character:', error)
+      console.error('[chat-session] Failed to repair the session for the current window character:', error)
     }
   })
 

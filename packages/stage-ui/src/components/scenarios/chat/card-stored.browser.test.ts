@@ -1,3 +1,4 @@
+import { PROFILE_CHAT_SCOPE_ID } from '@proj-airi/stage-shared/storage'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
@@ -52,10 +53,10 @@ describe('the drawing of a card that the work of another recipe reached', () => 
   it('keeps the work of a marked storage out of the parts that draw after the owner cleared it', async () => {
     const { scripts, shows } = await setup()
     const storage = useRecipeStorageStore()
-    await storage.write('notes', 'local', 'Clean up.', 1, true)
+    await storage.write('notes', PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
     shows({})
     expect(drawingOf(scripts, owner, {}).mixed).toBe(true)
-    await storage.clear('notes', 'local')
+    await storage.clear('notes', PROFILE_CHAT_SCOPE_ID)
     expect(shows({})).toContain('nothing')
   })
 
@@ -95,7 +96,7 @@ describe('the drawing of a card that the work of another recipe reached', () => 
     const part = { type: 'part' as const, id: 'part', kind: card!.kind, data: {}, text: 'Notes' }
     const dispatch = vi.fn(async () => ({ status: 'done' as const, changed: false, text: '' }))
     const storage = useRecipeStorageStore(pinia)
-    await storage.write('notes', 'local', 'Clean up.', 1, true)
+    await storage.write('notes', PROFILE_CHAT_SCOPE_ID, 'Clean up.', 1, true)
     const { component, props } = card!.draw(part)!
     const view = render(defineComponent({ setup() {
       vi.spyOn(useChatSessionStore(), 'getSessionMessagesIfLoaded').mockReturnValue([{ role: 'assistant', id: 'reply', content: '', slices: [part], tool_results: [] }])
@@ -109,7 +110,7 @@ describe('the drawing of a card that the work of another recipe reached', () => 
     field.element().dispatchEvent(new Event('input'))
     await expect.element(field).toHaveValue('Clean up.')
 
-    await storage.clear('notes', 'local')
+    await storage.clear('notes', PROFILE_CHAT_SCOPE_ID)
     await nextTick()
     field.element().dispatchEvent(new Event('change'))
 

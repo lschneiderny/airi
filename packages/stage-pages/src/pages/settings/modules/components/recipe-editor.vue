@@ -6,6 +6,7 @@ import type { DecisionAction, Recipe, RecipeFields, RecipePermission } from '@pr
 import type { AnswerRow, RecipeForm } from './recipe-drafts'
 
 import { isStageTamagotchi } from '@proj-airi/stage-shared'
+import { PROFILE_CHAT_SCOPE_ID } from '@proj-airi/stage-shared/storage'
 import { HOST_LANES } from '@proj-airi/stage-shared/terminal-approval'
 import { ChatRecipeCardsPreview } from '@proj-airi/stage-ui/components'
 import { CARD_HELD_KINDS } from '@proj-airi/stage-ui/libs/bubble-cards/part-runtime'
@@ -142,7 +143,7 @@ watch(() => props.recipe?.module, async (module) => {
  * What the cards of the recipe stored for the account that is signed in. A change that waits for approval has no
  * storage of its own: the cards of the recipe that it replaces keep the data.
  */
-const storedRecord = computed(() => props.recipe ? recipeStorage.recordOf(props.recipe.replaces ?? props.recipe.id, 'local') : undefined)
+const storedRecord = computed(() => props.recipe ? recipeStorage.recordOf(props.recipe.replaces ?? props.recipe.id, PROFILE_CHAT_SCOPE_ID) : undefined)
 /** The section shows when the code asks for storage, and also when stored data stays after the code stopped asking. */
 const storageShown = computed(() => Boolean(declaredStorage.value || storedRecord.value))
 const storageSummary = computed(() => {
@@ -180,7 +181,7 @@ async function clearStorage() {
   }
   clearArmed.value = false
   if (props.recipe)
-    await recipeStorage.clear(props.recipe.replaces ?? props.recipe.id, 'local')
+    await recipeStorage.clear(props.recipe.replaces ?? props.recipe.id, PROFILE_CHAT_SCOPE_ID)
   storageOpen.value = false
 }
 

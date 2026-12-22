@@ -14,10 +14,7 @@ import 'virtual:uno.css'
 
 /**
  * Empties the memory records, so each case starts with no entries.
- *
- * It goes through the app's own storage mount. Opening the `airi-memory` database directly creates it without the
- * `entries` object store when this file runs first, and the storage driver creates that store only together with the
- * database, so every later memory write in the browser would fail.
+ * It goes through the app's own storage mount, which knows the database of the profile.
  */
 async function clearMemories() {
   await storage.clear('memory')

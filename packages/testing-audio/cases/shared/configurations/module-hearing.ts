@@ -34,24 +34,22 @@ export function configureModuleHearing(resolve: HearingModuleResolver): AudioInp
       return
 
     await configureProvider(context.runtime, configuration.provider)
-    const settings: Record<string, string> = {
-      'settings/hearing/active-provider': configuration.provider.id,
-      'settings/hearing/active-model': configuration.provider.model,
-      'settings/audio/input/enabled': String(configuration.microphoneEnabled ?? false),
-      'settings/hearing/auto-send-enabled': String(configuration.autoSend ?? false),
-    }
-    if (configuration.rephrase !== undefined)
-      settings['settings/hearing/rephrase-enabled'] = String(configuration.rephrase)
-
     const microphoneInput = await context.runtime.runtimePage.evaluate(async () => {
       const devices = await navigator.mediaDevices.enumerateDevices()
       return devices.find(device => device.kind === 'audioinput' && device.label.includes('Fake'))?.deviceId
     })
     if (!microphoneInput)
       throw new Error('Chromium did not expose the file-backed fake microphone.')
-    settings['settings/audio/input'] = microphoneInput
 
-    await configureStorage(context.runtime, settings)
+    await configureStorage(context.runtime, {
+      device: { 'audio.input': microphoneInput, 'audio.input-enabled': configuration.microphoneEnabled ?? false },
+      profile: {
+        'hearing.active-provider': configuration.provider.id,
+        'hearing.active-model': configuration.provider.model,
+        'hearing.auto-send-enabled': configuration.autoSend ?? false,
+        ...(configuration.rephrase === undefined ? {} : { 'hearing.rephrase-enabled': configuration.rephrase }),
+      },
+    })
     context.runtime.transcriptionCaptureFormat = configuration.captureFormat
   }
 }

@@ -46,7 +46,7 @@ const key = presenceNoticeKey(capabilities)
 
 function mountWindow(leadership: LeadershipMode) {
   const pinia = createPinia()
-  const synced = setupSynced({ leadership })
+  const synced = setupSynced({ leadership, profileId: 'test-profile' })
   pinia.use(synced.pinia)
   useHostCapabilitiesStore(pinia).set(capabilities)
   const channel = useModsServerChannelStore(pinia)

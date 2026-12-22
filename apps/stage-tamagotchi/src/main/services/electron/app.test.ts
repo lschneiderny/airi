@@ -1,13 +1,16 @@
 import type { BrowserWindow } from 'electron'
 
 import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { createContext as createRendererContext } from '@moeru/eventa/adapters/electron/renderer'
 import { ipcMain } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { electronAppGetVersion, electronAppOpenUserDataFolder } from '../../../shared/eventa'
+import { electronAppGetLegacyArtistryConfig, electronAppGetVersion, electronAppOpenUserDataFolder } from '../../../shared/eventa'
 import { createAppService, createAppVersionService } from './app'
 
 const appMock = vi.hoisted(() => ({
@@ -103,6 +106,27 @@ describe('createAppService', () => {
     await expect(openUserDataFolder()).rejects.toThrow('Failed to open path')
     expect(appMock.getPath).toHaveBeenCalledWith('userData')
     expect(shellMock.openPath).toHaveBeenCalledWith('/tmp/airi-user-data')
+  })
+
+  it('reads the artistry config of an older release when there is one', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'airi-app-service-'))
+    try {
+      const context = createContext()
+      appMock.getPath.mockReturnValue(userData)
+      createAppService({ context: context as never, window: {} as never })
+      const readConfig = defineInvoke(context, electronAppGetLegacyArtistryConfig)
+
+      await expect(readConfig()).resolves.toBeNull()
+
+      const config = { artistryProvider: 'nanobanana', artistryGlobals: { nanobanana: { apiKey: 'k' } } }
+      await mkdir(join(userData, 'artistry'), { recursive: true })
+      await writeFile(join(userData, 'artistry', 'options.json'), JSON.stringify(config), 'utf-8')
+
+      await expect(readConfig()).resolves.toEqual(config)
+    }
+    finally {
+      await rm(userData, { recursive: true, force: true })
+    }
   })
 })
 

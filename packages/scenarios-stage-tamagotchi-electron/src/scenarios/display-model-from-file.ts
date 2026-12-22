@@ -2,6 +2,15 @@ import type { ElectronApplication, Page } from 'playwright'
 
 import { env } from 'node:process'
 
+import {
+  readClientKeysExpression,
+  readClientRowsExpression,
+  readClientSettingsExpression,
+  removeClientRowsExpression,
+  writeClientRowsExpression,
+  writeClientSettingsExpression,
+} from '@proj-airi/stage-shared/client-rows'
+
 import { defineStageTamagotchiScenario } from '../context'
 import { waitForStageWindow } from '../runtime/windows'
 
@@ -22,14 +31,31 @@ export interface ImportedDisplayModel {
   cleanup: () => Promise<void>
 }
 
-const localStorageKeys = [
-  'airi-cards',
-  'onboarding/completed',
-  'onboarding/skipped',
-] as const
+/** The fields of a stored character that this flow reads. The others are restored as they were. */
+interface CharacterRow {
+  card: {
+    extensions?: {
+      airi?: {
+        avatarModels?: Array<{ id?: string, displayModelId?: string }>
+        defaultAvatarModelId?: string
+      }
+    }
+  }
+}
 
-const localforageDatabaseName = 'localforage'
-const localforageStoreName = 'keyvaluepairs'
+interface PersistedState {
+  characters: CharacterRow[]
+  settings: Record<string, unknown>
+}
+
+/** The settings that this flow changes. The flags of an older release become step records when the store starts. */
+const onboardingKeys = ['onboarding.legacy-completed', 'onboarding.legacy-skipped', 'onboarding.steps'] as const
+
+const characters = { database: 'profile', store: 'characters' } as const
+const settings = { database: 'profile', store: 'settings' } as const
+const files = { database: 'blobs', store: 'files' } as const
+/** The key of an imported model file: the prefix of imported files, then the ID of the display model. */
+const importedFileKeyPrefix = 'device:'
 const importedModelKeyPrefix = 'display-model-'
 const modelRoutePath = '/settings/models'
 
@@ -157,10 +183,9 @@ async function findMainRenderer(electronApp: ElectronApplication, timeout = 30_0
 }
 
 async function markOnboardingCompleted(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    globalThis.localStorage.setItem('onboarding/completed', 'true')
-    globalThis.localStorage.setItem('onboarding/skipped', 'false')
-  })
+  await page.evaluate(writeClientSettingsExpression({
+    profile: { 'onboarding.legacy-completed': true, 'onboarding.legacy-skipped': false },
+  }))
 }
 
 async function closeOnboardingWindows(electronApp: ElectronApplication): Promise<void> {
@@ -254,28 +279,25 @@ async function selectImportedModel(settingsPage: Page, modelFileName: string): P
   await selectButton.click()
 }
 
-async function waitForSelectedModel(page: Page, importedModelId: string): Promise<void> {
-  await page.waitForFunction((modelId) => {
-    const serializedCards = globalThis.localStorage.getItem('airi-cards')
-    if (!serializedCards)
-      return false
+async function waitForSelectedModel(page: Page, importedModelId: string, timeout = 30_000): Promise<void> {
+  const deadline = Date.now() + timeout
 
-    const cards = JSON.parse(serializedCards) as Array<[string, {
-      extensions?: {
-        airi?: {
-          avatarModels?: Array<{ id?: string, displayModelId?: string }>
-          defaultAvatarModelId?: string
-        }
-      }
-    }]>
-    return cards.some(([, card]) => {
+  while (Date.now() < deadline) {
+    const rows = await page.evaluate<CharacterRow[]>(readClientRowsExpression(characters))
+    const selected = rows.some(({ card }) => {
       const extension = card.extensions?.airi
       return extension?.avatarModels?.some(avatarModel => (
         avatarModel.id === extension.defaultAvatarModelId
-        && avatarModel.displayModelId === modelId
+        && avatarModel.displayModelId === importedModelId
       ))
     })
-  }, importedModelId, { timeout: 30_000 })
+    if (selected)
+      return
+
+    await page.waitForTimeout(250)
+  }
+
+  throw new Error('Timed out waiting for the character that shows the imported display model')
 }
 
 async function waitForNewImportedModelId(page: Page, existingModelIds: Set<string>, timeout = 60_000): Promise<string> {
@@ -294,80 +316,30 @@ async function waitForNewImportedModelId(page: Page, existingModelIds: Set<strin
 }
 
 async function readImportedModelIds(page: Page): Promise<Set<string>> {
-  const keys = await page.evaluate(async ({ databaseName, storeName, keyPrefix }) => {
-    return new Promise<string[]>((resolve, reject) => {
-      const openRequest = globalThis.indexedDB.open(databaseName)
-      openRequest.onerror = () => reject(openRequest.error)
-      openRequest.onsuccess = () => {
-        const database = openRequest.result
-        if (!database.objectStoreNames.contains(storeName)) {
-          database.close()
-          resolve([])
-          return
-        }
-
-        const transaction = database.transaction(storeName, 'readonly')
-        const keysRequest = transaction.objectStore(storeName).getAllKeys()
-        keysRequest.onerror = () => reject(keysRequest.error)
-        keysRequest.onsuccess = () => {
-          database.close()
-          resolve(keysRequest.result.filter((key): key is string => typeof key === 'string' && key.startsWith(keyPrefix)))
-        }
-      }
-    })
-  }, {
-    databaseName: localforageDatabaseName,
-    storeName: localforageStoreName,
-    keyPrefix: importedModelKeyPrefix,
-  })
-
-  return new Set(keys)
+  const keys = await page.evaluate<string[]>(readClientKeysExpression(files))
+  return new Set(keys
+    .filter(key => key.startsWith(`${importedFileKeyPrefix}${importedModelKeyPrefix}`))
+    .map(key => key.slice(importedFileKeyPrefix.length)))
 }
 
 async function removeImportedModel(page: Page, importedModelId: string): Promise<void> {
-  await page.evaluate(async ({ databaseName, storeName, modelId }) => {
-    await new Promise<void>((resolve, reject) => {
-      const openRequest = globalThis.indexedDB.open(databaseName)
-      openRequest.onerror = () => reject(openRequest.error)
-      openRequest.onsuccess = () => {
-        const database = openRequest.result
-        if (!database.objectStoreNames.contains(storeName)) {
-          database.close()
-          resolve()
-          return
-        }
-
-        const transaction = database.transaction(storeName, 'readwrite')
-        transaction.onerror = () => reject(transaction.error)
-        transaction.oncomplete = () => {
-          database.close()
-          resolve()
-        }
-        transaction.objectStore(storeName).delete(modelId)
-      }
-    })
-  }, {
-    databaseName: localforageDatabaseName,
-    storeName: localforageStoreName,
-    modelId: importedModelId,
-  })
+  await page.evaluate(removeClientRowsExpression(files, [`${importedFileKeyPrefix}${importedModelId}`]))
 }
 
-async function snapshotPersistedState(page: Page): Promise<Record<string, string | null>> {
-  return page.evaluate((keys) => {
-    return Object.fromEntries(keys.map(key => [key, globalThis.localStorage.getItem(key)]))
-  }, localStorageKeys)
+async function snapshotPersistedState(page: Page): Promise<PersistedState> {
+  return {
+    characters: await page.evaluate<CharacterRow[]>(readClientRowsExpression(characters)),
+    settings: await page.evaluate<Record<string, unknown>>(readClientSettingsExpression()),
+  }
 }
 
-async function restorePersistedState(page: Page, state: Record<string, string | null>): Promise<void> {
-  await page.evaluate((persistedState) => {
-    for (const [key, value] of Object.entries(persistedState)) {
-      if (value === null)
-        globalThis.localStorage.removeItem(key)
-      else
-        globalThis.localStorage.setItem(key, value)
-    }
-  }, state)
+async function restorePersistedState(page: Page, state: PersistedState): Promise<void> {
+  const updatedAt = Date.now()
+  await page.evaluate(writeClientRowsExpression(characters, state.characters.map(row => ({ ...row, updatedAt }))))
+  await page.evaluate(removeClientRowsExpression(settings, onboardingKeys.filter(key => !(key in state.settings))))
+  await page.evaluate(writeClientSettingsExpression({
+    profile: Object.fromEntries(onboardingKeys.filter(key => key in state.settings).map(key => [key, state.settings[key]])),
+  }))
 }
 
 function hashRoute(url: string): string {

@@ -1,3 +1,4 @@
+import { seedDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
@@ -16,7 +17,6 @@ const cleanups: (() => void)[] = []
 
 afterEach(() => {
   cleanups.splice(0).reverse().forEach(cleanup => cleanup())
-  localStorage.clear()
 })
 
 // A long microphone name made the menu wider than a small chat window, and the window cut off its switches.
@@ -27,7 +27,7 @@ it('keeps the voice menu inside a narrow window when the microphone has a long n
     { deviceId: 'default', groupId: 'g', kind: 'audioinput', label: longName, toJSON: () => ({}) },
   ])
   cleanups.push(() => spy.mockRestore())
-  localStorage.setItem('settings/audio/input', 'default')
+  seedDeviceSetting('audio.input', 'default')
   // The button works only with a connected voice host.
   const context = getSpeechBusContext()
   cleanups.push(context.on(voiceRequestSnapshot, () => context.emit(voiceSnapshotChanged, { connected: true, drafts: [] })))

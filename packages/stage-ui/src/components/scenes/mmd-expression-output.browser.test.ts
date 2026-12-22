@@ -1,8 +1,8 @@
 import type { ResolvedMMDModel } from '@proj-airi/stage-ui-mmd/utils/mmd-loader'
 import type { ComponentInternalInstance } from 'vue'
 
-import { resetModelScopedLocalStorageForTesting, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/composables'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
+import { resetModelScopedSettingsForTesting, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
 import { MMDScene } from '@proj-airi/stage-ui-mmd'
 import { loadMMDAnimationClip } from '@proj-airi/stage-ui-mmd/composables/mmd'
 import { MMDStanceDirector } from '@proj-airi/stage-ui-mmd/composables/mmd/stance'
@@ -102,7 +102,7 @@ function motionBlob() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  resetModelScopedLocalStorageForTesting()
+  resetModelScopedSettingsForTesting()
   localStorage.clear()
 })
 

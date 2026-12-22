@@ -6,13 +6,14 @@ import en from '@proj-airi/i18n/locales/en'
 
 import { PiniaColada } from '@pinia/colada'
 import { modelScopedStorageKey } from '@proj-airi/stage-shared/composables'
+import { blobsDatabase, deviceDatabase, flushAllClientStorage, getBootProfileId, getDeviceSettingValue, modelScopedSettingKey, PROFILE_CHAT_SCOPE_ID, profileDatabase, resetClientStorageForTesting, seedDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { useLive2DNaturalSettings } from '@proj-airi/stage-ui-live2d/composables/live2d'
 import { useMMD } from '@proj-airi/stage-ui-mmd/stores/mmd'
 import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-settings'
 import { useTheme } from '@proj-airi/ui'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, toRaw } from 'vue'
 import { createI18n } from 'vue-i18n'
 
@@ -118,6 +119,11 @@ function mountMaintenance(namespace: string, leadership: LeadershipMode) {
     throw new Error('Maintenance composable did not initialize')
   return { pinia, runtime, maintenance }
 }
+
+// A deletion must reach the rows of the client databases, so every test runs on databases that are open.
+beforeEach(async () => {
+  await resetClientStorageForTesting()
+})
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse())
@@ -494,7 +500,7 @@ it('forgets what the character learned when modules reset', async () => {
 
 it('removes the voiceprints when all data is deleted', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
-  localStorage.setItem('settings/voice/voiceprints', JSON.stringify([toStoredVoiceprint({ embedding: new Float32Array([1, 0]), seconds: 8 }, { id: 'voiceprint-1', label: '', createdAt: Date.now() })]))
+  seedDeviceSetting('voiceprint.records', [toStoredVoiceprint({ embedding: new Float32Array([1, 0]), seconds: 8 }, { id: 'voiceprint-1', label: '', createdAt: Date.now() })])
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
   expect(useVoiceprintStore(pinia).records).toHaveLength(1)
@@ -502,12 +508,12 @@ it('removes the voiceprints when all data is deleted', async () => {
   await maintenance.deleteAllData()
 
   expect(useVoiceprintStore(pinia).records).toEqual([])
-  expect(JSON.parse(localStorage.getItem('settings/voice/voiceprints') ?? '[]')).toEqual([])
+  expect(getDeviceSettingValue('voiceprint.records') ?? []).toEqual([])
 })
 
 it('runs every later deletion when an owner reset fails, and still rejects', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
-  localStorage.setItem('settings/voice/voiceprints', JSON.stringify([toStoredVoiceprint({ embedding: new Float32Array([1, 0]), seconds: 8 }, { id: 'voiceprint-1', label: '', createdAt: Date.now() })]))
+  seedDeviceSetting('voiceprint.records', [toStoredVoiceprint({ embedding: new Float32Array([1, 0]), seconds: 8 }, { id: 'voiceprint-1', label: '', createdAt: Date.now() })])
   await storage.setItemRaw('local:chat/sessions/orphan', { messages: [] })
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
@@ -515,7 +521,7 @@ it('runs every later deletion when an owner reset fails, and still rejects', asy
 
   await expect(maintenance.deleteAllData()).rejects.toThrow('Model storage unavailable')
 
-  expect(JSON.parse(localStorage.getItem('settings/voice/voiceprints') ?? '[]')).toEqual([])
+  expect(getDeviceSettingValue('voiceprint.records') ?? []).toEqual([])
   // The chat sessions come after the display models in the registry.
   await expect(storage.getItemRaw('local:chat/sessions/orphan')).resolves.toBeNull()
 })
@@ -592,9 +598,25 @@ async function seedMarker(location: StorageLocation): Promise<Array<() => Promis
       }
       return [async () => left(`indexedDB ${location.database}/${store} ${key}`, await withStore(location.database, store, 'readonly', target => target.get(key)) !== undefined)]
     }
-    case 'client':
-      // The client databases need the key paths of their engine, so a plain marker cannot seed them.
-      throw new Error(`No marker for ${location.database}/${location.store}`)
+    case 'client': {
+      const databases = { device: deviceDatabase, blobs: blobsDatabase, profile: () => profileDatabase(getBootProfileId()) }
+      const table = databases[location.database]().table(location.store)
+      const keys = 'key' in location
+        ? [location.key]
+        : 'perModel' in location
+          ? [`avatar-default.${location.perModel}`, modelScopedSettingKey('model-b', location.perModel)]
+          : [`${'prefix' in location ? location.prefix : ''}${marker}`]
+      // Dexie tells every open window about the row, as a write of another window does. The time makes it the newest one.
+      // A setting is seeded as a deleted one: its memory copy holds the row, and its ref holds the default, not a value
+      // of the wrong type.
+      const updatedAt = Date.now() + 60_000
+      const deletedAt = location.store === 'settings' || location.store === 'device_settings' ? updatedAt : null
+      await table.bulkPut(keys.map(key => ({ key, id: key, namespace: marker, value: recordMarker, card: { key, name: marker }, updatedAt, deletedAt })))
+      return keys.map(key => async () => {
+        const row: unknown = await table.get(key)
+        return left(`${location.database}/${location.store} ${key}`, JSON.stringify(row)?.includes(marker) ?? false)
+      })
+    }
     case 'opfs': {
       const name = 'directory' in location ? location.directory : `display-model-${marker}`
       const root = await navigator.storage.getDirectory()
@@ -621,11 +643,13 @@ it('leaves no registered location holding data when all data is deleted', async 
   }
 
   await maintenance.deleteAllData()
+  // A copy that a window still held in memory would be written back now.
+  await flushAllClientStorage()
 
   const remaining = (await Promise.all(checks.map(check => check()))).filter(Boolean)
   expect(remaining).toEqual([])
   // An enrollment that started before the deletion must still see when it happened.
-  expect(localStorage.getItem('settings/voice/voiceprint-deleted-at')).not.toBeNull()
+  expect(await deviceDatabase().device_settings.get('voiceprint.deleted-at')).toBeDefined()
 })
 
 // ROOT CAUSE:
@@ -668,7 +692,7 @@ it('keeps the new empty chat session in storage after all chat sessions are dele
 
   expect(sessions.activeSessionId).not.toBe('')
   expect(await chatSessionsRepo.getSession(sessions.activeSessionId)).not.toBeNull()
-  expect(Object.values((await chatSessionsRepo.getIndex('local'))?.characters ?? {}).flatMap(character => Object.keys(character.sessions))).toContain(sessions.activeSessionId)
+  expect(Object.values((await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))?.characters ?? {}).flatMap(character => Object.keys(character.sessions))).toContain(sessions.activeSessionId)
 })
 
 // The cards reset before the chat sessions. In the other order, the chat reset saves a session for a character that the
@@ -691,7 +715,7 @@ it('keeps no character and no chat session in storage after all data is deleted'
   expect(cards.activeCardId).toBe('')
   expect(sessions.activeSessionId).toBe('')
   expect((await storage.getKeys('local:chat')).filter(key => key.includes('session'))).toEqual([])
-  expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters ?? {})).toEqual([])
+  expect(Object.keys((await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))?.characters ?? {})).toEqual([])
 })
 
 it('empties the recycle bin and the list of imports in every open window when another window deletes all data', async () => {
@@ -720,7 +744,7 @@ it('empties the recycle bin and the list of imports in every open window when an
   expect(await trash.restore({ kind: 'character', itemId: cardId })).toBe(false)
   expect(cards.cards.size).toBe(0)
   expect(await trashRepo.list()).toEqual([])
-  expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+  expect(await profileDatabase(getBootProfileId()).settings.get('chat-migration.batches')).toBeUndefined()
 })
 
 // ROOT CAUSE:
@@ -920,7 +944,7 @@ it('stops the cards of the stage window when another window deletes all data, an
   for (const place of places)
     expect(await cardRuntime.dispatch(place, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
   expect(Object.keys(cardRuntime.held)).toHaveLength(2)
-  expect(await storage.getItem('local:card-wakes/local')).toMatchObject({ entries: [{ partId: 'one' }, { partId: 'two' }] })
+  expect(await storage.getItem('local:card-wakes/profile')).toMatchObject({ entries: [{ partId: 'one' }, { partId: 'two' }] })
   expect(await storage.getKeys('recipe-storage')).toHaveLength(1)
   const settings = mountMaintenance(namespace, 'follower-only')
   await vi.waitFor(() => expect(settings.runtime.getLeaderId()).toBe(stage.runtime.participantId))
@@ -931,7 +955,7 @@ it('stops the cards of the stage window when another window deletes all data, an
   // A view that still shows a card can send it one more event.
   expect(await cardRuntime.dispatch(places[0], { name: 'press' }, 'hand')).toMatchObject({ status: 'problem' })
   await cardRuntime.resumeAll()
-  expect(await storage.getItem('local:card-wakes/local')).toBeNull()
+  expect(await storage.getItem('local:card-wakes/profile')).toBeNull()
   expect(await storage.getKeys('recipe-storage')).toEqual([])
 })
 
@@ -975,8 +999,8 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
   expect(lateWrites).toHaveLength(2)
   expect(heldAtDeletion).toEqual({})
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
-  expect(JSON.stringify(await chatSessionsRepo.getIndex('local'))).not.toContain(sessionId)
-  expect(await storage.getItem('local:card-wakes/local')).toBeNull()
+  expect(JSON.stringify(await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))).not.toContain(sessionId)
+  expect(await storage.getItem('local:card-wakes/profile')).toBeNull()
 })
 
 // ROOT CAUSE:
@@ -1005,7 +1029,7 @@ it('opens a new chat and imports a backup that wait for the deletion of all chat
     await maintenance.deleteAllChatSessions()
     return await changed!
   }
-  const storedIds = async () => Object.values((await chatSessionsRepo.getIndex('local'))!.characters).flatMap(character => Object.keys(character.sessions))
+  const storedIds = async () => Object.values((await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))!.characters).flatMap(character => Object.keys(character.sessions))
 
   const newId = await deleteDuring(() => sessions.createSession(cards.activeCardId))
   expect(await storedIds()).toContain(newId)
@@ -1092,7 +1116,7 @@ it.each(['allow', 'deny'] as const)('preserves the Home Assistant %s policy thro
 
   expect(homeAssistant.exposureMode).toBe(mode)
   expect(homeAssistant.exposure).toEqual({ mode, entityIds: mode === 'allow' ? ['light.living_room'] : ['lock.front_door'] })
-  expect(localStorage.getItem('settings/home-assistant/exposure-mode')).toBe(mode)
+  expect(getDeviceSettingValue('home-assistant.exposure-mode')).toBe(mode)
   expect(homeAssistant.enabled).toBe(true)
 })
 

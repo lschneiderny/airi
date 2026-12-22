@@ -12,7 +12,7 @@ import { useVoiceStore } from '../stores/voice'
 import { injectKeyPiniaSynced, setupSynced } from './pinia/setup-synced'
 
 /** setupSynced elects its leader in this namespace. */
-const NAMESPACE = 'airi:stage:pinia'
+const NAMESPACE = 'airi:stage:pinia:test-profile'
 
 /** The `pagehide` listeners of this page, in registration order, as the browser keeps them. */
 const pageHideListeners: { listener: EventListenerOrEventListenerObject, capture: boolean, once: boolean }[] = []
@@ -83,7 +83,7 @@ afterEach(() => {
 
 /** Mounts a Stage page: the synced runtime of setupSynced, and the voice store that hosts the voice output. */
 function mountStage() {
-  const synced = setupSynced({ leadership: 'leader-only' })
+  const synced = setupSynced({ leadership: 'leader-only', profileId: 'test-profile' })
   const pinia = createPinia()
   pinia.use(synced.pinia)
   let voice!: ReturnType<typeof useVoiceStore>

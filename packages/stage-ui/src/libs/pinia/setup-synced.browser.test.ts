@@ -6,8 +6,8 @@ import { createApp, inject, ref } from 'vue'
 
 import { injectKeyPiniaSynced, setupSynced } from './setup-synced'
 
-/** tab-election publishes each committed domain state of the `airi:stage:pinia` namespace on this channel. */
-const DOMAIN_CHANNEL = 'tab-airi:stage:pinia'
+/** tab-election publishes each committed domain state of the `airi:stage:pinia:<profile>` namespace on this channel. */
+const DOMAIN_CHANNEL = 'tab-airi:stage:pinia:test-profile'
 const CALL_TIMEOUT_MS = 5 * 60 * 1000
 
 interface CommittedDomainState {
@@ -35,7 +35,7 @@ function mountLeader() {
 }
 
 function mount(leadership: 'leader-only' | 'follower-only') {
-  const { pinia: plugin, vue } = setupSynced({ leadership })
+  const { pinia: plugin, vue } = setupSynced({ leadership, profileId: 'test-profile' })
   const pinia = createPinia()
   pinia.use(plugin)
   const app = createApp({ render: () => null })

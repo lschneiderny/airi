@@ -19,7 +19,7 @@ export function buildPlan(options: AppOptions, runDir: string) {
     model: { path: options.model, kind: options.kind },
     replay: { script: options.script ?? null, set: options.set ?? null, defaultScript: !options.script && !options.set },
     env,
-    seed: { onboarding: { completed: true, skipped: false }, entries: buildSeedEntries('<in-process replay baseURL>', true), mechanism: 'localStorage then reload leader before bridge import' },
+    seed: { onboarding: { completed: true, skipped: false }, entries: buildSeedEntries('<in-process replay baseURL>', true), mechanism: 'profile settings then reload leader before bridge import' },
     sendPath: 'chat-floating composer when open, otherwise stage chatSend',
     messages: options.say,
     expect: options.expect,

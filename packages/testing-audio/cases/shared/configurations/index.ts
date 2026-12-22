@@ -1,3 +1,4 @@
+export { readActiveCardId } from './active-card'
 export { loadCaseEnvironment } from './environment'
 export { audioCaseLive2D, configureLive2D } from './live2d'
 export type { Live2DConfiguration } from './live2d'

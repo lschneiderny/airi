@@ -2,7 +2,7 @@ import type { VoiceStopTarget } from '../services/speech/bus'
 import type { VoiceRoomHost } from './voice-room'
 
 import { defineInvoke } from '@moeru/eventa'
-import { useLocalStorage } from '@vueuse/core'
+import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { clamp } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
@@ -10,6 +10,11 @@ import { computed, onScopeDispose, watch } from 'vue'
 
 import { getSpeechBusContext, voiceInterrupt } from '../services/speech/bus'
 import { useVoiceRoomStore } from './voice-room'
+
+// The settings that this module reads and writes.
+defineDeviceSetting('audio', 'speech-output-muted')
+defineDeviceSetting('audio', 'speech-output-volume')
+defineDeviceSetting('audio', 'speech-output-volume-last-audible')
 
 export type SpeechOutputStopReason = VoiceStopTarget['reason']
 export type SpeechOutputStopRequest = VoiceStopTarget
@@ -24,9 +29,9 @@ const HOST_RETURN_WAIT_MS = 10_000
 
 /** Settings control future speech. External interruption targets identities supplied by the audio host. */
 export const useSpeechOutputControlStore = defineStore('speech-output-control', () => {
-  const speechMuted = useLocalStorage('settings/speech/output-muted', false)
-  const storedSpeechVolume = useLocalStorage('settings/speech/output-volume', 1)
-  const storedLastAudibleVolume = useLocalStorage('settings/speech/output-volume-last-audible', 1)
+  const speechMuted = useDeviceSetting('audio.speech-output-muted', false)
+  const storedSpeechVolume = useDeviceSetting('audio.speech-output-volume', 1)
+  const storedLastAudibleVolume = useDeviceSetting('audio.speech-output-volume-last-audible', 1)
   const room = useVoiceRoomStore()
   /**
    * Playback loudness the Stage applies to its speech gain node, from 0 (silent) to 1 (full).

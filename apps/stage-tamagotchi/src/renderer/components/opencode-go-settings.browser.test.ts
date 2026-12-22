@@ -2,11 +2,12 @@ import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electro
 
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
+import { getProfileSettingValue, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createOpenCodeGoDesktopProvider } from '@proj-airi/stage-ui/libs/providers/providers/opencode-go/index'
 import { defineProvider } from '@proj-airi/stage-ui/libs/providers/providers/registry'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { page } from 'vitest/browser'
 import { createI18n } from 'vue-i18n'
@@ -28,9 +29,9 @@ vi.mock('../bridges/opencode-go', () => ({ getGoClient: boundary.client }))
 
 async function mountSettings(retainedKey?: string) {
   if (retainedKey) {
-    localStorage.setItem('settings/providers/configured', JSON.stringify({
+    seedProfileSetting('providers.configured', {
       'opencode-go': { id: 'opencode-go', definitionId: 'opencode-go', config: { apiKey: retainedKey }, status: 'unconfigured' },
-    }))
+    })
   }
   const context = createContext<undefined, ElectronRendererEmitOptions>()
   const client = new GoClient(context)
@@ -74,23 +75,19 @@ async function mountSettings(retainedKey?: string) {
 }
 
 describe('go desktop credential settings', () => {
-  afterEach(() => {
-    localStorage.clear()
-  })
-
   it('keeps a typed key out of synchronized configuration until an explicit save', async () => {
     const state = await mountSettings()
     const input = page.getByLabelText('settings.pages.providers.common.fields.field.api-key.label', { exact: false })
     await input.fill('fixture-go-key-1234')
 
     expect(state.set).not.toHaveBeenCalled()
-    expect(localStorage.getItem('settings/providers/configured')).not.toContain('fixture-go-key-1234')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured') ?? {})).not.toContain('fixture-go-key-1234')
     await page.getByRole('button', { name: 'settings.common.save', exact: true }).click()
     await state.updated.promise
     await expect.element(input).toHaveValue('')
     expect(state.set).toHaveBeenCalledWith({ providerId: 'opencode-go', apiKey: 'fixture-go-key-1234' }, expect.anything())
     expect(useProviderConfigStore(state.pinia).getProviderConfig('opencode-go')).not.toHaveProperty('apiKey')
-    expect(localStorage.getItem('settings/providers/configured')).not.toContain('fixture-go-key-1234')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured') ?? {})).not.toContain('fixture-go-key-1234')
     await state.view.unmount()
   })
 
@@ -100,7 +97,7 @@ describe('go desktop credential settings', () => {
 
     await expect.element(page.getByLabelText('settings.pages.providers.common.fields.field.api-key.label', { exact: false })).toHaveValue('')
     expect(useProviderConfigStore(state.pinia).getProviderConfig('opencode-go')?.apiKey).toBe('retained-fixture-key')
-    expect(localStorage.getItem('settings/providers/configured')).toContain('retained-fixture-key')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured') ?? {})).toContain('retained-fixture-key')
     expect(state.set).not.toHaveBeenCalled()
     await state.view.unmount()
   })
@@ -132,7 +129,7 @@ describe('go desktop credential settings', () => {
 
     await expect.element(page.getByRole('alert')).toBeVisible()
     await expect.element(input).toHaveValue('unsaved-fixture-key')
-    expect(localStorage.getItem('settings/providers/configured')).not.toContain('unsaved-fixture-key')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured') ?? {})).not.toContain('unsaved-fixture-key')
     await state.view.unmount()
   })
 })

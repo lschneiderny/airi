@@ -92,7 +92,7 @@ describe('chat-session-store · another active Pinia', () => {
   // After an await, the store called its own actions through the global active Pinia.
   // Any action of another Pinia changes that global, so the store used a destroyed Pinia and threw "Pinia destroyed".
   it('loads the selected session after another Pinia became active during initialize', async () => {
-    const meta: ChatSessionMeta = { sessionId: 'sess-A', userId: 'local', characterId: 'default', createdAt: 1, updatedAt: 1 }
+    const meta: ChatSessionMeta = { sessionId: 'sess-A', userId: 'profile', characterId: 'default', createdAt: 1, updatedAt: 1 }
     let resolveIndex: ((index: ChatSessionsIndex) => void) | undefined
     getIndexMock.mockImplementation(() => new Promise((resolve) => {
       resolveIndex = resolve
@@ -107,9 +107,10 @@ describe('chat-session-store · another active Pinia', () => {
     const other = createPinia()
     disposePinia(other)
     setActivePinia(other)
-    resolveIndex!({ userId: 'local', characters: { default: { activeSessionId: 'sess-A', sessions: { 'sess-A': meta } } } })
+    resolveIndex!({ userId: 'profile', characters: { default: { activeSessionId: 'sess-A', sessions: { 'sess-A': meta } } } })
     await initPromise
 
+    expect(getIndexMock).toHaveBeenCalledWith('profile')
     expect(store.activeSessionId).toBe('sess-A')
     expect(getSessionMock).toHaveBeenCalledWith('sess-A')
   })
@@ -120,7 +121,7 @@ describe('chat-session-store · loadSession vs concurrent deleteSession', () => 
   it('does not resurrect a session deleted while loadSession was awaiting IDB', async () => {
     const meta: ChatSessionMeta = {
       sessionId: 'sess-1',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
@@ -172,9 +173,9 @@ describe('chat-session-store · export', () => {
   // ROOT CAUSE:
   // Without an active character, initialization returned before it loaded the stored index, so the export was empty.
   it('exports the stored sessions when no character is active', async () => {
-    const meta: ChatSessionMeta = { sessionId: 'stored', userId: 'local', characterId: 'recycled', createdAt: 1, updatedAt: 1 }
+    const meta: ChatSessionMeta = { sessionId: 'stored', userId: 'profile', characterId: 'recycled', createdAt: 1, updatedAt: 1 }
     const record: ChatSessionRecord = { meta, messages: [{ role: 'user', content: 'hello', id: 'm1' }] }
-    getIndexMock.mockResolvedValue({ userId: 'local', characters: { recycled: { activeSessionId: 'stored', sessions: { stored: meta } } } })
+    getIndexMock.mockResolvedValue({ userId: 'profile', characters: { recycled: { activeSessionId: 'stored', sessions: { stored: meta } } } })
     getSessionMock.mockResolvedValue(record)
     activeCardIdRef.value = ''
 
@@ -195,14 +196,14 @@ describe('chat-session-store · deletion and hydration failures', () => {
     // left the persisted index empty, so the next startup created a blank chat.
     const sessionA: ChatSessionMeta = {
       sessionId: 'session-a',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
     }
     const sessionB: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 2,
       updatedAt: 2,
@@ -213,7 +214,7 @@ describe('chat-session-store · deletion and hydration failures', () => {
       sessionMessages: { 'session-a': [], 'session-b': [] },
       sessionMetas: { 'session-a': sessionA, 'session-b': sessionB },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-b',
@@ -245,14 +246,14 @@ describe('chat-session-store · deletion and hydration failures', () => {
     // next initialization created another blank conversation.
     const leaderSession: ChatSessionMeta = {
       sessionId: 'leader-session',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'other-character',
       createdAt: 1,
       updatedAt: 1,
     }
     const deletedSession: ChatSessionMeta = {
       sessionId: 'deleted-session',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 2,
       updatedAt: 2,
@@ -263,7 +264,7 @@ describe('chat-session-store · deletion and hydration failures', () => {
       sessionMessages: { 'leader-session': [], 'deleted-session': [] },
       sessionMetas: { 'leader-session': leaderSession, 'deleted-session': deletedSession },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           'other-character': {
             activeSessionId: 'leader-session',
@@ -303,7 +304,7 @@ describe('chat-session-store · deletion and hydration failures', () => {
     // again and continue appending messages after the chat was gone.
     const meta: ChatSessionMeta = {
       sessionId: 'sess-1',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
@@ -327,7 +328,7 @@ describe('chat-session-store · deletion and hydration failures', () => {
   it('reports hydration failure and permits a later retry for Issue #2085', async () => {
     const meta: ChatSessionMeta = {
       sessionId: 'sess-1',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
@@ -362,7 +363,7 @@ describe('chat-session-store · synchronized data actions', () => {
     // empty local selection.
     const session: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
@@ -372,7 +373,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-b': [{ id: 'system', role: 'system', content: 'prompt' }] },
       sessionMetas: { 'session-b': session },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-b',
@@ -397,14 +398,14 @@ describe('chat-session-store · synchronized data actions', () => {
     // ROOT CAUSE: Shared index updates restored the previous selection after message submission. Window selection now changes only through explicit navigation or lifecycle transitions.
     const previousSession: ChatSessionMeta = {
       sessionId: 'session-previous',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
     }
     const newSession: ChatSessionMeta = {
       sessionId: 'session-new',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 2,
       updatedAt: 2,
@@ -420,7 +421,7 @@ describe('chat-session-store · synchronized data actions', () => {
         'session-new': newSession,
       },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-previous',
@@ -450,7 +451,7 @@ describe('chat-session-store · synchronized data actions', () => {
     // leader's newer messages or resurrect a deleted session.
     const session: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 2,
@@ -476,7 +477,7 @@ describe('chat-session-store · synchronized data actions', () => {
   it('refreshes an already loaded session from IndexedDB for a completed remote stream', async () => {
     const session: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 2,
@@ -487,7 +488,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-b': [{ id: 'system', role: 'system', content: 'prompt' }] },
       sessionMetas: { 'session-b': session },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-b',
@@ -519,14 +520,14 @@ describe('chat-session-store · synchronized data actions', () => {
     // kept an invalid selection until it manually chose another session.
     const sessionA: ChatSessionMeta = {
       sessionId: 'session-a',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
     }
     const sessionB: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 2,
       updatedAt: 2,
@@ -537,7 +538,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-a': [], 'session-b': [] },
       sessionMetas: { 'session-a': sessionA, 'session-b': sessionB },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-a',
@@ -553,7 +554,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-a': [] },
       sessionMetas: { 'session-a': sessionA },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-a',
@@ -576,14 +577,14 @@ describe('chat-session-store · synchronized data actions', () => {
     // turn one deletion into several empty chats before state converged.
     const removedSession: ChatSessionMeta = {
       sessionId: 'session-b',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 1,
       updatedAt: 1,
     }
     const replacementSession: ChatSessionMeta = {
       sessionId: 'session-c',
-      userId: 'local',
+      userId: 'profile',
       characterId: 'default',
       createdAt: 2,
       updatedAt: 2,
@@ -594,7 +595,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-b': [] },
       sessionMetas: { 'session-b': removedSession },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-b',
@@ -610,7 +611,7 @@ describe('chat-session-store · synchronized data actions', () => {
       activeSessionId: 'session-b',
       sessionMessages: {},
       sessionMetas: {},
-      index: { userId: 'local', characters: {} },
+      index: { userId: 'profile', characters: {} },
     })
     await nextTick()
 
@@ -622,7 +623,7 @@ describe('chat-session-store · synchronized data actions', () => {
       sessionMessages: { 'session-c': [] },
       sessionMetas: { 'session-c': replacementSession },
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'session-c',
@@ -683,7 +684,7 @@ describe('chat-session-store · synchronized data actions', () => {
     store.applyRemoteSnapshot({
       activeSessionId: 'persisted-session',
       index: {
-        userId: 'local',
+        userId: 'profile',
         characters: {
           default: {
             activeSessionId: 'persisted-session',

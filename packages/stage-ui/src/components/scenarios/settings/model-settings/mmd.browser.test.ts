@@ -6,7 +6,7 @@ import type { ModelSettingsRuntimeSnapshot } from './runtime'
 
 import en from '@proj-airi/i18n/locales/en'
 
-import { setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/composables'
+import { setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
 import { useMMDClipMetadata, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
 import { createPinia } from 'pinia'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'

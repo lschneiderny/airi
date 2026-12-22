@@ -26,8 +26,7 @@ export function configureModuleConsciousness(resolve: ConsciousnessModuleResolve
       },
     })
     await configureStorage(context.runtime, {
-      'settings/consciousness/active-provider': configuration.provider.id,
-      'settings/consciousness/active-model': configuration.provider.model,
+      profile: { 'consciousness.active-provider': configuration.provider.id, 'consciousness.active-model': configuration.provider.model },
     })
   }
 }

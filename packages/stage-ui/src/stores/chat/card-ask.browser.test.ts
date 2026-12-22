@@ -4,6 +4,7 @@ import type { Recipe } from '../recipes'
 
 import en from '@proj-airi/i18n/locales/en'
 
+import { seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
@@ -26,17 +27,16 @@ function cardOf(name: string, systemPrompt: string, model: string) {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  localStorage.clear()
 })
 
 // The answer goes to a script that can have the network, so the prompt holds nothing of the memory of the owner. The
 // script reads no cue and calls no tool, so the prompt teaches neither.
 it('asks the character that owns the session with her persona, her register, and the recipe steps only', async () => {
-  localStorage.setItem('airi-cards', JSON.stringify([
+  seedCachedCharacters([
     ['on-stage', cardOf('Ada', 'You are Ada.', 'ada-model')],
     ['owner', cardOf('Bea', 'You are Bea.', 'bea-model')],
-  ]))
-  localStorage.setItem('airi-card-active-id', 'on-stage')
+  ])
+  seedProfileSetting('card.active-id', 'on-stage')
   const pinia = createPinia()
   let ask!: ReturnType<typeof useCardAsk>['ask']
   const view = render(defineComponent({ setup() {

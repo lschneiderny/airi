@@ -2,7 +2,7 @@ import type { ElectronServerChannelConfig } from '../../../shared/eventa'
 
 import { errorMessageFrom } from '@moeru/std'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { useLocalStorage } from '@vueuse/core'
+import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { defineStore } from 'pinia'
 import { shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -13,15 +13,20 @@ import {
 
 } from '../../../shared/eventa'
 
+// The settings that this module reads and writes.
+defineDeviceSetting('server-channel', 'hostname')
+defineDeviceSetting('server-channel', 'auth-token')
+defineDeviceSetting('server-channel', 'websocket-tls-config')
+
 export const useServerChannelSettingsStore = defineStore('tamagotchi-server-channel-settings', () => {
   // The main process owns this config, and the watcher below applies every change of these values to it. A window that
   // followed the values that other windows store would apply their changes too. "Delete all data" removes the stored
   // token, which each window then applies as an empty token that the main process replaces with a new one, so the
   // windows would apply each other's tokens without end. A window reads the config from the main process instead.
-  const storage = { listenToStorageChanges: false }
-  const tlsConfig = useLocalStorage<{ cert?: string, key?: string, passphrase?: string } | null | undefined>('settings/server-channel/websocket-tls-config', null, storage)
-  const hostname = useLocalStorage<string>('settings/server-channel/hostname', '127.0.0.1', storage)
-  const authToken = useLocalStorage<string>('settings/server-channel/auth-token', '', storage)
+  const storage = { listenToChanges: false }
+  const tlsConfig = useDeviceSetting<{ cert?: string, key?: string, passphrase?: string } | null | undefined>('server-channel.websocket-tls-config', null, storage)
+  const hostname = useDeviceSetting<string>('server-channel.hostname', '127.0.0.1', storage)
+  const authToken = useDeviceSetting<string>('server-channel.auth-token', '', storage)
   const lastApplyError = shallowRef<string | null>(null)
   const appliedConfig = shallowRef<ElectronServerChannelConfig>()
 

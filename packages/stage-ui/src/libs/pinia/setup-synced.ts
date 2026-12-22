@@ -19,12 +19,17 @@ export type { LeadershipMode } from 'pinia-plugin-synced'
  * runtime to components and releases its election channel when the page or
  * Vue application ends.
  *
- * @param options Leadership policy for this renderer. Defaults to the plugin's
- * follower-preferred mode.
+ * Windows replicate only with windows of the same local profile. A window that still runs the profile before a
+ * switch must not send its stores to a window of the new profile, because each window writes them into its own
+ * profile database.
+ *
+ * @param options.profileId The boot profile of this renderer, from `bootstrapClientStorage()`.
+ * @param options.leadership Leadership policy for this renderer. Defaults to the plugin's follower-preferred mode.
  */
-export function setupSynced(options: Pick<SyncedOptions, 'leadership'> = {}): { pinia: PiniaPlugin, vue: Plugin } {
+export function setupSynced(options: Pick<SyncedOptions, 'leadership'> & { profileId: string }): { pinia: PiniaPlugin, vue: Plugin } {
+  const { profileId, ...syncedOptions } = options
   const runtime = createSyncedPiniaPlugin({
-    namespace: 'airi:stage:pinia',
+    namespace: `airi:stage:pinia:${profileId}`,
     // Chat and image-generation actions can outlive the plugin's 30-second
     // default. Keep the timeout aligned with the previous Electron coordinator.
     callTimeout: 5 * 60 * 1000,
@@ -32,8 +37,8 @@ export function setupSynced(options: Pick<SyncedOptions, 'leadership'> = {}): { 
     // younger than `callTimeout` for that. An older record answers no caller, so none is kept past that window. The
     // default kept the newest 128, whose results grew the replicated state.
     commandHistoryLimit: 1,
-    ...options,
-    ...(options.leadership === 'follower-only' ? { deserialize: deserializeFollowerSnapshot } : {}),
+    ...syncedOptions,
+    ...(syncedOptions.leadership === 'follower-only' ? { deserialize: deserializeFollowerSnapshot } : {}),
     onError(error) {
       console.error('[stage-synced-pinia] Synchronization failed:', error)
     },

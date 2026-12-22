@@ -55,7 +55,7 @@ it('registers every owner before followers can call the elected leader, even whi
       },
     })
     apps.push(app)
-    const ready = mountRenderer(app, leadership, () => {}, document.createElement('div'))
+    const ready = mountRenderer(app, { leadership, profileId: 'startup-test' }, () => {}, document.createElement('div'))
     starts.push(ready)
     return { app, ready }
   }

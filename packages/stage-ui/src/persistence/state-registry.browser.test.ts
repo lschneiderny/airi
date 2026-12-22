@@ -5,7 +5,7 @@ import type { StateRegistration, StorageEntry, StorageLocation } from './state-r
 import en from '@proj-airi/i18n/locales/en'
 
 import { PiniaColada } from '@pinia/colada'
-import { setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/composables'
+import { ANTI_FOUC_STORAGE_KEYS, blobsDatabase, DEVICE_DB_NAME, resetClientStorageForTesting, SCHEMA_VERSION_KEY, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,8 +105,19 @@ function mountWindow(namespace: string, leadership: LeadershipMode) {
   return { pinia, runtime }
 }
 
+/** Whether the storage engine itself wrote the entry: its bookkeeping rows, and the hints for the first paint of the page. */
+function isEngineRow(entry: StorageEntry): boolean {
+  if (entry.area === 'localStorage')
+    return Object.values<string>(ANTI_FOUC_STORAGE_KEYS).includes(entry.key)
+  if (entry.area !== 'indexedDB')
+    return false
+  return entry.database === DEVICE_DB_NAME
+    ? entry.store === 'profiles' || entry.key.startsWith('meta/')
+    : entry.database.startsWith('profile-') && entry.store === 'sync_meta' && entry.key === SCHEMA_VERSION_KEY
+}
+
 function isOwned(entry: StorageEntry): boolean {
-  return registrations.some(registration => registration.locations.some(
+  return isEngineRow(entry) || registrations.some(registration => registration.locations.some(
     location => (!('legacy' in location) || !location.legacy) && locationMatches(location, entry),
   ))
 }
@@ -115,6 +126,8 @@ let observed: ObservedWrite[] = []
 
 beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [], data: [] })))
+  // The stores write to IndexedDB only while the client databases are open.
+  await resetClientStorageForTesting()
   // Per-model settings resolve to the scoped key of an active model.
   for (const scope of ['live2d', 'three', 'mmd', 'spine', 'tachie'] as const)
     setActiveDisplayModelForSettings(scope, `registry-model-${scope}`)
@@ -214,27 +227,37 @@ it('keeps only the voiceprint deletion time and the sticker copy marker through 
     .filter(location => 'kept' in location && location.kept)
     .map(location => ({ id: registration.id, location })))
   expect(kept).toEqual([
-    { id: 'voiceprints', location: { area: 'localStorage', key: 'settings/voice/voiceprint-deleted-at', kept: true } },
-    { id: 'stickers', location: { area: 'indexedDB', database: 'airi-sticker-library', store: 'records', prefix: 'migrated-from:', kept: true } },
+    { id: 'voiceprints', location: { area: 'client', database: 'device', store: 'device_settings', key: 'voiceprint.deleted-at', kept: true } },
+    { id: 'stickers', location: { area: 'client', database: 'profile', store: 'assets_index', prefix: 'stickers:migrated-from:', kept: true } },
   ])
 })
 
-it('registers every unstorage mount', () => {
-  const unregistered = storage.getMounts().flatMap(({ base, driver }) => {
-    const options = driver.options as { base?: string, dbName?: string, storeName?: string } | undefined
-    // The root mount keeps nothing.
-    if (!options || (!options.base && !options.dbName))
-      return []
-    // A mount with a database of its own owns the whole store; a `base` mount writes idb-keyval's default store.
-    const database = options.dbName ?? 'keyval-store'
-    const store = options.storeName ?? 'keyval'
-    const keyPrefix = options.dbName ? '' : `${options.base}:`
-    const registered = registrations.some(registration => registration.locations.some(location =>
-      location.area === 'indexedDB' && 'store' in location && location.database === database && location.store === store
-      && (location.prefix ?? '').startsWith(keyPrefix)))
-    return registered ? [] : [base]
-  })
-  expect(unregistered).toEqual([])
+it('registers every unstorage mount', async () => {
+  /** A key that a caller of the mount writes, for the mounts whose store several registrations share. */
+  const sampleKeys: Record<string, string> = {
+    'local:': 'chat:sessions:sample',
+    'outbox:': 'sample',
+    'memory:': 'sample',
+    'recipes:': 'sample',
+    'recipe-storage:': 'sample',
+    'stickers:': 'entries:sample',
+    'stickers:images:': 'sample',
+    'trash:': 'sample',
+    'device:': 'display-model-sample',
+    'chat-assets:': 'sample',
+    'character-state:': 'sample',
+    'stage-items:': 'entries:sample',
+  }
+  // The root mount keeps nothing: its driver is memory, so a write that no mount takes would be lost at the next start.
+  const mounts = storage.getMounts().map(({ base }) => base).filter(Boolean)
+  expect(mounts.toSorted()).toEqual(Object.keys(sampleKeys).toSorted())
+
+  for (const base of mounts) {
+    const writes = await captureWrites(() => storage.setItemRaw(`${base}${sampleKeys[base]}`, { mount: base }))
+    expect(writes, base).toHaveLength(1)
+    expect(isOwned(writes[0].entry), JSON.stringify(writes[0].entry)).toBe(true)
+    await storage.removeItem(`${base}${sampleKeys[base]}`)
+  }
 })
 
 it('runs every cache registration after the durable owners', () => {
@@ -260,12 +283,10 @@ it('splits mixed owners without repeating their reset or changing its order', ()
 })
 
 describe('client databases', () => {
-  /** The stores of the client databases that these tests use, with their key paths. */
+  /** Two profiles that are not open here, with the stores that these tests use and their key paths. */
   const databases = {
     'profile-k7x9m2q4p8n1': { settings: 'key', characters: 'id', sync_meta: 'key' },
     'profile-a1b2c3d4e5f6': { settings: 'key', characters: 'id', sync_meta: 'key' },
-    'device': { device_settings: 'key' },
-    'blobs': { files: 'key' },
   }
 
   function settled<T>(request: IDBRequest<T>): Promise<T> {
@@ -295,6 +316,9 @@ describe('client databases', () => {
   const keysOf = (database: string, store: string) => withStore(database, store, target => target.getAllKeys())
 
   beforeEach(async () => {
+    // Creates the device and the blob database. The sweep reaches these through the storage engine.
+    await resetClientStorageForTesting()
+    await blobsDatabase().open()
     for (const [name, stores] of Object.entries(databases))
       await createDatabase(name, stores)
   })
@@ -364,7 +388,7 @@ describe('client databases', () => {
       expect(await keysOf(profile, 'characters')).toEqual([])
       expect(await keysOf(profile, 'sync_meta')).toEqual(['local:chat'])
     }
-    expect(await keysOf('device', 'device_settings')).toEqual(['example.deleted-at'])
+    expect(await keysOf('device', 'device_settings')).toContain('example.deleted-at')
     expect(await keysOf('blobs', 'files')).toEqual(['device:a'])
   })
 })

@@ -57,6 +57,7 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: ['src/**/*.browser.test.ts'],
+          setupFiles: ['./src/test/setup-client-storage.ts'],
           // Module imports take about 60 s per run, leaving fresh-checkout renders slower than the
           // default 1 s poll. Use Playwright's 5 s assertion timeout; missing elements still fail.
           expect: { poll: { timeout: 5_000 } },

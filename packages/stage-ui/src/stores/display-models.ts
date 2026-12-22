@@ -1,5 +1,5 @@
-import { removeDisplayModelSettings } from '@proj-airi/stage-shared/composables'
 import { useExpressionDocuments } from '@proj-airi/stage-shared/expression-documents'
+import { removeDisplayModelSettings } from '@proj-airi/stage-shared/storage'
 import { useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
 import { useVRMMotionSettings } from '@proj-airi/stage-ui-three/stores/vrm-motion'
 import { createEventHook, until } from '@vueuse/core'

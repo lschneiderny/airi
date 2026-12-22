@@ -4,6 +4,7 @@ import type { Live2DModelFixture } from './live2d-model-fixture'
 
 import JSZip from 'jszip'
 
+import { seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { Live2DModel as Live2DModelComponent } from '@proj-airi/stage-ui-live2d/components/scenes/live2d'
 import { useSettingsLive2d } from '@proj-airi/stage-ui-live2d/composables/live2d'
 import { createLive2D, provideLive2D } from '@proj-airi/stage-ui-live2d/contexts/live2d'
@@ -104,8 +105,8 @@ describe('idle pose restore beside a rig animation', () => {
   afterAll(() => fixture.destroy())
 
   function selectIdle(index: number) {
-    localStorage.setItem('selected-runtime-motion-group', 'Idle')
-    localStorage.setItem('selected-runtime-motion-index', String(index))
+    seedProfileSetting('avatar.selected-runtime-motion-group', 'Idle')
+    seedProfileSetting('avatar.selected-runtime-motion-index', String(index))
   }
 
   /** Loads her through the scene component under Universal, with the idle motion playing at full weight. */

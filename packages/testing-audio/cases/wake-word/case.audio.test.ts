@@ -1,5 +1,5 @@
 import { describe, expect, it } from '../../src'
-import { audioCaseLive2D, configureLive2D, configureOnboarding, configureWakeWord } from '../shared/configurations'
+import { audioCaseLive2D, configureLive2D, configureOnboarding, configureWakeWord, readActiveCardId } from '../shared/configurations'
 import { readSessionCharacterId } from '../shared/interactions'
 
 const targetCardId = 'testing-audio-wake-word'
@@ -20,6 +20,6 @@ describe('wake word detection', () => {
 
     await expect(readSessionCharacterId(audio, input.sessionId)).resolves.toBe(targetCardId)
     // A wake routes the input to the character session. It does not select the character.
-    await expect(audio.runtimePage.evaluate(() => localStorage.getItem('airi-card-active-id'))).resolves.not.toBe(targetCardId)
+    await expect(readActiveCardId(audio)).resolves.not.toBe(targetCardId)
   })
 })

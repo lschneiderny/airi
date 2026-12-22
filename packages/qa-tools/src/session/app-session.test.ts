@@ -40,7 +40,7 @@ class FakeStage implements SessionStage {
   constructor(private readonly steps: string[], private readonly ready: Promise<void>) {}
 
   async evaluate<T>(expression: string, timeoutMs?: number): Promise<T> {
-    if (expression.includes('localStorage.setItem')) {
+    if (expression.includes('providers.configured')) {
       this.steps.push(`seed:${timeoutMs}`)
       this.seeds.push(expression)
     }

@@ -4,11 +4,11 @@ import type { MigrationCharacterKey, MigrationPlan } from '../libs/chat-migratio
 
 import { defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
-import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
+import { defineProfileSetting, flushClientStorageWrites, listProfileSettingsByNamespace, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
-import { computed, nextTick } from 'vue'
+import { computed } from 'vue'
 
 import { withDataChange, withLock } from '../database/lock'
 import { historyItemsOf } from '../libs/chat-migration'
@@ -17,6 +17,9 @@ import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
 import { useSituationStore } from './situation'
+
+// The settings that this module reads and writes.
+defineProfileSetting('chat-migration', 'batches', { syncGroup: 'none' })
 
 /**
  * One import from another AI app, as the device records it. The sessions of the import carry its id in their
@@ -51,8 +54,8 @@ export interface MigrationProgress {
  */
 const sessionsPerWrite = 50
 
-/** The localStorage key of the list of imports. */
-const batchesKey = 'chat-migration/batches'
+/** The profile setting key of the list of imports. */
+const batchesKey = 'chat-migration.batches'
 
 /** The owner undoes an import that can still run, in any window. The event carries the id of the import. */
 const importStopEvent = defineEventa<string>('eventa:chat-import:stop')
@@ -78,11 +81,11 @@ function withImportLock<T>(batchId: string, run: () => Promise<T>) {
 /**
  * Imports from other AI apps: runs an import plan, lists the imports of this device, and deletes one import.
  *
- * The list is in localStorage. Sessions, characters, and memory entries stay in their own stores.
+ * The list is a profile setting. Sessions, characters, and memory entries stay in their own stores.
  * See `docs/ai/adr/2026-12-05-migrate-from-other-ai-apps.md`.
  */
 export const useChatMigrationStore = defineStore('chat-migration', () => {
-  const batches = useLocalStorageManualReset<MigrationBatch[]>(batchesKey, [])
+  const batches = useProfileSetting<MigrationBatch[]>(batchesKey, [])
   const pinia = getActivePinia()
   const chat = useChatStore()
   const sessions = useChatSessionStore()
@@ -113,10 +116,10 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     return ids
   })
 
-  /** The list as it is stored. The copy of this window follows another window only after its storage event. */
+  /** The list as it is stored. The copy of this window follows another window only some time after its write. */
   async function storedBatches(): Promise<MigrationBatch[]> {
-    await nextTick()
-    return JSON.parse(localStorage.getItem(batchesKey) ?? '[]')
+    const stored = (await listProfileSettingsByNamespace('chat-migration')).find(record => record.key === batchesKey)
+    return (stored?.value as MigrationBatch[] | undefined) ?? []
   }
 
   /**
@@ -126,7 +129,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
   function updateBatches(change: (stored: MigrationBatch[]) => MigrationBatch[]) {
     return withLock('airi:chat-import-list', async () => {
       batches.value = change(await storedBatches())
-      await nextTick()
+      await flushClientStorageWrites()
     })
   }
 
@@ -288,7 +291,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
 }, {
   synced: {
     actions: ['removeContent'],
-    // Each window reads the list from localStorage.
+    // Each window reads the list from the profile settings.
     state: false,
   },
 })

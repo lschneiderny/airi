@@ -217,6 +217,19 @@ The [Natural emotion revamp ADR](../../docs/ai/adr/2026-10-19-natural-emotion-re
 
 The `expression-performance/affect-trace-diagnostics` entrypoint holds the Eventa contracts that carry lab affect-trace requests, results, and failure codes between windows (`affectTraceRequestedEvent`, `affectTraceCompletedEvent`, `affectTraceFailedEvent`, `createAffectTraceDiagnosticsContext`). It is separate so the decision entrypoint stays free of a transport and a DOM `BroadcastChannel`.
 
+### Client storage
+
+`storage` holds the client databases of the app: `profile-<id>`, `device`, and `blobs`. Await `bootstrapClientStorage()` before a store reads a setting. Declare each setting with `defineProfileSetting` or `defineDeviceSetting`, and read it with `useProfileSetting` or `useDeviceSetting`. New state follows [State persistence](../../docs/ai/context/state-persistence.md).
+
+`client-rows` builds JavaScript expressions that read and write those databases from outside the app. A QA run or a test that drives a page evaluates them, then reloads the page, because the app keeps settings in memory. Do not use it in the app, and give it a disposable profile only.
+
+```ts
+import { writeClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
+
+await page.evaluate(writeClientSettingsExpression({ profile: { 'speech.enabled': false } }))
+await page.reload()
+```
+
 ### Expression documents
 
 The `expression-documents` entrypoint owns each model's expression documents: the curated catalog (`expression-catalog:<id>`) and the rest set (`expression-rest:<id>`). `ExpressionDocumentStore` loads, saves, and removes them on an `ExpressionDocumentStorage` adapter, strips removed library assets from every stored model (`removeItemAssets`), counts stored items, and reports changes from this window and other windows (`subscribe`). The pure transforms `withoutEntries`, `withoutItemAssets`, and `restOfExisting` keep a catalog and its rest set consistent; the renderer that loads a model applies the same transforms to the documents it holds.

@@ -1,7 +1,7 @@
 import type { ChatReasoningMode } from '@proj-airi/provider-inference'
 import type {} from 'pinia-plugin-synced'
 
-import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
+import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { refManualReset } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { computed, watch } from 'vue'
@@ -12,6 +12,13 @@ import { replyMaxTokensFor } from '../../libs/providers/reply-max-tokens'
 import { useProviderStore } from '../providers/provider'
 import { useConsciousnessSettingsStore } from './consciousness-settings'
 
+// The settings that this module reads and writes.
+defineProfileSetting('consciousness', 'active-provider', { syncGroup: 'preferences' })
+defineProfileSetting('consciousness', 'active-model', { syncGroup: 'preferences' })
+defineProfileSetting('consciousness', 'active-custom-model', { syncGroup: 'preferences' })
+defineProfileSetting('consciousness', 'active-temperature', { syncGroup: 'preferences' })
+defineProfileSetting('consciousness', 'active-top-p', { syncGroup: 'preferences' })
+
 export const useConsciousnessStore = defineStore('consciousness', () => {
   const providersStore = useProviderStore()
   const settingsStore = useConsciousnessSettingsStore()
@@ -19,12 +26,12 @@ export const useConsciousnessStore = defineStore('consciousness', () => {
   // Pinia synchronization owns live cross-window state. localStorage remains
   // durable persistence, but storage events must not reflect state back into
   // the store and publish another synchronized snapshot.
-  const persistenceOptions = { listenToStorageChanges: false }
+  const persistenceOptions = { listenToChanges: false }
 
   // State
-  const activeProvider = useLocalStorageManualReset<string>(consciousnessStorageKeys.provider, '', persistenceOptions)
-  const activeModel = useLocalStorageManualReset<string>(consciousnessStorageKeys.model, '', persistenceOptions)
-  const activeCustomModelName = useLocalStorageManualReset<string>(consciousnessStorageKeys.customModel, '', persistenceOptions)
+  const activeProvider = useProfileSetting<string>(consciousnessStorageKeys.provider, '', persistenceOptions)
+  const activeModel = useProfileSetting<string>(consciousnessStorageKeys.model, '', persistenceOptions)
+  const activeCustomModelName = useProfileSetting<string>(consciousnessStorageKeys.customModel, '', persistenceOptions)
   const expandedDescriptions = refManualReset<Record<string, boolean>>(() => ({}))
   const modelSearchQuery = refManualReset<string>('')
 
@@ -59,14 +66,14 @@ export const useConsciousnessStore = defineStore('consciousness', () => {
     return providersStore.modelLoadError[activeProvider.value] || null
   })
 
-  const temperature = useLocalStorageManualReset<number>(
-    'settings/consciousness/active-temperature',
+  const temperature = useProfileSetting<number>(
+    'consciousness.active-temperature',
     0.7,
     persistenceOptions,
   )
 
-  const topP = useLocalStorageManualReset<number>(
-    'settings/consciousness/active-top-p',
+  const topP = useProfileSetting<number>(
+    'consciousness.active-top-p',
     1.0,
     persistenceOptions,
   )

@@ -9,6 +9,7 @@ import type { ChatDraftHandover } from '../../shared/eventa'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { useChatInterruption } from '@proj-airi/stage-layouts/composables/use-chat-interruption'
+import { defineProfileSetting, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { bundledTerminalServerName } from '@proj-airi/stage-shared/terminal-approval'
 import { ChatBackgroundTasks, ChatHistory } from '@proj-airi/stage-ui/components'
 import { NoCharacterState } from '@proj-airi/stage-ui/components/scenarios/characters'
@@ -16,6 +17,7 @@ import { ChatApprovalCard, ChatArchivedSessionCallout, ChatImageAttachmentPrevie
 import { LIST_ROW_TRANSITION, useAnalytics, useListReorderMotion } from '@proj-airi/stage-ui/composables'
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useBackgroundStore } from '@proj-airi/stage-ui/stores/background'
+import { useWindowCharacterStore } from '@proj-airi/stage-ui/stores/character'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useChatStreamStore } from '@proj-airi/stage-ui/stores/chat/stream-store'
@@ -23,7 +25,7 @@ import { useJournalPreviewStore } from '@proj-airi/stage-ui/stores/journal-previ
 import { useContextBridgeStore } from '@proj-airi/stage-ui/stores/mods/api/context-bridge'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { Alert, AnimatedHeight, BasicTextarea, DropdownMenu, GhostButton, MenuItem, MenuSeparator } from '@proj-airi/ui'
-import { until, useAsyncState, useElementSize, useLocalStorage, usePreferredReducedMotion } from '@vueuse/core'
+import { until, useAsyncState, useElementSize, usePreferredReducedMotion } from '@vueuse/core'
 import { nanoid } from 'nanoid/non-secure'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue'
@@ -147,14 +149,15 @@ const chatStream = useChatStreamStore()
 const backgroundStore = useBackgroundStore()
 const journalPreviewStore = useJournalPreviewStore()
 const airiCardStore = useAiriCardStore()
+const windowCharacterStore = useWindowCharacterStore()
 
 const { activeSessionId, messages } = storeToRefs(chatSession)
 const { streamingMessage } = storeToRefs(chatStream)
 const { activeTurns, backgroundTasks } = storeToRefs(chatStore)
 const { isReceivingRemoteStream } = storeToRefs(useContextBridgeStore())
-const { activeCard, activeCardId } = storeToRefs(airiCardStore)
+const { windowCharacter, windowCharacterId } = storeToRefs(windowCharacterStore)
 /** A device without characters shows how to create one in place of the history. */
-const noCharacter = computed(() => airiCardStore.ready && !activeCard.value)
+const noCharacter = computed(() => airiCardStore.ready && !windowCharacter.value)
 const { activeChatReady: chatReady, activeChatArchived: chatArchived } = storeToRefs(chatStore)
 const { t } = useI18n()
 const openSettings = useElectronEventaInvoke(electronOpenSettings)
@@ -251,7 +254,7 @@ const { openImagePreview } = journalPreviewStore
 const DOUBLE_ENTER_INTERVAL_MS = 300
 const TRAILING_NEWLINES_REGEX = /[\r\n]+$/
 type SendMode = 'enter' | 'ctrl-enter' | 'double-enter'
-const sendMode = useLocalStorage<SendMode>('ui/chat/settings/send-mode', 'enter')
+const sendMode = useProfileSetting<SendMode>(defineProfileSetting('chat', 'send-mode', { syncGroup: 'preferences' }), 'enter')
 const toolCallWidgets = {
   [IMAGE_JOURNAL_TOOL_NAME]: imageJournalToolCallWidget,
   [WEATHER_TOOL_NAME]: weatherToolCallWidget,
@@ -259,9 +262,9 @@ const toolCallWidgets = {
   [COMPUTER_USE_READ_IMAGE_TOOL_NAME]: computerUseReadImageToolCallWidget,
 } satisfies ChatToolCallWidgetRegistry
 const latestImageEntries = computed(() => {
-  if (!activeCardId.value)
+  if (!windowCharacterId.value)
     return []
-  return backgroundStore.journalEntries.slice(0, 3)
+  return backgroundStore.getCharacterJournalEntries(windowCharacterId.value).slice(0, 3)
 })
 
 const hasSubmission = computed(() => !!messageInput.value.trim() || attachments.value.length > 0)
@@ -344,7 +347,7 @@ watch(sendMode, () => {
 })
 
 const historyMessages = computed(() => messages.value)
-const assistantLabel = computed(() => activeCard.value?.name?.trim() || undefined)
+const assistantLabel = computed(() => windowCharacter.value?.name?.trim() || undefined)
 // A reply that another window streams stays in view until this window loads the stored reply. The producer clears its
 // turn before that, and a gap would remount the reply as complete, which shows every pending break bubble at once.
 const isActiveSessionSending = computed(() => activeTurns.value.some(turn => turn.sessionId === activeSessionId.value)
@@ -521,6 +524,7 @@ defineExpose({
       <ChatHistory
         v-else
         :messages="historyMessages"
+        :session-id="activeSessionId"
         :assistant-label="assistantLabel"
         :sending="isActiveSessionSending"
         :send-flight="sendFlight"

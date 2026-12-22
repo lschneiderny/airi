@@ -64,7 +64,7 @@ describe('audio input pipeline', () => {
 })
 ```
 
-A case can independently choose its VAD behavior, ASR, LLM, and TTS configuration. A configuration callback can read its own environment, write local storage, use another persistence mechanism, or deliberately leave onboarding incomplete.
+A case can independently choose its VAD behavior, ASR, LLM, and TTS configuration. A configuration callback can read its own environment, write settings into the client databases, use another persistence mechanism, or deliberately leave onboarding incomplete.
 
 ## Lower the Live2D settings
 

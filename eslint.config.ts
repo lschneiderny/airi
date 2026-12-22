@@ -43,10 +43,61 @@ const apiRestrictedSyntax = [
   },
 ]
 
+const sharedRestrictedImportPaths = [
+  {
+    name: '@better-fetch/fetch',
+    message: 'Use `ofetch` for HTTP requests. In a better-auth client plugin, type it with `BetterAuthClientPlugin` from `better-auth/client`.',
+  },
+  {
+    name: 'awilix',
+    message: 'Use `injeca` for dependency injection.',
+  },
+  {
+    name: 'colorjs.io',
+    message: 'Use `culori` for color parsing and conversion.',
+  },
+  {
+    name: 'debug',
+    message: 'Use `@guiiai/logg` and its debug log level.',
+  },
+  {
+    name: 'localforage',
+    message: 'Use the unstorage instance in `@proj-airi/stage-ui/database/storage`. Mount an IndexedDB store there and read and write raw values.',
+  },
+]
+
 const honoJsonRestriction = {
   message: 'Use `ok`, `created`, `noContent`, `list`, or `paginated` from \'@proj-airi/backend-shared/http\'. See server/docs/ai/adr/2026-10-19-http-response-conventions.md for the exceptions.',
   selector: 'CallExpression[callee.type=\'MemberExpression\'][callee.object.type=\'Identifier\'][callee.object.name=/^(c|context)$/][callee.property.name=\'json\']',
 }
+
+const localStorageRestriction = {
+  message: 'Use `@proj-airi/stage-shared/storage` instead of `window.localStorage` or `globalThis.localStorage`.',
+  selector: 'MemberExpression[property.name=\'localStorage\']',
+}
+
+const waylandDetectionRestriction = {
+  message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
+  // Covers literal specifiers, template literals whose static parts name ozone (including `${base}/ozone`),
+  // and string concatenations. Fully computed specifiers such as `import(name)` cannot be decided statically.
+  selector: [
+    'ImportExpression[source.value=/(^|\\/)ozone(\\.ts)?$/]',
+    'ImportExpression > TemplateLiteral.source > TemplateElement[value.raw=/ozone/]',
+    'ImportExpression > TemplateLiteral.source > Literal[value=/ozone/]',
+    'ImportExpression > BinaryExpression.source Literal[value=/ozone/]',
+  ].join(', '),
+}
+
+const activeCardRuntimeRestrictions = [
+  {
+    message: 'Do not read `activeCard` or `activeCardId` in runtime code. Resolve settings for the conversation character through `useCharacterRuntimeConfig()` in `stores/character/runtime-config`.',
+    selector: 'MemberExpression[property.type=\'Identifier\'][property.name=/^(activeCard|activeCardId)$/]',
+  },
+  {
+    message: 'Do not destructure `activeCard` or `activeCardId` in runtime code. Resolve settings for the conversation character through `useCharacterRuntimeConfig()` in `stores/character/runtime-config`.',
+    selector: 'ObjectPattern > Property[key.type=\'Identifier\'][key.name=/^(activeCard|activeCardId)$/]',
+  },
+]
 
 export default defineConfig({
   masknet: false,
@@ -132,28 +183,7 @@ export default defineConfig({
     'markdown/require-alt-text': 'off',
     'no-console': ['error', { allow: ['warn', 'error', 'info'] }],
     'no-restricted-imports': ['error', {
-      paths: [
-        {
-          name: '@better-fetch/fetch',
-          message: 'Use `ofetch` for HTTP requests. In a better-auth client plugin, type it with `BetterAuthClientPlugin` from `better-auth/client`.',
-        },
-        {
-          name: 'awilix',
-          message: 'Use `injeca` for dependency injection.',
-        },
-        {
-          name: 'colorjs.io',
-          message: 'Use `culori` for color parsing and conversion.',
-        },
-        {
-          name: 'debug',
-          message: 'Use `@guiiai/logg` and its debug log level.',
-        },
-        {
-          name: 'localforage',
-          message: 'Use the unstorage instance in `@proj-airi/stage-ui/database/storage`. Mount an IndexedDB store there and read and write raw values.',
-        },
-      ],
+      paths: sharedRestrictedImportPaths,
     }],
     // Catches the manual `error instanceof Error ? error.message : ...`
     // pattern AGENTS.md forbids. The selector matches a ConditionalExpression
@@ -171,18 +201,6 @@ export default defineConfig({
     'style/padding-line-between-statements': 'error',
     'vue/prefer-separate-static-class': 'off',
     'yaml/plain-scalar': 'off',
-  },
-}, {
-  files: ['packages/motion-driver-{natural,humanoid}/src/**', 'packages/stage-shared/src/stage-world/**'],
-  rules: {
-    'no-restricted-imports': ['error', {
-      patterns: [
-        {
-          group: ['three', 'three/*', 'vue', 'pinia', '@moeru/three-mmd*', '@proj-airi/stage-ui*'],
-          message: 'Motion driver packages must remain renderer-neutral.',
-        },
-      ],
-    }],
   },
 }, {
   // The character mind's core is pure: it composes the pure rules of stage-shared and nothing that needs a window.
@@ -275,58 +293,6 @@ export default defineConfig({
     }],
   },
 }, {
-  // Wayland detection has one owner: the host capability service resolves it once and publishes the snapshot.
-  name: 'airi/host-capabilities',
-  files: ['apps/stage-tamagotchi/src/**/*.{ts,vue}'],
-  ignores: [
-    'apps/stage-tamagotchi/src/main/app/ozone.ts',
-    'apps/stage-tamagotchi/src/main/app/ozone.test.ts',
-    'apps/stage-tamagotchi/src/main/index.ts',
-    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.ts',
-    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.test.ts',
-  ],
-  rules: {
-    'ts/no-restricted-imports': ['error', {
-      patterns: [{
-        // Matches any specifier that names the ozone module: sibling (`./ozone`), relative from any depth
-        // (`../../app/ozone`), and alias (`@/main/app/ozone`), with or without `.ts`.
-        // `ozone.ts` is the only module with that name under apps/stage-tamagotchi/src.
-        regex: '(^|/)ozone(\\.ts)?$',
-        message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
-      }],
-    }],
-    // A rule entry replaces the earlier one, so the repo-wide `no-restricted-syntax` entries are repeated here.
-    'no-restricted-syntax': [
-      'error',
-      {
-        message: 'Avoid `error instanceof Error ? error.message : ...`. Use `errorMessageFrom(error)` from \'@moeru/std\' (or `errorMessageFromUnknown(error, fallback)` from \'@proj-airi/stage-shared\'). Pair with `?? \'fallback\'` when a default is needed.',
-        selector: 'ConditionalExpression[test.type=\'BinaryExpression\'][test.operator=\'instanceof\'][test.right.name=\'Error\'][consequent.type=\'MemberExpression\'][consequent.property.name=\'message\']',
-      },
-      {
-        message: 'Omit TypeScript and JavaScript source extensions from relative imports, dynamic imports, and re-exports.',
-        selector: [
-          'ImportDeclaration[source.value=/^\\.{1,2}\\/.*\\.[cm]?[jt]sx?$/]',
-          'ExportNamedDeclaration[source.value=/^\\.{1,2}\\/.*\\.[cm]?[jt]sx?$/]',
-          'ExportAllDeclaration[source.value=/^\\.{1,2}\\/.*\\.[cm]?[jt]sx?$/]',
-          'ImportExpression[source.value=/^\\.{1,2}\\/.*\\.[cm]?[jt]sx?$/]',
-        ].join(', '),
-      },
-      {
-        message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
-        // Covers literal specifiers, template literals whose static parts name ozone (including `${base}/ozone`),
-        // and string concatenations. Fully computed specifiers such as `import(name)` cannot be decided statically.
-        selector: [
-          'ImportExpression[source.value=/(^|\\/)ozone(\\.ts)?$/]',
-          'ImportExpression > TemplateLiteral.source > TemplateElement[value.raw=/ozone/]',
-          'ImportExpression > TemplateLiteral.source > Literal[value=/ozone/]',
-          'ImportExpression > BinaryExpression.source Literal[value=/ozone/]',
-        ].join(', '),
-      },
-      'TSEnumDeclaration[const=true]',
-      'TSExportAssignment',
-    ],
-  },
-}, {
   // These tests write records with localforage, as releases before the unstorage migration did.
   // They prove that the unstorage mounts read those records and that an earlier release reads new ones.
   files: [
@@ -351,6 +317,98 @@ export default defineConfig({
     'no-restricted-syntax': ['error', ...apiRestrictedSyntax, honoJsonRestriction],
   },
 }, {
+  // All persisted settings and structured data in client stages must use `@proj-airi/stage-shared/storage`
+  // (IndexedDB `profile-<id>` / `device` / `blobs`) instead of direct `localStorage` or VueUse `useLocalStorage`.
+  // The storage runtime itself, tests, and the fork's files that `docs/ai/context/state-persistence.md` keeps on
+  // `localStorage` are exempted.
+  files: [
+    'packages/stage-*/src/**/*.{ts,tsx,vue}',
+    'apps/stage-*/src/**/*.{ts,tsx,vue}',
+    'apps/stage-tamagotchi-kirie/src-web/src/**/*.{ts,tsx,vue}',
+  ],
+  ignores: [
+    '**/*.{test,spec,story}.{ts,tsx,vue}',
+    'packages/stage-shared/src/storage/**',
+    'packages/stage-shared/src/composables/**',
+    // Settings documents whose owner also reads or clears the plain keys of an older release.
+    'packages/stage-ui-mmd/src/stores/{performance-settings,natural-settings,clip-metadata}.ts',
+    'packages/stage-ui-live2d/src/composables/live2d/natural-settings.ts',
+    'packages/stage-ui/src/features/character-behavior/settings.ts',
+    'packages/stage-ui/src/features/situation/inner-state.ts',
+    'packages/stage-ui/src/stores/settings/analytics.ts',
+    'packages/stage-shared/src/expression-documents/storage.ts',
+    // The reset of all state, and the two moves of old credentials.
+    'packages/stage-ui/src/persistence/state-registry.ts',
+    'packages/stage-ui/src/libs/retired-account.ts',
+    'apps/stage-tamagotchi/src/renderer/bridges/opencode-go-migration.ts',
+    'apps/stage-tamagotchi/src/renderer/main.ts',
+  ],
+  rules: {
+    'no-restricted-globals': ['error', {
+      name: 'localStorage',
+      message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`) instead of direct `localStorage`.',
+    }],
+    'no-restricted-imports': ['error', {
+      paths: [
+        ...sharedRestrictedImportPaths,
+        {
+          name: '@vueuse/core',
+          importNames: ['useLocalStorage'],
+          message: 'Use `useProfileSetting` or `useDeviceSetting` from `@proj-airi/stage-shared/storage` instead of `useLocalStorage`.',
+        },
+        {
+          name: '@proj-airi/stage-shared/composables',
+          importNames: [
+            'useLocalStorageManualReset',
+            'useModelScopedLocalStorage',
+            'useModelScopedLocalStorageManualReset',
+            'useVersionedLocalStorage',
+            'useVersionedLocalStorageManualReset',
+          ],
+          message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`, `useVersionedProfileSetting`, `useVersionedDeviceSetting`) instead.',
+        },
+      ],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction],
+  },
+}, {
+  // A rule entry replaces the earlier one, so the two blocks below follow the client storage block. The first keeps its
+  // own import patterns for the stage world; the second repeats the storage restriction for the desktop app.
+  files: ['packages/motion-driver-{natural,humanoid}/src/**', 'packages/stage-shared/src/stage-world/**'],
+  rules: {
+    'no-restricted-imports': ['error', {
+      patterns: [
+        {
+          group: ['three', 'three/*', 'vue', 'pinia', '@moeru/three-mmd*', '@proj-airi/stage-ui*'],
+          message: 'Motion driver packages must remain renderer-neutral.',
+        },
+      ],
+    }],
+  },
+}, {
+  // Wayland detection has one owner: the host capability service resolves it once and publishes the snapshot.
+  name: 'airi/host-capabilities',
+  files: ['apps/stage-tamagotchi/src/**/*.{ts,vue}'],
+  ignores: [
+    'apps/stage-tamagotchi/src/main/app/ozone.ts',
+    'apps/stage-tamagotchi/src/main/app/ozone.test.ts',
+    'apps/stage-tamagotchi/src/main/index.ts',
+    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.ts',
+    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.test.ts',
+  ],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: [{
+        // Matches any specifier that names the ozone module: sibling (`./ozone`), relative from any depth
+        // (`../../app/ozone`), and alias (`@/main/app/ozone`), with or without `.ts`.
+        // `ozone.ts` is the only module with that name under apps/stage-tamagotchi/src.
+        regex: '(^|/)ozone(\\.ts)?$',
+        message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
+      }],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, waylandDetectionRestriction],
+  },
+}, {
   files: ['server/apps/auth/src/**/*.ts'],
   ignores: ['**/*.test.ts'],
   rules: {
@@ -367,6 +425,33 @@ export default defineConfig({
     'markdown/no-invalid-label-refs': 'off',
     'markdown/no-reference-like-urls': 'off',
     'markdown/no-space-in-emphasis': 'off',
+  },
+}, {
+  // Runtime stores, services, and tools must resolve settings for the character of the turn
+  // through `useCharacterRuntimeConfig()`, never by reading the global stage `activeCard` / `activeCardId`.
+  // See docs/ai/adr/2026-12-17-character-scoped-runtime-and-window-selection.md.
+  files: [
+    'packages/stage-ui/src/stores/**/*.ts',
+    'packages/stage-ui/src/services/**/*.ts',
+    'packages/stage-ui/src/tools/**/*.ts',
+    'apps/stage-tamagotchi/src/renderer/stores/**/*.ts',
+    'apps/stage-tamagotchi-kirie/src-web/src/renderer/stores/**/*.ts',
+  ],
+  ignores: [
+    '**/*.{test,spec,story}.ts',
+    // Stage character owner and its explicit runtime/window bridges.
+    'packages/stage-ui/src/stores/modules/airi-card.ts',
+    'packages/stage-ui/src/stores/character/runtime-config.ts',
+    'packages/stage-ui/src/stores/character/window-character.ts',
+    'packages/stage-ui/src/stores/character/index.ts',
+    'packages/stage-ui/src/stores/chat/session-store.ts',
+    // Stage background store still reads the stage character until background ownership moves per character.
+    'packages/stage-ui/src/stores/background.ts',
+    // Her state is loaded for the character on stage before a turn needs it.
+    'packages/stage-ui/src/stores/character-state.ts',
+  ],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, waylandDetectionRestriction, ...activeCardRuntimeRestrictions],
   },
 }, {
   ignores: [

@@ -78,6 +78,7 @@ export default defineConfig({
           execArgv: domStorageExecArgv,
           include: ['src/**/*.test.ts'],
           exclude: ['src/**/*.browser.test.ts'],
+          setupFiles: ['./src/test/setup-client-storage.ts'],
           // One worker, one file at a time: more workers make the slow store imports exceed their timeouts.
           fileParallelism: false,
           hookTimeout: 20_000,
@@ -95,6 +96,7 @@ export default defineConfig({
           sequence: { groupOrder: 1 },
           include: ['src/**/*.browser.test.ts'],
           exclude: ['**/node_modules/**'],
+          setupFiles: ['./src/test/setup-client-storage.ts'],
           browser: {
             enabled: true,
             headless: true,

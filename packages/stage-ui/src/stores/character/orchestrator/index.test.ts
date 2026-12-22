@@ -532,6 +532,7 @@ describe('store character-orchestrator', () => {
       mockedStore(useLLM, pinia).stream = mockStream
       const cards = useAiriCardStore(pinia)
       cards.cards.set('active-card', { ...cards.builtInCard, name: 'Active card' })
+      cards.cards.set('member-card', { ...cards.builtInCard, name: 'Member card' })
       cards.activeCardId = 'active-card'
       const chatSession = useChatSessionStore(pinia)
       chatSession.sessionMetas['member-session'] = { sessionId: 'member-session', userId: 'local', characterId: 'member-card', createdAt: 0, updatedAt: 0 }
@@ -646,5 +647,71 @@ describe('store character-orchestrator', () => {
 
       expect(system).toContain('\n\nFirst hint\n\nSecond hint\n\nbase.prompt.spark-notify')
     })
+  })
+
+  it('resolves the target session character model and persona for spark:notify instead of global consciousness', async () => {
+    const mockStream = vi.fn()
+    mockedStore(useLLM, pinia).stream = mockStream
+    mockedStore(useLLM, pinia).stream.mockImplementation(async (_model: string, _provider: unknown, _messages: unknown, options: any) => {
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'hello from target' } satisfies StreamEvent)
+      await options?.onStreamEvent?.({ type: 'finish' } satisfies StreamEvent)
+    })
+
+    const cardStore = useAiriCardStore(pinia)
+    const sessionStore = useChatSessionStore(pinia)
+    cardStore.cards = new Map([
+      ...cardStore.cards,
+      ['target-char', {
+        name: 'TargetChar',
+        version: '1.0.0',
+        description: '',
+        systemPrompt: 'Target persona prompt',
+        extensions: {
+          airi: {
+            avatarModels: [],
+            modules: {
+              consciousness: { provider: 'target-provider', model: 'target-model' },
+              vision: { provider: '', model: '' },
+              speech: { provider: '', model: '', voice_id: '' },
+            },
+            agents: {},
+          },
+        },
+      } satisfies AiriCard],
+    ])
+    sessionStore.sessionMetas = {
+      'session-target': {
+        sessionId: 'session-target',
+        userId: 'local',
+        characterId: 'target-char',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    }
+
+    const store = useCharacterOrchestratorStore(pinia)
+    const event: WebSocketEventOf<'spark:notify'> = {
+      type: 'spark:notify',
+      source: 'discord',
+      data: {
+        id: nanoid(),
+        eventId: nanoid(),
+        kind: 'ping',
+        urgency: 'immediate',
+        headline: 'Ping target',
+        // The agent runs only for a notify that also addresses a module.
+        destinations: ['character', 'discord'],
+        metadata: { sessionId: 'session-target' },
+      },
+    }
+
+    await store.handleSparkNotify(event)
+
+    expect(mockStream).toHaveBeenCalled()
+    expect(mockStream.mock.lastCall?.[0]).toBe('target-model')
+    expect(mockStream.mock.lastCall?.[3]).toMatchObject({ providerId: 'target-provider' })
+    const context = mockStream.mock.lastCall?.[2] as Conversation | undefined
+    const renderedMessages = context ? renderConversationPreview(context).map(message => message.content) : undefined
+    expect(String(renderedMessages?.[0])).toContain('Target persona prompt')
   })
 })

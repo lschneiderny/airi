@@ -34,8 +34,7 @@ export function configureLive2D(resolve: Live2DResolver): AudioInputPreflightCal
       return
 
     await configureStorage(context.runtime, {
-      'settings/live2d/max-fps': String(configuration.maxFps),
-      'settings/live2d/render-scale': String(configuration.renderScale),
+      device: { 'live2d.max-fps': configuration.maxFps, 'live2d.render-scale': configuration.renderScale },
     })
   }
 }

@@ -1,7 +1,11 @@
 import type { Ref } from 'vue'
 
+import { defineProfileSetting, getProfileSettingValue } from '@proj-airi/stage-shared/storage'
 import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+// The settings that this module reads and writes.
+defineProfileSetting('app', 'language', { syncGroup: 'preferences', mirror: 'settings/language' })
 
 /**
  * Manages language sync between renderer and main process, guarding
@@ -25,10 +29,16 @@ export function useLanguage(
   setLocale: (locale: string) => Promise<unknown> | unknown,
 ) {
   const i18n = useI18n()
-  // `useSettingsGeneral` owns `settings/language`; this only reads whether a language was saved.
-  // A storage ref here would write its default on a first launch.
-  const hasPersistedLanguage = (localStorage.getItem('settings/language') ?? '') !== ''
+  // `useSettingsGeneral` owns `app.language`; this only reads whether a language was saved.
+  // A setting ref here would write its default on a first launch.
+  const persistedLanguage = getProfileSettingValue<string>('app.language')
+  const hasPersistedLanguage = typeof persistedLanguage === 'string' && persistedLanguage !== ''
   let isLocaleSynced = false
+
+  if (language.value) {
+    i18n.locale.value = language.value
+    document.documentElement.lang = i18n.locale.value
+  }
 
   // Guard: do not propagate the store's navigator.language fallback back
   // to main-process config before we have verified the correct locale.
@@ -55,6 +65,10 @@ export function useLanguage(
       catch (error) {
         console.warn('[useLanguage] Failed to get locale from main process, using fallback:', error)
       }
+    }
+    if (language.value) {
+      i18n.locale.value = language.value
+      document.documentElement.lang = i18n.locale.value
     }
     isLocaleSynced = true
     void setLocale(language.value || 'en')

@@ -8,6 +8,7 @@ import en from '@proj-airi/i18n/locales/en'
 
 import { errorMessageFrom } from '@moeru/std'
 import { useExpressionDocuments } from '@proj-airi/stage-shared/expression-documents'
+import { getProfileSettingValue, modelScopedSettingKey, seedProfileSetting, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
 import { createPinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -595,7 +596,7 @@ describe('live2D model settings', () => {
     settings.live2dMotionDriver = 'universal'
     const natural = useLive2DNaturalSettings(pinia)
     settings.live2dEyeTracking = false
-    localStorage.setItem('selected-runtime-motion', 'idle.motion3.json')
+    seedProfileSetting('avatar.selected-runtime-motion', 'idle.motion3.json')
     const screen = await render(Live2DSettings, {
       props: {
         palette: [],
@@ -619,7 +620,7 @@ describe('live2D model settings', () => {
       await useCharacterBehaviorSettings(pinia).update({ cursorAttention: enabled })
       await nextTick()
       expect(useCharacterBehaviorSettings(pinia).document.cursorAttention).toBe(enabled)
-      expect(localStorage.getItem('settings/live2d/motion-driver')).toBe('natural')
+      expect(getProfileSettingValue('avatar-default.live2d.motion-driver')).toBe('natural')
       expect(JSON.parse(localStorage.getItem('settings/character-behavior')!).cursorAttention).toBe(enabled)
       expect(settings.live2dEyeTracking).toBe(false)
       await expect.element(screen.getByRole('switch', { name: t('settings.live2d.animation.force-idle-eye-animation.title') })).toBeDisabled()
@@ -635,7 +636,7 @@ describe('live2D model settings', () => {
       await expect.element(screen.getByRole('combobox')).toBeEnabled()
       expect(settings.live2dForceIdleEyeAnimation).toBe(true)
       expect(settings.live2dIdleAnimationEnabled).toBe(true)
-      expect(localStorage.getItem('selected-runtime-motion')).toBe('idle.motion3.json')
+      expect(getProfileSettingValue('avatar.selected-runtime-motion')).toBe('idle.motion3.json')
     }
     await screen.getByRole('radio', { name: 'Natural', exact: true }).click()
     await screen.getByText(t('settings.live2d.expressions.title'), { exact: true }).click()
@@ -813,20 +814,15 @@ describe('live2D model settings', () => {
     'universal',
     'magic',
     'natural',
-  ] as const)('restores stored %s through storage updates without migrating the eye-tracking preference', async (driver) => {
+  ] as const)('restores stored %s when its model becomes active, without migrating the eye-tracking preference', async (driver) => {
     Object.assign(window, { Live2DCubismCore: {} })
     const { useSettingsLive2d } = await import('@proj-airi/stage-ui-live2d')
     const settings = useSettingsLive2d(createPinia())
     settings.resetState()
     await nextTick()
-    for (const [key, newValue] of [
-      ['settings/live2d/motion-driver', driver],
-      ['settings/live2d/eye-tracking', 'true'],
-    ]) {
-      const oldValue = localStorage.getItem(key)
-      localStorage.setItem(key, newValue)
-      window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage }))
-    }
+    seedProfileSetting(modelScopedSettingKey('stored-model', 'live2d.motion-driver'), driver)
+    seedProfileSetting(modelScopedSettingKey('stored-model', 'live2d.eye-tracking'), true)
+    setActiveDisplayModelForSettings('live2d', 'stored-model')
     await nextTick()
     expect(settings.live2dMotionDriver).toBe(driver)
     expect(settings.live2dEyeTracking).toBe(true)

@@ -27,7 +27,7 @@ import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
 import { APICallError } from '@xsai/shared'
 import { createPinia, defineStore, disposePinia, setActivePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { computed, createApp, nextTick, reactive, ref, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -337,6 +337,7 @@ vi.mock('./modules/airi-card', () => ({
     cards: new Map(),
     // A leading character-state store subscribes to card deletion; no test here deletes a card.
     onCardRemoval: () => () => {},
+    ensureLive2DModelControlsForCharacter: async () => {},
     getCard: (id: string) => ({ extensions: { airi: cardTemperatures.has(id) ? { temperature: cardTemperatures.get(id) } : {} } }),
     getSystemPrompt: (id: string) => cardPrompts.get(id) ?? cardPrompt.value,
     getModules: (id: string) => ({
@@ -510,10 +511,13 @@ describe('chat store contract', () => {
     expect(llmStreamMock).toHaveBeenCalledOnce()
   })
 
+  let activePinia: ReturnType<typeof createPinia> | undefined
+
   beforeEach(async () => {
     await memoryRepo.clear()
     await recipesRepo.clear()
-    setActivePinia(createPinia())
+    activePinia = createPinia()
+    setActivePinia(activePinia)
     await memoryRepo.clear()
     useMemoryStore().enabled = false
     cardPrompt.value = 'system prompt'
@@ -595,6 +599,13 @@ describe('chat store contract', () => {
       sessionMetas[sessionId] = { sessionId, userId: 'local', characterId, createdAt: 1, updatedAt: 1 }
 
     sessionMessages['session-1'] = [{ role: 'system', content: 'system prompt', createdAt: 1, id: 'system' }]
+  })
+
+  afterEach(() => {
+    if (activePinia) {
+      disposePinia(activePinia)
+      activePinia = undefined
+    }
   })
 
   it('starts an existing background Compact only after the foreground tool receipt and history settle', async () => {

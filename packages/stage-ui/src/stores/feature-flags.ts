@@ -1,12 +1,16 @@
 import type { FeatureFlag } from '../libs/feature-flags'
 
 import { isStageTamagotchi } from '@proj-airi/stage-shared'
-import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
+import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
 import { defineStore } from 'pinia'
 import { parse } from 'valibot'
 import { computed } from 'vue'
 
 import { featureFlagPreferencesSchema, featureFlagVariantPreferencesSchema, offeredFeatureFlags, resolveFeatureFlag, resolveFeatureVariant } from '../libs/feature-flags'
+
+// The settings that this module reads and writes.
+defineDeviceSetting('telemetry', 'feature-flags')
+defineDeviceSetting('telemetry', 'feature-flag-variants')
 
 /**
  * Owns the device preferences for experiments.
@@ -16,18 +20,12 @@ import { featureFlagPreferencesSchema, featureFlagVariantPreferencesSchema, offe
  */
 export const useFeatureFlagsStore = defineStore('feature-flags', () => {
   const offered = offeredFeatureFlags(isStageTamagotchi())
-  const preferences = useLocalStorageManualReset<Record<string, boolean>>('settings/feature-flags', {}, {
-    serializer: {
-      read: value => parse(featureFlagPreferencesSchema, JSON.parse(value)),
-      write: value => JSON.stringify(value),
-    },
+  const preferences = useDeviceSetting<Record<string, boolean>>('telemetry.feature-flags', {}, {
+    deserialize: raw => parse(featureFlagPreferencesSchema, typeof raw === 'string' ? JSON.parse(raw) : raw),
   })
   /** The variant that the user chose for each feature that has variants. It is a device choice. */
-  const variantPreferences = useLocalStorageManualReset<Record<string, string>>('settings/feature-flag-variants', {}, {
-    serializer: {
-      read: value => parse(featureFlagVariantPreferencesSchema, JSON.parse(value)),
-      write: value => JSON.stringify(value),
-    },
+  const variantPreferences = useDeviceSetting<Record<string, string>>('telemetry.feature-flag-variants', {}, {
+    deserialize: raw => parse(featureFlagVariantPreferencesSchema, typeof raw === 'string' ? JSON.parse(raw) : raw),
   })
 
   // The second element is the account of a cloud feature upstream. It stays `null` here, which keeps the keys of
