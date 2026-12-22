@@ -3,17 +3,18 @@ import type { LeadershipMode } from 'pinia-plugin-synced'
 import type { StorageLocation } from '../persistence/state-registry'
 
 import en from '@proj-airi/i18n/locales/en'
+import Dexie from 'dexie'
 
 import { PiniaColada } from '@pinia/colada'
 import { modelScopedStorageKey } from '@proj-airi/stage-shared/composables'
-import { blobsDatabase, deviceDatabase, flushAllClientStorage, getBootProfileId, getDeviceSettingValue, modelScopedSettingKey, PROFILE_CHAT_SCOPE_ID, profileDatabase, resetClientStorageForTesting, seedDeviceSetting } from '@proj-airi/stage-shared/storage'
+import { blobsDatabase, closeClientDatabase, createLocalProfile, defineDeviceSetting, defineProfileSetting, deviceDatabase, flushAllClientStorage, getBootProfileId, getDeviceSettingValue, modelScopedSettingKey, PROFILE_CHAT_SCOPE_ID, profileDatabase, profileDatabaseName, resetClientStorageForTesting, seedDeviceSetting, SettingsRuntime, settingsRuntime } from '@proj-airi/stage-shared/storage'
 import { useLive2DNaturalSettings } from '@proj-airi/stage-ui-live2d/composables/live2d'
 import { useMMD } from '@proj-airi/stage-ui-mmd/stores/mmd'
 import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-settings'
 import { useTheme } from '@proj-airi/ui'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, toRaw } from 'vue'
 import { createI18n } from 'vue-i18n'
 
@@ -32,6 +33,7 @@ import { LeaderTenure } from '../libs/pinia/leader-tenure'
 import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
+import { answerFlushRequests } from '../persistence/window-flush'
 import { useCharacterStateStore } from '../stores/character-state'
 import { useChatMigrationStore } from '../stores/chat-migration'
 import { useCardRuntimeStore } from '../stores/chat/card-runtime'
@@ -650,6 +652,302 @@ it('leaves no registered location holding data when all data is deleted', async 
   expect(remaining).toEqual([])
   // An enrollment that started before the deletion must still see when it happened.
   expect(await deviceDatabase().device_settings.get('voiceprint.deleted-at')).toBeDefined()
+})
+
+describe('the client databases after all data is deleted', () => {
+  /** The databases of releases before the client databases, each with the store that held its records. */
+  const oldDatabases = {
+    'keyval-store': 'keyval',
+    'localforage': 'keyvaluepairs',
+    'airi-chat-assets': 'assets',
+    'airi-memory': 'entries',
+    'airi-recipes': 'recipes',
+    'airi-recipe-storage': 'records',
+    'airi-sticker-library': 'records',
+    'airi-trash': 'items',
+  }
+  /** Settings of features that this client leaves out. The migrator still copies them, and no registration names them. */
+  const oldKeys = ['settings/photon/api-key', 'settings/sync', 'airi:announcements:seen-ids', 'airi:daily-checkin:claimed-day', 'settings/providers/pending-deletes', 'devtools/notifications/title']
+
+  /** Puts a row without a registration into every store of a client database. */
+  async function seedEveryStore(database: Dexie) {
+    await Promise.all(database.tables.map(table => table.put({ key: 'left-out.row', id: 'left-out.row', namespace: 'left-out', value: marker, updatedAt: 1, deletedAt: null })))
+  }
+
+  async function seedOtherProfile(name: string) {
+    const profile = await createLocalProfile({ name, boundAccountId: `account-${name}` })
+    await seedEveryStore(profileDatabase(profile.id))
+    // The fork opens one profile, so no window keeps a connection to this one.
+    closeClientDatabase(profileDatabaseName(profile.id))
+    return { id: profile.id, database: profileDatabaseName(profile.id) }
+  }
+
+  /** The keys of every row in a database, as `store/key`. */
+  async function rowsOf(name: string) {
+    const db = await requestResult(indexedDB.open(name))
+    try {
+      const rows: string[] = []
+      for (const store of db.objectStoreNames)
+        rows.push(...(await requestResult(db.transaction(store).objectStore(store).getAllKeys())).map(key => `${store}/${key}`))
+      return rows.sort()
+    }
+    finally {
+      db.close()
+    }
+  }
+
+  const databaseNames = async () => (await indexedDB.databases()).map(database => database.name)
+
+  async function mountLeader() {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+    const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+    await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+    return maintenance
+  }
+
+  /** Makes every deletion of rows in one database fail, as a damaged database does. */
+  function failDeletionsIn(database: string) {
+    for (const method of ['clear', 'delete'] as const) {
+      const original = IDBObjectStore.prototype[method] as (this: IDBObjectStore, ...args: unknown[]) => IDBRequest<undefined>
+      vi.spyOn(IDBObjectStore.prototype, method).mockImplementation(function (this: IDBObjectStore, ...args: unknown[]) {
+        if (this.transaction.db.name === database)
+          throw new DOMException('The disk is damaged', 'UnknownError')
+        return original.apply(this, args)
+      })
+    }
+  }
+
+  it('hold only the markers that the next start needs', async () => {
+    // With a microphone, the reset selects the first one again, which is a new setting.
+    vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockResolvedValue([])
+    const maintenance = await mountLeader()
+    const activeId = getBootProfileId()
+    await seedEveryStore(profileDatabase(activeId))
+    await seedEveryStore(deviceDatabase())
+    await seedEveryStore(blobsDatabase())
+    await deviceDatabase().profiles.update(activeId, { boundAccountId: 'account-active', name: 'Old name' })
+    await profileDatabase(activeId).assets_index.put({ key: 'stickers:migrated-from:airi-stickers', value: 1 })
+    const other = await seedOtherProfile('other')
+    for (const [database, store] of Object.entries(oldDatabases))
+      await withStore(database, store, 'readwrite', target => target.put(marker, 'left-out'))
+    oldKeys.forEach(key => localStorage.setItem(key, storedMarker))
+
+    await maintenance.deleteAllData()
+    await flushAllClientStorage()
+
+    expect(await rowsOf(profileDatabaseName(activeId))).toEqual(['assets_index/stickers:migrated-from:airi-stickers', 'sync_meta/meta/schema-version'])
+    expect(await rowsOf('device')).toEqual([
+      'device_settings/meta/active-profile-id',
+      'device_settings/meta/schema-version',
+      'device_settings/meta/v0-migrated-at',
+      'device_settings/voiceprint.deleted-at',
+      `profiles/${activeId}`,
+    ])
+    expect(await deviceDatabase().profiles.get(activeId)).toMatchObject({ name: 'Default', boundAccountId: null })
+    expect(await rowsOf('blobs')).toEqual([])
+    const names = await databaseNames()
+    expect(names).not.toContain(other.database)
+    expect(Object.keys(oldDatabases).filter(name => names.includes(name))).toEqual([])
+    expect(oldKeys.filter(key => localStorage.getItem(key) !== null)).toEqual([])
+  })
+
+  it('are empty also for a profile and an old database that another connection holds open', async () => {
+    const maintenance = await mountLeader()
+    const other = await seedOtherProfile('other')
+    await withStore('keyval-store', 'keyval', 'readwrite', target => target.put(marker, 'left-out'))
+    const held = [await requestResult(indexedDB.open(other.database)), await requestResult(indexedDB.open('keyval-store'))]
+    try {
+      await maintenance.deleteAllData()
+
+      for (const connection of held) {
+        for (const store of connection.objectStoreNames)
+          expect(await requestResult(connection.transaction(store).objectStore(store).count()), `${connection.name}/${store}`).toBe(0)
+      }
+      expect(await deviceDatabase().profiles.toCollection().primaryKeys()).toEqual([getBootProfileId()])
+      // The deletions of both databases still wait. A second run must not wait behind them.
+      await maintenance.deleteAllData()
+    }
+    finally {
+      held.forEach(connection => connection.close())
+    }
+    await vi.waitFor(async () => expect(await databaseNames()).not.toContain(other.database))
+  })
+
+  it('keep a profile listed that could not be cleared, name it, and open the emptied one at the next start', async () => {
+    const maintenance = await mountLeader()
+    const activeId = getBootProfileId()
+    await seedEveryStore(profileDatabase(activeId))
+    await seedEveryStore(blobsDatabase())
+    const broken = await seedOtherProfile('broken')
+    const other = await seedOtherProfile('other')
+    localStorage.setItem(oldKeys[0], storedMarker)
+    failDeletionsIn(broken.database)
+    const deleteHostData = vi.fn<() => Promise<void>>(async () => {})
+
+    await expect(maintenance.deleteAllDataWithHost(deleteHostData)).rejects.toThrow(broken.database)
+
+    expect(deleteHostData).toHaveBeenCalledOnce()
+    expect(await rowsOf(broken.database)).toContain('characters/left-out.row')
+    expect(await rowsOf(profileDatabaseName(activeId))).not.toContain('characters/left-out.row')
+    expect(await rowsOf('blobs')).toEqual([])
+    expect(await databaseNames()).not.toContain(other.database)
+    expect(localStorage.getItem(oldKeys[0])).toBeNull()
+    expect((await deviceDatabase().profiles.toCollection().primaryKeys()).toSorted()).toEqual([activeId, broken.id].toSorted())
+    // The next start.
+    const started = await resetClientStorageForTesting({ deleteDatabases: false })
+    expect(started).toMatchObject({ id: activeId, boundAccountId: null })
+
+    vi.mocked(IDBObjectStore.prototype.clear).mockRestore()
+    vi.mocked(IDBObjectStore.prototype.delete).mockRestore()
+    await maintenance.deleteAllData()
+    expect(await databaseNames()).not.toContain(broken.database)
+    expect(await deviceDatabase().profiles.toCollection().primaryKeys()).toEqual([activeId])
+  })
+
+  it('get no row back from a window that kept its settings in memory', async () => {
+    defineProfileSetting('left-out', 'row', { syncGroup: 'preferences' })
+    defineDeviceSetting('left-out', 'row')
+    const maintenance = await mountLeader()
+    const activeId = getBootProfileId()
+    const other = await seedOtherProfile('other')
+    await seedEveryStore(profileDatabase(activeId))
+    await seedEveryStore(deviceDatabase())
+    // Each runtime stands for another window: one on the same profile, one on a profile that the deletion removes.
+    const windows = [new SettingsRuntime(), new SettingsRuntime()]
+    cleanups.push(() => windows.forEach(window => window.reset()))
+    await windows[0].hydrate(activeId)
+    await windows[1].hydrate(other.id)
+    windows.forEach(window => expect(window.getProfileValue('left-out.row')).toBe(marker))
+
+    await maintenance.deleteAllData()
+
+    for (const window of windows) {
+      await vi.waitFor(() => expect(window.getProfileValue('left-out.row')).toBeUndefined())
+      await vi.waitFor(() => expect(window.getDeviceValue('left-out.row')).toBeUndefined())
+      await window.settled()
+    }
+    // The last writes of a window that closes.
+    globalThis.dispatchEvent(new Event('pagehide'))
+    await Promise.all(windows.map(window => window.flush()))
+    expect(await profileDatabase(activeId).settings.get('left-out.row')).toBeUndefined()
+    expect(await profileDatabase(other.id).settings.get('left-out.row')).toBeUndefined()
+    expect(await deviceDatabase().device_settings.get('left-out.row')).toBeUndefined()
+  })
+
+  it('keep a row written after the deletion when a busy window held a newer one that no registration names', async () => {
+    const maintenance = await mountLeader()
+    const { settings } = profileDatabase(getBootProfileId())
+    const now = Date.now()
+    const row = { key: 'left-out.row', namespace: 'left-out', value: 1000, revision: 0, dirty: 1, syncGroup: 'preferences', secret: false, updatedAt: now + 24 * 60 * 60 * 1000, deletedAt: null } as const
+    await settings.put(row)
+    const { window, handleMessages } = await openBusyWindow()
+    expect(window.getProfileValue(row.key)).toBe(1000)
+
+    await maintenance.deleteAllData()
+    await settings.put({ ...row, value: 2000, updatedAt: now })
+    await handleMessages()
+    await window.settled()
+
+    expect(await settings.get(row.key)).toMatchObject({ value: 2000 })
+  })
+})
+
+// ROOT CAUSE:
+// The sweep flushed only the window that ran it. A change that still waited in another window was stored after the sweep,
+// and until then that window kept its copy of the deleted row. Rows of another profile went without telling its windows.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change after %s that still waited in another window', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const profileIds = [getBootProfileId(), (await createLocalProfile({ name: 'Other' })).id]
+  const windows = profileIds.map(() => new SettingsRuntime())
+  await Promise.all(windows.map((window, index) => window.hydrate(profileIds[index])))
+  for (const window of windows) {
+    window.setProfileValue('hearing.auto-send-delay', 1000)
+    await window.flush()
+    cleanups.push(answerFlushRequests(() => window.settled()), () => window.reset())
+  }
+  // Both windows are in the middle of a task, so their writes wait for its end.
+  const endOfTask: VoidFunction[] = []
+  const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(callback => void endOfTask.push(callback))
+  windows.forEach(window => window.setProfileValue('hearing.auto-send-delay', 1234))
+  queue.mockRestore()
+  expect(endOfTask).toHaveLength(2)
+
+  await maintenance[action]()
+  endOfTask.forEach(callback => callback())
+
+  for (const [index, window] of windows.entries()) {
+    await window.flush()
+    await vi.waitFor(() => expect(window.getProfileValue('hearing.auto-send-delay')).toBeUndefined())
+    await window.settled()
+    expect(await profileDatabase(profileIds[index]).settings.get('hearing.auto-send-delay')).toBeUndefined()
+  }
+})
+
+/** Opens another window that handles its messages in order, but only when a request or the test makes it run. */
+async function openBusyWindow() {
+  const messages: VoidFunction[] = []
+  const handleAll = () => messages.splice(0).forEach(handle => handle())
+  const subscribe = Dexie.on.storagemutated.subscribe
+  const subscribed = vi.spyOn(Dexie.on.storagemutated, 'subscribe').mockImplementation(listener =>
+    subscribe(parts => void messages.push(() => listener(parts))))
+  const window = new SettingsRuntime()
+  await window.hydrate(getBootProfileId())
+  subscribed.mockRestore()
+  cleanups.push(answerFlushRequests(async () => {
+    handleAll()
+    await window.settled()
+  }), () => window.reset())
+  const handleMessages = async () => {
+    await vi.waitFor(() => expect(messages).not.toHaveLength(0))
+    handleAll()
+  }
+  return { window, handleMessages }
+}
+
+// ROOT CAUSE:
+// After the device clock moved back, a window can hold a row that is newer than now. When it read the deletion only after
+// a new row was written, it took the new row for an older version of its own, and stored the deleted one again.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('keeps a row written after %s when a busy window held a newer deleted one', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const { settings } = profileDatabase(getBootProfileId())
+  const now = Date.now()
+  const row = { key: 'hearing.auto-send-delay', namespace: 'hearing', value: 1000, revision: 0, dirty: 1, syncGroup: 'preferences', secret: false, updatedAt: now + 24 * 60 * 60 * 1000, deletedAt: null } as const
+  await settings.put(row)
+  const { window, handleMessages } = await openBusyWindow()
+  expect(window.getProfileValue(row.key)).toBe(1000)
+  // Its next change waits for the end of a task, so it is stored between the two sweeps and deleted by the second one.
+  const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+  window.setProfileValue(row.key, 1234)
+  queue.mockRestore()
+
+  await maintenance[action]()
+  await settings.put({ ...row, value: 2000, updatedAt: now })
+  await handleMessages()
+  await window.settled()
+
+  expect(await settings.get(row.key)).toMatchObject({ value: 2000 })
+  expect(window.getProfileValue(row.key)).toBe(2000)
+})
+
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('reports that a window did not answer %s, and still deletes the rows', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  settingsRuntime.setProfileValue('hearing.auto-send-delay', 1000)
+  await settingsRuntime.flush()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  cleanups.push(() => void vi.useRealTimers(), answerFlushRequests(() => {
+    vi.advanceTimersByTime(5_000)
+    return new Promise(() => {})
+  }))
+
+  await expect(maintenance[action]()).rejects.toThrow('did not answer in time')
+
+  expect(await profileDatabase(getBootProfileId()).settings.get('hearing.auto-send-delay')).toBeUndefined()
 })
 
 // ROOT CAUSE:

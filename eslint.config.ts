@@ -338,7 +338,7 @@ export default defineConfig({
     'packages/stage-ui/src/stores/settings/analytics.ts',
     'packages/stage-shared/src/expression-documents/storage.ts',
     // The reset of all state, and the two moves of old credentials.
-    'packages/stage-ui/src/persistence/state-registry.ts',
+    'packages/stage-ui/src/persistence/{state-registry,client-storage-wipe}.ts',
     'packages/stage-ui/src/libs/retired-account.ts',
     'apps/stage-tamagotchi/src/renderer/bridges/opencode-go-migration.ts',
     'apps/stage-tamagotchi/src/renderer/main.ts',
