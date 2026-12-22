@@ -125,7 +125,7 @@ function helperPrefix(node: Syntax, constants: Names['constants']): string | und
   return text.endsWith('.') ? text.slice(0, -1) : undefined
 }
 
-/** The names that code binds to a value of the runtime: a parameter, a `let`, a part of an object, or an import. */
+/** The names that code binds to a value of the runtime: a parameter, a `let`, a loop item, a part of an object, an import. */
 function runtimeNames(program: Program): string[] {
   const names: string[] = []
   const bind = (pattern: unknown) => names.push(...extractIdentifiers(pattern as Parameters<typeof extractIdentifiers>[0]).map(({ name }) => name))
@@ -133,7 +133,7 @@ function runtimeNames(program: Program): string[] {
     if ('params' in node && Array.isArray(node.params))
       node.params.forEach(bind)
     else if (node.type === 'VariableDeclaration')
-      node.declarations.filter(({ id }) => node.kind !== 'const' || id.type !== 'Identifier').forEach(({ id }) => bind(id))
+      node.declarations.filter(({ id, init }) => node.kind !== 'const' || id.type !== 'Identifier' || !init).forEach(({ id }) => bind(id))
     else if ('param' in node && node.param)
       bind(node.param)
     else if (node.type === 'ImportDeclaration')

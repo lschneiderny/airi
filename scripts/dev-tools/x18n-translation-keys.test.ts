@@ -67,6 +67,7 @@ const title = t(\`\${KEY}.script\`)
     ['a destructured parameter', 'const title = ({ KEY }: Props) => t(`${KEY}.title`)', ''],
     ['a caught error', 'try {} catch (KEY) { t(`${KEY}.title`) }', ''],
     ['a `let`', 'function title() { let KEY = \'settings.pages.account\'; KEY = next(); return t(`${KEY}.title`) }', ''],
+    ['the item of a loop', 'function titles() { for (const KEY of keys) t(`${KEY}.title`) }', ''],
     ['a part of an object', 'function title() { const { KEY } = props; return t(`${KEY}.title`) }', ''],
     ['the item of a `v-for`', '', '<p v-for="(KEY, index) in keys" :key="index">{{ t(`${KEY}.title`) }}</p>'],
     ['the value of a slot', '', '<List v-slot="{ KEY }">{{ t(`${KEY}.title`) }}</List>'],
