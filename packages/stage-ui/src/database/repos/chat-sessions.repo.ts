@@ -1,6 +1,7 @@
 import type { ChatSessionRecord, ChatSessionsIndex } from '../../types/chat-session'
 
 import { chatAssetIdsOf, extractInlineChatAssets } from '../../libs/chat-assets'
+import { withLock } from '../lock'
 import { storage } from '../storage'
 import { chatAssetsRepo } from './chat-assets.repo'
 
@@ -17,6 +18,11 @@ async function retainAssets(sessionId: string, record: ChatSessionRecord) {
   ownedAssets.set(sessionId, owned)
 }
 
+/** The migration of an old record and the deletion of the session exclude each other, so neither undoes the other. */
+function withSessionLock<T>(sessionId: string, run: () => Promise<T>) {
+  return withLock(`airi:chat-session:${sessionId}`, run)
+}
+
 export const chatSessionsRepo = {
   async getIndex(userId: string) {
     const key = `local:chat/index/${userId}`
@@ -30,16 +36,17 @@ export const chatSessionsRepo = {
 
   /** A record that still holds image or audio bytes moves them into the asset store and is saved with references. */
   async getSession(sessionId: string) {
-    const key = `local:chat/sessions/${sessionId}`
-    const record = await storage.getItemRaw<ChatSessionRecord>(key)
-    if (!record)
-      return record
-    const messages = await extractInlineChatAssets(record.messages, sessionId)
-    if (messages === record.messages)
-      return record
-    const migrated = { ...record, messages }
-    await this.saveSession(sessionId, migrated)
-    return migrated
+    return withSessionLock(sessionId, async () => {
+      const record = await storage.getItemRaw<ChatSessionRecord>(`local:chat/sessions/${sessionId}`)
+      if (!record)
+        return record
+      const messages = await extractInlineChatAssets(record.messages, sessionId)
+      if (messages === record.messages)
+        return record
+      const migrated = { ...record, messages }
+      await this.saveSession(sessionId, migrated)
+      return migrated
+    })
   },
 
   /**
@@ -76,9 +83,11 @@ export const chatSessionsRepo = {
   // Cleanup
   /** Assets that no other session owns are deleted with the session. */
   async deleteSession(sessionId: string) {
-    await storage.removeItem(`local:chat/sessions/${sessionId}`)
-    ownedAssets.delete(sessionId)
-    await chatAssetsRepo.releaseOwner(sessionId)
+    await withSessionLock(sessionId, async () => {
+      await storage.removeItem(`local:chat/sessions/${sessionId}`)
+      ownedAssets.delete(sessionId)
+      await chatAssetsRepo.releaseOwner(sessionId)
+    })
   },
 
   async clear(userId: string) {
