@@ -1353,6 +1353,37 @@ it('opens a new chat and imports a backup that wait for the deletion of all chat
 })
 
 // ROOT CAUSE:
+// A backup from before the profile databases names the owner `local`. The restore saved the list of chats under that
+// name, and the next start reads the list of the profile, so it showed none of the restored chats.
+it('lists the chats of a backup from an older release after the app starts again', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const start = async () => {
+    const { pinia, runtime } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+    await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+    await useAiriCardStore(pinia).initialize()
+    const sessions = useChatSessionStore(pinia)
+    await sessions.initialize()
+    return { sessions, characterId: useAiriCardStore(pinia).activeCardId }
+  }
+  const { sessions, characterId } = await start()
+  const meta = { sessionId: 'old-chat', userId: 'local', characterId, title: 'Old chat', createdAt: 1, updatedAt: 1 }
+  await sessions.importSessions({
+    format: 'chat-sessions-index:v1',
+    index: { userId: 'local', characters: { [characterId]: { activeSessionId: meta.sessionId, sessions: { [meta.sessionId]: meta } } } },
+    sessions: { [meta.sessionId]: { meta, messages: [{ id: 'hello', role: 'user', content: 'Hello', createdAt: 1 }] } },
+  })
+  for (const cleanup of cleanups.splice(0).reverse())
+    await cleanup()
+
+  const restarted = (await start()).sessions
+
+  expect(restarted.sessionMetas[meta.sessionId]).toMatchObject({ title: 'Old chat', userId: PROFILE_CHAT_SCOPE_ID })
+  expect(await restarted.loadSession(meta.sessionId)).toBe(true)
+  expect(restarted.getSessionMessages(meta.sessionId)).toMatchObject([{ content: 'Hello' }])
+  expect((await chatSessionsRepo.getSession(meta.sessionId))?.meta.userId).toBe(PROFILE_CHAT_SCOPE_ID)
+})
+
+// ROOT CAUSE:
 // The sweep emptied the sticker library, the copy's marker included, before it deleted the old sticker database, whose
 // deletion an open connection delayed. The next read ran the copy again and waited behind that deletion, holding the
 // sticker write lock.

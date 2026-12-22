@@ -136,7 +136,6 @@ async function memoriesOf(cardId: string) {
 
 /** The list of imports as another window of the app stores it, through a connection of its own on real storage. */
 async function openStoredImports() {
-  await resetClientStorageForTesting()
   const opening = indexedDB.open(profileDatabaseName(getBootProfileId()))
   const connection = await new Promise<IDBDatabase>((resolve, reject) => {
     opening.onsuccess = () => resolve(opening.result)
@@ -144,14 +143,14 @@ async function openStoredImports() {
   })
   cleanups.push(() => connection.close())
   /** Changes the list in one transaction, which starts at the call. A window learns of it only from its next read. */
-  return (change: (stored: MigrationBatch[]) => MigrationBatch[] = stored => stored) => new Promise<MigrationBatch[]>((resolve, reject) => {
+  return (change: (stored: MigrationBatch[]) => MigrationBatch[] = stored => stored, updatedAt?: number) => new Promise<MigrationBatch[]>((resolve, reject) => {
     const transaction = connection.transaction('settings', 'readwrite')
     const store = transaction.objectStore('settings')
     const reading = store.get('chat-migration.batches')
     let value: MigrationBatch[] = []
     reading.onsuccess = () => {
       value = change(reading.result.value)
-      store.put({ ...reading.result, value })
+      store.put({ ...reading.result, value, updatedAt: updatedAt ?? reading.result.updatedAt })
     }
     transaction.oncomplete = () => resolve(value)
     transaction.onabort = () => reject(transaction.error)
@@ -370,7 +369,9 @@ describe('the undo of a chat import', () => {
     memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
   }
 
+  // An import goes on only when the open databases stored its record.
   beforeEach(async () => {
+    await resetClientStorageForTesting()
     await clearStorage()
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ voices: [], recommended: {}, data: [], models: [] })))
   })
@@ -565,5 +566,41 @@ describe('the undo of a chat import', () => {
     const { characterIds } = await settings.migration.run(plan, { source: 'chatgpt' })
 
     expect(recorded).toEqual([characterIds.slice(0, 1), characterIds.slice(0, 2), characterIds])
+  })
+
+  // ROOT CAUSE:
+  // The storage engine logs a failed write of a setting and goes on. The import created a character that no stored
+  // record named, so an undo could not find it.
+  it.each([['its first record', 1], ['the record that names its first character', 2]])('creates nothing when the storage fails at %s', async (_record, failing) => {
+    const { leader, settings } = await createWindows()
+    const cardIds = [...leader.cards.cards.keys()]
+    let writes = 0
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (value.key === 'chat-migration.batches' && ++writes === failing)
+        throw new DOMException('The storage is full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+
+    await expect(settings.migration.run(plan, { source: 'chatgpt' })).rejects.toThrow('The storage is full')
+
+    expect([...leader.cards.cards.keys()]).toEqual(cardIds)
+    expect(Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported)).toEqual([])
+    expect(await memoryRepo.list()).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // The storage engine drops a write that is older than the stored version. The clock of the device can go back, and
+  // the list then never named the import.
+  it('records an import when the stored list has a later time than the clock of the device', async () => {
+    const changeElsewhere = await openStoredImports()
+    const { settings } = await createWindows()
+    const first = await settings.migration.run(plan, { source: 'chatgpt' })
+    await changeElsewhere(stored => stored, addDays(new Date(), 1).getTime())
+
+    const second = await settings.migration.run({ characters: [], chats: [], memories: [] }, { source: 'claude' })
+
+    expect(await changeElsewhere()).toEqual([first, second])
+    expect(settings.migration.batches.map(batch => batch.id).sort()).toEqual([first.id, second.id].sort())
   })
 })
