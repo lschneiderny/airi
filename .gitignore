@@ -22,6 +22,7 @@ lerna-debug.log*
 # AI Agents
 .claude/worktrees/
 .superpowers/
+.scratch/
 .omo/evidence/
 .omo/boulder.json
 .omo/ulw-execute/
