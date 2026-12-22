@@ -725,7 +725,11 @@ export const stateRegistry = defineStateRegistry([
   {
     id: 'live2d-settings',
     owner: 'useSettingsLive2d',
-    writers: ['packages/stage-ui-live2d/src/composables/live2d/live2d.ts'],
+    writers: [
+      'packages/stage-ui-live2d/src/composables/live2d/live2d.ts',
+      // Moves the old unscoped value of every per-model setting, also those of the other renderers.
+      'packages/stage-ui/src/persistence/unscoped-model-settings.ts',
+    ],
     tier: 'plain',
     upstream: '7b174d15e',
     locations: [
