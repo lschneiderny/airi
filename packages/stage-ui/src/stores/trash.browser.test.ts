@@ -437,4 +437,38 @@ describe('the undo of a chat import', () => {
     expect(Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported)).toEqual([])
     expect(await memoryRepo.list()).toEqual([])
   })
+
+  // ROOT CAUSE:
+  // The undo read the record from the copy of its window, which follows a deletion in another window only after an event.
+  // It then stored a record of each deleted memory again.
+  it('writes nothing for an import whose record another window just deleted', async () => {
+    const { settings } = await createWindows()
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' })
+    // A write in the same document sends no storage event, so the copy of the window stays old.
+    localStorage.setItem('chat-migration/batches', '[]')
+    expect(settings.migration.batches).toHaveLength(1)
+    const removeMemories = vi.spyOn(memoryRepo, 'remove')
+
+    await settings.migration.remove(batch.id)
+
+    expect(removeMemories).not.toHaveBeenCalled()
+  })
+
+  // ROOT CAUSE:
+  // The record named a character only after the leader had created it. When the window of the import closed before the
+  // answer, the undo left the character behind.
+  it('records each character before the leader creates it', async () => {
+    const { settings } = await createWindows()
+    const cards = toRaw(settings.cards)
+    const addCard = cards.addCard
+    const recorded: string[][] = []
+    vi.spyOn(cards, 'addCard').mockImplementation(async (...args) => {
+      recorded.push(JSON.parse(localStorage.getItem('chat-migration/batches')!)[0].characterIds)
+      return await addCard(...args)
+    })
+
+    const { characterIds } = await settings.migration.run(plan, { source: 'chatgpt' })
+
+    expect(recorded).toEqual([characterIds.slice(0, 1), characterIds.slice(0, 2), characterIds])
+  })
 })

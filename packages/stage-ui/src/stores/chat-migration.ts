@@ -8,7 +8,7 @@ import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
 import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 
 import { withDataChange, withLock } from '../database/lock'
 import { historyItemsOf } from '../libs/chat-migration'
@@ -51,6 +51,9 @@ export interface MigrationProgress {
  */
 const sessionsPerWrite = 50
 
+/** The localStorage key of the list of imports. */
+const batchesKey = 'chat-migration/batches'
+
 /** The owner undoes an import that can still run, in any window. The event carries the id of the import. */
 const importStopEvent = defineEventa<string>('eventa:chat-import:stop')
 
@@ -79,7 +82,7 @@ function withImportLock<T>(batchId: string, run: () => Promise<T>) {
  * See `docs/ai/adr/2026-12-05-migrate-from-other-ai-apps.md`.
  */
 export const useChatMigrationStore = defineStore('chat-migration', () => {
-  const batches = useLocalStorageManualReset<MigrationBatch[]>('chat-migration/batches', [])
+  const batches = useLocalStorageManualReset<MigrationBatch[]>(batchesKey, [])
   const pinia = getActivePinia()
   const chat = useChatStore()
   const sessions = useChatSessionStore()
@@ -110,8 +113,16 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     return ids
   })
 
-  function saveBatch(batch: MigrationBatch) {
-    batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch }]
+  /** Records a batch, and resolves once it is stored. */
+  async function saveBatch(batch: MigrationBatch) {
+    batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] }]
+    await nextTick()
+  }
+
+  /** The list as it is stored. The copy of this window follows another window only after its storage event. */
+  async function storedBatches(): Promise<MigrationBatch[]> {
+    await nextTick()
+    return JSON.parse(localStorage.getItem(batchesKey) ?? '[]')
   }
 
   /**
@@ -130,7 +141,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     runningImports.set(batch.id, () => stop.abort(new Error('The import was deleted while it ran.')))
     try {
       await withDataChange(() => withImportLock(batch.id, async () => {
-        saveBatch(batch)
+        await saveBatch(batch)
         await runPlan(plan, batch, stop.signal, onProgress)
       }))
       return batch
@@ -145,16 +156,18 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     if (plan.existingTargetId)
       characterIds.set('main', plan.existingTargetId)
     for (const character of plan.characters) {
-      const id = await cards.addCard({
+      // The record names the character before the leader creates it, so an undo finds it also when this window closes.
+      const id = nanoid()
+      batch.characterIds.push(id)
+      await saveBatch(batch)
+      stop.throwIfAborted()
+      await cards.addCard({
         name: character.name,
         version: '1.0.0',
         description: character.description ?? '',
         systemPrompt: character.systemPrompt ?? '',
-      }, 'migration')
+      }, 'migration', undefined, id)
       characterIds.set(character.key, id)
-      batch.characterIds.push(id)
-      saveBatch(batch)
-      stop.throwIfAborted()
     }
 
     const total = plan.chats.length
@@ -183,7 +196,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       date: entry.date,
     })), (ids) => {
       batch.memoryIds = ids
-      saveBatch(batch)
+      return saveBatch(batch)
     })
     stop.throwIfAborted()
   }
@@ -200,12 +213,11 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     await withDataChange(() => withImportLock(batchId, async () => {
       // The record is read only now: the import can have added to it until it stopped, and a deletion of all data that
       // ran before took it, with everything that it names.
-      const batch = batches.value.find(item => item.id === batchId)
+      const batch = (await storedBatches()).find(item => item.id === batchId)
       if (!batch)
         return
-      // The ids come from reactive state, which cannot leave this window.
-      await useChatMigrationStore(pinia).removeContent({ id: batchId, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] })
-      batches.value = batches.value.filter(item => item.id !== batchId)
+      await useChatMigrationStore(pinia).removeContent({ id: batchId, characterIds: batch.characterIds, memoryIds: batch.memoryIds })
+      batches.value = (await storedBatches()).filter(item => item.id !== batchId)
     }))
   }
 

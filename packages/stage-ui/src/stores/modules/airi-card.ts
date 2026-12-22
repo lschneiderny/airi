@@ -320,9 +320,10 @@ export const useAiriCardStore = defineStore('airi-card', () => {
    * character template on a device without characters, `migration` = created
    * by an import from another AI app. Required so a new call site
    * can't silently degrade creation attribution.
+   *
+   * A caller that must find the card also when its window closes before the answer gives the new id itself.
    */
-  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate' | 'template' | 'migration', displayModelId?: string) => {
-    const newCardId = nanoid()
+  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate' | 'template' | 'migration', displayModelId?: string, newCardId = nanoid()) => {
     const newCard = newAiriCard(toRaw(card))
     cards.value.set(newCardId, newCard)
 
