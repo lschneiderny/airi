@@ -625,7 +625,7 @@ describe('request origin of a turn that a card started', () => {
       await recipes.proposeChange(recipes.recipes.find(recipe => recipe.name === 'Notes')!.id, { instructions: 'Clean up.' })
       await read()
       stop.abort()
-      await proposal.catch(() => {})
+      await Promise.allSettled([proposal])
       await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
       await options?.onStreamEvent?.({ type: 'finish' })
     })
