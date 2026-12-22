@@ -161,6 +161,27 @@ describe('openCode Go main service', () => {
     expect(await transfer('old-token-1234')).toEqual({ revision: 1 })
   })
 
+  // ROOT CAUSE:
+  // Every window waits for the transfer before it opens, and nothing bounded the wait for the key store. A locked one that
+  // asked for a password kept the whole app closed.
+  it('gives up a transfer when the key store does not answer, and stores nothing when it answers later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const entered = Promise.withResolvers<void>()
+    const unlocked = Promise.withResolvers<Buffer>()
+    boundary.encrypt.mockImplementationOnce(() => {
+      entered.resolve()
+      return unlocked.promise
+    })
+    const refused = expect(transfer('old-token-1234')).rejects.toThrow()
+    await entered.promise
+    await vi.advanceTimersByTimeAsync(5_000)
+    await refused
+
+    unlocked.resolve(Buffer.from('late'))
+    await expect(transfer('old-token-1234')).rejects.toThrow('next start')
+    expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: false, revision: 0, keyPreview: '' })
+  })
+
   it('removes every stored key from disk when all data is deleted', async () => {
     await configure()
     await call(window, goSetConfiguration, { providerId: 'opencode-go:other', apiKey: 'other-token-5678' })

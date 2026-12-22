@@ -24,6 +24,7 @@ Clearing a profile does not require encryption. `goClearConfigurations` removes 
 
 Every window can hand over a key that an older release kept in renderer storage (`goTransferKey`), also a window without a binding.
 Main stores it only while it never held a key for that provider. The answer holds only the revision, no part of a key.
+A transfer waits at most 5 seconds for the key store, because no window opens before it ends. A later answer stores nothing.
 After a failed transfer, main refuses every transfer until the next start.
 The window whose transfer failed keeps the raw key in memory, and it would write the key back after another window removed it.
 
