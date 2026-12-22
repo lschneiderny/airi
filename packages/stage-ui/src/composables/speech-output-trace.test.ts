@@ -6,7 +6,7 @@ import { VoiceResponse } from '@proj-airi/core-agent'
 import { Playback } from '@proj-airi/pipelines-audio'
 import { createTimelineProjection, TraceReader } from '@proj-airi/trace-kit/projections'
 import { VoiceAttributes, VoiceIdKeys, VoiceNames } from '@proj-airi/trace-kit/voice'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import { traceSpeechOutput } from './speech-output-trace'
 import { configureTraceTransport, getTraceSource } from './use-trace'
@@ -166,6 +166,11 @@ it('marks synthesis that returns no audio after an abort as cancelled', async ()
 })
 
 it('writes the level waveform of a played segment from its playback start', async () => {
+  // The trace clock reads `performance.now()`.
+  vi.useFakeTimers({ toFake: ['performance'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
   getTraceSource().setWanted('*')
   const output: SpeechOutput = {
     playback: new Playback({ nowMs: () => 0, play: vi.fn() }),
@@ -179,16 +184,15 @@ it('writes the level waveform of a played segment from its playback start', asyn
   await vi.waitFor(() => expect(spanNamed(VoiceNames.TTSRequest)?.end).toBeDefined())
   const clip = { id: 'segment-1', text: 'Hello.' }
   trace.output.onPlaybackStart?.(clip, 0)
-  await new Promise(resolve => setTimeout(resolve, 120))
+  vi.advanceTimersByTime(120)
   trace.output.onPlaybackEnd?.(clip, { status: 'stopped', reason: 'speech-input' })
   trace.end()
 
   const chunks = records.filter(record => record.type === 'sample.chunk' && record.track === 'participants/agent/playback')
   const levels = chunks.flatMap(record => record.type === 'sample.chunk' ? record.values.level ?? [] : [])
   const playback = spanNamed(VoiceNames.Playback)!
-  // A stopped segment writes the levels up to its stop: about 120 ms of 25 ms windows, not the whole 400 ms.
-  expect(levels.length).toBeGreaterThanOrEqual(4)
-  expect(levels.length).toBeLessThan(16)
+  // A stopped segment writes the levels up to its stop: the 25 ms windows that start within 120 ms, not the whole 400 ms.
+  expect(levels).toHaveLength(5)
   // A tone of amplitude 0.5 has an RMS of about -9 dBFS, which is 0.85 on the 60 dB scale.
   expect(levels[0]).toBeCloseTo(0.85, 1)
   expect(chunks[0]!.ts).toBeCloseTo(playback.start, 0)

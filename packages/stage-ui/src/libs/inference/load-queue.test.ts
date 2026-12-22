@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createLoadQueue, LOAD_PRIORITY } from './load-queue'
 
@@ -84,8 +84,7 @@ describe('loadQueue', () => {
 
     const p = queue.enqueue('loading', 1, () => blocker)
     // After enqueue, the loader should be active
-    await new Promise(r => setTimeout(r, 5))
-    expect(queue.active).toBe('loading')
+    await vi.waitFor(() => expect(queue.active).toBe('loading'))
 
     resolve()
     await p
@@ -160,9 +159,8 @@ describe('loadQueue', () => {
         { signal: controller.signal },
       )
 
-      // Give the loader a tick to start
-      await new Promise(r => setTimeout(r, 5))
-      expect(queue.active).toBe('active')
+      // The loader listens for the abort once it is active
+      await vi.waitFor(() => expect(queue.active).toBe('active'))
 
       controller.abort()
       await expect(activePromise).rejects.toThrow('loader aborted')

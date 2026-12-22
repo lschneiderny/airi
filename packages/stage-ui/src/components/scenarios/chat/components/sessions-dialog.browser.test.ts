@@ -164,7 +164,8 @@ describe('sessions dialog actions', () => {
     const release = vi.spyOn(Element.prototype, 'releasePointerCapture').mockImplementation(() => {})
     try {
       row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 40, clientY: 40 }))
-      await new Promise(resolve => setTimeout(resolve, 650))
+      // The press is long once the menu opens. The release and its click come after that.
+      await expect.element(screen.getByRole('menuitem', { name: 'Archive' }), { timeout: 5_000 }).toBeVisible()
       row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', clientX: 40, clientY: 40 }))
       row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     }

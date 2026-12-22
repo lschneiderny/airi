@@ -1095,7 +1095,8 @@ describe('f-Contract-1: Production Host Execution Result Contract Regression', (
     // Lingering mutation risk is now active.
     // Simulate daemon exit
     daemon1Exited!()
-    await new Promise(r => setTimeout(r, 10))
+    // The runtime subscribed to this promise first, so it has dropped the daemon when this continues.
+    await daemon1ExitedPromise
 
     // Set up mock for the restarted daemon instance
     external.start.mockResolvedValueOnce({

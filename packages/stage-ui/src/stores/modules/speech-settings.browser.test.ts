@@ -233,8 +233,10 @@ it('shows a manual model transport failure in the settings page', async () => {
   await useProviderStore(leader.pinia).forceProviderConfigured(provider)
   await leader.speech.selectProviderModel(provider, 'tts-1')
   const follower = mountRenderer(namespace, SpeechSettings)
+  const selectModel = vi.spyOn(follower.speech, 'selectProviderModel')
   await vi.waitFor(() => expect(follower.container.querySelector('input[placeholder="tts-1"]')).not.toBeNull())
-  await new Promise(resolve => setTimeout(resolve, 100))
+  // The page selects the configured model when it mounts. That call must not meet the broken transport below.
+  await vi.waitFor(() => expect(selectModel).toHaveResolved())
   const globalErrors = vi.fn()
   follower.app.config.errorHandler = globalErrors
   const postMessage = BroadcastChannel.prototype.postMessage
@@ -246,8 +248,7 @@ it('shows a manual model transport failure in the settings page', async () => {
   const input = follower.container.querySelector<HTMLInputElement>('input[placeholder="tts-1"]')!
   input.value = 'custom-model'
   input.dispatchEvent(new Event('input', { bubbles: true }))
-  await new Promise(resolve => setTimeout(resolve, 100))
+  await vi.waitFor(() => expect(follower.container.textContent).toContain('Model selection transport unavailable'))
   expect(globalErrors).not.toHaveBeenCalled()
-  expect(follower.container.textContent).toContain('Model selection transport unavailable')
   expect(leader.speech.activeSpeechModel).toBe('tts-1')
 })
