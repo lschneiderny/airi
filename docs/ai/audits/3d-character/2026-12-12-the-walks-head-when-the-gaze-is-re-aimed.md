@@ -1,0 +1,3 @@
+# The walk's head when the gaze is re-aimed (2026-12-12)
+
+[PR 290](https://github.com/lschneiderny/airi/pull/290): while walking, the head stopped dead mid-turn when a gaze shift was re-aimed at a walk goal, and started again. Through the head's latency after a gaze shift the head and neck now keep driving toward their last goal. The restart's spikes are gone, and peak head acceleration against the chest while walking fell from 45.3 to 29.1 rad/s² on Chisa and from 43.1 to 32.6 on Ellen. The gate's `smooth.head.spikeRate` line is still outside capture: the spikes left are the starts of ordinary gaze shifts, which count because the walking head hardly moves between shifts ([288](https://github.com/lschneiderny/airi/issues/288)).
