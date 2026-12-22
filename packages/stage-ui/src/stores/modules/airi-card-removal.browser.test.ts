@@ -57,7 +57,7 @@ describe('card deletion across windows', () => {
     await characterStateRepo.clear()
   })
 
-  it('forgets the character state in the leader before a follower\'s deletion resolves', async () => {
+  it('forgets the character state in the leader before a follower\'s call resolves', async () => {
     const namespace = `card-removal-${crypto.randomUUID()}`
     const leader = createWindow(namespace, 'leader-only')
     await expect.poll(() => leader.runtime.isLeader()).toBe(true)
@@ -76,7 +76,8 @@ describe('card deletion across windows', () => {
     follower.cards.onCardRemoval(followerListener)
     const traffic = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
 
-    await expect(follower.cards.removeCard(cardId, { permanent: true })).resolves.toBe(true)
+    await follower.cards.removeCard(cardId)
+    await follower.cards.notifyCardRemoval(cardId)
 
     // The leader awaited its character state store, so the record is gone once the routed call returns.
     expect(await characterStateRepo.load(cardId)).toBeNull()

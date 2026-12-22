@@ -3,9 +3,9 @@ import type { ChatSource } from '@proj-airi/chat-importers'
 import type { MigrationCharacterKey, MigrationPlan } from '../libs/chat-migration'
 
 import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
-import { chunk } from 'es-toolkit'
+import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
-import { defineStore } from 'pinia'
+import { defineStore, getActivePinia } from 'pinia'
 import { computed } from 'vue'
 
 import { historyItemsOf } from '../libs/chat-migration'
@@ -33,6 +33,9 @@ export interface MigrationBatch {
   memoryIds: string[]
 }
 
+/** What an import added. Its sessions carry its id. */
+type MigrationContent = Pick<MigrationBatch, 'id' | 'characterIds' | 'memoryIds'>
+
 /** How far an import is, for a progress bar. `total` counts chats. */
 export interface MigrationProgress {
   done: number
@@ -53,6 +56,7 @@ const sessionsPerWrite = 50
  */
 export const useChatMigrationStore = defineStore('chat-migration', () => {
   const batches = useLocalStorageManualReset<MigrationBatch[]>('chat-migration/batches', [])
+  const pinia = getActivePinia()
   const chat = useChatStore()
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
@@ -114,7 +118,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     }
     catch (error) {
       if (!isListed(batch.id))
-        await removeContent(batch)
+        await removeInLeader(batch)
       throw error
     }
   }
@@ -173,47 +177,60 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
 
   /**
    * Deletes one import: its sessions, its memory entries, and each character that it created and that has no
-   * other chat with text. A character that the owner used for new chats stays, with those chats.
+   * other chat. A character that the owner used for new chats stays, with those chats. When a step fails, the import
+   * stays in the list, and a second call deletes the rest.
    */
   async function remove(batchId: string) {
     const batch = batches.value.find(item => item.id === batchId)
-    await removeContent({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
+    await removeInLeader({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
     batches.value = batches.value.filter(item => item.id !== batchId)
   }
 
-  /** Deletes what an import added. See {@link remove}. */
-  async function removeContent(batch: Pick<MigrationBatch, 'id' | 'characterIds' | 'memoryIds'>) {
-    const metas = Object.values(sessions.sessionMetas)
-    const ofBatch = (meta: typeof metas[number]) => meta.imported?.batchId === batch.id
+  /** Deletes what an import added, in the leader. See {@link removeContent}. */
+  function removeInLeader({ id, characterIds, memoryIds }: MigrationContent) {
+    // The ids can come from reactive state, which cannot leave this window.
+    return useChatMigrationStore(pinia).removeContent({ id, characterIds: [...characterIds], memoryIds: [...memoryIds] })
+  }
 
-    const emptyCharacterIds = batch.characterIds.filter(characterId =>
-      metas.filter(meta => meta.characterId === characterId).every(meta => ofBatch(meta) || !meta.summary?.firstText),
-    )
-    const emptied = new Set(emptyCharacterIds)
+  /**
+   * Whether a character holds a chat that is not of the import. An empty chat does not count. A chat whose content is
+   * not known yet counts, so the character stays.
+   */
+  function hasOtherChat(characterId: string, batchId: string) {
+    return Object.values(sessions.sessionMetas).some((meta) => {
+      if (meta.characterId !== characterId || meta.imported?.batchId === batchId)
+        return false
+      const loaded = sessions.getSessionMessagesIfLoaded(meta.sessionId)
+      return loaded ? loaded.length > 0 : !meta.summary || !isEmptyObject(meta.summary)
+    })
+  }
 
-    // The sessions of a character that goes away leave no empty replacement session.
-    const withCharacter = metas.filter(meta => emptied.has(meta.characterId)).map(meta => meta.sessionId)
-    const others = metas.filter(meta => ofBatch(meta) && !emptied.has(meta.characterId)).map(meta => meta.sessionId)
-    if (withCharacter.length)
-      await chat.deleteSessions(withCharacter, { leaveEmpty: true })
-    if (others.length)
-      await chat.deleteSessions(others)
+  /**
+   * Deletes what an import added. See {@link remove}. Leader-routed: only the leader knows every chat, also one that
+   * another window just started.
+   */
+  async function removeContent(batch: MigrationContent) {
+    // Before the sessions load, every character looks unused.
+    await sessions.initialize()
 
-    // The undo of an import deletes its characters for good. Their chats are gone already, so the recycle bin keeps nothing.
-    for (const characterId of emptyCharacterIds) {
-      // The owner can have put the character in the recycle bin after the import. It goes for good from there too.
-      if (!await cards.removeCard(characterId, { permanent: true }))
+    for (const characterId of batch.characterIds) {
+      if (hasOtherChat(characterId, batch.id))
+        continue
+      // The character leaves the list first, so no window can start a chat with it while its data goes. A chat that
+      // started just before brings it back. The owner can also have put it in the recycle bin after the import.
+      const removed = await cards.removeCard(characterId)
+      if (!hasOtherChat(characterId, batch.id))
         await trash.purge({ kind: 'character', itemId: characterId })
+      else if (removed)
+        await trash.restore({ kind: 'character', itemId: characterId })
     }
 
-    await memory.ready()
-    const memoryIds = new Set(batch.memoryIds)
-    // A character that goes away can also hold entries that it wrote after the import.
-    for (const entry of memory.entries) {
-      if (entry.persona && emptied.has(entry.persona))
-        memoryIds.add(entry.id)
-    }
-    await memory.removeEntries([...memoryIds])
+    const imported = Object.values(sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id)
+    const [listed, unlisted] = partition(imported, meta => cards.cards.has(meta.characterId))
+    await chat.deleteSessions(listed.map(meta => meta.sessionId))
+    // A character that is not in the list gets no new empty session.
+    await chat.deleteSessions(unlisted.map(meta => meta.sessionId), { leaveEmpty: true })
+    await memory.removeEntries(batch.memoryIds)
   }
 
   /** Forgets the list of imports. Only deleting all data uses it. What the imports added is deleted by its own stores. */
@@ -227,6 +244,13 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     chatCharacterIds,
     run,
     remove,
+    removeContent,
     resetState,
   }
+}, {
+  synced: {
+    actions: ['removeContent'],
+    // Each window reads the list from localStorage.
+    state: false,
+  },
 })

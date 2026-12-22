@@ -1123,22 +1123,6 @@ describe('airi-card store', () => {
     })
   })
 
-  // The memory store of a fresh window starts empty. The repo is seeded before the
-  // store exists, so only the readiness wait in removeCard makes the entry known.
-  it('forgets the memories of a card that is deleted for good and keeps the general ones', async () => {
-    await memoryRepo.add([
-      { id: 'own', persona: 'x', description: 'Own', body: 'Belongs to x.', updatedAt: 1 },
-      { id: 'general', description: 'General', body: 'Belongs to everyone.', updatedAt: 2 },
-    ])
-    const cardStore = useAiriCardStore()
-    await cardStore.initialize()
-    cardStore.cards.set('x', { ...cardStore.builtInCard, name: 'X' })
-
-    expect(await cardStore.removeCard('x', { permanent: true })).toBe(true)
-
-    expect((await memoryRepo.list()).map(entry => entry.id)).toEqual(['general'])
-  })
-
   it('forgets the character state of a card that is deleted for good and keeps the other cards\' state', async () => {
     const context = characterStateContext(Date.now())
     await characterStateRepo.clear()
@@ -1152,7 +1136,8 @@ describe('airi-card store', () => {
     holdTenure(leadershipRuntime(true), characterState)
 
     try {
-      expect(await cardStore.removeCard('x', { permanent: true })).toBe(true)
+      await cardStore.removeCard('x')
+      await cardStore.notifyCardRemoval('x')
       await characterState.ready()
 
       expect(await characterStateRepo.load('x')).toBeNull()
@@ -1180,7 +1165,8 @@ describe('airi-card store', () => {
       expect(await characterState.apply({ kind: 'touch-pleasant', id: 'touch-1', atMs: Date.now() })).toBe(true)
       expect(await characterStateRepo.load('x')).toBeNull()
 
-      expect(await cardStore.removeCard('x', { permanent: true })).toBe(true)
+      await cardStore.removeCard('x')
+      await cardStore.notifyCardRemoval('x')
       await nextTick()
       await characterState.ready()
 
@@ -1202,7 +1188,8 @@ describe('airi-card store', () => {
     holdTenure(leadershipRuntime(false), characterState)
 
     try {
-      expect(await cardStore.removeCard('x', { permanent: true })).toBe(true)
+      await cardStore.removeCard('x')
+      await cardStore.notifyCardRemoval('x')
       await characterState.ready()
 
       expect(await characterStateRepo.load('x')).not.toBeNull()
@@ -1212,31 +1199,26 @@ describe('airi-card store', () => {
     }
   })
 
-  it('awaits every removal listener before it drops the card, and keeps the card when one rejects', async () => {
+  it('awaits every removal listener, and rejects when one rejects', async () => {
     const cardStore = useAiriCardStore()
     await cardStore.initialize()
-    cardStore.cards.set('x', { ...cardStore.builtInCard, name: 'X' })
     const cleanup = Promise.withResolvers<void>()
-    const seen: Array<{ cardId: string, cardPresent: boolean }> = []
+    const seen: string[] = []
     const stop = cardStore.onCardRemoval(async (cardId) => {
-      seen.push({ cardId, cardPresent: cardStore.cards.has(cardId) })
       await cleanup.promise
+      seen.push(cardId)
     })
 
-    const removal = cardStore.removeCard('x', { permanent: true })
-    await vi.waitFor(() => expect(seen).toEqual([{ cardId: 'x', cardPresent: true }]))
-    expect(cardStore.cards.has('x')).toBe(true)
+    const removal = cardStore.notifyCardRemoval('x')
     cleanup.resolve()
-    expect(await removal).toBe(true)
-    expect(cardStore.cards.has('x')).toBe(false)
+    await removal
+    expect(seen).toEqual(['x'])
 
     stop()
-    cardStore.cards.set('y', { ...cardStore.builtInCard, name: 'Y' })
     cardStore.onCardRemoval(() => Promise.reject(new Error('The record could not be removed')))
-    await expect(cardStore.removeCard('y', { permanent: true })).rejects.toThrow('The record could not be removed')
-    expect(cardStore.cards.has('y')).toBe(true)
+    await expect(cardStore.notifyCardRemoval('y')).rejects.toThrow('The record could not be removed')
     // The removed listener was not asked again.
-    expect(seen).toHaveLength(1)
+    expect(seen).toEqual(['x'])
   })
 
   it('keeps the character profile and unknown AIRI extension fields of an added card', async () => {
@@ -1414,16 +1396,6 @@ describe('airi-card store', () => {
       await cardStore.initialize()
 
       expect(await cardStore.restoreCardFromTrash('missing')).toBe(false)
-    })
-
-    it('keeps nothing when the deletion is permanent', async () => {
-      const cardStore = useAiriCardStore()
-      await cardStore.initialize()
-      const cardId = await cardStore.addCard({ name: 'Imported', version: '1.0.0' }, 'import')
-
-      expect(await cardStore.removeCard(cardId, { permanent: true })).toBe(true)
-
-      expect(await trashRepo.get('character', cardId)).toBeUndefined()
     })
   })
 })

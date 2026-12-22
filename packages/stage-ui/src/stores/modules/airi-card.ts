@@ -36,7 +36,6 @@ import { clearModuleSelections, normalizeCardSpeech, resolveModuleSelection } fr
 import { createAvatarModelReference } from '../../services/avatar-model'
 import { normalizeContextWindow, normalizeTemperature } from '../../types/airiCard'
 import { useDisplayModelsStore } from '../display-models'
-import { useMemoryStore } from '../memory'
 import { useProviderConfigStore } from '../providers/config'
 import { useProviderStore } from '../providers/provider'
 import { useSettingsStageModel } from '../settings/stage-model'
@@ -342,28 +341,16 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   }
 
   /**
-   * Deletes a card. By default the card goes to the recycle bin of this device, and its chats, memories, and character
-   * state stay hidden until the owner restores it or the recycle bin purges it. With `permanent`, nothing is kept.
+   * Deletes a card. The card goes to the recycle bin of this device, and its chats, memories, and character state stay
+   * hidden until the owner restores it or the recycle bin purges it.
    */
-  const removeCard = async (id: string, options?: { permanent?: boolean }) => {
+  const removeCard = async (id: string) => {
     const card = toRaw(cards.value.get(id))
     if (!card)
       return false
-    if (options?.permanent) {
-      // The memory store starts empty and reads IndexedDB asynchronously. Wait for
-      // that read so a fresh window cannot delete the card before its memories are
-      // known. General entries have no persona and stay.
-      const memory = useMemoryStore(pinia)
-      await memory.ready()
-      await memory.removeEntries(memory.entries.filter(entry => entry.persona === id).map(entry => entry.id))
-      // A listener that rejects keeps the card, so its data and the card stay together.
-      await notifyCardRemoval(id)
-    }
-    else {
-      // Keep the card before it leaves the map, so a failed write deletes nothing. A purge of an older record ends first.
-      await withTrashItemLock('character', id, () =>
-        trashRepo.put({ kind: 'character', itemId: id, name: card.name, deletedAt: Date.now(), payload: card }))
-    }
+    // Keep the card before it leaves the map, so a failed write deletes nothing. A purge of an older record ends first.
+    await withTrashItemLock('character', id, () =>
+      trashRepo.put({ kind: 'character', itemId: id, name: card.name, deletedAt: Date.now(), payload: card }))
     // A device can have no character. The chat and the Stage then show that no character exists yet.
     const removed = cards.value.delete(id)
     if (!removed)
@@ -413,9 +400,9 @@ export const useAiriCardStore = defineStore('airi-card', () => {
    * Calls `listener` with the id of a card that is about to go for good, so a store that keeps data per card drops it
    * with the card. The card store knows none of those stores; they depend on it, never the reverse.
    *
-   * A card in the recycle bin keeps that data, so a deletion that the owner can undo calls no listener. A permanent
-   * {@link removeCard} and the purge of the recycle bin await every listener. Both route to the synchronization leader,
-   * so only the listeners of the leader window are called. The listeners are this window's memory and never replicate.
+   * A card in the recycle bin keeps that data, so {@link removeCard} calls no listener. The purge of the recycle bin
+   * awaits every listener. It runs in the synchronization leader, so only the listeners of the leader window are called.
+   * The listeners are this window's memory and never replicate.
    *
    * @returns A function that removes the listener.
    */
@@ -1290,7 +1277,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
       'clearProviderSelections',
       'clearUnavailableProviderSelections',
       'removeCard',
-      // The listeners live in the leader, and any window can purge the recycle bin.
+      // The listeners live in the leader.
       'notifyCardRemoval',
       'selectAvatarModel',
       'setActiveCardDefaultAvatarModel',

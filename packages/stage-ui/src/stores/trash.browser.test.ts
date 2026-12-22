@@ -119,7 +119,7 @@ const afterRetention = () => addDays(new Date(), TRASH_RETENTION_DAYS + 1)
 
 async function clearStorage() {
   localStorage.clear()
-  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear()])
+  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear(), chatSessionsRepo.clear('local')])
 }
 
 describe('a character in the recycle bin', () => {
@@ -321,6 +321,62 @@ describe('the undo of a chat import', () => {
     expect(Object.values(leader.sessions.sessionMetas).filter(meta => batch.characterIds.includes(meta.characterId)).map(meta => meta.sessionId)).toEqual([newChat])
     expect(await memoryRepo.list()).toEqual([])
     expect(settings.migration.batches).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // The window that ran the undo decided from its own copy of the chats, which can be older than the leader's, and the
+  // character was then deleted for good with the new chat.
+  it('keeps a character whose new chat the window of the undo does not know yet', async () => {
+    const { leader, settings } = await createWindows()
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' })
+    const [talkedTo] = batch.characterIds
+    await vi.waitFor(() => expect(Object.values(settings.sessions.sessionMetas).filter(meta => meta.imported)).toHaveLength(3))
+    const before = { ...settings.sessions.sessionMetas }
+    vi.spyOn(toRaw(settings.sessions), 'sessionMetas', 'get').mockReturnValue(before)
+    const newChat = await chatWith(leader, talkedTo)
+
+    await settings.migration.remove(batch.id)
+
+    expect([...leader.cards.cards.keys()].filter(id => batch.characterIds.includes(id))).toEqual([talkedTo])
+    expect((await chatSessionsRepo.getSession(newChat))?.messages).toMatchObject([{ content: spoken.content }])
+    expect(await trashRepo.list()).toEqual([])
+  })
+
+  it('brings a character back when a chat with it starts while it goes', async () => {
+    const { leader, settings } = await createWindows()
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' })
+    const [talkedTo] = batch.characterIds
+    const put = trashRepo.put
+    let newChat = ''
+    vi.spyOn(trashRepo, 'put').mockImplementationOnce(async (item) => {
+      newChat = await chatWith(leader, talkedTo)
+      await put(item)
+    })
+
+    await settings.migration.remove(batch.id)
+
+    expect([...leader.cards.cards.keys()].filter(id => batch.characterIds.includes(id))).toEqual([talkedTo])
+    expect(await chatSessionsRepo.getSession(newChat)).not.toBeNull()
+    expect(await trashRepo.list()).toEqual([])
+  })
+
+  it('stays listed when the storage fails, and a second undo deletes the rest', async () => {
+    const { leader, settings } = await createWindows()
+    const cardIds = [...leader.cards.cards.keys()]
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' })
+    const imported = Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported).map(meta => meta.sessionId)
+    vi.spyOn(chatSessionsRepo, 'deleteSession').mockRejectedValueOnce(new Error('The storage failed'))
+
+    await expect(settings.migration.remove(batch.id)).rejects.toThrow('The storage failed')
+    expect(settings.migration.batches.map(item => item.id)).toEqual([batch.id])
+
+    await settings.migration.remove(batch.id)
+
+    expect(settings.migration.batches).toEqual([])
+    expect([...leader.cards.cards.keys()]).toEqual(cardIds)
+    expect(await Promise.all(imported.map(id => chatSessionsRepo.getSession(id)))).toEqual([null, null, null])
+    expect(await memoryRepo.list()).toEqual([])
+    expect(await trashRepo.list()).toEqual([])
   })
 
   // ROOT CAUSE:
