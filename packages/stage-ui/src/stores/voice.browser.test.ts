@@ -184,6 +184,33 @@ describe('voice store optional modules', () => {
     expect(voice.beginManual('alice')).toBeUndefined()
   })
 
+  it.each([
+    { reply: 'an answer to the owner', notice: false, playing: [] },
+    { reply: 'another notice', notice: true, playing: ['alice'] },
+  ])('lets $reply in another session decide whether an unprompted line plays on', async ({ notice, playing }) => {
+    const { voice } = mountVoice()
+    useSpeechStore().enabled = true
+    const stopped = vi.fn(async () => ({ throughMs: 10 }))
+    const played = vi.fn(() => ({ done: new Promise<{ throughMs: number }>(() => {}), stop: stopped }))
+    cleanups.push(voice.connectOutput(() => ({
+      playback: new Playback({ nowMs: () => 0, play: played }),
+      stream: async () => new ReadableStream({ start(controller) {
+        controller.enqueue({ audio: new Blob(['speech']), text: 'Hello.' })
+      } }),
+    })))
+    // The generation of her line ends while its playback goes on.
+    const line = { sessionId: 'alice', turnId: 'line' }
+    voice.startResponse(line, { notice: true })
+    await voice.getSpeech(line)!.write('Hello.')
+    await expect.poll(() => played.mock.calls.length).toBe(1)
+    void voice.finishResponse(line)
+
+    voice.startResponse({ sessionId: 'bob', turnId: 'reply' }, { notice })
+
+    expect(voice.activeTurns.map(turn => turn.sessionId).filter(sessionId => sessionId !== 'bob')).toEqual(playing)
+    await expect.poll(() => stopped.mock.calls.length).toBe(notice ? 0 : 1)
+  })
+
   // https://github.com/moeru-ai/airi/issues/3153
   // Disabling Speech stops its synthesis and playback. The response stays open, so the chat turn can finish.
   it('stops speech playback and keeps the turn open when Speech is disabled', async () => {
