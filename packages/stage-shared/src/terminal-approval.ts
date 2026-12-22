@@ -85,7 +85,7 @@ export const terminalNoticeSchema = v.strictObject({
   result: v.optional(v.record(v.string(), v.unknown())),
   error: v.optional(v.string()),
   /** The recipe whose card started the request. Main reads it from the origin of the request, so it holds after the chat loses the message. */
-  card: v.optional(v.strictObject({ recipeId: v.pipe(v.string(), v.minLength(1), v.maxLength(256)) })),
+  card: v.optional(v.strictObject({ recipeId: v.pipe(v.string(), v.minLength(1), v.maxLength(256)), mixed: v.optional(v.literal(true)) })),
 })
 export type TerminalNotice = v.InferOutput<typeof terminalNoticeSchema>
 

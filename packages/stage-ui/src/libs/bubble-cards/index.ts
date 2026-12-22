@@ -1,7 +1,7 @@
 import type { GenericSchema } from 'valibot'
 import type { Component, InjectionKey, Ref } from 'vue'
 
-import type { ChatPartWake } from '../../types/chat'
+import type { ChatCardSender, ChatPartWake } from '../../types/chat'
 
 import { safeParse } from 'valibot'
 import { computed, inject, shallowReactive } from 'vue'
@@ -114,6 +114,15 @@ export function useBubbleCardContext(): BubbleCardContext {
 /** The kind of the parts that a card of a recipe draws. The id keeps the kinds of two recipes apart. */
 export function recipeCardKind(recipeId: string, name: string) {
   return `recipe/${recipeId}/${name}`
+}
+
+/**
+ * Whether a turn mixes the work of another recipe into a part of the recipe `recipeId` when it shows the part or sends
+ * it an event: a card of another recipe started the turn, or a card that has the mark did. The part then keeps the mark
+ * `mixed`. This is the one place that decides the mark.
+ */
+export function mixesRecipes(sentByCard: ChatCardSender | undefined, recipeId: string) {
+  return sentByCard !== undefined && (sentByCard.mixed === true || sentByCard.recipeId !== recipeId)
 }
 
 /** The registration that brings a card. The table records it, and the settings page names it on the card. */

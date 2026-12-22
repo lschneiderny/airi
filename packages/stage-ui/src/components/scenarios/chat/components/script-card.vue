@@ -197,7 +197,7 @@ async function decide(choice: 'once' | 'always' | 'deny') {
 function dispatch(event: CardEvent, base?: { state: unknown, text: string }): Promise<CardDispatchResult> {
   if (preview)
     return preview.dispatch(event, 'hand', { base })
-  return runtimeStore.dispatch(place.value!, event, 'hand', base)
+  return runtimeStore.dispatch(place.value!, event, 'hand', { base })
 }
 
 /** Runs the effects that need the hand of the owner in this view. */
@@ -206,7 +206,7 @@ async function runHandEffects(hand: CardHandEffects | undefined) {
     return
   // The owner pressed, and the card wrote the text, so the message keeps its card. The Host then asks for each action.
   if (hand.send && place.value && ownerSend)
-    await ownerSend({ sessionId: place.value.sessionId, text: hand.send, messageId: nanoid(), sentByCard: { source: cardNoticeSource(recipe.value?.name ?? props.part.kind), recipeId: recipe.value?.id ?? props.part.kind } })
+    await ownerSend({ sessionId: place.value.sessionId, text: hand.send, messageId: nanoid(), sentByCard: { source: cardNoticeSource(recipe.value?.name ?? props.part.kind), recipeId: recipe.value?.id ?? props.part.kind, ...(hand.mixed ? { mixed: true } : {}) } })
   if (hand.save)
     await saveFile(hand.save)
   if (hand.open)
@@ -226,7 +226,7 @@ async function saveFile(file: NonNullable<CardHandEffects['save']>) {
     return
   const result = await dispatch({ name: file.name, value: { fileName } })
   if (result.status === 'done')
-    await runHandEffects({ send: result.hand?.send })
+    await runHandEffects({ send: result.hand?.send, mixed: result.hand?.mixed })
 }
 
 /**

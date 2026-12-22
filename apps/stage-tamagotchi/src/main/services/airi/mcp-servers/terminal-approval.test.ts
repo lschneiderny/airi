@@ -366,7 +366,7 @@ describe('main Terminal approval controller', () => {
   })
 
   it('asks for the command of a card turn under Full, and names the card in its notice after the request closed', async () => {
-    const h = fixture({ turbo: true, origin: { kind: 'card', recipeId: 'user:chess' } })
+    const h = fixture({ turbo: true, origin: { kind: 'card', recipeId: 'user:chess', mixed: true } })
     const prepared = await h.bind()
     expect(prepared.structuredContent).toMatchObject({ status: 'approval_required', approval: 'manual' })
     expect(h.options.present).toHaveBeenCalledOnce()
@@ -374,7 +374,7 @@ describe('main Terminal approval controller', () => {
     h.actions.finishRequest(h.request.id, h.attribution.senderWebContentsId)
     h.decision.release(false)
     await vi.waitFor(() => expect(h.notices).toHaveLength(1))
-    expect(h.notices[0]).toMatchObject({ status: 'rejected', card: { recipeId: 'user:chess' } })
+    expect(h.notices[0]).toMatchObject({ status: 'rejected', card: { recipeId: 'user:chess', mixed: true } })
     expect(terminalNoticeText(h.notices[0]!)).not.toContain('user:chess')
   })
 

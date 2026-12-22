@@ -150,6 +150,10 @@ The work that such a turn starts asks too: a background task and the turn of its
 For a terminal result, Main names the card from the request that started the command, so the result asks also after its message is gone.
 A rerun reads the card from the reply that holds the call, so it asks also after the message that started the turn is gone.
 An approved change of the code of the recipe turns that off.
+That choice covers only the work of its own recipe.
+When a turn that a card of one recipe started shows a card of another recipe or sends it an event, that card gets a mark (`mixed`).
+The turns that a marked card starts, and the work that they start, use Ask on every lane, whatever the owner chose for either recipe.
+The mark is stored with the card, and nothing clears it.
 Full and Auto stand for the owner. A card can report on a timer, and its code writes the text of both.
 The Auto review does not count a message that a card sent as text of the owner.
 Before Auto or Full applies, the chat menu shows a note of what the mode allows.

@@ -1,5 +1,6 @@
 import type { CardDispatchResult, CardHeldUse, CardPartHost } from '../../libs/bubble-cards/part-runtime'
 import type { CardEvent } from '../../libs/bubble-cards/script'
+import type { ChatCardSender } from '../../types/chat'
 import type { Recipe } from '../recipes'
 
 import { until } from '@vueuse/core'
@@ -34,6 +35,8 @@ export interface CardReport {
   /** The id of the recipe, so the Host reads what the owner allowed for its cards. */
   recipeId: string
   text: string
+  /** The part has the mark `mixed`, so the Host asks on every lane. */
+  mixed: boolean
 }
 
 const NOTICE_PREFIX = 'card:'
@@ -43,9 +46,9 @@ export function cardNoticeSource(recipe: string) {
   return `${NOTICE_PREFIX}${recipe}`
 }
 
-/** The mark of a message that a card of the recipe `recipeId` wrote or started. A recipe that is gone leaves its id as the name. */
-export function cardSenderOf(recipes: readonly Pick<Recipe, 'id' | 'name'>[], recipeId: string) {
-  return { source: cardNoticeSource(recipes.find(recipe => recipe.id === recipeId)?.name ?? recipeId), recipeId }
+/** The sender of a message that a card of the recipe `recipeId` wrote or started. A recipe that is gone leaves its id as the name. */
+export function cardSenderOf(recipes: readonly Pick<Recipe, 'id' | 'name'>[], { recipeId, mixed }: Omit<ChatCardSender, 'source'>): ChatCardSender {
+  return { source: cardNoticeSource(recipes.find(recipe => recipe.id === recipeId)?.name ?? recipeId), recipeId, ...(mixed ? { mixed } : {}) }
 }
 
 /** The recipe name in the source of a card report. `undefined` means a notice from another source. */
@@ -149,7 +152,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
           place.partId,
           'state' in change ? change.state : part.state,
           change.text ?? part.text,
-          { ended: change.ended, wake: change.wake },
+          { ended: change.ended, wake: change.wake, mixed: change.mixed },
         )
         const current = account()
         if (current && change.wake !== undefined)
@@ -191,10 +194,10 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
         return ask({ recipe: found.recipe, sessionId: place.sessionId, card: found.card, text, prompt }, signal)
       },
       fetch: fetchForCard,
-      report: (text) => {
+      report: (text, mixed) => {
         const found = owner()
         if (found)
-          reportListeners.forEach(listener => listener({ sessionId: place.sessionId, recipe: found.recipe.name, recipeId: found.recipe.id, text }))
+          reportListeners.forEach(listener => listener({ sessionId: place.sessionId, recipe: found.recipe.name, recipeId: found.recipe.id, text, mixed }))
       },
     }
   }
@@ -225,10 +228,10 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   /**
    * Runs an event in the runtime of a part. An event of the hand returns the effects that need the hand in the view: a
    * message of the owner, a file to open, and a file to save. A drag passes the state that it draws now as `base`. An
-   * event of the model, in a turn, applies only its update, its end, and its wake.
+   * event of the model, in a turn, applies only its update, its end, and its wake, and marks the part when it is `mixed`.
    */
-  async function dispatch(place: CardPlace, event: CardEvent, origin: 'hand' | 'model', base?: { state: unknown, text: string }): Promise<CardDispatchResult> {
-    const result = await runtimeOf(place).runtime.dispatch(event, origin, { base })
+  async function dispatch(place: CardPlace, event: CardEvent, origin: 'hand' | 'model', options: { base?: { state: unknown, text: string }, mixed?: boolean } = {}): Promise<CardDispatchResult> {
+    const result = await runtimeOf(place).runtime.dispatch(event, origin, options)
     settle(place)
     return result
   }

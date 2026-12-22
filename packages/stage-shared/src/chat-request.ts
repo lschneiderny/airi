@@ -12,12 +12,15 @@ export const chatRequestSchema = v.strictObject({
    * or with a message that it sent when the owner pressed it. Full and Auto stand for the owner, and a card can report on
    * a timer, so the Host asks for each action of such a turn on every lane that `keeps` does not name. `keeps` holds the
    * lanes, `terminal` and `computer_use`, on which the owner let the cards of that recipe keep the mode of the session.
+   * `mixed` says that the work of another recipe reached the card. Such a request names no lane in `keeps`, whatever the
+   * owner granted, and Main gives the mark back with the result of a command.
    * A request without `origin` keeps the mode of its session.
    */
   origin: v.optional(v.strictObject({
     kind: v.literal('card'),
     recipeId: v.pipe(v.string(), v.minLength(1), v.maxLength(256)),
     keeps: v.optional(v.array(turboLaneSchema)),
+    mixed: v.optional(v.literal(true)),
   })),
 })
 

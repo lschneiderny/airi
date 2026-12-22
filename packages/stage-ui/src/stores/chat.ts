@@ -7,7 +7,7 @@ import type { TraceSpan } from '@proj-airi/trace-kit'
 import type { Message } from '@xsai/shared-chat'
 
 import type { NoticeInput, NoticeOptions } from '../features/notice/owner'
-import type { ChatHistoryItem, ChatToolReference, ContextMessage } from '../types/chat'
+import type { ChatCardSender, ChatHistoryItem, ChatToolReference, ContextMessage } from '../types/chat'
 import type { ChatSessionTaskStatus, StoredUnpromptedDecline, StoredVoiceInterruption } from '../types/chat-session'
 import type { ChatPromptInput } from './chat/prompt'
 import type { DeleteChatMessagePayload } from './chat/session-store'
@@ -128,7 +128,7 @@ export interface ChatSendPayload {
   /** Request-specific top_p override. */
   topP?: number
   /** The text comes from a card that the owner pressed, not from the owner. See `sentByCard` of a stored message. */
-  sentByCard?: { source: string, recipeId: string }
+  sentByCard?: ChatCardSender
 }
 
 /** What starts a background recipe: the conversation that gets its result, its task, and the card that started it, if one did. */
@@ -333,7 +333,7 @@ export const useChatStore = defineStore('chat', () => {
   // A report of a card reaches its conversation as a notice, and the character answers it or stays quiet.
   const cardRuntime = useCardRuntimeStore()
   const recipeStorage = useRecipeStorageStore()
-  cardRuntime.onReport(report => void notifyConversation(report.sessionId, { source: cardNoticeSource(report.recipe), text: report.text, sentByCard: { source: cardNoticeSource(report.recipe), recipeId: report.recipeId } }, { waitForCompletion: false }))
+  cardRuntime.onReport(report => void notifyConversation(report.sessionId, { source: cardNoticeSource(report.recipe), text: report.text, sentByCard: { source: cardNoticeSource(report.recipe), recipeId: report.recipeId, ...(report.mixed ? { mixed: true } : {}) } }, { waitForCompletion: false }))
 
   /**
    * The prompt segments of a session: the composer's segments for its persona, plus what the session itself adds.
@@ -843,12 +843,13 @@ export const useChatStore = defineStore('chat', () => {
     const sourceTools = async () => typeof tools === 'function' ? await tools() ?? [] : tools ?? []
     /** The tools of recipes in this session: the tools of their modules, their cards, and the events of their cards. */
     const recipeTools = async (usable: readonly Recipe[]) => [
-      ...await createShowPartTool(usable, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind)),
+      ...await createShowPartTool(usable, sentByCard, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind)),
       ...await createCardEventTool({
         recipes: usable,
+        sentByCard,
         sessionId,
         messages: () => chatSession.getSessionMessages(sessionId),
-        dispatch: (place, event) => cardRuntime.dispatch(place, event, 'model'),
+        dispatch: (place, event, mixed) => cardRuntime.dispatch(place, event, 'model', { mixed }),
         partsInReply: () => cardRuntime.partsInReply(turnId),
         dispatchAfterReply: (partId, event) => cardRuntime.dispatchAfterReply(turnId, partId, event),
       }),

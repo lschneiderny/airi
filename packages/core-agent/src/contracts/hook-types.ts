@@ -1,6 +1,6 @@
 import type { ToolMessage } from '@xsai/shared-chat'
 
-import type { ChatStreamEventContext, StreamingAssistantMessage } from '../types/chat'
+import type { ChatCardSender, ChatStreamEventContext, StreamingAssistantMessage } from '../types/chat'
 
 /**
  * Routing labels of one stored tool call that a user asked to run again.
@@ -11,7 +11,7 @@ export interface ChatToolCallRerunContext {
   turnId: string
   toolName: string
   /** The card that started the turn of the call. The Host then asks for the rerun, as it asks for the turn. */
-  sentByCard?: { source: string, recipeId: string }
+  sentByCard?: ChatCardSender
 }
 
 export interface ChatHookRegistry {

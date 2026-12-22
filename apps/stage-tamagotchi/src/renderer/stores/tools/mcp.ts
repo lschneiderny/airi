@@ -56,7 +56,7 @@ export const useTamagotchiMcpToolsStore = defineStore('tamagotchi-mcp-tools', ()
       source: 'airi:terminal-settlement',
       messageId,
       text: terminalNoticeText(notice),
-      ...(notice.card ? { sentByCard: cardSenderOf(recipes.recipes, notice.card.recipeId) } : {}),
+      ...(notice.card ? { sentByCard: cardSenderOf(recipes.recipes, notice.card) } : {}),
     }, {
       waitForCompletion: false,
       signal: options?.abortController?.signal,

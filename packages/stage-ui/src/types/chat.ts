@@ -1,5 +1,6 @@
 export type {
   ChatAssistantMessage,
+  ChatCardSender,
   ChatChoice,
   ChatHistoryItem,
   ChatMessage,

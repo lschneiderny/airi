@@ -1,12 +1,12 @@
-import type { ChatSlicesPart, Recipe, ToolContent } from '@proj-airi/core-agent'
+import type { ChatCardSender, ChatSlicesPart, Recipe, ToolContent } from '@proj-airi/core-agent'
 import type { Tool } from '@xsai/shared-chat'
 
 import { rawTool } from '@xsai/tool'
 import { nanoid } from 'nanoid'
-import { array, description, literal, minLength, object, parseJson, pipe, safeParse, strictObject, string, union } from 'valibot'
+import { array, description, literal, minLength, object, optional, parseJson, pipe, safeParse, strictObject, string, union } from 'valibot'
 import { toJsonSchema } from 'xsschema'
 
-import { recipeCardKind } from '../libs/bubble-cards'
+import { mixesRecipes, recipeCardKind } from '../libs/bubble-cards'
 import { problemsOfRecipeCards } from '../libs/bubble-cards/recipe-card-check'
 
 export const SHOW_PART_TOOL_NAME = 'builtIn_showPart'
@@ -14,11 +14,12 @@ export const SHOW_PART_TOOL_NAME = 'builtIn_showPart'
 /**
  * What the tool returns. The model reads it as JSON.
  * - `problems`: the part does not draw with its card. The model fixes the data and calls again.
- * - `shown`: the part shows in the reply. `part` is its id, which `builtIn_cardEvent` takes to name this part.
+ * - `shown`: the part shows in the reply. `part` is its id, which `builtIn_cardEvent` takes to name this part. `mixed`
+ *   goes to the stored part, so the part has its mark from the start, also when the turn is interrupted.
  */
 export type ShowPartResult
   = | { status: 'problems', problems: string[] }
-    | { status: 'shown', part: string }
+    | { status: 'shown', part: string, mixed?: true }
 
 const showPartParameters = strictObject({
   kind: pipe(string(), minLength(1), description('The kind of the part, one of the kinds that the description lists.')),
@@ -28,7 +29,7 @@ const showPartParameters = strictObject({
 
 const showPartResultSchema = union([
   object({ status: literal('problems'), problems: array(string()) }),
-  object({ status: literal('shown'), part: string() }),
+  object({ status: literal('shown'), part: string(), mixed: optional(literal(true)) }),
 ])
 
 // A finished call holds its arguments and its result as JSON text. The arguments also hold the summary that every call
@@ -49,7 +50,7 @@ function partOf(args: string, result: unknown): ChatSlicesPart[] {
   catch {
     return []
   }
-  return [{ type: 'part', id: outcome.output.part, kind: input.output.kind, data, text: input.output.text.trim() }]
+  return [{ type: 'part', id: outcome.output.part, kind: input.output.kind, data, text: input.output.text.trim(), ...(outcome.output.mixed ? { mixed: true } : {}) }]
 }
 
 /** Calls of the part tool add their part to the reply in place of the call. */
@@ -58,9 +59,10 @@ export const showPartContent: ToolContent = { kind: 'part', contentOf: partOf }
 /**
  * Creates the tool that shows a part in the reply, drawn by a card of a usable recipe. The steps of a recipe tell the
  * model when to show its parts, and the example of each card shows the model the shape of its data. `onShown` gets each
- * part that the reply shows, so the model can send it events before the reply is stored.
+ * part that the reply shows, so the model can send it events before the reply is stored. `sentByCard` is the card that
+ * started the turn, if one did.
  */
-export async function createShowPartTool(recipes: readonly Recipe[], onShown: (partId: string, kind: string) => void): Promise<Tool[]> {
+export async function createShowPartTool(recipes: readonly Recipe[], sentByCard: ChatCardSender | undefined, onShown: (partId: string, kind: string) => void): Promise<Tool[]> {
   const cards = recipes.flatMap(recipe => (recipe.cards ?? []).map(card => ({ recipe, card, kind: recipeCardKind(recipe.id, card.name) })))
   if (cards.length === 0)
     return []
@@ -93,7 +95,7 @@ export async function createShowPartTool(recipes: readonly Recipe[], onShown: (p
         // The call names the part now, so the model can send its events to this part later.
         const part = nanoid()
         onShown(part, entry.kind)
-        return JSON.stringify({ status: 'shown', part } satisfies ShowPartResult)
+        return JSON.stringify({ status: 'shown', part, ...(mixesRecipes(sentByCard, entry.recipe.id) ? { mixed: true } : {}) } satisfies ShowPartResult)
       },
     }),
   ]

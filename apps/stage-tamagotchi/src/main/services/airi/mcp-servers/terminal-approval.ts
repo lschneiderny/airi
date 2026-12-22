@@ -75,7 +75,7 @@ export async function bindTerminalApproval(params: {
     return { content: result.content, structuredContent: result.structuredContent, isError: result.isError }
   }
   function createNotice(status: TerminalNotice['status'], result?: Record<string, unknown>, error?: string): TerminalNotice {
-    return { actionId, requestId: snapshot.requestId, sessionId: attribution.sessionId, turnId: attribution.turnId!, toolCallId: snapshot.toolCallId, status, command: snapshot.command, effectiveCwd: snapshot.effectiveCwd, result, error, ...(origin ? { card: { recipeId: origin.recipeId } } : {}) }
+    return { actionId, requestId: snapshot.requestId, sessionId: attribution.sessionId, turnId: attribution.turnId!, toolCallId: snapshot.toolCallId, status, command: snapshot.command, effectiveCwd: snapshot.effectiveCwd, result, error, ...(origin ? { card: { recipeId: origin.recipeId, ...(origin.mixed ? { mixed: true } : {}) } } : {}) }
   }
   function turboResult(status: TerminalNotice['status'], result?: ElectronMcpCallToolResult, error?: string): ElectronMcpCallToolResult {
     const notice = createNotice(status, resultForNotice(result), error)

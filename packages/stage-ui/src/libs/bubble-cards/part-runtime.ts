@@ -44,6 +44,8 @@ export interface CardPartView {
   state?: unknown
   text: string
   wake?: ChatPartWake
+  /** The work of another recipe reached the part. See `ChatSlicesPart`. */
+  mixed?: true
 }
 
 /**
@@ -58,6 +60,8 @@ export interface CardPartChange {
   text?: string
   ended?: true
   wake?: ChatPartWake | null
+  /** Marks the part. No change removes the mark. */
+  mixed?: true
 }
 
 /** What the runtime of a part reaches outside it. The chat and a preview each give their own. */
@@ -83,12 +87,15 @@ export interface CardPartHost {
   allowAlways: (kind: CardHeldKind) => Promise<void>
   ask: (prompt: string, text: string, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
   fetch: (request: CardFetchRequest, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
-  report: (text: string) => void
+  /** `mixed` is the mark of the part. The part can be over by now, so the runtime passes the mark that it read. */
+  report: (text: string, mixed: boolean) => void
 }
 
 /** The effects that the view of the part runs, because they need the hand of the owner in that view. */
 export interface CardHandEffects {
   send?: string
+  /** The mark of the part that sends the message. */
+  mixed?: true
   open?: { name: string, accept?: string }
   save?: { fileName?: string, text: string, type?: string, name?: string }
 }
@@ -161,11 +168,11 @@ export class CardPartRuntime {
   /**
    * Runs one event. A drag can pass the state that it draws now, so the event reads the state under the hand. An event
    * that brings a refusal is `quiet`: it makes no call. `allows` is the budget of the press that the event follows
-   * from, and the event takes its calls from that same array.
+   * from, and the event takes its calls from that same array. A `mixed` event of the model marks the part.
    */
-  dispatch(event: CardEvent, origin: CardEventOrigin, options: { base?: { state: unknown, text: string }, allows?: CardCall[], quiet?: true } = {}): Promise<CardDispatchResult> {
+  dispatch(event: CardEvent, origin: CardEventOrigin, options: { base?: { state: unknown, text: string }, allows?: CardCall[], quiet?: true, mixed?: boolean } = {}): Promise<CardDispatchResult> {
     const allows = options.allows ?? (origin === 'hand' ? [...PRESS_ALLOWS] : [])
-    const run = this.queue.then(() => this.run(event, origin, options.base, allows, options.quiet ?? false))
+    const run = this.queue.then(() => this.run(event, origin, options.base, allows, options.quiet ?? false, options.mixed ?? false))
     this.queue = run.catch(() => {})
     return run
   }
@@ -208,7 +215,7 @@ export class CardPartRuntime {
     this.held = undefined
   }
 
-  private async run(event: CardEvent, origin: CardEventOrigin, base: { state: unknown, text: string } | undefined, allows: CardCall[], quiet: boolean): Promise<CardDispatchResult> {
+  private async run(event: CardEvent, origin: CardEventOrigin, base: { state: unknown, text: string } | undefined, allows: CardCall[], quiet: boolean, mixed: boolean): Promise<CardDispatchResult> {
     await this.host.load?.()
     const part = this.host.read()
     if (!part) {
@@ -230,6 +237,8 @@ export class CardPartRuntime {
     const text = update?.text ?? part.text
 
     const change: CardPartChange = {}
+    if (mixed && !part.mixed)
+      change.mixed = true
     if (update) {
       change.state = update.state
       change.text = text
@@ -263,13 +272,16 @@ export class CardPartRuntime {
     // The end of an activity is the moment that a card reports most, so the report goes out before the part closes. A
     // report has no answer, so one over the limit drops.
     if (report)
-      this.host.report(report)
+      this.host.report(report, part.mixed === true)
 
     // The last press of a card can end it and give a file or a message at once, for example "Finish and export".
     const hand: CardHandEffects = {}
     if (origin === 'hand') {
-      if (effects.send)
+      if (effects.send) {
         hand.send = effects.send
+        if (part.mixed)
+          hand.mixed = true
+      }
       if (this.host.capability('files') !== 'missing') {
         if (effects.open)
           hand.open = effects.open

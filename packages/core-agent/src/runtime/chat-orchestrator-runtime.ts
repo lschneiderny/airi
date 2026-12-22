@@ -5,7 +5,7 @@ import type { AgentContextPort } from '../contracts/context-port'
 import type { AgentLLMPort } from '../contracts/llm-port'
 import type { AgentForegroundStreamPort } from '../contracts/stream-port'
 import type { AssistantTurn, Conversation, Turn } from '../messages/types'
-import type { ChatAssistantMessage, ChatCardSnapshot, ChatHistoryItem, ChatInvokedSkill, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, ContextMessage, StreamingAssistantMessage } from '../types/chat'
+import type { ChatAssistantMessage, ChatCardSender, ChatCardSnapshot, ChatHistoryItem, ChatInvokedSkill, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, ContextMessage, StreamingAssistantMessage } from '../types/chat'
 import type { LlmUsage, PromptReportEntry, StreamEvent, StreamOptions } from '../types/llm'
 
 import { normalizeActPayload, tokenAct, tokenBreak } from '@proj-airi/pipelines-audio'
@@ -268,7 +268,7 @@ export interface ChatOrchestratorSendOptions {
     source: string
   }
   /** A card of a recipe wrote the text. The message keeps it, see `sentByCard` of a stored message. */
-  sentByCard?: { source: string, recipeId: string }
+  sentByCard?: ChatCardSender
 }
 
 /** Identity of an already committed text notice. Execution never appends its trigger again. */

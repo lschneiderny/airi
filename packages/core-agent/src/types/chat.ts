@@ -100,6 +100,23 @@ export interface ChatSlicesPart {
   ended?: true
   /** The next event that the card of the part asked for itself. It fires at `at` again after a restart of the app. */
   wake?: ChatPartWake
+  /**
+   * A turn that a card of another recipe started showed the part or sent it an event, or such a mark reached the part
+   * from the card that started the turn. The grants of the recipe of the part do not cover that work, so a message of
+   * its card keeps the mark in `sentByCard`, and the Host asks on every lane. Nothing clears it.
+   */
+  mixed?: true
+}
+
+/**
+ * The card of a recipe that wrote a message or started its turn. `source` names it as the source of a notice, and
+ * `recipeId` names the recipe whose grants the owner set. `mixed` says that the work of another recipe reached the card,
+ * see `mixed` of a part.
+ */
+export interface ChatCardSender {
+  source: string
+  recipeId: string
+  mixed?: true
 }
 
 /** A part of a reply as its card showed it at a moment. */
@@ -274,7 +291,7 @@ export type ChatHistoryItem = (ChatMessage | ErrorMessage) & {
    * recipe keeps the mode of the session on that lane. The reply of the turn keeps the card too, so a tool call that runs
    * again asks as its turn did, also after the message that started the turn is gone.
    */
-  sentByCard?: { source: string, recipeId: string }
+  sentByCard?: ChatCardSender
   /**
    * The parts of earlier replies whose cards changed since the message of the owner before this one, as they showed
    * when this message was stored. Requests read this copy, so a card that changes later never rewrites an earlier turn.

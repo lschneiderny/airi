@@ -1,4 +1,4 @@
-import type { ChatHistoryItem, Recipe } from '@proj-airi/core-agent'
+import type { ChatCardSender, ChatHistoryItem, Recipe } from '@proj-airi/core-agent'
 import type { Tool } from '@xsai/shared-chat'
 
 import type { CardDispatchResult } from '../libs/bubble-cards/part-runtime'
@@ -9,7 +9,7 @@ import { rawTool } from '@xsai/tool'
 import { description, minLength, nullable, pipe, safeParse, strictObject, string } from 'valibot'
 import { toJsonSchema } from 'xsschema'
 
-import { recipeCardKind } from '../libs/bubble-cards'
+import { mixesRecipes, recipeCardKind } from '../libs/bubble-cards'
 
 export const CARD_EVENT_TOOL_NAME = 'builtIn_cardEvent'
 
@@ -61,9 +61,12 @@ function partOf(messages: readonly ChatHistoryItem[], kind: string, partId: stri
  */
 export async function createCardEventTool(options: {
   recipes: readonly Recipe[]
+  /** The card that started the turn, if one did. */
+  sentByCard: ChatCardSender | undefined
   sessionId: string
   messages: () => readonly ChatHistoryItem[]
-  dispatch: (place: CardPlace, event: CardEvent) => Promise<CardDispatchResult>
+  /** `mixed` marks the part, because a card of another recipe started the turn. A part in this reply got its mark when it showed. */
+  dispatch: (place: CardPlace, event: CardEvent, mixed: boolean) => Promise<CardDispatchResult>
   /** The parts that the reply of this turn shows, in order. */
   partsInReply: () => readonly { partId: string, kind: string }[]
   dispatchAfterReply: (partId: string, event: CardEvent) => void
@@ -109,7 +112,7 @@ export async function createCardEventTool(options: {
             : `This conversation shows no card of the kind "${entry.kind}" with the part "${parsed.output.part}". Give the part that builtIn_showPart returned, or null for the latest card.`
           return JSON.stringify({ status: 'problems', problems: [problem] } satisfies CardEventResult)
         }
-        const result = await options.dispatch({ sessionId: options.sessionId, messageId: found.messageId, partId: found.part.id, kind: entry.kind }, event)
+        const result = await options.dispatch({ sessionId: options.sessionId, messageId: found.messageId, partId: found.part.id, kind: entry.kind }, event, mixesRecipes(options.sentByCard, entry.recipe.id))
         if (result.status === 'problem')
           return JSON.stringify({ status: 'problems', problems: [result.problem] } satisfies CardEventResult)
         return JSON.stringify({ status: result.changed ? 'updated' : 'unchanged', text: result.text } satisfies CardEventResult)

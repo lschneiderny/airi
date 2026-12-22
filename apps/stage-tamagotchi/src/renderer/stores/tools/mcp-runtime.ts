@@ -1,5 +1,6 @@
 import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
 import type { McpToolRuntime } from '@proj-airi/stage-ui/tools/mcp'
+import type { ChatCardSender } from '@proj-airi/stage-ui/types/chat'
 
 import { errorMessageFrom } from '@moeru/std'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
@@ -64,10 +65,13 @@ export function useMcpRuntime() {
   /**
    * The origin of a turn whose text a card wrote or caused, with a report or for the owner's press. The Host asks for
    * each of its actions, except on the lanes where the owner let the cards of that recipe keep the mode of the session.
+   * A card that the work of another recipe reached keeps the mode on no lane.
    */
-  function originOf(card: { recipeId: string } | undefined): Pick<ChatRequestInput, 'origin'> {
+  function originOf(card: ChatCardSender | undefined): Pick<ChatRequestInput, 'origin'> {
     if (!card)
       return {}
+    if (card.mixed)
+      return { origin: { kind: 'card', recipeId: card.recipeId, mixed: true } }
     const keeps = recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode
     return { origin: { kind: 'card', recipeId: card.recipeId, ...(keeps?.length ? { keeps: [...keeps] } : {}) } }
   }

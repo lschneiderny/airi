@@ -855,7 +855,7 @@ describe('chat store contract', () => {
     onTestFinished(store.onBeforeSend(async (_text, context) => {
       seen.push(context.message)
     }))
-    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.' })
+    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.', mixed: false })
 
     const report = { role: 'user', content: 'White won.', notice: { source: 'card:Chess' }, sentByCard: { source: 'card:Chess', recipeId: 'user:chess' } }
     await vi.waitFor(() => expect(sessionMessages['session-1']).toContainEqual(expect.objectContaining(report)))
@@ -884,7 +884,7 @@ describe('chat store contract', () => {
     const sent = Promise.withResolvers<ChatHistoryItem>()
     onTestFinished(store.onBeforeSend(async (_text, context) => sent.resolve(context.message)))
 
-    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.' })
+    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.', mixed: false })
     await vi.waitFor(() => expect(requestNotice).toHaveBeenCalledOnce())
     expect(sessionMessages['session-1']).toContainEqual(expect.objectContaining({ content: 'White won.', notice: { source: 'card:Chess' } }))
     // The gate of the mind ticks every 2 s, so it looks at the waiting report twice here.

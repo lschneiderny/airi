@@ -3,6 +3,7 @@ import type { CommonContentPart, CompletionToolCall, Tool, ToolChoice } from '@x
 
 import type { ContextBudget, ContextBudgetLimits } from '../messages/context-budget'
 import type { AssistantTurn, Conversation } from '../messages/types'
+import type { ChatCardSender } from './chat'
 
 /** Describes whether generation usage came from the provider or a local fallback. */
 export type LlmUsageSource = 'reported' | 'estimated' | 'unavailable'
@@ -141,7 +142,7 @@ export interface StreamOptions {
     turnId: string
     runId?: string
     /** The card that started the turn, so the work that a tool of the turn starts keeps it. See `sentByCard` of a stored message. */
-    sentByCard?: { source: string, recipeId: string }
+    sentByCard?: ChatCardSender
   }
   /**
    * The temperature parameter controls the randomness of the model's output.

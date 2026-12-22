@@ -1,6 +1,7 @@
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
 import type { TerminalNotice } from '@proj-airi/stage-shared/terminal-approval'
+import type { ChatSendPayload } from '@proj-airi/stage-ui/stores/chat'
 
 import { defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
@@ -10,6 +11,7 @@ import { createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/da
 import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { useCardRuntimeStore } from '@proj-airi/stage-ui/stores/chat/card-runtime'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
@@ -89,7 +91,8 @@ async function setup() {
 
   /** Admits the oldest waiting notice, as the mind does once pacing allows it, and waits for its turn to end. */
   async function admit() {
-    await vi.waitFor(() => expect(waiting).not.toHaveLength(0))
+    // The wake of a card fires after a second at the earliest.
+    await vi.waitFor(() => expect(waiting).not.toHaveLength(0), { timeout: 5_000 })
     const request = waiting.shift()!
     await situation.speak(request.turnId, { kind: 'notice', request })
     await vi.waitFor(() => expect(chat.activeTurns).toHaveLength(0))
@@ -250,6 +253,92 @@ describe('request origin of a turn that a card started', () => {
 
     await chat.send({ sessionId, text: 'Now you.', messageId: 'typed-later' })
     expect(await rerunWithoutSource('typed-later')).toEqual([undefined])
+  })
+
+  /** A card that sets a wake for `arm` and reports when it fires. `press` sends a message of the owner. */
+  const boardModule = `export const cards = { board: {
+    view: () => h('p', {}, 'Board'),
+    on: event => event.name === 'arm'
+      ? { update: { state: { armed: true } }, wake: { after: 1000, name: 'due' } }
+      : event.name === 'due' ? { report: 'Time is up.', end: true } : { update: { state: { pressed: true } }, send: 'Clean up.' },
+  } }`
+
+  /** Adds the recipe Timer, whose cards keep the mode of the session for commands, and the calls of its card tools. */
+  async function setupTimer() {
+    const context = await setup()
+    const { pinia, recipes, sessions, sessionId, chat } = context
+    const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module: boardModule, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
+    await recipes.add({ ...fields, enabled: true })
+    const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
+    await recipes.update(id, { ...fields, keepsSessionMode: ['terminal'] })
+    const kind = `recipe/${id}/board`
+
+    /** Runs a turn in which the model calls the card tools in order. */
+    async function turn(sentByCard: ChatSendPayload['sentByCard'], calls: Array<['builtIn_showPart' | 'builtIn_cardEvent', Record<string, unknown>]>) {
+      vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+        const tools = typeof options?.tools === 'function' ? await options.tools() : options?.tools
+        for (const [index, [toolName, input]] of calls.entries()) {
+          const toolCallId = `call-${index}`
+          const args = JSON.stringify(input)
+          await options?.onStreamEvent?.({ type: 'tool-call', toolCallId, toolCallType: 'function', toolName, args })
+          const result = await tools!.find(tool => tool.function.name === toolName)!.execute(input, { toolCallId, messages: [] })
+          await options?.onStreamEvent?.({ type: 'tool-result', toolCallId, result: String(result) })
+        }
+        await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+        await options?.onStreamEvent?.({ type: 'finish' })
+      })
+      await chat.send({ sessionId, text: 'Go.', ...(sentByCard ? { sentByCard } : {}) })
+    }
+    /** The part of the card, as the database holds it for the next start. */
+    async function storedPart() {
+      const { messages } = (await sessions.exportSessions()).sessions[sessionId]!
+      return messages.flatMap(message => message.role === 'assistant' ? message.slices : []).find(slice => slice.type === 'part')
+    }
+    return { ...context, kind, turn, storedPart, timer: { source: 'card:Timer', recipeId: id } }
+  }
+
+  // ROOT CAUSE:
+  // A turn that a card of one recipe started could show a card of another recipe, or send it an event. The later report
+  // of that card named only its own recipe, so it ran with a grant that the owner gave for other work.
+  it('keeps no lane for the report of a card that a turn of another recipe sent an event', async () => {
+    const { kind, turn, storedPart, timer, admit } = await setupTimer()
+    await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
+    expect(await storedPart()).not.toHaveProperty('mixed')
+
+    await turn(card, [['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }]])
+    expect(await storedPart()).toMatchObject({ mixed: true, wake: { name: 'due' } })
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+  })
+
+  it.each([
+    { by: 'the owner', sender: () => undefined, mixed: false },
+    { by: 'a card of its own recipe', sender: (own: NonNullable<ChatSendPayload['sentByCard']>) => own, mixed: false },
+    { by: 'a marked card of its own recipe', sender: (own: NonNullable<ChatSendPayload['sentByCard']>) => ({ ...own, mixed: true as const }), mixed: true },
+    { by: 'a card of another recipe', sender: () => card, mixed: true },
+  ])('marks the report of a card that a turn of $by showed: $mixed', async ({ sender, mixed }) => {
+    const { kind, turn, storedPart, timer, admit } = await setupTimer()
+    await turn(sender(timer), [
+      ['builtIn_showPart', { kind, data: '{}', text: 'Board' }],
+      ['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }],
+    ])
+    expect((await storedPart())).toEqual(mixed ? expect.objectContaining({ mixed: true }) : expect.not.objectContaining({ mixed: true }))
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, ...(mixed ? { mixed: true } : { keeps: ['terminal'] }) })
+  })
+
+  it('keeps the mark through a press of the card, its message, and a terminal result', async () => {
+    const { pinia, chat, sessions, sessionId, kind, turn, storedPart, timer, admit, settle } = await setupTimer()
+    await turn(card, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
+    const reply = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'assistant')!
+    const { id: partId } = (await storedPart())!
+    const pressed = await useCardRuntimeStore(pinia).dispatch({ sessionId, messageId: reply.id!, partId, kind }, { name: 'press' }, 'hand')
+    expect(pressed).toMatchObject({ status: 'done', hand: { send: 'Clean up.', mixed: true } })
+    expect(await storedPart()).toMatchObject({ state: { pressed: true }, mixed: true })
+
+    const origin = { kind: 'card', recipeId: timer.recipeId, mixed: true }
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: { ...timer, mixed: true } })
+    expect(requestOf('press')?.origin).toEqual(origin)
+    await settle('press', { recipeId: timer.recipeId, mixed: true })
+    expect(requestOf(await admit())?.origin).toEqual(origin)
   })
 
   it('leaves the origin out for the words of the owner', async () => {
