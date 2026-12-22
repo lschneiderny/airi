@@ -9,6 +9,16 @@ For check selection, see the [testing guide](../../../docs/ai/context/testing.md
 
 Do not add tests for pure prose or assertions that only restate setup and constants. Do not rely on smoke-only tests.
 
+## Keep Bar
+
+Every change needs proof. A permanent test has to earn its place: keep a new one only when it clears all three.
+
+1. It fails without the change.
+2. No existing test can be extended to cover the behavior.
+3. It guards saved data or its deletion, approvals or unprompted actions, a provider protocol, a measured motion limit, or a case where another project rule asks for a test, such as `enforce-rules-for-ui-tests` or `enforce-rules-for-pinia-synced`.
+
+When it does not clear the bar, delete it, put its result in the pull request or commit body, and write `Tests kept: none`.
+
 ## Regression Coverage
 
 - When practical, reproduce the reported failure before changing production code. Confirm it fails for the reported reason.
