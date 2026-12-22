@@ -5,12 +5,12 @@ import type { LibraryBodyVolume } from '@proj-airi/motion-driver-humanoid/librar
 import type { BodyBone, BodyCollider } from '@proj-airi/motion-driver-humanoid/performance'
 import type { Vec3 } from '@proj-airi/motion-driver-humanoid/types'
 import type { LibraryBone, Vec3 as LibraryVec3 } from '@proj-airi/motion-library'
-import type { Object3D, SkinnedMesh } from 'three'
+import type { SkinnedMesh } from 'three'
 
 import { VRMSpringBoneColliderShapeCapsule, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm'
 import { armTestCapsules, armTestSamples, buildBodyModel, summariseBodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
 import { colliderDistance } from '@proj-airi/motion-driver-humanoid/performance'
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import { Euler, Matrix4, Object3D, Quaternion, Vector3 } from 'three'
 
 import { facingFlip } from './library'
 
@@ -260,6 +260,12 @@ export class VRMArms {
   private readonly world = new Matrix4()
   private readonly local = new Vector3()
   private readonly normal: Vec3 = { x: 0, y: 0, z: 0 }
+  /** The nodes a measurement reads, set on the first one: raw bones, volume bones, head colliders and cloth joints. */
+  private reads: readonly Object3D[] | null = null
+  /** Scratch for `refresh`, kept so a measurement allocates no list. */
+  private readonly order: Object3D[] = []
+  private readonly path: Object3D[] = []
+  private readonly seen = new Set<Object3D>()
 
   /** `springs` are the model's spring bones, or null without them. Call while the model stands in its rest pose. */
   constructor(private readonly vrm: VRMCore, private readonly springs: VRMArmSprings | null) {
@@ -367,7 +373,8 @@ export class VRMArms {
     if (!model || model.volumes.length === 0)
       return null
     const { raw } = this.data
-    this.vrm.scene.updateMatrixWorld(true)
+    this.reads ??= [...new Set([...Object.values(raw).flatMap(node => node ?? []), ...model.volumes.map(volume => volume.node), ...this.head.map(collider => collider.node), ...this.cloth.map(joint => joint.node)])]
+    this.refresh(this.reads)
     this.toScene.copy(this.vrm.scene.matrixWorld).invert()
     const position = (node: Object3D | undefined): Vector3 | null => node ? new Vector3().setFromMatrixPosition(node.matrixWorld).applyMatrix4(this.toScene) : null
     const hips = position(raw.hips)
@@ -405,6 +412,48 @@ export class VRMArms {
       correctionDeg: null,
       bodyModel: { ...model.summary, armCollisions: null },
     }
+  }
+
+  /**
+   * Brings the world matrices of `reads` up to date as `vrm.scene.updateMatrixWorld(true)` leaves them: `vrm.scene` and
+   * each node on the way from it to a read node, parents first, each recomputed from its own transform by the step that
+   * traversal takes on every node. The ways are walked on every call, so a new pose, a moved root or ancestor, a spring,
+   * a constraint, a clip, a hand-set matrix or a node moved to another parent is always read as it now stands. Nodes
+   * above `vrm.scene`, and a node outside it, are left as they are, as that traversal leaves them. When the scene or a
+   * node on the way has its own `updateMatrixWorld`, the whole traversal runs instead, so that update still runs. Nodes
+   * no measurement reads, such as the meshes, hair and fingers, keep their matrices until the next whole-scene update of
+   * the frame.
+   */
+  private refresh(reads: readonly Object3D[]): void {
+    const scene = this.vrm.scene
+    const { order, path, seen } = this
+    order.length = 0
+    seen.clear()
+    order.push(scene)
+    seen.add(scene)
+    for (const node of reads) {
+      path.length = 0
+      let at: Object3D | null = node
+      while (at && !seen.has(at)) {
+        path.push(at)
+        at = at.parent
+      }
+      if (!at)
+        continue
+      for (let k = path.length - 1; k >= 0; k--) {
+        seen.add(path[k])
+        order.push(path[k])
+      }
+    }
+    for (const node of order) {
+      if (node.updateMatrixWorld !== Object3D.prototype.updateMatrixWorld) {
+        scene.updateMatrixWorld(true)
+        return
+      }
+    }
+    // The base step, not a subclass's own `updateWorldMatrix`: the traversal calls only `updateMatrixWorld`.
+    for (const node of order)
+      Object3D.prototype.updateWorldMatrix.call(node, false, false, true)
   }
 
   /** Deepest overlap of any sample's sphere with a head collider, in the scene frame, 0 when clear. */

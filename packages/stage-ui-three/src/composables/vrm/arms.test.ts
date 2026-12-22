@@ -214,6 +214,41 @@ describe('vRMArms', () => {
     expect(arms.measure(OPTIONS)!.clothContact!.left).toBe(0)
   })
 
+  it('reads a hand-set matrix, a bone moved to another parent and a node\'s own matrix update as a whole-scene update would', () => {
+    const { vrm, nodes } = createSkinnedRig()
+    const arms = new VRMArms(vrm, null)
+    arms.measure(OPTIONS)
+    const settled = () => {
+      vrm.scene.updateMatrixWorld(true)
+      return arms.measure(OPTIONS)
+    }
+    // A hand-set matrix swings the left arm in across the hips.
+    const upper = nodes.leftUpperArm!
+    upper.matrixAutoUpdate = false
+    upper.matrix.compose(upper.position, new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -110 * Math.PI / 180), upper.scale)
+    const handSet = arms.measure(OPTIONS)!
+    expect(handSet.penetration.left).toBeGreaterThan(0.01)
+    expect(handSet).toEqual(settled())
+    // The right forearm moved onto the hips, its elbow beside them.
+    const forearm = nodes.rightLowerArm!
+    forearm.position.set(-0.12, 0.1, 0)
+    nodes.hips!.add(forearm)
+    const moved = arms.measure(OPTIONS)!
+    expect(moved.penetration.right).toBeGreaterThan(0)
+    expect(moved).toEqual(settled())
+    // A node with its own update keeps running it, and the reading still follows the pose.
+    let ownUpdates = 0
+    nodes.spine!.updateMatrixWorld = function (force?: boolean) {
+      ownUpdates++
+      Bone.prototype.updateMatrixWorld.call(this, force)
+    }
+    upper.matrixAutoUpdate = true
+    hang(nodes, 'left', 45)
+    const own = arms.measure(OPTIONS)!
+    expect(ownUpdates).toBe(1)
+    expect(own.penetration.left).toBe(0)
+  })
+
   it('reports nothing rather than a clear arm when the meshes give no body to measure', () => {
     const { vrm } = createSkinnedRig('1', { trunk: false })
     expect(new VRMArms(vrm, null).measure(OPTIONS)).toBeNull()
