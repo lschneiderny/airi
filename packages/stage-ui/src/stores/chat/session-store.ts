@@ -961,13 +961,15 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       return ensureActivePromise
     ensureActivePromise = (async () => {
       const currentUserId = 'local'
+      // The index loads without a character too, because an export reads every stored session from it.
+      if (!index.value || index.value.userId !== currentUserId)
+        await loadIndexForUser(currentUserId)
+
+      // Read after the load: the first character can be selected while it runs.
       const characterId = getCurrentCharacterId()
       // The card store selects a character in `initialize`. Before that, no conversation is open.
       if (!characterId)
         return ''
-
-      if (!index.value || index.value.userId !== currentUserId)
-        await loadIndexForUser(currentUserId)
 
       // This function resolves the session for the window that asked, and that window selects the returned id.
       // It runs in the leader, so it must not write the selection here: the leader window can show another session.

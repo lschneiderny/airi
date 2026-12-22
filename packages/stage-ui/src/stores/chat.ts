@@ -338,7 +338,8 @@ export const useChatStore = defineStore('chat', () => {
   /**
    * The prompt segments of a session: the composer's segments for its persona, plus what the session itself adds.
    * A recipe's own session adds the recipe's steps after the identity. They stay the same there, so its prefix stays
-   * cacheable. A session that draws reply cards or asks questions adds when to do so.
+   * cacheable. A session that draws reply cards or asks questions adds when to do so, except in an unprompted turn,
+   * which carries neither tool.
    */
   function sessionPromptSegments(sessionId: string, input: Omit<ChatPromptInput, 'characterId' | 'cardSupplement' | 'toolGuidance' | 'recipeProposals'> = {}) {
     const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
@@ -353,8 +354,8 @@ export const useChatStore = defineStore('chat', () => {
       // An unprompted turn carries no tool that asks the owner, so its prompt offers none.
       memoryApprovals: input.memoryApprovals ?? (!input.unprompted && asksApprovals(sessionId)),
       toolGuidance: [
-        drawsCards(sessionId) ? composeDrawCardPrompt(toolCards.replyCardFrequency, { askQuestions: asksQuestions(sessionId) }).trim() : '',
-        asksQuestions(sessionId) ? composeAskQuestionsPrompt().trim() : '',
+        !input.unprompted && drawsCards(sessionId) ? composeDrawCardPrompt(toolCards.replyCardFrequency, { askQuestions: asksQuestions(sessionId) }).trim() : '',
+        !input.unprompted && asksQuestions(sessionId) ? composeAskQuestionsPrompt().trim() : '',
         proposesRecipes ? composeRecipeProposalPrompt().trim() : '',
       ].filter(Boolean).join('\n\n'),
     })
