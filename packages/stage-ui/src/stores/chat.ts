@@ -1679,6 +1679,14 @@ export const useChatStore = defineStore('chat', () => {
     abort: AbortController
     request: ReturnType<typeof runtime.submit>
   }>()
+  // The one reaction of the chat to a stage switch. A line that a character started herself ends when she leaves the
+  // stage, whether it is prepared, queued, or generating. A stored notice stays stored, as after a user send.
+  watch(() => runtimeConfig.resolveStageCharacter()?.characterId, () => {
+    for (const { origin, sessionId, turnId } of requests.values()) {
+      if (origin === 'unprompted' && !chatSession.isStageSession(sessionId))
+        void cancelTurn({ sessionId, turnId })
+    }
+  }, { flush: 'sync' })
   // One Retry owns the cut and its rollback until the new user message is stored.
   const retryHistoryWrites = new Map<string, { key: string, released: Promise<void>, abort: AbortController }>()
 

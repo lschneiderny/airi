@@ -4186,6 +4186,39 @@ describe('chat store contract', () => {
       expect([...sessionMessages['session-1'], ...sessionMessages['session-2'] ?? []].some(message => message.id === 'late-line')).toBe(false)
     })
 
+    it.each(['generating', 'queued'] as const)('ends a %s line when its character leaves the stage, and no other turn', async (state) => {
+      const signals: AbortSignal[] = []
+      const release = Promise.withResolvers<void>()
+      const answered = async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+        await release.promise
+        await options.onStreamEvent?.({ type: 'text-delta', text: 'Sure.' })
+        await options.onStreamEvent?.({ type: 'finish' })
+      }
+      llmStreamMock.mockImplementation(state === 'queued' ? answered : holdUntilAborted(signals))
+      const chat = captureChatControls()
+      const store = useChatStore()
+      const user = state === 'queued' ? store.send({ sessionId: 'session-1', text: 'hi alice' }) : undefined
+      if (user)
+        await vi.waitFor(() => expect(llmStreamMock).toHaveBeenCalledOnce())
+
+      const line = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'left-line' })
+      if (state === 'queued')
+        await vi.waitFor(() => expect(store.pendingQueuedSendCount).toBe(1))
+      else
+        await vi.waitFor(() => expect(signals).toHaveLength(1))
+      stageCard.value = 'bob'
+
+      expect(await line).toEqual({ status: 'cancelled' })
+      expect(sessionMessages['session-1'].some(message => message.id === 'left-line')).toBe(false)
+      release.resolve()
+      await user
+      expect(llmStreamMock).toHaveBeenCalledOnce()
+      // The reply to the user goes on after the switch.
+      expect(sessionMessages['session-1'].slice(1)).toMatchObject(user
+        ? [{ role: 'user', content: 'hi alice' }, { role: 'assistant', content: 'Sure.' }]
+        : [])
+    })
+
     it('extracts threads with the provider and model of the session\'s character', async () => {
       cardSelections.set('bob', { provider: 'bob-provider', model: 'bob-model' })
       const chat = captureChatControls()
