@@ -8,6 +8,14 @@ operations:
   ready: Resources ready
   preparing: Preparing model files
   failed: Model download failed
+startup-screen:
+  preparing:
+    title: Preparing your data
+    description: The first start after an update can take a few minutes. Keep AIRI open.
+  failed:
+    title: AIRI could not open your data
+    description: Your data is still on this device. Make sure that the disk has free space, then try again.
+    retry: Try again
 docs:
   theme:
     navbar:

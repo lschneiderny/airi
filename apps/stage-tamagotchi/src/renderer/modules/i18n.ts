@@ -1,14 +1,15 @@
 import messages from '@proj-airi/i18n/locales'
 
 import { createFallbackOptions, resolveSupportedLocale } from '@proj-airi/i18n'
-import { defineProfileSetting, getProfileSettingValue } from '@proj-airi/stage-shared/storage'
+import { ANTI_FOUC_STORAGE_KEYS, defineProfileSetting, getProfileSettingValue } from '@proj-airi/stage-shared/storage'
 import { createI18n } from 'vue-i18n'
 
 // The settings that this module reads and writes.
 defineProfileSetting('app', 'language', { syncGroup: 'preferences', mirror: 'settings/language' })
 
 function getLocale() {
-  let language = getProfileSettingValue<string>('app.language')
+  // This module loads before the client databases open, so the startup screen takes the language from the mirror.
+  let language = getProfileSettingValue<string>('app.language') || localStorage.getItem(ANTI_FOUC_STORAGE_KEYS.language)
 
   if (!language) {
     // Fallback to browser language

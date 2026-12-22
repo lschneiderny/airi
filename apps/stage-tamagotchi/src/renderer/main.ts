@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import { autoAnimatePlugin } from '@formkit/auto-animate/vue'
 import { errorMessageFrom } from '@moeru/std'
 import { PiniaColada } from '@pinia/colada'
+import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { settingsSearchModules } from '@proj-airi/stage-pages/settings-search'
 import { backdropSurfaceHostKey } from '@proj-airi/stage-ui/composables/backdrop-surface'
@@ -27,7 +28,8 @@ import { createMainProcessDataDeletion } from './composables/main-process-data-d
 import { createWindowBackdropHost } from './composables/window-backdrop'
 import { i18n } from './modules/i18n'
 import { mountRenderer } from './startup'
-import { resolveRendererWindowContext } from './window-context'
+import { showStartupScreen } from './startup-screen'
+import { resolveInitialRendererRoutePath, resolveRendererWindowContext } from './window-context'
 
 import '@unocss/reset/tailwind.css'
 import 'splitpanes/dist/splitpanes.css'
@@ -75,6 +77,7 @@ if (import.meta.env.DEV && windowContext.motionQaBridge) {
 
 const goNetwork = installGoNetwork()
 const getLegacyArtistryConfig = useElectronEventaInvoke(electronAppGetLegacyArtistryConfig)
+const setIgnoreMouseEvents = useElectronEventaInvoke(electron.window.setIgnoreMouseEvents)
 
 /** The app routes with layouts. A window that hosts the fullscreen mode also routes the surfaces under its own page. */
 function windowRoutes(appRoutes: RouteRecordRaw[]) {
@@ -115,8 +118,20 @@ async function mount(profileId: string) {
   }, '#app')
 }
 
+/** The windows that main creates click-through. Their pages turn that off over what they draw. */
+const clickThroughRoutes = ['/stage', '/chat-floating']
+
 async function start() {
-  const profile = await openClientData({ leadership: windowContext.leadership, goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig })
+  const profile = await showStartupScreen(
+    () => openClientData({ leadership: windowContext.leadership, goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig }),
+    '#app',
+    {
+      reload: () => window.location.reload(),
+      setClickThrough: clickThroughRoutes.includes(resolveInitialRendererRoutePath('/'))
+        ? ignore => setIgnoreMouseEvents([ignore, { forward: true }])
+        : undefined,
+    },
+  )
   await mount(profile.id)
 }
 

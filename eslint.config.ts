@@ -341,6 +341,8 @@ export default defineConfig({
     'packages/stage-ui/src/persistence/state-registry.ts',
     'packages/stage-ui/src/libs/retired-account.ts',
     'apps/stage-tamagotchi/src/renderer/bridges/opencode-go-migration.ts',
+    // The startup screen shows before the client databases open, so its language comes from the first-paint mirror.
+    'apps/stage-tamagotchi/src/renderer/modules/i18n.ts',
   ],
   rules: {
     'no-restricted-globals': ['error', {
