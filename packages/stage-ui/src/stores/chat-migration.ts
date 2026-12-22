@@ -113,16 +113,27 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     return ids
   })
 
-  /** Records a batch, and resolves once it is stored. */
-  async function saveBatch(batch: MigrationBatch) {
-    batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] }]
-    await nextTick()
-  }
-
   /** The list as it is stored. The copy of this window follows another window only after its storage event. */
   async function storedBatches(): Promise<MigrationBatch[]> {
     await nextTick()
     return JSON.parse(localStorage.getItem(batchesKey) ?? '[]')
+  }
+
+  /**
+   * Changes the stored list, and resolves once it is stored. Two windows can change different imports at the same time,
+   * so each change starts from the stored list and holds one lock for all imports.
+   */
+  function updateBatches(change: (stored: MigrationBatch[]) => MigrationBatch[]) {
+    return withLock('airi:chat-import-list', async () => {
+      batches.value = change(await storedBatches())
+      await nextTick()
+    })
+  }
+
+  /** Records a batch, and resolves once it is stored. */
+  function saveBatch(batch: MigrationBatch) {
+    const record = { ...batch, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] }
+    return updateBatches(stored => [...stored.filter(item => item.id !== batch.id), record])
   }
 
   /**
@@ -217,7 +228,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       if (!batch)
         return
       await useChatMigrationStore(pinia).removeContent({ id: batchId, characterIds: batch.characterIds, memoryIds: batch.memoryIds })
-      batches.value = (await storedBatches()).filter(item => item.id !== batchId)
+      await updateBatches(stored => stored.filter(item => item.id !== batchId))
     }))
   }
 

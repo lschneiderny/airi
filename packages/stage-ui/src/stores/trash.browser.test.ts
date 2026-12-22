@@ -2,6 +2,7 @@ import type { ImportedChat } from '@proj-airi/chat-importers'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { MigrationPlan } from '../libs/chat-migration'
+import type { MigrationBatch } from './chat-migration'
 
 import { PiniaColada } from '@pinia/colada'
 import { DEFAULT_CHARACTER_PROFILE, initialCharacterState } from '@proj-airi/stage-shared/character-state'
@@ -499,6 +500,29 @@ describe('the undo of a chat import', () => {
     await settings.migration.remove(batch.id)
 
     expect(removeMemories).not.toHaveBeenCalled()
+  })
+
+  // ROOT CAUSE:
+  // Each window wrote the whole list of imports from its own copy, which follows another window only after an event. An
+  // import or an undo erased the record that another window had just written, so the owner could not undo that import.
+  it('keeps the record that another window writes while an import runs, and while its undo runs', async () => {
+    const { settings } = await createWindows()
+    const listed = () => (JSON.parse(localStorage.getItem('chat-migration/batches')!) as MigrationBatch[]).map(item => item.id)
+    // A write in the same document sends no storage event, so the copy of the window stays old.
+    const recordElsewhere = (id: string) => {
+      const stored: MigrationBatch[] = JSON.parse(localStorage.getItem('chat-migration/batches')!)
+      localStorage.setItem('chat-migration/batches', JSON.stringify([...stored, { id, source: 'claude', importedAt: 1, characterIds: ['luna'], memoryIds: [] }]))
+    }
+
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' }, ({ done }) => {
+      if (done === 1)
+        recordElsewhere('elsewhere')
+    })
+    expect(listed().sort()).toEqual([batch.id, 'elsewhere'].sort())
+
+    recordElsewhere('later')
+    await settings.migration.remove(batch.id)
+    expect(listed()).toEqual(['elsewhere', 'later'])
   })
 
   // ROOT CAUSE:
