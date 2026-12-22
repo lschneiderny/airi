@@ -65,7 +65,7 @@ function fixture(projectToProvider = false) {
         commitAssistantMessage: async (id, message) => { messages[id].push(message) },
         getSessionGeneration: () => 1,
       },
-      context: { ingest: vi.fn(), snapshot: () => ({}) },
+      context: { snapshot: () => ({}) },
       foregroundStream: { patch: vi.fn(), reset: vi.fn() },
       llm: { stream },
       getActiveSessionId: () => 'session-b',

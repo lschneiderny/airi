@@ -158,7 +158,7 @@ describe('chat to computer use integration with simulated network and OS boundar
         },
         commitAssistantMessage: async (id, message) => { history(id).push(message) },
       },
-      context: { ingest: vi.fn(), snapshot: () => ({}) },
+      context: { snapshot: () => ({}) },
       foregroundStream: { patch: vi.fn(), reset: vi.fn() },
       llm,
       getActiveSessionId: () => activeSession.value,
