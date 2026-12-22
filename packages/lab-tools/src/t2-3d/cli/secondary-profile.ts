@@ -21,7 +21,7 @@ import { captureSolver, SOLVER_METHODS } from '../secondary-profile/instrument'
 import { countWork, inputDigest, outputDigest, replayCapture } from '../secondary-profile/replay'
 import { buildProfileReport, particleGroups, rawTimings } from '../secondary-profile/report'
 
-const usage = 'Usage: lab:motion3d secondary-profile --model <pmx> --scenario <id> [--seed <n>] [--seconds <s>] [--warmup <s>] [<recipe knobs>] [--repeats <n>] [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d secondary-profile --model <pmx> --scenario <id> [--seed <n>] [--seconds <s>] [--warmup <s>] [<recipe knobs>] [--repeats <n>] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-profile/report.json'
 const DEFAULT_REPEATS = 5
 

@@ -15,7 +15,7 @@ import { readStand, STAND_KEYS, standLegs, standMeasure } from '../stand/read'
 import { readStandSources, STAND_SOURCE_IDS } from '../stand/sources'
 import { takeFromTrace } from '../stand/take'
 
-const USAGE = 'Usage: lab:motion3d stand fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d stand <standing run directory>... [--table]'
+export const usage = 'Usage: lab:motion3d stand fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d stand <standing run directory>... [--table]'
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name)
@@ -77,7 +77,7 @@ export async function standMotion3d(args: readonly string[], context: Motion3dCl
       return await writeFit(from, out, manifestOption, context)
     if (rest.length && rest[0] !== 'fit' && rest.every(arg => !arg.startsWith('-')) && from === undefined && out === undefined && manifestOption === undefined)
       return await readRuns(rest, table, context)
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   catch (error) {

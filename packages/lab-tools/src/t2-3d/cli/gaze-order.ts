@@ -11,9 +11,11 @@ import { loadBands } from '../gate/load'
 import { GateRefusal } from '../gate/refusals'
 import { formatGazeOrderReport, GazeOrderRefusal, gazeOrderReport } from '../gaze-order'
 
+export const usage = 'lab:motion3d report gaze-order <run directory>'
+
 export async function gazeOrderMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   if (args.length !== 1 || args[0].startsWith('-')) {
-    console.error('Usage: lab:motion3d report gaze-order <run directory>')
+    console.error(`Usage: ${usage}`)
     return 2
   }
   const dir = resolve(context.cwd, args[0])

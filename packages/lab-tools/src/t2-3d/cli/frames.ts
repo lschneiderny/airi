@@ -27,7 +27,7 @@ import { availableChannels, drawFrames, frameAt, FRAMES_LIMITS, framesSummarySch
 import { frameRigFromMMD, localPoses } from '../frames/model'
 import { FramePoseRefusal, neededBones, poseFrame } from '../frames/pose'
 
-const usage = 'Usage: lab:motion3d frames <run directory> --model <pmx> (--at <t>[,<t>...] | --window <from>:<to> [--hz <n>] | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--hz <n>]) [--views front,side] [--focus <traced bone> [--span <model units>]] [--channels <name>[,<name>...]] --out <directory>'
+export const usage = 'Usage: lab:motion3d frames <run directory> --model <pmx> (--at <t>[,<t>...] | --window <from>:<to> [--hz <n>] | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--hz <n>]) [--views front,side] [--focus <traced bone> [--span <model units>]] [--channels <name>[,<name>...]] --out <directory>'
 /** A re-run must reproduce every stored rotation to this turn, else its untraced bones would not belong to the reviewed run. */
 const RERUN_TOLERANCE_DEG = 0.001
 /** Largest turn between a traced bone posed from the trace and the same bone in the re-run, on the drawn frames. */

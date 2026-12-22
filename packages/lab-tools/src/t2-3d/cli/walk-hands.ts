@@ -16,7 +16,7 @@ import { readManifest } from '../reference/manifest'
 import { bothHands, bothTurns, fitWalkHands, HAND_TURNS, readWalkHandsFit, takeOf, WALK_HAND_KEYS, WALK_HANDS_CLIPS_FILE } from '../walk-hands/fit'
 import { HAND_SIDES, readHangingHands, readWalkHands, WALK_HAND_SERIES } from '../walk-hands/read'
 
-const USAGE = [
+export const usage = [
   'Usage: lab:motion3d walk-hands <walk run directory>...',
   '       lab:motion3d walk-hands fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]',
   '       lab:motion3d walk-hands hanging <run directory>...',
@@ -130,7 +130,7 @@ export async function walkHandsMotion3d(args: readonly string[], context: Motion
     const hanging = rest[0] === 'hanging'
     const dirs = hanging ? rest.slice(1) : rest
     if (!dirs.length || dirs[0] === 'fit' || dirs.some(dir => dir.startsWith('-')) || from || out || manifestOption) {
-      console.error(USAGE)
+      console.error(usage)
       return 2
     }
     const fit = readWalkHandsFit()

@@ -10,7 +10,7 @@ import * as v from 'valibot'
 
 import { verdictFileSchema } from '../verdicts'
 
-const usage = 'Usage: lab:motion3d verdicts <verdict file or folder>... [--fail-on <status>[,<status>...]] (default FAIL,REFUSED; folders contribute every *.json file directly inside them that is a verdict file)'
+export const usage = 'Usage: lab:motion3d verdicts <verdict file or folder>... [--fail-on <status>[,<status>...]] (default FAIL,REFUSED; folders contribute every *.json file directly inside them that is a verdict file)'
 const DEFAULT_FAIL_ON = ['FAIL', 'REFUSED']
 
 /**

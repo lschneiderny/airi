@@ -10,6 +10,8 @@ import { MotionTraceRefusal } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadRun, ReportUsageError } from '../reports/report'
 import { formatWalkStyle, formatWalkStyleTable, WALK_STYLE_MEASURES, WALK_STYLE_VERSION, walkStyleReading } from '../reports/walk-style'
 
+export const usage = 'lab:motion3d report walk-style <run directory>...'
+
 /**
  * `lab:motion3d report walk-style <run>...`: the walk style measures of each run beside the human range. It measures and
  * never judges, so it records no verdict. One run prints the long form; several print one row per run. Each run gets
@@ -17,7 +19,7 @@ import { formatWalkStyle, formatWalkStyleTable, WALK_STYLE_MEASURES, WALK_STYLE_
  */
 export async function walkStyleMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   if (!args.length || args.some(arg => arg.startsWith('-'))) {
-    console.error('Usage: lab:motion3d report walk-style <run directory>...')
+    console.error(`Usage: ${usage}`)
     return 2
   }
   try {
