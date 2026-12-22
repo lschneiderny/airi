@@ -440,8 +440,9 @@ function applyTouch(draft: Draft, o: TouchObservation, at: number): void {
 /**
  * Folds one self observation. A start replaces the activity in progress, which then counts as ended at that moment;
  * a momentary start never replaces a sleep or a sit, which goes on around it. An end closes the matching activity in
- * progress; without one it records a momentary activity of length 0. An observation older than the activity it would
- * replace or close is dropped.
+ * progress; inside another one it records a momentary activity of length 0. An end while nothing is in progress is
+ * dropped, because its start belongs to a character who left the stage: her body reports it when it goes. Only a thought
+ * that she held back has no start. An observation older than the activity it would replace or close is dropped.
  */
 function applySelf(draft: Draft, o: SelfObservation, at: number): void {
   if (!SELF_ACTIVITIES.has(o.activity) || (o.phase !== 'start' && o.phase !== 'end'))
@@ -462,6 +463,8 @@ function applySelf(draft: Draft, o: SelfObservation, at: number): void {
     draft.self = { current: { activity: o.activity, label, sinceMs: at }, recent: recent.slice(0, SELF_RECENT_MAX) }
     return
   }
+  if (current === null && o.activity !== 'held-back')
+    return
   if (current !== null && current.activity === o.activity)
     close(current)
   else
