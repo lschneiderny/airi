@@ -432,6 +432,24 @@ describe('chat session synchronization', () => {
     expect(vi.mocked(chatSessionsRepo.saveIndex).mock.lastCall?.[0].characters['background-character']).toBeUndefined()
   })
 
+  // The record of a deleted chat goes before the index saves, so a failed save leaves the chat in the stored index.
+  it('shows a listed chat without a record as an empty chat after a restart, and deletes it', async () => {
+    const context = createSyncedContext(`chat-without-record:${crypto.randomUUID()}`, 'leader-only')
+    await vi.waitFor(() => expect(context.runtime.isLeader()).toBe(true))
+    const meta: ChatSessionMeta = { sessionId: 'half-deleted', userId: 'local', characterId: 'background-character', createdAt: 1, updatedAt: 1, summary: { firstText: 'Hi' } }
+    vi.mocked(chatSessionsRepo.getIndex).mockResolvedValueOnce({ userId: 'local', characters: { 'background-character': { activeSessionId: meta.sessionId, sessions: { [meta.sessionId]: meta } } } })
+    const store = useChatSessionStore(context.pinia)
+    await store.initialize()
+
+    expect(await store.loadSession(meta.sessionId)).toBe(true)
+    expect(store.getSessionMessages(meta.sessionId)).toEqual([])
+
+    await store.deleteSessions([meta.sessionId], { leaveEmpty: true })
+
+    expect(store.sessionMetas[meta.sessionId]).toBeUndefined()
+    expect(vi.mocked(chatSessionsRepo.saveIndex).mock.lastCall?.[0].characters['background-character']).toBeUndefined()
+  })
+
   it('does not save a chat again when its messages change while its record is deleted', async () => {
     const leaderContext = createSyncedContext(`chat-delete-race:${crypto.randomUUID()}`, 'leader-only')
     await vi.waitFor(() => expect(leaderContext.runtime.isLeader()).toBe(true))

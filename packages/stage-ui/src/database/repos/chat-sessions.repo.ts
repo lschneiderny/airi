@@ -81,12 +81,15 @@ export const chatSessionsRepo = {
   },
 
   // Cleanup
-  /** Assets that no other session owns are deleted with the session. */
+  /**
+   * Assets that no other session owns are deleted with the session. The record goes last, so a deletion that fails
+   * keeps a session that a second call deletes.
+   */
   async deleteSession(sessionId: string) {
     await withSessionLock(sessionId, async () => {
-      await storage.removeItem(`local:chat/sessions/${sessionId}`)
       ownedAssets.delete(sessionId)
       await chatAssetsRepo.releaseOwner(sessionId)
+      await storage.removeItem(`local:chat/sessions/${sessionId}`)
     })
   },
 

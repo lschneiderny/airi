@@ -71,3 +71,19 @@ it('does not bring back a chat that is deleted while its images move into the as
   expect(await storage.getItemRaw(key)).toBeNull()
   expect(await assetIds()).toEqual([])
 })
+
+// ROOT CAUSE:
+// The record went before its assets. When the assets failed, nothing named the session any more, so they stayed for good.
+it('keeps the chat when its images cannot be deleted, so a second deletion removes both', async () => {
+  const { sessionId } = await saveOldChat()
+  await chatSessionsRepo.getSession(sessionId)
+  expect(await assetIds()).toHaveLength(1)
+  vi.spyOn(chatAssetsRepo, 'releaseOwner').mockRejectedValueOnce(new Error('The storage failed'))
+
+  await expect(chatSessionsRepo.deleteSession(sessionId)).rejects.toThrow('The storage failed')
+  expect(await chatSessionsRepo.getSession(sessionId)).not.toBeNull()
+
+  await chatSessionsRepo.deleteSession(sessionId)
+  expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
+  expect(await assetIds()).toEqual([])
+})
