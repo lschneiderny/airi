@@ -306,6 +306,7 @@ vi.mock('../../chat/session-store', () => ({
     characterMembersOf: () => [],
     getSessionGenerationValue: () => currentGeneration,
     ensureBoundSession: async (binding: string) => `bound:${binding}`,
+    isStageSession: (sessionId: string) => sessionId === 'session-1',
     getSessionMessagesIfLoaded: (sessionId: string) => storedSessionMessages[sessionId],
     refreshSession: (sessionId: string) => refreshSessionMock(sessionId),
   }),
@@ -770,6 +771,33 @@ describe('context bridge contract', () => {
         text: 'input weather',
       }),
     ])
+
+    await store.dispose()
+  })
+
+  it('keeps the context updates of an input for another character out of the situation, and sends them with the message', async () => {
+    const situation = initializeSituation(true)
+    consciousness.activeProvider = 'mock-provider'
+    consciousness.activeModel = 'mock-model'
+    getProviderInstanceMock.mockResolvedValueOnce({})
+    const store = useContextBridgeStore()
+    await store.initialize()
+
+    await emitServerEvent('input:text', {
+      type: 'input:text',
+      source: 'extension-module-host',
+      metadata: createMetadata('weather', 'station-1'),
+      data: {
+        text: 'hello',
+        overrides: { sessionId: 'guest-session' },
+        contextUpdates: [{ strategy: ContextUpdateStrategy.AppendSelf, text: 'input weather' }],
+      },
+    })
+
+    expect(situation.state.contexts).toEqual({})
+    expect(chatOrchestratorMock.send).toHaveBeenCalledOnce()
+    expect(chatOrchestratorMock.send.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'guest-session', text: 'hello' })
+    expect(chatOrchestratorMock.send.mock.calls[0]?.[0]?.input?.data.contextUpdates).toMatchObject([{ text: 'input weather' }])
 
     await store.dispose()
   })

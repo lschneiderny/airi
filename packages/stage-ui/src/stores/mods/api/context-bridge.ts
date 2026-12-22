@@ -979,75 +979,6 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
         } = event.data
         const text = event.type === 'input:text:voice' ? event.data.transcription : event.data.text
 
-        const normalizedContextUpdates = contextUpdates?.map((update) => {
-          const id = update.id ?? nanoid()
-          const contextId = update.contextId ?? id
-          return {
-            ...update,
-            id,
-            contextId,
-          }
-        })
-        const acceptedContextUpdates: typeof normalizedContextUpdates = normalizedContextUpdates ? [] : undefined
-
-        if (normalizedContextUpdates?.length) {
-          const createdAt = Date.now()
-          for (const update of normalizedContextUpdates) {
-            contextObservability.recordLifecycle({
-              phase: 'input-context-update',
-              channel: 'input',
-              strategy: update.strategy,
-              lane: update.lane,
-              contextId: update.contextId,
-              eventId: update.id,
-              textPreview: update.text,
-              sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
-              details: {
-                inputType: event.type,
-                update,
-              },
-            })
-            const contextMessage: ContextMessage = {
-              ...update,
-              metadata: { ...update.metadata, ...event.metadata },
-              createdAt,
-            }
-            const ingestAttempt = ingestContextMessageSafely({
-              channel: 'input',
-              contextMessage,
-              sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
-              details: {
-                inputType: event.type,
-                update: contextMessage,
-              },
-            })
-            if (!ingestAttempt.ok)
-              continue
-
-            acceptedContextUpdates?.push(update)
-
-            if (ingestAttempt.result) {
-              contextObservability.recordLifecycle({
-                phase: 'store-ingested',
-                channel: 'input',
-                sourceKey: ingestAttempt.result.sourceKey,
-                strategy: contextMessage.strategy,
-                lane: contextMessage.lane,
-                contextId: contextMessage.contextId,
-                eventId: contextMessage.id,
-                mutation: ingestAttempt.result.mutation,
-                textPreview: contextMessage.text,
-                sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
-                details: {
-                  entryCount: ingestAttempt.result.entryCount,
-                  inputType: event.type,
-                  update: contextMessage,
-                },
-              })
-            }
-          }
-        }
-
         let messageText = text
 
         if (overrides?.messagePrefix) {
@@ -1081,6 +1012,81 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
             const targetSessionId = overrides?.binding
               ? await chatSession.ensureBoundSession(overrides.binding)
               : overrides?.sessionId ?? chatSession.activeSessionId
+
+            const normalizedContextUpdates = contextUpdates?.map((update) => {
+              const id = update.id ?? nanoid()
+              const contextId = update.contextId ?? id
+              return {
+                ...update,
+                id,
+                contextId,
+              }
+            })
+            const acceptedContextUpdates: typeof normalizedContextUpdates = normalizedContextUpdates ? [] : undefined
+
+            if (normalizedContextUpdates?.length) {
+              const createdAt = Date.now()
+              for (const update of normalizedContextUpdates) {
+                contextObservability.recordLifecycle({
+                  phase: 'input-context-update',
+                  channel: 'input',
+                  strategy: update.strategy,
+                  lane: update.lane,
+                  contextId: update.contextId,
+                  eventId: update.id,
+                  textPreview: update.text,
+                  sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
+                  details: {
+                    inputType: event.type,
+                    update,
+                  },
+                })
+                const contextMessage: ContextMessage = {
+                  ...update,
+                  metadata: { ...update.metadata, ...event.metadata },
+                  createdAt,
+                }
+                // Only she reads the situation. In every other session the updates go with the message alone.
+                if (!chatSession.isStageSession(targetSessionId)) {
+                  acceptedContextUpdates?.push(update)
+                  continue
+                }
+                const ingestAttempt = ingestContextMessageSafely({
+                  channel: 'input',
+                  contextMessage,
+                  sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
+                  details: {
+                    inputType: event.type,
+                    update: contextMessage,
+                  },
+                })
+                if (!ingestAttempt.ok)
+                  continue
+
+                acceptedContextUpdates?.push(update)
+
+                if (ingestAttempt.result) {
+                  contextObservability.recordLifecycle({
+                    phase: 'store-ingested',
+                    channel: 'input',
+                    sourceKey: ingestAttempt.result.sourceKey,
+                    strategy: contextMessage.strategy,
+                    lane: contextMessage.lane,
+                    contextId: contextMessage.contextId,
+                    eventId: contextMessage.id,
+                    mutation: ingestAttempt.result.mutation,
+                    textPreview: contextMessage.text,
+                    sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
+                    details: {
+                      entryCount: ingestAttempt.result.entryCount,
+                      inputType: event.type,
+                      update: contextMessage,
+                    },
+                  })
+                }
+              }
+            }
+
             // The reply uses the chat model of the character of the target session, so the gate reads the same source.
             // An input for a session without a usable chat model gets no reply.
             if (!chatOrchestrator.chatReadyFor(targetSessionId))
