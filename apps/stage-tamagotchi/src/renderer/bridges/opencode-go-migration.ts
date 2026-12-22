@@ -32,9 +32,12 @@ function hasOfficialEndpoint(config: Record<string, unknown>): boolean {
     && ['/inference/go/v1', '/zen/go/v1'].includes(url.pathname.replace(/\/$/, ''))
 }
 
-/** Provider snapshots retain model choices, but never retain the main-owned key. */
-export function toGoConfig(config: Record<string, unknown>, providerId: string, revision: number): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...config, credentialId: providerId, credentialRevision: revision, baseUrl }
+/**
+ * Provider snapshots retain model choices, but never retain the main-owned key. A configuration that is no object is
+ * dropped, because its text can be the key.
+ */
+export function toGoConfig(config: unknown, providerId: string, revision: number): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...(isPlainObject(config) ? config : {}), credentialId: providerId, credentialRevision: revision, baseUrl }
   delete next.apiKey
   return next
 }
@@ -90,6 +93,14 @@ function legacyConfigs(snapshot: Record<string, unknown> = {}): GoConfigEntry[] 
     legacyProviderIds.includes(providerId) && isPlainObject(value) ? [[providerId, value]] : [])
 }
 
+/** The providers whose Go entry is there but cannot be read, so it can hold a key. A null entry is no entry. */
+function unreadableGoIds(records: Record<string, unknown> = {}, legacy: Record<string, unknown> = {}): string[] {
+  return [
+    ...Object.entries(records).filter(([, value]) => isPlainObject(value) && value.definitionId === 'opencode-go' && value.config != null && !isPlainObject(value.config)),
+    ...Object.entries(legacy).filter(([providerId, value]) => legacyProviderIds.includes(providerId) && value != null && !isPlainObject(value)),
+  ].map(([providerId]) => providerId)
+}
+
 /** Removes the keys of the providers that `isSettled` names from the old copies. Their other fields stay for a repair. */
 function scrubOldCopies(isSettled: (providerId: string) => boolean): void {
   for (const key of ['settings/providers/configured', 'settings/credentials/providers']) {
@@ -104,19 +115,21 @@ function scrubOldCopies(isSettled: (providerId: string) => boolean): void {
 
 /**
  * Whether a raw key of the provider can be stored outside its provider record, which the provider store holds. A damaged
- * copy counts, because nothing can tell what it holds.
+ * copy counts, and so does an entry of the provider that cannot be read, because nothing can tell what it holds.
  */
 export function hasOldGoKey(providerId: string): boolean {
   const legacy = readLegacySettings()
   const oldRecords = readOldCopy('settings/providers/configured')
   const oldLegacy = readOldCopy('settings/credentials/providers')
   return !legacy || !oldRecords || !oldLegacy
+    || [...unreadableGoIds(oldRecords, oldLegacy), ...unreadableGoIds(undefined, legacy)].includes(providerId)
     || [...legacyConfigs(legacy), ...recordConfigs(oldRecords), ...legacyConfigs(oldLegacy)]
       .some(([id, config]) => id === providerId && rawGoKey(config))
 }
 
 /**
- * Removes every raw key that {@link hasOldGoKey} finds, and each damaged copy as a whole. The user replaced or cleared
+ * Removes every raw key that {@link hasOldGoKey} finds, each unreadable entry of the provider, and each damaged copy as
+ * a whole. The user replaced or cleared
  * the key of the provider. {@link isGoKeyStored} tells afterwards whether the database followed.
  */
 export function discardOldGoKey(providerId: string): void {
@@ -124,8 +137,11 @@ export function discardOldGoKey(providerId: string): void {
   if (getProfileSettingValue('providers.legacy-credentials') !== undefined)
     setProfileSettingValue('providers.legacy-credentials', omit(readLegacySettings() ?? {}, [providerId]))
   for (const key of ['settings/providers/configured', 'settings/credentials/providers']) {
-    if (!readOldCopy(key))
+    const copy = readOldCopy(key)
+    if (!copy)
       localStorage.removeItem(key)
+    else if ((key === 'settings/providers/configured' ? unreadableGoIds(copy) : unreadableGoIds(undefined, copy)).includes(providerId))
+      localStorage.setItem(key, JSON.stringify(omit(copy, [providerId])))
   }
   scrubOldCopies(id => id === providerId)
 }
@@ -165,13 +181,15 @@ function scrubSettings(revisions: ReadonlyMap<string, number>): void {
     setProfileSettingValue('providers.legacy-credentials', legacy)
 }
 
-/** The providers whose raw key the database of the profile still holds, and whether a damaged row can hold another one. */
+/** The providers whose raw key or unreadable entry the database of the profile still holds, and whether a damaged row can hold another one. */
 async function storedRawKeys(): Promise<{ providerIds: string[], damaged: boolean }> {
   const rows = await profileDatabase(getBootProfileId()).settings.bulkGet(['providers.configured', 'providers.legacy-credentials'])
   const [configured, legacy] = rows.map(row => snapshotOf(row?.value))
   return {
-    providerIds: [...recordConfigs(configured), ...legacyConfigs(legacy)]
-      .flatMap(([providerId, config]) => rawGoKey(config) ? [providerId] : []),
+    providerIds: [
+      ...[...recordConfigs(configured), ...legacyConfigs(legacy)].flatMap(([providerId, config]) => rawGoKey(config) ? [providerId] : []),
+      ...unreadableGoIds(configured, legacy),
+    ],
     damaged: !configured || !legacy,
   }
 }
@@ -199,11 +217,13 @@ export async function isGoKeyStored(providerId: string): Promise<boolean> {
 export async function migrateGoCredentials(client: GoClient): Promise<void> {
   const oldRecords = readOldCopy('settings/providers/configured')
   const oldLegacy = readOldCopy('settings/credentials/providers')
+  const configured = readSnapshot(getProfileSettingValue('providers.configured'))
   const legacy = readLegacySettings()
   let complete = oldRecords !== undefined && oldLegacy !== undefined && legacy !== undefined
+    && unreadableGoIds(configured, legacy).length + unreadableGoIds(oldRecords, oldLegacy).length === 0
   // Newest first: a later entry of the same provider does not replace the first one.
   const newest = new Map([
-    ...recordConfigs(readSnapshot(getProfileSettingValue('providers.configured'))),
+    ...recordConfigs(configured),
     ...legacyConfigs(legacy),
     ...recordConfigs(oldRecords),
     ...legacyConfigs(oldLegacy),

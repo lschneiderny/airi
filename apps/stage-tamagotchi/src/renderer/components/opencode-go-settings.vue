@@ -15,6 +15,7 @@ import { flushEveryWindow } from '@proj-airi/stage-ui/persistence/window-flush'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
 import { Button } from '@proj-airi/ui'
+import { isPlainObject } from 'es-toolkit'
 import { computed, onMounted, shallowRef } from 'vue'
 
 import { getGoClient } from '../bridges/opencode-go'
@@ -56,8 +57,9 @@ onMounted(async () => {
     const current = configStore.getProviderConfig(props.providerId) ?? {}
     // The start leaves a raw key only when main never held one for this provider and
     // did not take it: its endpoint is custom, or the key store was not available.
-    // Opening the page must not delete it. The user saves a new key or clears it.
-    if (rawGoKey(current))
+    // Opening the page must not delete it, and neither a configuration that cannot be read. The user saves a new key or
+    // clears it.
+    if (rawGoKey(current) || !isPlainObject(current))
       return
     await configStore.updateProviderConfig(props.providerId, toGoConfig(current, props.providerId, state.value.revision), configStore.getProvider(props.providerId)?.status ?? 'unconfigured')
   }

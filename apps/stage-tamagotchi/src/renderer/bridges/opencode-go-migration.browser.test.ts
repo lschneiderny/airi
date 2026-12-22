@@ -163,27 +163,33 @@ describe('go desktop credential transfer', () => {
 
   // A window that opened after the user removed the damaged copy would otherwise be the first one to transfer the other
   // keys, while this window still holds them.
-  it('transfers the other keys although the settings of the older format are damaged', async () => {
+  it.each([
+    ['are damaged', 'older-key {'],
+    ['hold an entry that is no object', { 'opencode-go': 'older-key' }],
+  ])('transfers the other keys although the settings of the older format %s', async (_, damaged) => {
     const main = keyStore()
     seedProfileSetting('providers.configured', { 'custom-go': go('newer-key') })
-    seedProfileSetting('providers.legacy-credentials', 'older-key {')
+    seedProfileSetting('providers.legacy-credentials', damaged)
 
     await expect(migrateGoCredentials(main.client)).rejects.toThrow('OpenCode Go keys were not transferred')
 
     expect(main.stored['custom-go'].key).toBe('newer-key')
     expect(JSON.stringify(getProfileSettingValue('providers.configured'))).not.toContain('newer-key')
-    expect(getProfileSettingValue('providers.legacy-credentials')).toBe('older-key {')
+    expect(getProfileSettingValue('providers.legacy-credentials')).toEqual(damaged)
   })
 
-  it('reports a damaged copy without its text', async () => {
+  it.each([
+    'newer-key {',
+    JSON.stringify({ 'custom-go': { definitionId: 'opencode-go', config: 'newer-key' } }),
+  ])('reports a damaged copy without its text: %s', async (damaged) => {
     const main = keyStore()
-    localStorage.setItem(oldConfigured, 'newer-key {')
+    localStorage.setItem(oldConfigured, damaged)
 
     const error = await migrateGoCredentials(main.client).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(Error)
     expect(String(error)).not.toContain('newer-key')
     expect((error as Error).cause).toBeUndefined()
-    expect(localStorage.getItem(oldConfigured)).toBe('newer-key {')
+    expect(localStorage.getItem(oldConfigured)).toBe(damaged)
   })
 })

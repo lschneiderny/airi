@@ -118,16 +118,25 @@ describe('go desktop credential settings', () => {
     await state.view.unmount()
   })
 
-  it.each(['save', 'clear'] as const)('removes the key of a custom endpoint from every place on %s', async (action) => {
+  // An entry that is no object can be the key itself. Only that entry goes, not the providers beside it.
+  it.each([
+    ['save', 'the key of a custom endpoint', { apiKey: 'retained-fixture-key' }],
+    ['clear', 'the key of a custom endpoint', { apiKey: 'retained-fixture-key' }],
+    ['save', 'an entry that cannot be read', 'retained-fixture-key'],
+    ['clear', 'an entry that cannot be read', 'retained-fixture-key'],
+  ] as const)('on %s, removes %s from every place', async (action, _, entry) => {
     const oldKeys = ['settings/providers/configured', 'settings/credentials/providers']
-    localStorage.setItem(oldKeys[0], JSON.stringify({ 'opencode-go': { definitionId: 'opencode-go', config: { apiKey: 'retained-fixture-key' } } }))
-    localStorage.setItem(oldKeys[1], JSON.stringify({ 'opencode-go': { apiKey: 'retained-fixture-key' }, 'other': { apiKey: 'other-key' } }))
-    seedProfileSetting('providers.legacy-credentials', { 'opencode-go': { apiKey: 'retained-fixture-key' } })
-    const state = await mountSettings('retained-fixture-key')
+    localStorage.setItem(oldKeys[0], JSON.stringify({ 'opencode-go': { definitionId: 'opencode-go', config: entry }, 'other': { definitionId: 'openai', config: { apiKey: 'other-key' } } }))
+    localStorage.setItem(oldKeys[1], JSON.stringify({ 'opencode-go': entry, 'other': { apiKey: 'other-key' } }))
+    seedProfileSetting('providers.legacy-credentials', { 'opencode-go': entry, 'other': { apiKey: 'other-key' } })
+    // The provider store makes its record from the unreadable entry of the older format.
+    const state = await mountSettings(typeof entry === 'string' ? undefined : entry.apiKey)
     const status = page.getByText('settings.pages.providers.provider.opencode-go.desktop.old-key-stored')
     const clear = page.getByRole('button', { name: 'settings.pages.providers.provider.opencode-go.desktop.clear', exact: true })
     await expect.element(status).toBeVisible()
     await expect.element(clear).toBeEnabled()
+    await state.client.getConfiguration('opencode-go')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured'))).toContain('retained-fixture-key')
 
     if (action === 'clear') {
       await clear.click()
@@ -142,7 +151,9 @@ describe('go desktop credential settings', () => {
     const places = [getProfileSettingValue('providers.configured'), getProfileSettingValue('providers.legacy-credentials'), ...oldKeys.map(key => localStorage.getItem(key))]
     expect(JSON.stringify(places)).not.toContain('retained-fixture-key')
     expect(await storedProviders()).not.toContain('retained-fixture-key')
-    expect(localStorage.getItem(oldKeys[1])).toContain('other-key')
+    // The text of an unreadable entry must not come back in pieces, one character per field.
+    expect(getProfileSettingValue<Record<string, { config: object }>>('providers.configured')?.['opencode-go'].config).not.toHaveProperty('0')
+    expect([getProfileSettingValue('providers.legacy-credentials'), ...oldKeys.map(key => localStorage.getItem(key))].map(place => JSON.stringify(place))).toEqual(Array.from({ length: 3 }, () => expect.stringContaining('other-key')))
     await state.view.unmount()
   })
 
