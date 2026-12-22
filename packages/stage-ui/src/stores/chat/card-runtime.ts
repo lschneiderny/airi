@@ -1137,9 +1137,11 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    * the other members of its chain, its questions, and its work go in the same change of the ledger. The card gets the
    * event of each member with `{ stopped: true }`, the named one first. The events bring no calls and set no timer, as
    * a refusal does not. A row of a next time that waits refuses its question, and stops its chain too. `recipeId` limits
-   * the stop to the timers of one recipe, for a recipe that runs in its own session. See {@link CardTimerStop}.
+   * the stop to the timers of one recipe, for a recipe that runs in its own session. `hidesMixed` keeps a timer with the
+   * mark `mixed`, and one whose chain has a marked member, for a turn that acts with a grant. The caller learns no more
+   * about them than about an unknown key. See {@link CardTimerStop}.
    */
-  async function stopTimer(key: string, recipeId?: string): Promise<CardTimerStop> {
+  async function stopTimer(key: string, recipeId?: string, hidesMixed = false): Promise<CardTimerStop> {
     const ran = await inLedger((ledger) => {
       let record: (CardPlace & CardPartSnapshot) | undefined
       let name: string | undefined
@@ -1160,6 +1162,12 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       if (!record || (recipeId !== undefined && recipeIdOfCardKind(record.kind) !== recipeId))
         return undefined
       const place = placeOf(record)
+      const inChain = (entry: CardPlace, of: string | undefined) => chain !== undefined && of === chain && cardPlaceKey(entry) === cardPlaceKey(place)
+      if (hidesMixed && (record.mixed
+        || ledger.entries.some(entry => entry.mixed && inChain(entry, entry.chain))
+        || ledger.questions?.some(entry => entry.mixed && inChain(entry, questionChain(entry))))) {
+        return undefined
+      }
       if (question)
         takeQuestion(ledger, question.id)
       else

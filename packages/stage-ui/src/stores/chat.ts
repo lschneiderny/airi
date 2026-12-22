@@ -1031,7 +1031,7 @@ export const useChatStore = defineStore('chat', () => {
                 return { problem: cardRuntime.timersProblem }
               return cardRuntime.timersReady ? 'ready' : 'loading'
             },
-            stop: key => cardRuntime.stopTimer(key, timerRecipe(ownRecipe)),
+            stop: key => cardRuntime.stopTimer(key, timerRecipe(ownRecipe), actsWithGrant(card())),
             recipeName: id => recipes.recipes.find(recipe => recipe.id === id)?.name,
             conversation: id => chatSession.sessionMetas[id]?.title,
           })

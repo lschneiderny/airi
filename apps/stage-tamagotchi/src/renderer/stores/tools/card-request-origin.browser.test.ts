@@ -483,6 +483,39 @@ describe('request origin of a turn that a card started', () => {
   })
 
   // ROOT CAUSE:
+  // The list of timers left out the marked ones for a turn that acts with a grant, but the stop took any key of its
+  // recipe. So the turn could stop the timer that the work of another recipe set, and its card heard the stop.
+  it.each([
+    { by: 'the owner', sender: () => undefined, mark: () => card, stops: true },
+    { by: 'a card with the grant', sender: (own: typeof card) => own, mark: () => card, stops: false },
+    { by: 'a card with the grant, for a timer without the mark', sender: (own: typeof card) => own, mark: () => undefined, stops: true },
+  ].flatMap(reader => [{ ...reader, waits: false }, { ...reader, waits: true }]))('stops a timer in a turn of $by: $stops, as a question: $waits', async ({ sender, mark, stops, waits }) => {
+    // A repeating timer waits for the owner to allow it.
+    const context = await setupTimer(`export const cards = { board: {
+      view: () => h('p', {}, 'Board'),
+      on: () => ({ update: { state: { armed: true } }, wake: { after: 600000, name: 'due'${waits ? ', every: \'each day\'' : ''} } }),
+    } }`)
+    const { pinia, recipes, fields, kind, turn, timer } = context
+    const cards = useCardRuntimeStore(pinia)
+    await recipes.update(timer.recipeId, { ...fields, keepsSessionMode: ['terminal'], permissions: [{ kind: 'timers', purpose: 'Rings each day.' }] }, fields.module)
+    await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
+    await turn(mark(), [['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }]])
+    await vi.waitFor(() => expect(cards.timers).toHaveLength(1))
+    const { key, asking } = cards.timers[0]!
+    expect(asking !== undefined).toBe(waits)
+
+    const isStop = (name: string) => name === 'builtIn_stopTimer'
+    const unknown = await callIn(context, sender(timer), isStop, { key: 'unknown' })
+    const { result } = await callIn(context, sender(timer), isStop, { key })
+
+    if (stops)
+      expect(JSON.parse(String(result))).toMatchObject({ status: 'stopped' })
+    else
+      expect(result).toBe(String(unknown.result).replace('unknown', key.replaceAll('"', '\\"')))
+    expect(cards.timers).toHaveLength(stops ? 0 : 1)
+  })
+
+  // ROOT CAUSE:
   // The same turn could call the tools, send events to the cards, and load the steps of every other recipe.
   it.each([
     { by: 'the owner', sender: () => undefined, reaches: true },
