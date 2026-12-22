@@ -13,12 +13,12 @@ import { getActivePinia } from 'pinia'
 
 import * as v from 'valibot'
 
+import { withoutDataChanges } from '../database/lock'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
 import { resetRegisteredState } from '../persistence/state-registry'
 import { useChatStore } from '../stores/chat'
-import { useChatMigrationStore } from '../stores/chat-migration'
 import { useMemoryStore } from '../stores/memory'
 import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
@@ -35,6 +35,8 @@ import { useRecipesStore } from '../stores/recipes'
 import { useSettingsAnalytics, useSettingsAudioDevice, useSettingsGeneral, useSettingsStageModel } from '../stores/settings'
 import { useTrashStore } from '../stores/trash'
 import { moduleSettingsSchema, moduleSettingsSchemas } from './data-maintenance-schemas'
+
+export { DataChangeRunningError } from '../database/lock'
 
 interface StoreStateOwner {
   state: () => Record<string, unknown>
@@ -198,11 +200,11 @@ export function useDataMaintenance() {
 
   /**
    * "Delete all data" as the user runs it: the registry, then the host step. A renderer failure must not keep the
-   * host's data, so the host step runs anyway; the first failure is thrown after both ran. No chat import writes
-   * meanwhile. When one does not stop in time, nothing is deleted.
+   * host's data, so the host step runs anyway; the first failure is thrown after both ran. While an import, its
+   * undo, a restore, or a purge writes, it rejects with a `DataChangeRunningError` and deletes nothing.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
-    await useChatMigrationStore(pinia).withImportsStopped(async () => {
+    await withoutDataChanges(async () => {
       const failures: unknown[] = []
       for (const step of [() => resetRegisteredState(context), async () => deleteHostData?.()]) {
         try {

@@ -5,6 +5,7 @@ import { isAfter } from 'date-fns'
 import { defineStore, getActivePinia } from 'pinia'
 import { computed, onScopeDispose, ref } from 'vue'
 
+import { withDataChange } from '../database/lock'
 import { onTrashChanged, trashRepo, withTrashItemLock } from '../database/repos/trash.repo'
 import { trashExpiresAt } from '../libs/trash-retention'
 import { useChatStore } from './chat'
@@ -60,11 +61,11 @@ export const useTrashStore = defineStore('trash', () => {
     try {
       switch (item.kind) {
         case 'character':
-          // A purge of the same character that already started finishes first.
-          return await withTrashItemLock('character', item.itemId, async () => {
+          // A deletion of all data, or a purge of the same character, that already started finishes first.
+          return await withDataChange(() => withTrashItemLock('character', item.itemId, async () => {
             const stored = await trashRepo.get('character', item.itemId)
             return !!stored && !isExpired(stored, new Date()) && await cardStore.restoreCardFromTrash(item.itemId)
-          })
+          }))
       }
     }
     finally {
@@ -112,7 +113,7 @@ export const useTrashStore = defineStore('trash', () => {
     for (const item of expired) {
       switch (item.kind) {
         case 'character':
-          await purgeCharacter(item.itemId, now)
+          await withDataChange(() => purgeCharacter(item.itemId, now))
           break
       }
     }

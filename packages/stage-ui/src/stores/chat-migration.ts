@@ -8,6 +8,7 @@ import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
 import { computed } from 'vue'
 
+import { withDataChange } from '../database/lock'
 import { historyItemsOf } from '../libs/chat-migration'
 import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
@@ -47,20 +48,6 @@ export interface MigrationProgress {
  * after each call, so a small group keeps each message small.
  */
 const sessionsPerWrite = 50
-
-/** The Web Lock that each running import or undo shares, in every window. Deleting all data holds it alone. */
-const importLock = 'airi:chat-import'
-
-/** How long deleting all data waits for the running imports to stop. */
-const importStopTimeoutMs = 30_000
-
-/** All data was not deleted, because an import did not stop in time. */
-export class ChatImportRunningError extends Error {
-  constructor() {
-    super('A chat import is still running, so nothing was deleted.')
-    this.name = 'ChatImportRunningError'
-  }
-}
 
 /**
  * Imports from other AI apps: runs an import plan, lists the imports of this device, and deletes one import.
@@ -120,20 +107,20 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
    * The batch is recorded before the first write, and again after each step. When a step fails, the error
    * goes to the caller, and the batch lists what the import added until then. The owner can delete that batch.
    *
-   * The owner can also delete the batch, or all data, while the import runs, in any window. The import then stops,
+   * The owner can also delete the batch while the import runs, in any window. The import then stops,
    * removes what it added, and rejects.
    */
   async function run(plan: MigrationPlan, origin: Pick<MigrationBatch, 'source' | 'sourceName' | 'fileName'>, onProgress?: (progress: MigrationProgress) => void) {
     const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
     try {
-      await navigator.locks.request(importLock, { mode: 'shared' }, async () => {
+      await withDataChange(async () => {
         saveBatch(batch)
         await runPlan(plan, batch, onProgress)
       })
       return batch
     }
     catch (error) {
-      // The leader takes the lock for this, so the import has released it before.
+      // The leader shares the lock for this, so the import has released it before.
       if (!isListed(batch.id))
         await removeBatch(batch)
       throw error
@@ -224,10 +211,10 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
 
   /**
    * Deletes what an import added. See {@link remove}. Leader-routed: only the leader knows every chat, also one that
-   * another window just started. It shares the import lock itself, so a caller must not hold it.
+   * another window just started. It runs as a data change of its own, so a caller must not run one.
    */
   async function removeContent(batch: MigrationContent) {
-    await navigator.locks.request(importLock, { mode: 'shared' }, async () => {
+    await withDataChange(async () => {
       // Before the sessions load, every character looks unused.
       await sessions.initialize()
 
@@ -248,31 +235,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     })
   }
 
-  /**
-   * Stops the imports of every window, and runs `run` while no import or undo writes. Only deleting all data uses it.
-   * Rejects with a {@link ChatImportRunningError} before `run` starts when an import does not stop in time. The list of
-   * imports then stays as it was.
-   */
-  async function withImportsStopped(run: () => Promise<void>) {
-    const listed = batches.value
-    let stopped = false
-    // Each running import finds its record gone and stops at its next step.
-    batches.reset()
-    try {
-      await navigator.locks.request(importLock, { signal: AbortSignal.timeout(importStopTimeoutMs) }, async () => {
-        stopped = true
-        await run()
-      })
-    }
-    catch (error) {
-      if (stopped)
-        throw error
-      batches.value = [...listed.filter(batch => !isListed(batch.id)), ...batches.value]
-      throw new ChatImportRunningError()
-    }
-  }
-
-  /** Forgets the list of imports. Only deleting all data uses it, inside {@link withImportsStopped}. */
+  /** Forgets the list of imports. Only deleting all data uses it, while no import runs. */
   function resetState() {
     batches.reset()
   }
@@ -284,7 +247,6 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     run,
     remove,
     removeContent,
-    withImportsStopped,
     resetState,
   }
 }, {
