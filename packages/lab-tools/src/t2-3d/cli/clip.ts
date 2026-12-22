@@ -33,7 +33,7 @@ import { prepareTrace } from '../metrics'
 import { gaitSteps, jointPositions } from '../metrics/gait'
 import { DEFAULT_AFTER_SECONDS, DEFAULT_BEFORE_SECONDS, rerunRun } from './frames'
 
-const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory> [--labels <left>,<right>]] [--views front,side] [--camera hips|progress|still] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
+export const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory> [--labels <left>,<right>]] [--views front,side] [--camera hips|progress|still] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
 const PANEL = { width: 270, height: 400 }
 const CHANNELS: readonly string[] = MOTION_TRACE_CHANNELS
 

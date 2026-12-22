@@ -9,7 +9,7 @@ import { buildCapturedLibrary, CapturedBuildError } from '../captured/build'
 import { CAPTURED_CHANNELS, CapturedLibraryError, decodeCapturedLibrary } from '../captured/library'
 import { ReferenceRefusal } from '../reference/bvh'
 
-const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]'
+export const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]'
 
 /**
  * `lab:motion3d captured build`: solves the capture takes into the performer's channels, writes them to `--out` as a

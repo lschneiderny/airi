@@ -18,7 +18,7 @@ import { fingersFromTrace, HAND_JOINTS, HAND_SIDES } from '../fingers/read'
 import { parseBvh } from '../reference/bvh'
 import { convertBvh } from '../reference/ingest'
 
-const USAGE = [
+export const usage = [
   'Usage: lab:motion3d fingers [--model <finger model.json>] [--style <style>] <run directory>...',
   '       lab:motion3d fingers fit --from <motion reference directory> --out <finger model.json>',
 ].join('\n')
@@ -43,7 +43,7 @@ async function fit(args: string[], context: Motion3dCliContext): Promise<number>
   const from = option(args, '--from')
   const out = option(args, '--out')
   if (!from || !out || args.length) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const directory = resolve(context.cwd, from, TAKES)
@@ -100,7 +100,7 @@ async function read(args: string[], context: Motion3dCliContext): Promise<number
   const modelPath = resolve(context.cwd, option(args, '--model') ?? join(context.repoRoot, DEFAULT_MODEL))
   const forced = option(args, '--style')
   if (!args.length || args.some(a => a.startsWith('--'))) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const model = await readFingerModel(modelPath)

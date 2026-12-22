@@ -15,7 +15,7 @@ import { bandSide, formatBandSide } from '../gate/meaning'
 import { checkTrace, GateRefusal } from '../gate/refusals'
 import { emotionMetrics, emotionTrials, prepareTrace } from '../metrics'
 
-const usage = 'Usage: lab:motion3d gate <run directory>... [--require <metric id>[,<metric id>...]]'
+export const usage = 'Usage: lab:motion3d gate <run directory>... [--require <metric id>[,<metric id>...]]'
 
 /**
  * Frame-content identity: the frame's raw float32 rotations for every bone. Each

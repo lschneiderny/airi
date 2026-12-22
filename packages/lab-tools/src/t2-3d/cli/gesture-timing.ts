@@ -3,7 +3,7 @@ import type { Motion3dCliContext } from '../../../bin/motion3d'
 import { formatGestureTiming, gestureTimingReport } from '../reports/gesture-timing'
 import { runReportCommand } from './report-cli'
 
-const usage = 'lab:motion3d report gesture-timing <speak run directory>... --idle <companion idle run directory>...'
+export const usage = 'lab:motion3d report gesture-timing <speak run directory>... --idle <companion idle run directory>...'
 
 /**
  * `lab:motion3d report gesture-timing <speak run>... --idle <idle run>...`: the C001 criterion report (plan 2.2) of each gated

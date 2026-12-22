@@ -22,7 +22,7 @@ import { compareReceipts, formatReceipt, receiptExitCode, receiptSchema, reportE
 import { runMotion3dChild } from './motion3d-child'
 import { readVerdict } from './verdicts'
 
-const usage = 'Usage: lab:motion3d matrix <matrix file> --out <new directory> [--parallel <n>] [--memory-floor <MB>] [--allow-dirty] [--fail-on <status>[,<status>...]] [--runs-from <folder>] [--compare <receipt.json>] | lab:motion3d matrix compare <then receipt.json> <now receipt.json>'
+export const usage = 'Usage: lab:motion3d matrix <matrix file> --out <new directory> [--parallel <n>] [--memory-floor <MB>] [--allow-dirty] [--fail-on <status>[,<status>...]] [--runs-from <folder>] [--compare <receipt.json>] | lab:motion3d matrix compare <then receipt.json> <now receipt.json>'
 const RUN_FILES = ['trace.json', 'summary.json', 'run.json']
 
 class Refusal extends Error {

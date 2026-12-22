@@ -16,7 +16,7 @@ import { TALK_QUANTITIES } from '../talk/reading'
 import { VOICE_STATISTICS } from '../talk/voice'
 import { fitTalkVoiceFromCapture, TALK_VOICE_SOURCE } from '../talk/voice-fit'
 
-const USAGE = 'Usage: lab:motion3d talk fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>] [--readings <folder>]\n       lab:motion3d talk voice-fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]'
+export const usage = 'Usage: lab:motion3d talk fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>] [--readings <folder>]\n       lab:motion3d talk voice-fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]'
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name)
@@ -44,7 +44,7 @@ export async function talkMotion3d(args: readonly string[], context: Motion3dCli
       return await writeFit(from, out, manifestOption, readings, context)
     if (rest[0] === 'voice-fit' && rest.length === 1 && from && out)
       return await writeVoiceFit(from, out, manifestOption, context)
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   catch (error) {

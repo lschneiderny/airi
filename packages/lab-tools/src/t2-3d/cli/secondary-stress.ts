@@ -11,7 +11,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { allCases, buildStressReport, DEFAULT_RATES, FAULTS } from '../secondary-stress/report'
 
-const usage = 'Usage: lab:motion3d secondary-stress [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--fault drop-collider-pairs] [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d secondary-stress [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--fault drop-collider-pairs] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-stress/report.json'
 
 /**

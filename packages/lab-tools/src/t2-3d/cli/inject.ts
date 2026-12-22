@@ -20,7 +20,7 @@ import { judgeArguments } from '../matrix/plan'
 import { runMotion3dChild } from './motion3d-child'
 import { readVerdict } from './verdicts'
 
-const usage = 'Usage: lab:motion3d inject --seal <labels file> | lab:motion3d inject <labels file> --out <new directory>'
+export const usage = 'Usage: lab:motion3d inject --seal <labels file> | lab:motion3d inject <labels file> --out <new directory>'
 /** Files a copied run carries; report outputs of the source are left behind so every report reads the copy fresh. */
 const RUN_FILES = ['trace.json', 'summary.json', 'run.json']
 

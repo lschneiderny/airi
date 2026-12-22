@@ -11,7 +11,7 @@ import { frameRigFromMMD } from '../frames/model'
 import { FramePoseRefusal, unposedBones } from '../frames/pose'
 import { encodeVmd, VMD_FPS, vmdBoneKeys, VmdRefusal } from '../frames/vmd'
 
-const usage = 'Usage: lab:motion3d vmd <run directory> --model <pmx> --out <file.vmd>'
+export const usage = 'Usage: lab:motion3d vmd <run directory> --model <pmx> --out <file.vmd>'
 
 export class VmdUsageError extends Error {
   override readonly name = 'VmdUsageError'

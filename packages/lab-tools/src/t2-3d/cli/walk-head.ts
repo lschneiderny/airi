@@ -16,7 +16,7 @@ import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 import { WALK_HEAD_KEYS, WALK_HEAD_MEASURES, walkHeadBands, walkHeadOfCapture } from '../reports/walk-head'
 
-const USAGE = 'Usage: lab:motion3d walk-head fit --from <reference directory> --out <new bands.json> [--manifest <clips.json>]'
+export const usage = 'Usage: lab:motion3d walk-head fit --from <reference directory> --out <new bands.json> [--manifest <clips.json>]'
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name)
@@ -53,7 +53,7 @@ export async function walkHeadMotion3d(args: readonly string[], context: Motion3
   const out = option(rest, '--out')
   const manifestPath = resolve(context.cwd, option(rest, '--manifest') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-clips.json'))
   if (rest.shift() !== 'fit' || !from || !out || rest.length) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   try {

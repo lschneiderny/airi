@@ -3,7 +3,7 @@ import type { Motion3dCliContext } from '../../../bin/motion3d'
 import { formatIdleActs, idleActsReport } from '../reports/idle-acts'
 import { runReportCommand } from './report-cli'
 
-const USAGE = 'lab:motion3d report idle-acts <idle run directory> --pair <the same run with --acts off>'
+export const usage = 'lab:motion3d report idle-acts <idle run directory> --pair <the same run with --acts off>'
 
 /**
  * `lab:motion3d report idle-acts <run> --pair <acts-off run>`: the C001 act report (version 7, goal 4 unit M2); `--pair` names
@@ -14,10 +14,10 @@ export async function idleActsMotion3d(args: readonly string[], context: Motion3
   const pair = at < 0 ? '' : args[at + 1] ?? ''
   const dirs = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1))
   if (!pair || pair.startsWith('-') || dirs.length !== 1) {
-    console.error(`Usage: ${USAGE}`)
+    console.error(`Usage: ${usage}`)
     return 2
   }
-  return runReportCommand('idle-acts', USAGE, [dirs[0], pair], context, ([run, companion]) => {
+  return runReportCommand('idle-acts', usage, [dirs[0], pair], context, ([run, companion]) => {
     const report = idleActsReport(run, companion)
     return [{ dir: run.dir, report, text: formatIdleActs(report) }]
   })

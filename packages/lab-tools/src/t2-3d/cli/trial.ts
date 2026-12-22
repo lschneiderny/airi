@@ -26,7 +26,7 @@ import { loadMMDBody, loadVRMBody } from '../trial/bodies'
 import { createContactMeasure } from '../trial/measure'
 import { readReversal, strideTowardOldGoal } from '../trial/reversal'
 
-const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--speech none|phrases|retimed|interrupted|late] [--repeat] [--video]'
+export const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--speech none|phrases|retimed|interrupted|late] [--repeat] [--video]'
 
 const HZ = 60
 /** Seconds she rests before scene time 0. Cue times are scene times. */

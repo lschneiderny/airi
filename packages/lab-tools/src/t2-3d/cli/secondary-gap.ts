@@ -29,7 +29,7 @@ import { cellOffset, sheetCells } from '../secondary-gap/sheet-cells'
 import { SolverGapTracer } from '../secondary-gap/tracer'
 import { summarizeGap } from '../secondary-gap/verdict'
 
-const usage = 'Usage: lab:motion3d secondary-gap --native <run dir> --onset <partA>,<partB>,<scored seconds> [--onset ...] [--model <pmx>] [--before <frames>] [--after <frames>] [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d secondary-gap --native <run dir> --onset <partA>,<partB>,<scored seconds> [--onset ...] [--model <pmx>] [--before <frames>] [--after <frames>] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-gap/report.json'
 const REPORT_KIND = 'motion3d-secondary-gap-trace'
 const REPORT_VERSION = 1

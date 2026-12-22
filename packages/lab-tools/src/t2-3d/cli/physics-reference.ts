@@ -12,7 +12,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { fixtures } from '../physics-reference/fixtures'
 import { buildPhysicsReferenceReport, DEFAULT_RESOLUTIONS } from '../physics-reference/report'
 
-const usage = 'Usage: lab:motion3d physics-reference [--fixture <id>]... [--resolutions <n,n,...>] [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d physics-reference [--fixture <id>]... [--resolutions <n,n,...>] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/physics-reference/report.json'
 
 /**
