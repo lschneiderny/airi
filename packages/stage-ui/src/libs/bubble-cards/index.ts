@@ -25,6 +25,8 @@ export interface BubblePart {
   ended?: true
   /** The next event that the card asked for itself. */
   wake?: ChatPartWake
+  /** The part can hold the work of another recipe. See {@link mixesRecipes}. */
+  mixed?: true
 }
 
 /** Where a part sits. The actions of a card go to this session, message, and part. */

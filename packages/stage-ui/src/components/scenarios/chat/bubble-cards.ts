@@ -85,7 +85,7 @@ export function replyPartOf(slice: ChatSlices, index: number): BubblePart | unde
     case 'choices':
       return { id, kind: 'choices', data: { questions: slice.questions }, state: slice.answers, text: questionsText(slice) }
     case 'part':
-      return { id: slice.id, kind: slice.kind, data: slice.data, state: slice.state, text: slice.text, ended: slice.ended, wake: slice.wake }
+      return { id: slice.id, kind: slice.kind, data: slice.data, state: slice.state, text: slice.text, ended: slice.ended, wake: slice.wake, mixed: slice.mixed }
     default:
       return undefined
   }
@@ -109,7 +109,7 @@ export function defineScriptCard(card: {
     owner: card.owner,
     // A part whose script returns no element falls to the next card, and at last to its text.
     draw: (part) => {
-      if (!readCardNode(card.script.view(part.data, part.state, card.name, storedOfCard(card.script, card.owner)), 'draw').node)
+      if (!readCardNode(card.script.view(part.data, part.state, card.name, storedOfCard(card.script, card.owner, part)), 'draw').node)
         return undefined
       return { component: ScriptCard, props: { part, script: card.script, card: card.name, owner: card.owner } }
     },

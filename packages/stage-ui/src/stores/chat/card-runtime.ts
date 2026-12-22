@@ -9,7 +9,6 @@ import { ref, watch } from 'vue'
 
 import { CardWakeIndex } from '../../database/repos/card-wakes.repo'
 import { fetchForCard } from '../../libs/bubble-cards/card-fetch'
-import { storedFor } from '../../libs/bubble-cards/card-storage'
 import { CardPartRuntime, livePartOf } from '../../libs/bubble-cards/part-runtime'
 import { keepRecipeScripts, recipeScriptOf } from '../../libs/bubble-cards/recipe-scripts'
 import { syncedRoles } from '../../libs/pinia/synced-context'
@@ -135,9 +134,9 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
         if (account() && !sessions.getSessionMessagesIfLoaded(place.sessionId) && sessions.sessionMetas[place.sessionId])
           await sessions.loadSession(place.sessionId)
       },
-      script: async () => {
+      script: async (mixed) => {
         const found = owner()
-        return found && { script: await recipeScriptOf(found.recipe), card: found.card }
+        return found && { script: await recipeScriptOf(found.recipe, mixed), card: found.card }
       },
       read: stored,
       forget: () => {
@@ -170,14 +169,10 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       },
       purpose: kind => owner()?.recipe.permissions?.find(entry => entry.kind === kind)?.purpose ?? '',
       // The storage belongs to the recipe and the account, so every part of the recipe in every session reads one value.
-      stored: async (script) => {
+      stored: async () => {
         const found = owner()
         const current = account()
-        if (!found || !current || !script.storage())
-          return { value: null, mixed: false }
-        const record = await storage.load(found.recipe.id, current)
-        // The mark counts also when this version of the module cannot read the value.
-        return { value: storedFor(script, record), mixed: record?.mixed === true }
+        return found && current ? storage.load(found.recipe.id, current) : undefined
       },
       store: async (script, value, mixed) => {
         const found = owner()
@@ -236,7 +231,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   /**
    * Runs an event in the runtime of a part. An event of the hand returns the effects that need the hand in the view: a
    * message of the owner, a file to open, and a file to save. A drag passes the state that it draws now as `base`. An
-   * event of the model, in a turn, applies only its update, its end, and its wake, and marks the part when it is `mixed`.
+   * event of the model, in a turn, applies only its update, its end, and its wake. A `mixed` event marks the part.
    */
   async function dispatch(place: CardPlace, event: CardEvent, origin: 'hand' | 'model', options: { base?: { state: unknown, text: string }, mixed?: boolean } = {}): Promise<CardDispatchResult> {
     const result = await runtimeOf(place).runtime.dispatch(event, origin, options)

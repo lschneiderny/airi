@@ -16,7 +16,7 @@ import type { ToolCallRerunPayload } from './tool-call-rerun'
 import { errorMessageFrom, errorNameFrom } from '@moeru/std'
 import { decodeBase64 } from '@moeru/std/base64'
 import { fileSource } from '@proj-airi/audio/encoding'
-import { assertRetainedContextFits, ChatSetupError, classifyFailure, ConversationCompact, createChatOrchestratorRuntime, createContextTokenCountCache, DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, estimateContextTokenUsage, fitsContextWindow, isBackgroundRecipe, matchKeywordRecipes, measureRequestTokenUsage, renderConversationPreview, resolveContextTokenBudget } from '@proj-airi/core-agent'
+import { assertRetainedContextFits, ChatSetupError, classifyFailure, ConversationCompact, createChatOrchestratorRuntime, createContextTokenCountCache, DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, estimateContextTokenUsage, fitsContextWindow, isBackgroundRecipe, matchKeywordRecipes, measureRequestTokenUsage, renderConversationPreview, resolveContextTokenBudget, usableRecipes } from '@proj-airi/core-agent'
 import { supportsResponsesAudioInputEndpoint } from '@proj-airi/provider-inference'
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
 import { renderCharacterContext } from '@proj-airi/stage-shared/character-state'
@@ -35,7 +35,7 @@ import { getTraceSink, LOCAL_AGENT_ACTOR } from '../composables/use-trace'
 import { modelDeclaresImageInput, useChatVision } from '../composables/vision/use-chat-vision'
 import { useVisionInference } from '../composables/vision/use-vision-inference'
 import { NoticeOwner, ownerTurnIdOf } from '../features/notice/owner'
-import { storedFor } from '../libs/bubble-cards/card-storage'
+import { mixesRecipes } from '../libs/bubble-cards'
 import { inlineConversationAssets, storeChatAttachments } from '../libs/chat-assets'
 import { extractMessageText } from '../libs/chat-message'
 import { CONVERSATION_COMPACT_FLAG } from '../libs/feature-flags'
@@ -708,7 +708,12 @@ export const useChatStore = defineStore('chat', () => {
     catch (error) {
       return { status: 'refused', reason: errorMessageFrom(error) ?? 'The recipe space could not open' }
     }
-    runInBackground(recipe, sessionId, { ...request, tools })
+    // The run does the work of another recipe for the card, so its result keeps the mark, also when the owner gives the
+    // recipe of the card a grant before the run ends.
+    const sentByCard = request.sentByCard && mixesRecipes(request.sentByCard, recipe.id)
+      ? { ...request.sentByCard, mixed: true as const }
+      : request.sentByCard
+    runInBackground(recipe, sessionId, { ...request, sentByCard, tools })
     return { status: 'started' }
   }
 
@@ -790,9 +795,14 @@ export const useChatStore = defineStore('chat', () => {
     return Boolean(card && !card.mixed && recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode?.length)
   }
 
+  /** The recipes that a turn can read, proposals included. */
+  function recipesIn(card: ChatCardSender | undefined) {
+    return actsWithGrant(card) ? recipes.recipes.filter(recipe => recipe.id === card?.recipeId) : recipes.recipes
+  }
+
   /** The recipes that a turn can use. */
   function usableIn(card: ChatCardSender | undefined) {
-    return actsWithGrant(card) ? recipes.usable.filter(recipe => recipe.id === card?.recipeId) : recipes.usable
+    return usableRecipes(recipesIn(card))
   }
 
   /**
@@ -869,13 +879,12 @@ export const useChatStore = defineStore('chat', () => {
         partsInReply: () => cardRuntime.partsInReply(turnId),
         dispatchAfterReply: (partId, event) => cardRuntime.dispatchAfterReply(turnId, partId, event),
       }),
-      ...await createRecipeTools(usable, async (recipe, script) => {
+      ...await createRecipeTools(usable, async (recipe) => {
         const userId = chatSession.index?.userId
         const record = userId ? await recipeStorage.load(recipe.id, userId) : undefined
-        const value = storedFor(script, record)
-        if (value !== null && record?.mixed && actsWithGrant(sentByCard))
+        if (record?.mixed && actsWithGrant(sentByCard))
           throw new Error('A card started this turn, and the stored data of this recipe can hold the work of another recipe, so the tool cannot read it here.')
-        return value
+        return { record, mixed: record?.mixed === true || mixesRecipes(sentByCard, recipe.id) }
       }),
     ]
     // A recipe's own session runs only that recipe, with its tools and its cards. It cannot start recipes, save them, or
@@ -886,11 +895,13 @@ export const useChatStore = defineStore('chat', () => {
     }
     // Only the owner's private conversations start or save recipes. Each recipe runs in its own space.
     const ownerOnly = isOwnerSession(sessionId)
+    /** The proposals that this turn wrote. The model reads them again when the owner asks for changes. */
+    const written = new Set<string>()
     return async () => [
       ...await sourceTools(),
       ...(ownerOnly
         ? await createUseRecipeTool({
-            recipes: () => actsWithGrant(sentByCard) ? usableIn(sentByCard) : recipes.recipes,
+            recipes: () => recipesIn(sentByCard),
             start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard }),
             startedByMessage: recipe => codeWordStarts.get(JSON.stringify([sessionId, turnId]))?.get(recipe.id) ?? false,
           })
@@ -899,9 +910,23 @@ export const useChatStore = defineStore('chat', () => {
       ...(ownerOnly
         ? await createProposeRecipeTool({
             turnId,
-            recipes: () => recipes.recipes,
-            propose: recipe => recipes.propose(recipe, 'model'),
-            proposeChange: (targetId, fields) => recipes.proposeChange(targetId, fields),
+            recipes: () => {
+              const read = recipesIn(sentByCard)
+              return [...read, ...recipes.recipes.filter(recipe => written.has(recipe.id) && !read.includes(recipe))]
+            },
+            propose: async (recipe) => {
+              const proposal = await recipes.propose(recipe, 'model')
+              written.add(proposal.id)
+              return proposal
+            },
+            proposeChange: async (targetId, fields) => {
+              // A change that waited before this turn can hold the work of another recipe, and the new one goes into it.
+              const waited = recipes.recipes.some(recipe => recipe.replaces === targetId && !written.has(recipe.id))
+              const proposal = await recipes.proposeChange(targetId, fields)
+              if (proposal && !waited)
+                written.add(proposal.id)
+              return proposal
+            },
             approve: (id, shown) => recipes.accept(id, shown),
             discard: id => recipes.remove(id),
             // Settings and the store announce each approval and removal by the id of the proposal.

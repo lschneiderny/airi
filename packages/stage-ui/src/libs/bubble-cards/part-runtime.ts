@@ -1,8 +1,11 @@
 import type { ChatHistoryItem, ChatPartWake, ChatSlicesPart } from '../../types/chat'
+import type { StoredRecipeValue } from './card-storage'
 import type { CardEffects, CardEvent, CardFetchRequest, CardScript } from './script'
 
 import { addMilliseconds } from 'date-fns'
 import { millisecondsInMinute } from 'date-fns/constants'
+
+import { storedFor } from './card-storage'
 
 /**
  * Where an event comes from. The origin decides which effects of the event apply:
@@ -66,8 +69,11 @@ export interface CardPartChange {
 
 /** What the runtime of a part reaches outside it. The chat and a preview each give their own. */
 export interface CardPartHost {
-  /** The script of the part. Undefined when its card is gone, for example after the recipe was turned off. */
-  script: () => Promise<{ script: CardScript, card?: string } | undefined>
+  /**
+   * The script of the part. Undefined when its card is gone, for example after the recipe was turned off. `mixed` asks
+   * for the load of the module that the work of another recipe can reach.
+   */
+  script: (mixed: boolean) => Promise<{ script: CardScript, card?: string } | undefined>
   /** Loads what `read` needs, for example the messages of a session that no window opened since the start. */
   load?: () => Promise<void>
   /** The part now. Undefined when the part takes no more events: it ended, its chat is archived, or it is gone. */
@@ -78,11 +84,8 @@ export interface CardPartHost {
   capability: (kind: CardHeldKind | 'files') => CardCapability
   /** The purpose that the recipe gives for a capability now. */
   purpose: (kind: CardHeldKind) => string
-  /**
-   * The storage of the recipe: `value` as `script` reads it, or `null` for a module that declares none, and `mixed` when
-   * a marked part stored in it. The event that reads it marks its part.
-   */
-  stored: (script: CardScript) => Promise<{ value: unknown, mixed: boolean }>
+  /** The storage of the recipe as it was written. The event that reads a marked one marks its part. */
+  stored: () => Promise<StoredRecipeValue | undefined>
   /** Keeps a new storage of the recipe with the version that `script` declares. `mixed` marks the storage. */
   store: (script: CardScript, value: unknown, mixed: boolean) => Promise<void>
   /** Shows that a use waits for the owner, or hides it with undefined. */
@@ -136,6 +139,8 @@ interface HeldUse {
   /** The purpose and the script of the recipe when the card asked. A use runs only while both stay. */
   purpose: string
   script: CardScript
+  /** The event that asked had the mark, so `script` is the load of the module for marked work. */
+  mixed: boolean
   run: () => Promise<void>
   refuse: (reason: CardRefusal) => Promise<void>
 }
@@ -171,7 +176,7 @@ export class CardPartRuntime {
   /**
    * Runs one event. A drag can pass the state that it draws now, so the event reads the state under the hand. An event
    * that brings a refusal is `quiet`: it makes no call. `allows` is the budget of the press that the event follows
-   * from, and the event takes its calls from that same array. A `mixed` event of the model marks the part.
+   * from, and the event takes its calls from that same array. A `mixed` event marks the part.
    */
   dispatch(event: CardEvent, origin: CardEventOrigin, options: { base?: { state: unknown, text: string }, allows?: CardCall[], quiet?: true, mixed?: boolean } = {}): Promise<CardDispatchResult> {
     const allows = options.allows ?? (origin === 'hand' ? [...PRESS_ALLOWS] : [])
@@ -199,7 +204,7 @@ export class CardPartRuntime {
       return held.refuse('owner')
     // The owner allowed what the question showed. A recipe that changed its code or its purpose meanwhile asks again,
     // so an approval never runs a use or grants a capability that the owner did not see.
-    const current = await this.host.script()
+    const current = await this.host.script(held.mixed)
     if (current?.script !== held.script || this.host.purpose(held.kind) !== held.purpose)
       return held.refuse('replaced')
     if (choice === 'always')
@@ -226,14 +231,15 @@ export class CardPartRuntime {
       this.host.forget?.()
       return { status: 'problem', problem: 'The card takes no more events: its card ended it, or its chat is archived.' }
     }
-    const loaded = await this.host.script()
+    const record = await this.host.stored()
+    // The one mark for all that this event does: the event brings it, the part has it, or the storage has it. The mark
+    // of the storage counts also when this version of the module cannot read the value.
+    const marked = mixed || part.mixed === true || record?.mixed === true
+    const loaded = await this.host.script(marked)
     if (!loaded)
       return { status: 'problem', problem: 'The card of the part is not there now.' }
     const state = base ? base.state : part.state
-    const stored = await this.host.stored(loaded.script)
-    // The one mark for all that this event does: the event brings it, the part has it, or the storage that it read has it.
-    const marked = mixed || part.mixed === true || stored.mixed
-    const outcome = loaded.script.explainOn(event, part.data, state, loaded.card, stored.value)
+    const outcome = loaded.script.explainOn(event, part.data, state, loaded.card, storedFor(loaded.script, record))
     if ('problem' in outcome)
       return { status: 'problem', problem: outcome.problem, ...(marked ? { mixed: true } : {}) }
     const effects: CardEffects = outcome.effects ?? {}
@@ -307,14 +313,14 @@ export class CardPartRuntime {
     if (askCall) {
       const { prompt, name = 'answer', taken } = askCall
       if (taken)
-        this.use('model', () => this.ask(prompt, name, text, allows), name, loaded.script)
+        this.use('model', () => this.ask(prompt, name, text, allows), name, loaded.script, marked)
       else
         void this.refuse(name, 'limit')
     }
     if (fetchCall) {
       const { request, taken } = fetchCall
       if (taken)
-        this.use('network', () => this.fetch(request, allows), request.name, loaded.script)
+        this.use('network', () => this.fetch(request, allows), request.name, loaded.script, marked)
       else
         void this.refuse(request.name, 'limit')
     }
@@ -342,7 +348,7 @@ export class CardPartRuntime {
   }
 
   /** Runs a use of a capability, or holds it for the owner. A recipe without the capability gets a refusal. */
-  private use(kind: CardHeldKind, run: () => Promise<void>, event: string, script: CardScript) {
+  private use(kind: CardHeldKind, run: () => Promise<void>, event: string, script: CardScript, mixed: boolean) {
     const refuse = (reason: CardRefusal) => this.refuse(event, reason).then(() => {})
     const capability = this.host.capability(kind)
     if (capability === 'missing') {
@@ -356,7 +362,7 @@ export class CardPartRuntime {
     // A newer use replaces the one that waits, and the older one is refused, so its card does not wait forever.
     const replaced = this.held
     const purpose = this.host.purpose(kind)
-    this.held = { kind, purpose, script, run, refuse }
+    this.held = { kind, purpose, script, mixed, run, refuse }
     this.host.hold({ kind, purpose })
     if (replaced)
       void replaced.refuse('replaced')

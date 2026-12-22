@@ -83,7 +83,7 @@ const state = computed(() => moving.value ? moving.value.state : props.part.stat
 // Gradients and clip paths name each other by id, so every card names its own ids apart from the other cards.
 const idPrefix = `card-${useId()}`
 /** The storage of the recipe, as the script reads it. */
-const sharedStored = computed(() => props.owner ? storedOfCard(props.script, props.owner) : null)
+const sharedStored = computed(() => props.owner ? storedOfCard(props.script, props.owner, props.part) : null)
 /** What a preview stored, which stays in the view. Until the preview stores, it reads the storage of the recipe. */
 const previewStored = shallowRef<{ value: unknown }>()
 /** Set once the owner acts on a preview, which then says that nothing it does is saved. */
@@ -148,8 +148,11 @@ function createPreviewRuntime() {
       return permission.allowed ? 'allowed' : 'ask'
     },
     purpose: kind => recipe.value?.permissions?.find(entry => entry.kind === kind)?.purpose ?? '',
-    // A preview sends nothing to the chat, so the mark of the storage has no use here.
-    stored: async () => ({ value: stored.value, mixed: false }),
+    // The value was read for the version of this script. A preview sends nothing to the chat, so it needs no mark.
+    stored: async () => {
+      const storage = props.script.storage()
+      return storage && { value: stored.value, version: storage.version }
+    },
     // A preview stores nothing: what its card keeps stays in this view.
     store: async (_script, value) => {
       previewStored.value = { value }
@@ -198,7 +201,8 @@ async function decide(choice: 'once' | 'always' | 'deny') {
 function dispatch(event: CardEvent, base?: { state: unknown, text: string }): Promise<CardDispatchResult> {
   if (preview)
     return preview.dispatch(event, 'hand', { base })
-  return runtimeStore.dispatch(place.value!, event, 'hand', { base })
+  // The script of this view made the state of a drag, so what the script drew before can be in it.
+  return runtimeStore.dispatch(place.value!, event, 'hand', { base, mixed: Boolean(base) && props.script.drewMixed })
 }
 
 /** Runs the effects that need the hand of the owner in this view. */
@@ -247,7 +251,7 @@ fileDialog.onChange(async (files) => {
     : { name: file.name, type: file.type, text: await file.text() }
   const result = await dispatch({ name, value })
   if (result.status === 'done')
-    await runHandEffects({ send: result.hand?.send, save: result.hand?.save })
+    await runHandEffects({ send: result.hand?.send, mixed: result.hand?.mixed, save: result.hand?.save })
 })
 
 function openFile(request: { name: string, accept?: string }) {

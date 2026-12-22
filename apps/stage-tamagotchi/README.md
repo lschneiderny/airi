@@ -152,11 +152,13 @@ A rerun reads the card from the reply that holds the call, so it asks also after
 An approved change of the code of the recipe turns that off.
 That choice covers only the work of its own recipe.
 When a turn that a card of one recipe started shows a card of another recipe or sends it an event, that card gets a mark (`mixed`).
+A background task of another recipe that such a turn starts gets the mark too, and so does its result.
 The turns that a marked card starts, and the work that they start, use Ask on every lane, whatever the owner chose for either recipe.
 The mark is stored with the card, and nothing clears it.
 A marked card that writes the storage of its recipe marks the storage too, and each card that gets an event while the storage has the mark gets the mark.
-A turn that an unmarked card started, while the owner lets the cards of its recipe keep the mode, uses no other recipe: not its steps, its code word, its cards, or its tools.
+A turn that an unmarked card started, while the owner lets the cards of its recipe keep the mode, uses no other recipe: not its steps, its code, its code word, its cards, or its tools.
 In that turn the tools of the recipe cannot read marked storage, and a card that the mark reached takes the event but keeps its answer hidden.
+The code of a recipe can keep a value between two calls, so marked work runs in a separate load of that code.
 Later writes keep the mark of the storage. It goes when the owner clears the stored data on the edit page of the recipe, removes the recipe, or deletes all data.
 Full and Auto stand for the owner. A card can report on a timer, and its code writes the text of both.
 The Auto review does not count a message that a card sent as text of the owner.

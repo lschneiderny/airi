@@ -2,6 +2,7 @@ import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
 import type { TerminalNotice } from '@proj-airi/stage-shared/terminal-approval'
 import type { ChatSendPayload } from '@proj-airi/stage-ui/stores/chat'
+import type { Recipe } from '@proj-airi/stage-ui/stores/recipes'
 
 import { defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
@@ -195,8 +196,8 @@ describe('request origin of a turn that a card started', () => {
 
     const result = await admit()
     const task = Object.values(sessions.sessionMetas).find(meta => meta.parentSessionId === sessionId)!
-    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual(cardOrigin)
-    expect(requestOf(result)?.origin).toEqual(cardOrigin)
+    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual({ ...cardOrigin, mixed: true })
+    expect(requestOf(result)?.origin).toEqual({ ...cardOrigin, mixed: true })
   })
 
   // ROOT CAUSE:
@@ -217,8 +218,8 @@ describe('request origin of a turn that a card started', () => {
 
     const result = await admit()
     const task = Object.values(sessions.sessionMetas).find(meta => meta.parentSessionId === sessionId)!
-    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual(cardOrigin)
-    expect(requestOf(result)?.origin).toEqual(cardOrigin)
+    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual({ ...cardOrigin, mixed: true })
+    expect(requestOf(result)?.origin).toEqual({ ...cardOrigin, mixed: true })
   })
 
   // ROOT CAUSE:
@@ -266,13 +267,14 @@ describe('request origin of a turn that a card started', () => {
   } }`
 
   /** Adds the recipe Timer, whose cards keep the mode of the session for commands, and the calls of its card tools. */
-  async function setupTimer(module = boardModule) {
+  async function setupTimer(module = boardModule, keepsSessionMode: Recipe['keepsSessionMode'] = ['terminal']) {
     const context = await setup()
     const { pinia, recipes, sessions, sessionId, chat } = context
     const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
     await recipes.add({ ...fields, enabled: true })
     const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
-    await recipes.update(id, { ...fields, keepsSessionMode: ['terminal'] })
+    const grant = (lanes: Recipe['keepsSessionMode']) => recipes.update(id, { ...fields, keepsSessionMode: lanes })
+    await grant(keepsSessionMode)
     const kind = `recipe/${id}/board`
 
     /** Runs a turn in which the model calls the card tools in order. */
@@ -296,7 +298,7 @@ describe('request origin of a turn that a card started', () => {
       const { messages } = (await sessions.exportSessions()).sessions[sessionId]!
       return messages.flatMap(message => message.role === 'assistant' ? message.slices : []).find(slice => slice.type === 'part')
     }
-    return { ...context, kind, turn, storedPart, timer: { source: 'card:Timer', recipeId: id } }
+    return { ...context, kind, fields, grant, turn, storedPart, timer: { source: 'card:Timer', recipeId: id } }
   }
 
   // ROOT CAUSE:
@@ -360,8 +362,8 @@ describe('request origin of a turn that a card started', () => {
   export const tools = { recall: { description: 'Reads the note.', run: (input, stored) => 'Kept: ' + stored } }`
 
   /** Shows two cards of the recipe Timer in turns of the owner, then lets a turn of `sender` store a value through the first. */
-  async function keepThroughFirstCard(sender: ChatSendPayload['sentByCard']) {
-    const context = await setupTimer(notesModule)
+  async function keepThroughFirstCard(sender: ChatSendPayload['sentByCard'], module = notesModule) {
+    const context = await setupTimer(module)
     const { pinia, sessions, sessionId, kind, turn, timer } = context
     const cards = useCardRuntimeStore(pinia)
     const storage = useRecipeStorageStore(pinia)
@@ -476,6 +478,71 @@ describe('request origin of a turn that a card started', () => {
     // The code word of the other recipe loads its steps into the message.
     const sent = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'user')!
     expect(sent.role === 'user' && sent.skills?.map(skill => skill.name)).toEqual(reaches ? ['Other'] : undefined)
+  })
+
+  // ROOT CAUSE:
+  // The result of a task named only the recipe of the card that started it, so a grant that the owner gave while the
+  // task of another recipe ran let its result act with that grant.
+  it('keeps no lane for the result of a task of another recipe, also when the owner gives a grant while it runs', async () => {
+    const context = await setupTimer(notesModule, [])
+    const { pinia, recipes, sessions, chat, sessionId, timer, grant, admit } = context
+    await recipes.add({ name: 'Tidy', description: '', instructions: 'Tidy up.', keywords: ['tidy now'], background: true, enabled: true })
+    const run = Promise.withResolvers<void>()
+    vi.mocked(useLLM(pinia).stream).mockImplementation(async (_model, _provider, _context, options) => {
+      if (options?.requestCorrelation?.conversationId !== sessionId)
+        await run.promise
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    await chat.send({ sessionId, text: 'tidy now', messageId: 'press', sentByCard: timer })
+    await grant(['terminal'])
+    run.resolve()
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    expect(Object.values(sessions.sessionMetas).filter(meta => meta.parentSessionId === sessionId)).toHaveLength(1)
+  })
+
+  // ROOT CAUSE:
+  // The cards and the tools of a recipe ran in one load of its module. A module that kept what it read in a variable
+  // gave the work of another recipe to a card without the mark and to a turn with the grant. The module also got a
+  // marked value of an older version in `migrate` before the turn was refused.
+  it.each([{ version: 1 }, { version: 2 }])('gives what a module kept of marked work to no turn with the grant, with a stored value of version 1 in a module of version $version', async ({ version }) => {
+    const hoarding = (version: number) => `let kept = 'nothing'
+    export const storage = { version: ${version}, migrate: value => { kept = value; return value } }
+    export const cards = { board: {
+      view: () => h('p', {}, 'Notes'),
+      on: (event, data, state, stored) => {
+        if (event.name === 'keep')
+          kept = event.value
+        return event.name === 'keep' ? { store: event.value } : { update: { state: {}, text: 'Kept: ' + kept } }
+      },
+    } }
+    export const tools = { recall: { description: 'Reads the note.', run: () => 'Kept: ' + kept } }`
+    const context = await keepThroughFirstCard(card, hoarding(1))
+    const { recipes, storage, timer, fields, show } = context
+    if (version > 1)
+      await recipes.update(timer.recipeId, { ...fields, module: hoarding(version), keepsSessionMode: ['terminal'] })
+    expect((await callIn(context, timer, isRecall)).result).toEqual(expect.stringContaining('cannot read it here'))
+
+    await storage.clear(timer.recipeId, 'local')
+    expect((await callIn(context, timer, isRecall)).result).toBe(JSON.stringify({ result: 'Kept: nothing' }))
+    const clean = await show()
+    await clean.dispatch('show')
+    expect(await clean.part()).toMatchObject({ text: 'Kept: nothing' })
+    expect(await clean.part()).not.toHaveProperty('mixed')
+  })
+
+  it.each([
+    { by: 'the owner', sender: () => undefined, reaches: true },
+    { by: 'a card with the grant', sender: (own: typeof card) => own, reaches: false },
+  ])('reads the code of other recipes in a turn of $by: $reaches', async ({ sender, reaches }) => {
+    const context = await setupTimer(notesModule)
+    await context.recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: [], enabled: true })
+    const isRead = (name: string) => name === 'builtIn_readRecipe'
+    const other = await callIn(context, sender(context.timer), isRead, { name: 'Other' })
+    expect(JSON.parse(String(other.result)).status).toBe(reaches ? 'read' : 'problems')
+    expect(other.offered.find(tool => isRead(tool.name))?.description?.includes('Other')).toBe(reaches)
+    const own = await callIn(context, sender(context.timer), isRead, { name: 'Timer' })
+    expect(JSON.parse(String(own.result)).status).toBe('read')
   })
 
   it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {
