@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { streamText } from '@xsai/stream-text'
+import { collect, maxSteps, streamText, tool } from '@xsai/text'
+import { chat } from '@xsai/text-chat'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { parseServeArgs } from './cli'
@@ -37,39 +38,31 @@ describe('replay HTTP server', () => {
       { content: 'Done.' },
     ])
     const executed: unknown[] = []
-    const result = streamText({
-      baseURL,
-      apiKey: 'replay',
-      model: 'airi-replay',
-      messages: [{ role: 'system', content: 'QA system prompt' }, { role: 'user', content: [{ type: 'text', text: 'stop' }] }],
-      tools: [{
-        type: 'function',
-        function: { name: 'perform_action', parameters: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] } },
+    const { steps, totalUsage } = await collect(streamText(chat({ apiKey: 'replay', baseURL, model: 'airi-replay' }), {
+      input: [{ role: 'system', content: 'QA system prompt' }, { role: 'user', content: 'stop' }],
+      tools: [tool({
+        name: 'perform_action',
+        inputSchema: { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] },
         execute: (input) => {
           executed.push(input)
           return 'stopped'
         },
-      }],
-      streamOptions: { includeUsage: true },
-      stopWhen: ({ step }) => step.toolCalls.length === 0,
-      abortSignal: AbortSignal.timeout(5000),
-    })
-    let received = ''
-    for await (const delta of result.textStream)
-      received += delta
-    const steps = await result.steps
-    expect(received).toBe(`${text}Done.`)
+      })],
+      stopWhen: maxSteps(3),
+      signal: AbortSignal.timeout(5000),
+    }))
+    expect(steps.map(step => step.text)).toEqual([text, 'Done.'])
     expect(executed).toEqual([{ action: 'stop' }])
-    expect(steps.map(step => step.finishReason)).toEqual(['tool_calls', 'stop'])
-    expect(steps[0].toolCalls).toMatchObject([{ toolName: 'perform_action', args: '{"action":"stop"}' }])
-    expect(await result.totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 6, totalTokens: 16 })
+    expect(steps.map(step => step.reason)).toEqual(['tool-calls', 'stop'])
+    expect(steps[0].toolCalls).toMatchObject([{ name: 'perform_action', arguments: '{"action":"stop"}' }])
+    expect(totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 6, totalTokens: 16 })
     const rows = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     expect(rows.map(row => [row.method, row.path, row.selectedEntryIndex, row.status])).toEqual([
       ['POST', '/v1/chat/completions', 0, 200],
       ['POST', '/v1/chat/completions', 1, 200],
     ])
     expect(rows[0].body).toMatchObject({
-      messages: [{ role: 'system', content: 'QA system prompt' }, { role: 'user', content: [{ type: 'text', text: 'stop' }] }],
+      messages: [{ role: 'system', content: 'QA system prompt' }, { role: 'user', content: 'stop' }],
       tools: [{ type: 'function', function: { name: 'perform_action' } }],
     })
     expect(rows[1].body.messages.at(-1)).toMatchObject({ role: 'tool', content: 'stopped', tool_call_id: 'call_0_0' })
