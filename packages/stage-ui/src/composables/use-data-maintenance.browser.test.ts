@@ -885,6 +885,35 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change af
   }
 })
 
+// ROOT CAUSE:
+// The deletion swept once after the windows had answered. A change that a window made after its answer was still in memory
+// at that sweep, and the second request for the windows' writes then stored it.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change after %s that another window made after its first answer', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const window = new SettingsRuntime()
+  await window.hydrate(getBootProfileId())
+  let answers = 0
+  cleanups.push(await answerFlushRequests(async () => {
+    await window.settled()
+    answers += 1
+    if (answers > 1)
+      return
+    // The window is in the middle of a task, so its write waits until the next request.
+    const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+    window.setProfileValue('hearing.auto-send-delay', 1234)
+    queue.mockRestore()
+  }), () => window.reset())
+
+  await maintenance[action]()
+  await window.settled()
+
+  expect(answers).toBeGreaterThan(1)
+  expect(await profileDatabase(getBootProfileId()).settings.get('hearing.auto-send-delay')).toBeUndefined()
+  expect(window.getProfileValue('hearing.auto-send-delay')).toBeUndefined()
+})
+
 /** Opens another window that handles its messages in order, but only when a request or the test makes it run. */
 async function openBusyWindow() {
   const messages: VoidFunction[] = []

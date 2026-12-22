@@ -1837,18 +1837,20 @@ function selectRows(locations: readonly ClientLocation[]): Map<string, RowSelect
   }))
 }
 
-/** Deletes the rows that the locations name from every existing database, so from every local profile. */
-async function sweepClientRows(locations: readonly ClientLocation[]) {
+/** Deletes the rows that the locations name from every existing database, so from every local profile. Returns how many. */
+async function sweepClientRows(locations: readonly ClientLocation[]): Promise<number> {
   if (locations.length === 0)
-    return
+    return 0
+  let count = 0
   // A write that still waits in this window would bring its row back.
   await flushAllClientStorage()
   const steps = (await listDatabases()).flatMap((name) => {
     const rows = selectRows(locations.filter(location => isClientDatabase(name, location.database)))
-    return rows.size > 0 ? [() => sweepObjectStores(name, rows)] : []
+    return rows.size > 0 ? [async () => void (count += await sweepObjectStores(name, rows))] : []
   })
   // The copies of this window follow before the reset ends.
   await runEvery([...steps, () => settingsRuntime.settled()])
+  return count
 }
 
 function isMissing(error: unknown): boolean {
@@ -1909,21 +1911,44 @@ export async function sweepLocations(locations: readonly StorageLocation[]) {
   await runEvery([
     ...swept.flatMap(location => location.area === 'client' ? [] : [() => sweepLocation(location)]),
     // After the old databases: the sticker library must not copy the old stickers back.
-    () => sweepClientRows(swept.filter(location => location.area === 'client')),
+    async () => void await sweepClientRows(swept.filter(location => location.area === 'client')),
   ])
+}
+
+/** How often the last sweep of a reset repeats, so that a window that never stops writing cannot hold it. */
+const LATE_SWEEP_ROUNDS = 3
+
+/**
+ * Sweeps the cached rows after every window has answered, and makes the windows read the deletion, until a sweep finds
+ * nothing. A window can change a row between its answer and the sweep. The request after the sweep then stores the change,
+ * and the next sweep finds it. The second sweep always runs, because the first one cannot see such a change.
+ */
+async function sweepLateWrites(locations: readonly ClientLocation[]): Promise<void> {
+  let done = false
+  await runEvery(Array.from({ length: LATE_SWEEP_ROUNDS }, (_, round) => [
+    async () => {
+      if (!done)
+        done = await sweepClientRows(locations) === 0 && round > 0
+    },
+    // No window may keep a deleted row: it would store the row again over an older one that is written after the reset.
+    async () => {
+      if (!done)
+        await flushEveryWindow()
+    },
+  ]).flat())
 }
 
 /**
  * Runs the owner reset of each registration in registry order, then sweeps its locations, or sweeps first for a
- * registration marked `sweepFirst`. At the end it waits for the writes of every window, sweeps the cached rows again, and
- * waits until every window has read the deletion. A failure does not stop the rest; after every step ran, the first failure is thrown. Without `ids` it runs every
- * registration.
+ * registration marked `sweepFirst`. At the end it waits for the writes of every window, sweeps the cached rows until no
+ * late write comes back, and waits until every window has read the deletion. A failure does not stop the rest; after every
+ * step ran, the first failure is thrown. Without `ids` it runs every registration.
  */
 export async function resetRegisteredState(context: ResetContext, ids?: readonly StateRegistrationId[]): Promise<void> {
   const selected = ids && new Set<string>(ids)
   const registrations: readonly StateRegistration[] = stateRegistry.filter(registration => !selected || selected.has(registration.id))
   const cachedRows = registrations.filter(registration => !registration.sweepFirst)
-    .flatMap(registration => registration.locations.filter(location => location.area === 'client' && cachedStores.has(location.store)))
+    .flatMap(registration => registration.locations.filter(location => location.area === 'client' && !isKept(location) && cachedStores.has(location.store)))
   await runEvery([
     ...registrations.flatMap((registration) => {
       const reset = () => registration.reset?.(context)
@@ -1931,10 +1956,8 @@ export async function resetRegisteredState(context: ResetContext, ids?: readonly
       return registration.sweepFirst ? [sweep, reset] : [reset, sweep]
     }),
     // A write of a cached row can wait in another window until after its sweep, which then brings the row back. One wait
-    // for all registrations is enough: every row that such a write brought back is stored before this second sweep.
+    // for all registrations is enough: every row that such a write brought back is stored before the late sweeps.
     flushEveryWindow,
-    () => sweepLocations(cachedRows),
-    // No window may keep a deleted row: it would store the row again over an older one that is written after the reset.
-    flushEveryWindow,
+    () => sweepLateWrites(cachedRows),
   ])
 }
