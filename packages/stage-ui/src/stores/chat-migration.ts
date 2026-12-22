@@ -48,6 +48,9 @@ export interface MigrationProgress {
  */
 const sessionsPerWrite = 50
 
+/** The Web Lock that each running import or undo shares, in every window. Deleting all data takes it alone, so it waits for them. */
+const importLock = 'airi:chat-import'
+
 /**
  * Imports from other AI apps: runs an import plan, lists the imports of this device, and deletes one import.
  *
@@ -110,17 +113,19 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
    * removes what it added, and rejects.
    */
   async function run(plan: MigrationPlan, origin: Pick<MigrationBatch, 'source' | 'sourceName' | 'fileName'>, onProgress?: (progress: MigrationProgress) => void) {
-    const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
-    saveBatch(batch)
-    try {
-      await runPlan(plan, batch, onProgress)
-      return batch
-    }
-    catch (error) {
-      if (!isListed(batch.id))
-        await removeInLeader(batch)
-      throw error
-    }
+    return navigator.locks.request(importLock, { mode: 'shared' }, async () => {
+      const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
+      saveBatch(batch)
+      try {
+        await runPlan(plan, batch, onProgress)
+        return batch
+      }
+      catch (error) {
+        if (!isListed(batch.id))
+          await removeInLeader(batch)
+        throw error
+      }
+    })
   }
 
   async function runPlan(plan: MigrationPlan, batch: MigrationBatch, onProgress?: (progress: MigrationProgress) => void) {
@@ -181,9 +186,12 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
    * stays in the list, and a second call deletes the rest.
    */
   async function remove(batchId: string) {
-    const batch = batches.value.find(item => item.id === batchId)
-    await removeInLeader({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
-    batches.value = batches.value.filter(item => item.id !== batchId)
+    // An undo can write a new empty session or bring a character back, so deleting all data waits for it too.
+    await navigator.locks.request(importLock, { mode: 'shared' }, async () => {
+      const batch = batches.value.find(item => item.id === batchId)
+      await removeInLeader({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
+      batches.value = batches.value.filter(item => item.id !== batchId)
+    })
   }
 
   /** Deletes what an import added, in the leader. See {@link removeContent}. */
@@ -233,9 +241,15 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     await memory.removeEntries(batch.memoryIds)
   }
 
-  /** Forgets the list of imports. Only deleting all data uses it. What the imports added is deleted by its own stores. */
-  function resetState() {
+  /**
+   * Forgets the list of imports, and resolves when no import or undo writes any more, in any window. Only deleting all
+   * data uses it, before it deletes what the imports added through the stores that own it.
+   */
+  async function resetState() {
+    // Each running import finds its record gone and stops at its next step.
     batches.reset()
+    // An import can have saved its record again before it saw the change.
+    await navigator.locks.request(importLock, () => batches.reset())
   }
 
   return {

@@ -134,6 +134,8 @@ export function defineStateRegistry<const T extends readonly StateRegistration[]
  * Every piece of persisted renderer state, in reset order.
  *
  * - The voiceprints go first, so a failed step below cannot keep a voiceprint.
+ * - The chat imports go next, before everything that an import writes: its reset waits until the running imports of every
+ *   window have stopped, so none writes a character, a chat, or a memory after they are swept.
  * - The expression documents go before the display models: removing the models switches the stage to the default
  *   model, which must load without a stored catalog.
  * - The character cards go before the chat sessions, because the chat reset saves a new empty session for the active
@@ -165,6 +167,17 @@ export const stateRegistry = defineStateRegistry([
       { area: 'localStorage', key: 'settings/voice/voiceprint', legacy: true },
     ],
     reset: ({ pinia }) => useVoiceprintStore(pinia).removeAll(),
+  },
+  {
+    id: 'chat-migration',
+    owner: 'useChatMigrationStore',
+    writers: ['packages/stage-ui/src/stores/chat-migration.ts'],
+    tier: 'plain',
+    upstream: 'd7349d28a',
+    exception: 'Chat imports',
+    locations: [{ area: 'localStorage', key: 'chat-migration/batches' }],
+    // It resolves when the running imports of every window have stopped.
+    reset: ({ pinia }) => useChatMigrationStore(pinia).resetState(),
   },
   {
     id: 'expression-documents',
@@ -865,16 +878,6 @@ export const stateRegistry = defineStateRegistry([
     exception: 'Recycle bin',
     locations: [{ area: 'indexedDB', database: 'airi-trash', store: 'items' }],
     reset: ({ pinia }) => useTrashStore(pinia).resetState(),
-  },
-  {
-    id: 'chat-migration',
-    owner: 'useChatMigrationStore',
-    writers: ['packages/stage-ui/src/stores/chat-migration.ts'],
-    tier: 'plain',
-    upstream: 'd7349d28a',
-    exception: 'Chat imports',
-    locations: [{ area: 'localStorage', key: 'chat-migration/batches' }],
-    reset: ({ pinia }) => useChatMigrationStore(pinia).resetState(),
   },
   {
     id: 'situation-inner-state',

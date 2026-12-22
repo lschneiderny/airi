@@ -18,6 +18,7 @@ import { createI18n } from 'vue-i18n'
 
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
+import { memoryRepo } from '../database/repos/memory.repo'
 import { stickersRepo } from '../database/repos/stickers.repo'
 import { trashRepo } from '../database/repos/trash.repo'
 import { storage } from '../database/storage'
@@ -31,6 +32,7 @@ import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
 import { useCharacterStateStore } from '../stores/character-state'
+import { useChatStore } from '../stores/chat'
 import { useChatMigrationStore } from '../stores/chat-migration'
 import { useCardRuntimeStore } from '../stores/chat/card-runtime'
 import { useChatSessionStore } from '../stores/chat/session-store'
@@ -716,6 +718,56 @@ it('empties the recycle bin and the list of imports in every open window when an
   expect(await trash.restore({ kind: 'character', itemId: cardId })).toBe(false)
   expect(cards.cards.size).toBe(0)
   expect(await trashRepo.list()).toEqual([])
+  expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+})
+
+// ROOT CAUSE:
+// The deletion forgot the list of imports after it had swept the characters, chats, and memories. An import that still
+// ran in any window saw its record until then, finished its write after the sweep, and left it on the device.
+it('leaves nothing of an import that is in the middle of a write when all data is deleted', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const namespace = `maintenance:${crypto.randomUUID()}`
+  const stage = mountMaintenance(namespace, 'leader-only')
+  useHostNoticeSettings(stage.pinia)
+  await vi.waitFor(() => expect(stage.runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(stage.pinia)
+  await cards.initialize()
+  const sessions = useChatSessionStore(stage.pinia)
+  await sessions.initialize()
+  const settings = mountMaintenance(namespace, 'follower-only')
+  await vi.waitFor(() => expect(settings.runtime.getLeaderId()).toBe(stage.runtime.participantId))
+  const migration = useChatMigrationStore(stage.pinia)
+  const writing = Promise.withResolvers<void>()
+  const finishWrite = Promise.withResolvers<void>()
+  const add = memoryRepo.add
+  vi.spyOn(memoryRepo, 'add').mockImplementationOnce(async (entries) => {
+    writing.resolve()
+    await finishWrite.promise
+    await add(entries)
+  })
+  const run = migration.run({
+    characters: [{ key: 'main', name: 'Imported' }],
+    chats: [{ character: 'main', chat: { id: 'old', title: 'Old chat', messages: [{ role: 'user', text: 'Hi' }] } }],
+    memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
+  }, { source: 'chatgpt' }).catch(() => {})
+  await writing.promise
+  // The write ends as soon as the import can know of the deletion, and at the latest when the
+  // chats go, after the memories are swept.
+  void vi.waitFor(() => expect(migration.batches).toEqual([])).then(() => finishWrite.resolve(), () => {})
+  vi.spyOn(useChatStore(settings.pinia), 'cancelPendingSends').mockImplementationOnce(async () => {
+    finishWrite.resolve()
+    await run
+  })
+
+  await settings.maintenance.deleteAllData()
+  await run
+
+  expect(await memoryRepo.list()).toEqual([])
+  expect(cards.cards.size).toBe(0)
+  expect(Object.keys(sessions.sessionMetas)).toEqual([])
+  expect((await storage.getKeys('local:chat')).filter(key => key.includes('session'))).toEqual([])
+  expect(await trashRepo.list()).toEqual([])
+  expect(migration.batches).toEqual([])
   expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
 })
 
