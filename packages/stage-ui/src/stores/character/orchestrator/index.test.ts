@@ -787,7 +787,7 @@ describe('store character-orchestrator', () => {
       await orchestrator.handleSparkNotify(notifyFor({ characterId: 'hero' }))
       expect(stream.mock.lastCall?.[3].stageTools()).toBe(true)
       // The situation drops a notify that names her when she leaves the stage, so it keeps the name.
-      expect(notifyEvents(situation)[0].notify).toMatchObject({ characterId: 'hero' })
+      expect(notifyEvents(situation)[0].characterId).toBe('hero')
     })
 
     it('leaves the live state of the body out for a character who left the stage while the agent was prepared', async () => {

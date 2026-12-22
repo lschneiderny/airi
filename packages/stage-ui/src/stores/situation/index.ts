@@ -1105,8 +1105,8 @@ export const useSituationStore = defineStore('situation', () => {
   }
 
   /**
-   * Another character took the stage: the conversation part of the situation and the notifies that named the previous
-   * character start fresh, so nothing of them reaches the new one. The chat store calls it at every stage switch.
+   * Another character took the stage: what belongs to the previous one alone ({@link forgetCharacter}) goes, so nothing
+   * of it reaches the new one. The chat store calls it at every stage switch.
    */
   function changeCharacter() {
     if (!leading.value)

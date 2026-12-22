@@ -250,13 +250,15 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
   function ingestContextMessageSafely(options: {
     channel: 'server' | 'broadcast' | 'input'
     contextMessage: ContextMessage
+    /** The character whose conversation brought the message; absent for a context that every character may hear. */
+    characterId?: string
     details?: unknown
     sourceLabel?: string
   }) {
     try {
       return {
         ok: true as const,
-        result: ingestContextMessage(options.contextMessage),
+        result: ingestContextMessage(options.contextMessage, options.characterId),
       }
     }
     catch (error) {
@@ -1054,6 +1056,7 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
                 const ingestAttempt = ingestContextMessageSafely({
                   channel: 'input',
                   contextMessage,
+                  characterId: runtimeConfig.resolveStageCharacter()?.characterId,
                   sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
                   details: {
                     inputType: event.type,

@@ -157,7 +157,7 @@ function makeEvent(
   topicKey: string,
   text: string,
   atMs: number,
-  extra: { tier?: number, salience?: number } = {},
+  extra: { tier?: number, salience?: number, characterId?: string } = {},
 ): SituationEvent {
   return {
     id: `${topicKey}@${atMs}`,
@@ -171,6 +171,7 @@ function makeEvent(
     origin: 'world',
     shownAtMs: null,
     addressedAtMs: null,
+    ...(extra.characterId ? { characterId: extra.characterId } : {}),
   }
 }
 
@@ -373,13 +374,13 @@ function applyContext(draft: Draft, o: ContextObservation, at: number): void {
     delete draft.contexts[o.sourceKey]
     return
   }
-  draft.contexts[o.sourceKey] = { text, title: (typeof o.title === 'string' && o.title.trim()) || null, atMs: at }
+  draft.contexts[o.sourceKey] = { text, title: (typeof o.title === 'string' && o.title.trim()) || null, atMs: at, ...(o.characterId ? { characterId: o.characterId } : {}) }
   if (existing && existing.text === text)
     return
 
   const key: SalienceKey = o.sourceKey === 'vision' ? 'context-vision' : 'context'
   const salience = typeof o.salience === 'number' && Number.isFinite(o.salience) ? Math.min(1, Math.max(0, o.salience)) : undefined
-  pushEvent(draft, makeEvent('context', key, contextTopicKey(o.sourceKey), text, at, { salience }))
+  pushEvent(draft, makeEvent('context', key, contextTopicKey(o.sourceKey), text, at, { salience, characterId: o.characterId }))
 }
 
 function applyNotify(draft: Draft, o: NotifyObservation, at: number): void {
@@ -392,8 +393,8 @@ function applyNotify(draft: Draft, o: NotifyObservation, at: number): void {
   const key: SalienceKey = o.provenance.kind === 'task-reminder' && o.provenance.priority === 'critical' ? 'notify-critical' : `notify-${o.urgency}`
   const note = nonEmpty(o.note) ? `: ${o.note.trim()}` : ''
   pushEvent(draft, {
-    ...makeEvent('notify', key, topicKey, `${o.headline.trim()}${note}`, at),
-    notify: { urgency: o.urgency, provenance: o.provenance, ...(o.characterId ? { characterId: o.characterId } : {}) },
+    ...makeEvent('notify', key, topicKey, `${o.headline.trim()}${note}`, at, { characterId: o.characterId }),
+    notify: { urgency: o.urgency, provenance: o.provenance },
   })
 }
 
@@ -666,8 +667,8 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
 
 /**
  * Drops what belongs to one character alone: the conversation with her, her pending topic, the touches she got, and the
- * notifies that name a character. What the user does and what every character may hear (presence, activity, contexts,
- * other notifies) is kept, and is new to the next one.
+ * notifies and contexts that carry a character. What the user does and what every character may hear (presence,
+ * activity, other contexts and notifies) is kept, and is new to the next one.
  *
  * Use when:
  * - Another character takes the stage, so her prompt and her gate start a conversation of their own
@@ -676,8 +677,9 @@ export function forgetCharacter(state: SituationState): SituationState {
   const draft = cloneDraft(state)
   draft.conversation = initialSituationState.conversation
   draft.tracking = { ...draft.tracking, addressedTopic: null, touchAtMs: null, pokeTimes: [], lastPet: null }
+  draft.contexts = Object.fromEntries(Object.entries(draft.contexts).filter(([, context]) => !context.characterId))
   draft.events = draft.events
-    .filter(event => event.kind !== 'touch' && !event.notify?.characterId)
+    .filter(event => event.kind !== 'touch' && !event.characterId)
     .map(event => ({ ...event, shownAtMs: null }))
   return draft
 }

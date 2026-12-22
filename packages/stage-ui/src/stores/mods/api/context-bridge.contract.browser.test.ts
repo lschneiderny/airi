@@ -16,6 +16,7 @@ import { storeChatAsset } from '../../../libs/chat-assets'
 import { connectMind } from '../../../test/connect-mind'
 import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { CHAT_STREAM_CHANNEL_NAME, CONTEXT_CHANNEL_NAME } from '../../chat/constants'
+import { useAiriCardStore } from '../../modules/airi-card'
 import { useConsciousnessStore } from '../../modules/consciousness'
 import { useConsciousnessSettingsStore } from '../../modules/consciousness-settings'
 import { useMinecraftStore } from '../../modules/gaming-minecraft'
@@ -718,6 +719,8 @@ describe('context bridge contract', () => {
   // The old consciousness mock omitted temperature and top-p. Input handling
   // failed before ingest. Use the real store and verify both request settings.
   it('records the situation ingest result for input context updates and forwards accepted updates', async () => {
+    const cards = useAiriCardStore(pinia)
+    cards.activeCardId = await cards.addCard({ name: 'Alice', version: '1.0.0' }, 'scratch')
     const situation = initializeSituation(true)
     consciousness.activeProvider = 'mock-provider'
     consciousness.activeModel = 'mock-model'
@@ -746,6 +749,8 @@ describe('context bridge contract', () => {
 
     expect(situationIngestMock).toHaveBeenCalledTimes(1)
     expect(situation.state.contexts['weather:station-1']?.text).toBe('input weather')
+    // It came with a message to her, so it leaves with her.
+    expect(situation.state.contexts['weather:station-1']?.characterId).toBe(cards.activeCardId)
     expect(recordLifecycleMock).toHaveBeenCalledWith(expect.objectContaining({
       phase: 'store-ingested',
       channel: 'input',

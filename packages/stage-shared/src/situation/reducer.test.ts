@@ -695,11 +695,12 @@ describe('unpromptedTopicText', () => {
 })
 
 describe('forgetCharacter', () => {
-  it('drops the conversation, the touches, and the notifies that name a character, and keeps the rest as news', () => {
+  it('drops the conversation, the touches, and what carries a character, and keeps the rest as news', () => {
     const base = run([
       presence('here', T0),
       activity('editor', T0),
       context('game', 'in a dungeon', T0),
+      { kind: 'context', sourceKey: 'weather', text: 'said to Alice', characterId: 'alice', atMs: T0 },
       notify({ eventId: 'for-her', headline: 'Alice, your turn', characterId: 'alice', atMs: T0 }),
       notify({ eventId: 'for-all', headline: 'Parcel', atMs: T0 }),
       poke(T0),
@@ -712,11 +713,12 @@ describe('forgetCharacter', () => {
     expect(next.conversation).toEqual(initialSituationState.conversation)
     expect(eventsOf(next, 'notify').map(event => event.text)).toEqual(['Parcel'])
     expect(eventsOf(next, 'notify')[0].shownAtMs).toBeNull()
+    expect(eventsOf(next, 'context').map(event => event.text)).toEqual(['in a dungeon'])
     expect(eventsOf(next, 'context')[0].shownAtMs).toBeNull()
     expect(eventsOf(next, 'touch')).toEqual([])
     expect(next.presence).toEqual(shown.presence)
     expect(next.activity).toEqual(shown.activity)
-    expect(next.contexts).toEqual(shown.contexts)
+    expect(next.contexts).toEqual({ game: shown.contexts.game })
   })
 
   it('counts the pokes of the next character from the start', () => {
