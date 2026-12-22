@@ -168,6 +168,23 @@ describe('chat-session-store · loadSession vs concurrent deleteSession', () => 
   })
 })
 
+describe('chat-session-store · export', () => {
+  // ROOT CAUSE:
+  // Without an active character, initialization returned before it loaded the stored index, so the export was empty.
+  it('exports the stored sessions when no character is active', async () => {
+    const meta: ChatSessionMeta = { sessionId: 'stored', userId: 'local', characterId: 'recycled', createdAt: 1, updatedAt: 1 }
+    const record: ChatSessionRecord = { meta, messages: [{ role: 'user', content: 'hello', id: 'm1' }] }
+    getIndexMock.mockResolvedValue({ userId: 'local', characters: { recycled: { activeSessionId: 'stored', sessions: { stored: meta } } } })
+    getSessionMock.mockResolvedValue(record)
+    activeCardIdRef.value = ''
+
+    const exported = await useChatSessionStore().exportSessions()
+
+    expect(exported.sessions).toEqual({ stored: record })
+    expect(exported.index.characters.recycled?.sessions).toHaveProperty('stored')
+  })
+})
+
 describe('chat-session-store · deletion and hydration failures', () => {
   // https://github.com/moeru-ai/airi/pull/2086#discussion_r3743502031
   it('persists the fallback without changing the leader selection when a follower deletes its active session for Issue #2085', async () => {
