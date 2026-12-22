@@ -113,7 +113,7 @@ async function mount(profileId: string) {
       .provide(pushToTalkTriggerKey, true)
       // Translucent surfaces in every window get native glass where the platform has it.
       .provide(backdropSurfaceHostKey, createWindowBackdropHost(useElectronEventaInvoke(electronWindowBackdropUpdate)))
-      // "Delete all data" on the Data page and through the QA bridge runs this host step after the renderer's own.
+      // "Delete all data" and "Reset provider settings" run these host steps after the renderer's own.
       .provide(hostDataDeletionKey, createMainProcessDataDeletion())
   }, '#app')
 }

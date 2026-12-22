@@ -977,7 +977,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
   // Resolved in setup: the bridge starts after an await, where injection has no component. The maintenance stores are
   // created in the app's context only when QA deletes all data, so a bridge-enabled stage creates the stores that
   // production creates.
-  const deleteHostData = useHostDataDeletion()
+  const hostData = useHostDataDeletion()
   const app = getCurrentInstance()?.appContext.app
   void import('../../composables/performance/use-motion-qa-bridge')
     .then((module) => {
@@ -1005,7 +1005,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
           deleteAllData: async () => {
             if (!app)
               throw new Error('The stage has no app to delete all data in')
-            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(deleteHostData)
+            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(hostData?.all)
           },
         }))
       }

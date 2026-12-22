@@ -542,6 +542,28 @@ it('runs the host step after a failed registry run and rejects with the registry
   expect(deleteHostData).toHaveBeenCalledOnce()
 })
 
+// ROOT CAUSE:
+// The reset removed the provider settings of the renderer alone. The host kept its keys, so a new OpenCode Go provider
+// used the old key at once.
+it('removes the keys of the host when the provider settings reset, and reports a failure of either part', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [], data: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const providers = useProviderConfigStore(pinia)
+  providers.providers.openai = { id: 'openai', definitionId: 'openai', config: { apiKey: 'test-key' }, status: 'configured', configuredBy: 'user' }
+  const deleteHostKeys = vi.fn<() => Promise<void>>(async () => {})
+
+  await maintenance.resetProvidersSettings(deleteHostKeys)
+
+  expect(deleteHostKeys).toHaveBeenCalledOnce()
+  expect(providers.providers).not.toHaveProperty('openai')
+  deleteHostKeys.mockRejectedValueOnce(new Error('Host unavailable'))
+  await expect(maintenance.resetProvidersSettings(deleteHostKeys)).rejects.toThrow('Host unavailable')
+  vi.spyOn(useProviderStore(pinia), 'resetProviderSettings').mockRejectedValue(new Error('Provider reset failed'))
+  await expect(maintenance.resetProvidersSettings(deleteHostKeys)).rejects.toThrow('Provider reset failed')
+  expect(deleteHostKeys).toHaveBeenCalledTimes(3)
+})
+
 const marker = 'delete-all-data-marker'
 /** Valid JSON, so the owners that read the marker before the deletion do not log parse errors. */
 const storedMarker = JSON.stringify(marker)

@@ -37,7 +37,7 @@ export const goSetConfiguration = defineInvokeEventa<GoConfiguration, GoProfile 
  * may call it, so the answer tells nothing else of the key; the other operations serve bound windows only.
  */
 export const goTransferKey = defineInvokeEventa<{ revision: number }, GoProfile & { apiKey: string }>('eventa:invoke:opencode-go:configuration:transfer')
-/** Removes every stored key and cancels every request, for "Delete all data". */
+/** Removes every stored key and cancels every request, for "Delete all data" and "Reset provider settings". */
 export const goClearConfigurations = defineInvokeEventa<void>('eventa:invoke:opencode-go:configuration:clear')
 export const goOpenRequest = defineInvokeEventa<GoResponse, GoRequest>('eventa:invoke:opencode-go:request:open')
 export const goReadChunk = defineInvokeEventa<GoChunk, { requestId: string }>('eventa:invoke:opencode-go:request:read')

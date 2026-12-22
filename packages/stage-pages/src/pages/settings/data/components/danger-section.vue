@@ -13,12 +13,12 @@ const emit = defineEmits<DataSettingsStatusEmits>()
 const { t } = useI18n()
 const { trackDataAction } = useAnalytics()
 const { deleteAllDataWithHost, resetProvidersSettings } = useDataMaintenance()
-const deleteHostData = useHostDataDeletion()
+const hostData = useHostDataDeletion()
 const { emitStatus, handleActionError } = createDataSettingsStatusHelpers(emit, t('settings.pages.data.status.action_error'))
 
 async function resetProviders() {
   try {
-    await resetProvidersSettings()
+    await resetProvidersSettings(hostData?.providerKeys)
     trackDataAction({ action: 'provider_settings_reset' })
     emitStatus(t('settings.pages.data.status.providers_reset'))
   }
@@ -29,7 +29,7 @@ async function resetProviders() {
 
 async function deleteAll() {
   try {
-    await deleteAllDataWithHost(deleteHostData)
+    await deleteAllDataWithHost(hostData?.all)
   }
   catch (error) {
     handleActionError(error, error instanceof DataChangeRunningError ? t('settings.pages.data.status.change_running') : undefined)
