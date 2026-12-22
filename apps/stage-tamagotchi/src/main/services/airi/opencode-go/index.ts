@@ -62,13 +62,26 @@ class GoNetworkService {
   private readonly validationSession = `airi-validation-${randomUUID()}`
   /** Hears every window, because each one can be the first that finds an old key in the renderer storage. */
   private readonly app = createAppContext()
+  /**
+   * A transfer failed in this run, so a window runs with the raw key in its provider store. If a later window could
+   * transfer the key and clean the database, the next provider change of the first one would write the key back.
+   */
+  private transferFailed = false
   private disposed = false
 
   constructor() {
     defineInvokeHandler(this.app.context, goTransferKey, async (input, options) => {
       requireMainFrameSender(options)
-      const { providerId, apiKey } = parseInput(updateSchema, input)
-      return await this.credentials.set(providerId, apiKey, { onlyIfUnset: true })
+      if (this.transferFailed)
+        throw new Error('An earlier OpenCode Go key transfer failed. The next start tries it again')
+      try {
+        const { providerId, apiKey } = parseInput(updateSchema, input)
+        return await this.credentials.set(providerId, apiKey, { onlyIfUnset: true })
+      }
+      catch (error) {
+        this.transferFailed = true
+        throw error
+      }
     })
   }
 

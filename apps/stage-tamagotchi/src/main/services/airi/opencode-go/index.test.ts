@@ -140,6 +140,23 @@ describe('openCode Go main service', () => {
     expect(await transfer('old-token-1234')).toEqual({ configured: false, revision: 3, keyPreview: '' })
   })
 
+  // ROOT CAUSE:
+  // The window whose transfer failed runs with the raw key. A window that opened after the key store came back transferred
+  // the key and cleaned the database, and the next provider change of the first window stored the raw key again.
+  it('refuses every transfer after a failed one until the next start, and still saves a key of the user', async () => {
+    boundary.available.mockResolvedValueOnce(false)
+    await expect(transfer('old-token-1234')).rejects.toThrow('secure operating system')
+
+    await expect(transfer('old-token-1234')).rejects.toThrow('next start')
+    expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: false, revision: 0, keyPreview: '' })
+    expect(await configure()).toMatchObject({ configured: true, revision: 1 })
+
+    await service.dispose()
+    await rm(join(boundary.root, 'opencode-go-v1.json'))
+    service = createGoNetworkService()
+    expect(await transfer('old-token-1234')).toMatchObject({ revision: 1 })
+  })
+
   it('removes every stored key from disk when all data is deleted', async () => {
     await configure()
     await call(window, goSetConfiguration, { providerId: 'opencode-go:other', apiKey: 'other-token-5678' })
