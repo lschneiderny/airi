@@ -4,7 +4,7 @@ import type { ChatSessionsExport } from '@proj-airi/stage-ui/types/chat-session'
 import type { DataSettingsStatusEmits } from '../status'
 
 import { useAnalytics } from '@proj-airi/stage-ui/composables'
-import { useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
+import { DataChangeRunningError, useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
 import { exportData, importData } from '@proj-airi/stage-ui/libs/data-transfer'
 import { createChatSessionsExportAdapter, createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/data-transfer/chat-sessions'
 import { Button, DoubleCheckButton } from '@proj-airi/ui'
@@ -59,7 +59,7 @@ async function deleteChats() {
     emitStatus(t('settings.pages.data.status.chats_deleted'))
   }
   catch (error) {
-    handleActionError(error)
+    handleActionError(error, error instanceof DataChangeRunningError ? t('settings.pages.data.status.change_running') : undefined)
   }
 }
 

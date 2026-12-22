@@ -977,6 +977,56 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
 })
 
 // ROOT CAUSE:
+// The deletion of all chats dropped every save that waited for it. A new chat got an id and no record, and a backup that
+// was imported at that moment came back without its list of chats.
+it('opens a new chat and imports a backup that wait for the deletion of all chats, and copies no deleted chat', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(pinia)
+  await cards.initialize()
+  const sessions = useChatSessionStore(pinia)
+  await sessions.initialize()
+  const oldId = sessions.activeSessionId
+  await sessions.commitUserMessage(oldId, { id: 'hello', role: 'user', content: 'Hello', createdAt: 1 })
+  const backup = await sessions.exportSessions()
+  const deleteSession = chatSessionsRepo.deleteSession
+  /** Deletes all chats, and starts `change` while the first chat is deleted. */
+  async function deleteDuring<T>(change: () => Promise<T>) {
+    let changed: Promise<T> | undefined
+    vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id) => {
+      changed = change()
+      changed.catch(() => {})
+      await deleteSession(id)
+    })
+    await maintenance.deleteAllChatSessions()
+    return await changed!
+  }
+  const storedIds = async () => Object.values((await chatSessionsRepo.getIndex('local'))!.characters).flatMap(character => Object.keys(character.sessions))
+
+  const newId = await deleteDuring(() => sessions.createSession(cards.activeCardId))
+  expect(await storedIds()).toContain(newId)
+  expect(await storedIds()).not.toContain(oldId)
+  expect(await chatSessionsRepo.getSession(newId)).not.toBeNull()
+
+  await expect(deleteDuring(() => sessions.createSession(cards.activeCardId, { messages: [{ id: 'hello', role: 'user', content: 'Hello', createdAt: 1 }] }))).rejects.toThrow('All chats were deleted')
+
+  await deleteDuring(() => sessions.importSessions(backup))
+  expect(await storedIds()).toContain(oldId)
+  expect((await chatSessionsRepo.getSession(oldId))?.messages).toMatchObject([{ content: 'Hello' }])
+
+  const saveIndex = chatSessionsRepo.saveIndex
+  let deletion: unknown
+  vi.spyOn(chatSessionsRepo, 'saveIndex').mockImplementationOnce(async (index) => {
+    deletion = await maintenance.deleteAllChatSessions().catch(error => error)
+    await saveIndex(index)
+  })
+  await sessions.importSessions(backup)
+  expect(deletion).toBeInstanceOf(DataChangeRunningError)
+  expect((await chatSessionsRepo.getSession(oldId))?.messages).toMatchObject([{ content: 'Hello' }])
+})
+
+// ROOT CAUSE:
 // The sweep emptied the sticker library, the copy's marker included, before it deleted the old sticker database, whose
 // deletion an open connection delayed. The next read ran the copy again and waited behind that deletion, holding the
 // sticker write lock.

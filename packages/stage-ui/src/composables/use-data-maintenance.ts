@@ -189,8 +189,9 @@ export function useDataMaintenance() {
     await resetRegisteredState(context, modulesRegistrations)
   }
 
+  /** Deletes every chat. Like {@link deleteAllData}, it deletes nothing while an import or a restore runs. */
   async function deleteAllChatSessions() {
-    await resetRegisteredState(context, ['chat-sessions', 'chat-assets'])
+    await withoutDataChanges(() => resetRegisteredState(context, ['chat-sessions', 'chat-assets']))
   }
 
   /** Runs every registration of the state registry and reports the first failure only after all of them ran. */

@@ -9,6 +9,7 @@ import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia, storeToRefs } from 'pinia'
 import { computed, ref, toRaw, watch } from 'vue'
 
+import { withDataChange } from '../../database/lock'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { chatAssetIdsOf, inlineChatAssets } from '../../libs/chat-assets'
 import { captureAnalyticsEvent } from '../../libs/product-signals'
@@ -69,6 +70,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   let persistQueue = Promise.resolve()
   /** Counts the resets of all sessions. See `enqueuePersist`. */
   let resets = 0
+  /** The reset of all sessions that runs now. */
+  let resetting: Promise<void> | undefined
   const loadedSessions = new Set<string>()
   const staleSessions = new Set<string>()
   const loadingSessions = new Map<string, Promise<boolean>>()
@@ -608,6 +611,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     // A chat belongs to one character. A device without characters has no chat to open.
     if (!characterId)
       throw new Error('A chat session needs a character')
+    // A new chat that the owner starts during a reset opens after it. A copy of messages, or a chat with a character
+    // that the reset of all data took along, does not come back.
+    if (resetting) {
+      await resetting.catch(() => {})
+      if (options?.messages?.length || !cards.cards.has(characterId))
+        throw new Error('All chats were deleted before this chat could start')
+    }
     const currentUserId = 'local'
     const sessionId = nanoid()
     const now = Date.now()
@@ -1200,7 +1210,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
 
     // One task of the queue deletes the records and the state. What is queued meanwhile, such as a save or a pin, is
     // dropped, so it does not bring back a record or a title that is already deleted.
-    await enqueuePersist(async () => {
+    resetting = enqueuePersist(async () => {
       const sessionIds = new Set<string>()
       if (index.value?.userId === currentUserId) {
         for (const character of Object.values(index.value.characters)) {
@@ -1224,6 +1234,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       }
       resets += 1
     })
+    try {
+      await resetting
+    }
+    finally {
+      resetting = undefined
+    }
 
     // A device without characters keeps no conversation after the reset.
     if (characterId)
@@ -1376,7 +1392,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     }
   }
 
+  /** Replaces every session with those of a backup. While all chats or all data are deleted, it waits. */
   async function importSessions(payload: ChatSessionsExport) {
+    await withDataChange(() => replaceSessions(payload))
+  }
+
+  async function replaceSessions(payload: ChatSessionsExport) {
     index.value = cloneDeep(payload.index)
     sessionMessages.value = {}
     sessionMetas.value = {}
