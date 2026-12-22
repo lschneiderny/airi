@@ -1406,7 +1406,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   async function replaceSessions(payload: ChatSessionsExport) {
-    index.value = cloneDeep(payload.index)
+    // A backup from before the profile databases names another owner, and a start reads only the index of the profile.
+    const restoredIndex = { ...cloneDeep(payload.index), userId: PROFILE_CHAT_SCOPE_ID }
+    for (const character of Object.values(restoredIndex.characters)) {
+      for (const meta of Object.values(character.sessions))
+        meta.userId = PROFILE_CHAT_SCOPE_ID
+    }
+    index.value = restoredIndex
     sessionMessages.value = {}
     sessionMetas.value = {}
     sessionGenerations.value = {}
@@ -1414,9 +1420,10 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     staleSessions.clear()
     loadingSessions.clear()
 
-    await enqueuePersist(() => chatSessionsRepo.saveIndex(cloneDeep(payload.index)))
+    await enqueuePersist(() => chatSessionsRepo.saveIndex(cloneDeep(restoredIndex)))
 
     for (const [sessionId, record] of Object.entries(payload.sessions)) {
+      record.meta.userId = PROFILE_CHAT_SCOPE_ID
       record.meta.summary = summarizeSessionMessages(record.messages)
       sessionMetas.value[sessionId] = cloneDeep(record.meta)
       sessionMessages.value[sessionId] = cloneDeep(record.messages)
