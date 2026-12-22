@@ -196,3 +196,149 @@ describe('persistence ownership', () => {
     }])
   })
 })
+
+describe('client databases', () => {
+  const clientModule = `import { BLOB_KEY_PREFIXES, blobsDatabase } from '@proj-airi/stage-shared/storage'`
+  const read = (path: string) => ({
+    'packages/stage-shared/src/storage/index.ts': `export { BLOB_KEY_PREFIXES, blobsDatabase } from './client-db'`,
+    'packages/stage-shared/src/storage/client-db.ts': `export const BLOB_KEY_PREFIXES = { device: 'device:' } as const`,
+  })[path]
+  const sitesOf = (...source: string[]) => findStorageWrites(file, source.join('\n'), read)
+    .map(({ operation, client, key }) => ({ operation, row: `${client?.database}/${client?.store}`, key }))
+  const registration = (locations: RegistrySource['locations'], more: Partial<RegistrySource> = {}): RegistrySource => ({
+    id: 'moved',
+    tier: 'plain',
+    upstream: '7b174d15e',
+    writers: [file],
+    locations,
+    ...more,
+  })
+  const check = (source: string, registry: RegistrySource[], path = file) => checkStorageWrites(findStorageWrites(path, source, read), registry, [])
+
+  it('reads the declarations of settings and the calls that take their keys', () => {
+    expect(sitesOf(
+      `const MODE = defineProfileSetting('chat', 'send-mode', { syncGroup: 'preferences' })`,
+      `useProfileSetting(MODE, 'enter')`,
+      `useDeviceSetting<boolean>('mcp.connected', false)`,
+      `useDeviceSetting(defineDeviceSetting('chat-window', 'folded'), true)`,
+      `useModelScopedSetting('live2d', 'live2d.scale', 1)`,
+      `softDeleteProfileSetting(MODE)`,
+      `writeCachedToolCards(next)`,
+    )).toEqual([
+      { operation: 'declare', row: 'profile/settings', key: { exact: 'chat.send-mode' } },
+      { operation: 'write', row: 'profile/settings', key: { exact: 'chat.send-mode' } },
+      { operation: 'write', row: 'device/device_settings', key: { exact: 'mcp.connected' } },
+      { operation: 'write', row: 'device/device_settings', key: { exact: 'chat-window.folded' } },
+      { operation: 'declare', row: 'device/device_settings', key: { exact: 'chat-window.folded' } },
+      { operation: 'write', row: 'profile/settings', key: { perModel: 'live2d.scale' } },
+      { operation: 'remove', row: 'profile/settings', key: { exact: 'chat.send-mode' } },
+      { operation: 'write', row: 'profile/tool_cards', key: { unresolved: 'writeCachedToolCards(next)' } },
+    ])
+  })
+
+  it('reads the keys of a family by the parts that are constant', () => {
+    expect(sitesOf(
+      `const optionKey = defineProfileSettingFamily('consciousness', { syncGroup: 'preferences' })`,
+      `export function save(key: string, value: unknown) { setProfileSettingValue(optionKey(key), value) }`,
+      `export function factory(moduleName: string) {`,
+      `  const settingKey = defineDeviceSettingFamily(moduleName)`,
+      `  useDeviceSetting(settingKey('enabled'), false)`,
+      `}`,
+    )).toEqual([
+      { operation: 'declare', row: 'profile/settings', key: { prefix: 'consciousness.' } },
+      { operation: 'write', row: 'profile/settings', key: { prefix: 'consciousness.' } },
+      { operation: 'declare', row: 'device/device_settings', key: { unresolved: 'moduleName' } },
+      { operation: 'write', row: 'device/device_settings', key: { prefix: '', suffix: '.enabled' } },
+    ])
+  })
+
+  it('reads the unstorage mounts and the rows that a table write passes', () => {
+    expect(sitesOf(
+      clientModule,
+      `function mount(target: Storage, resolveProfileId: () => string) {`,
+      `  const profileTable = (storeName: ProfileValueStore) => () => profileDatabase(resolveProfileId())[storeName] as Table<ValueRow, string>`,
+      `  const blobsTable = () => blobsDatabase().files as Table<ValueRow, string>`,
+      `  target.mount('local', createClientDbDriver({ table: profileTable('sync_meta'), keyField: 'key', keyPrefix: 'local:' }, 'sync_meta'))`,
+      `  target.mount('memory', createClientDbDriver({ table: profileTable('memories'), keyField: 'id' }, 'memories'))`,
+      `  target.mount('device', createClientDbDriver({ table: blobsTable, keyField: 'key', keyPrefix: BLOB_KEY_PREFIXES.device }, 'files'))`,
+      `}`,
+      `blobsDatabase().files.put({ key: \`\${BLOB_KEY_PREFIXES.device}\${motion.id}\`, value: motion })`,
+      `profileDatabase(id).characters.bulkPut([{ id: 'card-a' }, { id: 'card-b' }])`,
+      `blobsDatabase().files.clear()`,
+    )).toEqual([
+      { operation: 'open', row: 'profile/sync_meta', key: { prefix: 'local:' } },
+      { operation: 'open', row: 'profile/memories', key: { prefix: '' } },
+      { operation: 'open', row: 'blobs/files', key: { prefix: 'device:' } },
+      { operation: 'write', row: 'blobs/files', key: { prefix: 'device:' } },
+      { operation: 'write', row: 'profile/characters', key: { exact: 'card-a' } },
+      { operation: 'write', row: 'profile/characters', key: { exact: 'card-b' } },
+      { operation: 'remove', row: 'blobs/files', key: { unresolved: 'clear()' } },
+    ])
+  })
+
+  it('owns moved state at its new location and rejects a write to the old one', () => {
+    const registry = [registration([
+      { area: 'localStorage', key: 'settings/example/enabled', legacy: true },
+      { area: 'client', database: 'profile', store: 'settings', key: 'example.enabled' },
+      { area: 'client', database: 'profile', store: 'settings', key: 'example.old', legacy: true },
+      { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.scale' },
+    ])]
+
+    expect(check(`useProfileSetting('example.enabled', true)\nuseModelScopedSetting('live2d', 'live2d.scale', 1)`, registry)).toEqual([])
+    expect(check(`useProfileSetting('avatar-model.model-a.live2d.scale', 1)`, registry)).toEqual([])
+    expect(check(`defineProfileSetting('example', 'old', {})\nsoftDeleteProfileSetting('example.old')\nlocalStorage.removeItem('settings/example/enabled')`, registry)).toEqual([])
+    expect(check(`useLocalStorage('settings/example/enabled', true)`, registry)[0]).toContain('matches a legacy location of moved')
+    expect(check(`setProfileSettingValue('example.old', true)`, registry)[0]).toContain('matches a legacy location of moved')
+    expect(check(`useDeviceSetting('example.enabled', true)`, registry)[0]).toContain(`in store 'device_settings' of the device database matches no registration`)
+    expect(check(`defineProfileSetting('example', 'extra', {})`, registry)[0]).toContain('matches no registration')
+  })
+
+  it('lets any file declare a registered setting, and only a writer write it', () => {
+    const registry = [registration([{ area: 'client', database: 'profile', store: 'settings', key: 'app.language' }])]
+
+    expect(check(`defineProfileSetting('app', 'language', {})`, registry, 'other.ts')).toEqual([])
+    expect(check(`setProfileSettingValue('app.language', 'en')`, registry, 'other.ts')[0]).toContain('is not one of its writers')
+  })
+
+  it('owns rows whose key is not a constant only through a location that covers them', () => {
+    const rows = `blobsDatabase().files.put({ key: \`chat-assets:\${id}\`, value })`
+
+    expect(check(rows, [registration([{ area: 'client', database: 'blobs', store: 'files', prefix: 'chat-assets:' }], { tier: 4 })])).toEqual([])
+    expect(check(`writeCachedToolCards(next)`, [registration([{ area: 'client', database: 'profile', store: 'tool_cards' }])])).toEqual([])
+    expect(check(rows, [registration([{ area: 'client', database: 'blobs', store: 'files', key: 'chat-assets:a' }], { tier: 4 })])[0]).toContain('matches no registration')
+  })
+
+  it('rejects overlapping rows, new fork settings, and an open upstream settings location', () => {
+    const settings = { area: 'client', database: 'profile', store: 'settings' }
+    const overlap = (left: object, right: object) => checkStorageWrites([], [registration([{ ...settings, ...left }]), registration([{ ...settings, ...right }], { id: 'other' })], [])
+
+    expect(overlap({ key: 'example.a' }, { key: 'example.b' })).toEqual([])
+    expect(overlap({ perModel: 'live2d.scale' }, { key: 'avatar-default.live2d.scale' })[0]).toContain('overlapping storage owners')
+    expect(overlap({ key: 'example.a' }, {}).join()).toContain('overlapping storage owners')
+    expect(checkStorageWrites([], [registration([{ ...settings, key: 'example.a' }], { upstream: undefined })], [])[0]).toContain('new fork state')
+    expect(checkStorageWrites([], [registration([{ ...settings, prefix: 'example.' }])], [])[0]).toContain('not an open prefix')
+    expect(checkStorageWrites([], [registration([settings])], [])[0]).toContain('not an open prefix')
+  })
+
+  it('lets a dynamic site write under a prefix that its registration narrows', () => {
+    const dynamic = [{ file, registration: 'moved', reason: 'The record id carries the rest of the prefix.' }]
+    const sites = findStorageWrites(file, `${clientModule}\nblobsDatabase().files.put({ key: \`\${BLOB_KEY_PREFIXES.device}\${motion.id}\`, value: motion })`, read)
+    const files = (prefix: string) => [registration([{ area: 'client', database: 'blobs', store: 'files', prefix }], { tier: 4 })]
+
+    expect(checkStorageWrites(sites, files('device:mmd-motion-'), dynamic)).toEqual([])
+    expect(checkStorageWrites(sites, files('device:mmd-motion-'), [])[0]).toContain('matches no registration')
+    expect(checkStorageWrites(sites, files('chat-assets:'), dynamic)[0]).toContain('no declared member')
+  })
+
+  it('rejects a dynamic write whose declared members are all legacy', () => {
+    const dynamic = [{ file, registration: 'moved', reason: 'Synthetic family of settings.' }]
+    const registry = [registration([
+      { area: 'localStorage', key: 'settings/example/enabled', legacy: true },
+      { area: 'client', database: 'profile', store: 'settings', key: 'example.enabled' },
+    ])]
+    const problems = (source: string) => checkStorageWrites(findStorageWrites(file, source), registry, dynamic)
+
+    expect(problems(`const settingKey = defineProfileSettingFamily('example', {})\nsetProfileSettingValue(settingKey(name), 1)`)).toEqual([])
+    expect(problems(`localStorage.setItem(\`settings/example/\${name}\`, '1')`)[0]).toContain('which has no localStorage location')
+  })
+})

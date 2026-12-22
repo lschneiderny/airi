@@ -21,6 +21,7 @@ const notScanned = [
   /\/src\/test\//,
   // The helpers that the scan treats as write sites; their callers are the sites.
   /^packages\/stage-shared\/src\/composables\/use-[^/]*(?:storage|settings-document)[^/]*\//,
+  /^packages\/stage-shared\/src\/storage\//,
   // The registry sweeps every location.
   new RegExp(`^${registryPath}$`),
   // QA drivers seed the app's storage from outside, through Playwright or CDP.
