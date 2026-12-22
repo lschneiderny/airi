@@ -7,6 +7,7 @@ import {
   bootstrapClientStorage,
   closeAllClientDatabases,
   deviceDatabase,
+  getProfileSettingValue,
   profileDatabase,
   resetClientStorageForTesting,
   V0_MIGRATED_AT_KEY,
@@ -65,7 +66,7 @@ async function storedProviders(profileId: string) {
 it('moves the old settings and leaves no raw Go key in the new database or the old copies', async () => {
   const main = mainKeyStore()
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored).toEqual({ 'custom-go': 'fixture-go-key', 'opencode-go': 'fixture-go-key-old' })
   const stored = await storedProviders(profile.id)
@@ -77,18 +78,33 @@ it('moves the old settings and leaves no raw Go key in the new database or the o
   expect(localStorage.getItem(oldCredentials)).not.toContain('fixture-go-key')
 })
 
-it('finds the key when a follower window moved the data first', async () => {
-  const main = mainKeyStore()
-  const follower = await openClientData({ leadership: 'follower-only', goClient: main.client, readLegacyArtistry })
-  expect(main.stored).toEqual({})
-  expect(await storedProviders(follower.id)).toContain('fixture-go-key')
-  await restart()
+// ROOT CAUSE:
+// Only the leader transferred the keys, and no other window waited for it. A window that opened meanwhile mounted its
+// provider store on the raw keys. Both calls share the memory of this page, which stands for the memory of two windows.
+it('lets a second window open its data only after the first one has transferred the keys', async () => {
+  const entered = Promise.withResolvers<void>()
+  const acknowledged = Promise.withResolvers<void>()
+  const events: string[] = []
+  const main = mainKeyStore(async () => {
+    entered.resolve()
+    await acknowledged.promise
+    events.push('acknowledged')
+    return { configured: true, revision: 1, keyPreview: '' }
+  })
+  const first = openClientData({ goClient: main.client, readLegacyArtistry })
+  await entered.promise
 
-  const leader = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const second = openClientData({ goClient: main.client, readLegacyArtistry }).then(() => {
+    events.push('second opened')
+    return JSON.stringify(getProfileSettingValue('providers.configured'))
+  })
+  // The second window waits for the first one, or it has opened its data by now.
+  await vi.waitFor(async () => expect(events.length + ((await navigator.locks.query()).pending?.length ?? 0)).toBeGreaterThan(0))
+  acknowledged.resolve()
 
-  expect(leader.id).toBe(follower.id)
-  expect(main.stored['custom-go']).toBe('fixture-go-key')
-  expect(await storedProviders(leader.id)).not.toContain('fixture-go-key')
+  expect(await second).not.toContain('fixture-go-key')
+  expect(events.at(-1)).toBe('second opened')
+  await first
 })
 
 // ROOT CAUSE:
@@ -97,7 +113,7 @@ it('keeps the key in the old copies when the database does not store its removal
   const main = mainKeyStore()
   const locked = mainKeyStore(() => ({ configured: false, revision: 0, keyPreview: '' }))
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  await openClientData({ leadership: 'leader-only', goClient: locked.client, readLegacyArtistry })
+  await openClientData({ goClient: locked.client, readLegacyArtistry })
   await restart()
   const put = IDBObjectStore.prototype.put
   const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
@@ -107,7 +123,7 @@ it('keeps the key in the old copies when the database does not store its removal
     return request
   })
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(await storedProviders(profile.id)).toContain('fixture-go-key')
   expect(localStorage.getItem(oldConfigured)).toContain('fixture-go-key')
@@ -115,7 +131,7 @@ it('keeps the key in the old copies when the database does not store its removal
   failing.mockRestore()
   await restart()
 
-  await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
   expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
@@ -127,7 +143,7 @@ it('starts without the key store, logs no key, and transfers the key at the next
   })
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: locked.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: locked.client, readLegacyArtistry })
 
   expect(warn).toHaveBeenCalled()
   expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain('fixture-go-key')
@@ -136,7 +152,7 @@ it('starts without the key store, logs no key, and transfers the key at the next
   await restart()
 
   const main = mainKeyStore()
-  await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored['custom-go']).toBe('fixture-go-key')
   expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
@@ -154,7 +170,7 @@ it('keeps the old data and sends no key when the move fails, and finishes at the
     return request
   })
 
-  await expect(openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+  await expect(openClientData({ goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
 
   expect(main.stored).toEqual({})
   expect([localStorage.getItem(oldConfigured), localStorage.getItem(oldCredentials)]).toEqual(before)
@@ -162,7 +178,7 @@ it('keeps the old data and sends no key when the move fails, and finishes at the
   failing.mockRestore()
   await restart()
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored['custom-go']).toBe('fixture-go-key')
   expect(await storedProviders(profile.id)).toContain('glm-5.3')
@@ -180,12 +196,12 @@ it('holds each memory of the oldest list once when a move stopped after the memo
       this.transaction.abort()
     return request
   })
-  await expect(openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+  await expect(openClientData({ goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
   failing.mockRestore()
   await restart()
   now.mockReturnValue(2_000)
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   const memories = await profileDatabase(profile.id).memories.toArray()
   expect(memories.map(({ value }) => (value as { body: string }).body).toSorted()).toEqual(['one', 'two'])

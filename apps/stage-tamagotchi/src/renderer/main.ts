@@ -126,7 +126,7 @@ const clickThroughRoutes = ['/stage', '/chat-floating', '/inlay']
 
 async function start() {
   const profile = await showStartupScreen(
-    () => openClientData({ leadership: windowContext.leadership, goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig }),
+    () => openClientData({ goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig }),
     '#app',
     {
       reload: () => window.location.reload(),
