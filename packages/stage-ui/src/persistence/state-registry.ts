@@ -766,6 +766,8 @@ export const stateRegistry = defineStateRegistry([
       { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.magic.follow-speech' },
       { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.magic.skip-mouth-open' },
       { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.magic.force-view-target' },
+      // The one profile of releases before the idle and speaking profiles. No migration reads it.
+      { area: 'localStorage', key: 'settings/live2d/magic/profile', legacy: true },
       { area: 'localStorage', perModel: 'settings/live2d/magic/idle-profile', legacy: true },
       { area: 'localStorage', perModel: 'settings/live2d/magic/speaking-profile', legacy: true },
       { area: 'localStorage', perModel: 'settings/live2d/magic/follow-speech', legacy: true },
