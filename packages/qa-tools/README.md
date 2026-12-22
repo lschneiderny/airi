@@ -874,6 +874,37 @@ The rendered units hold local paths and stay on the machine.
 pnpm -F @proj-airi/qa-tools exec vitest run --project node src/track
 ```
 
+#### Nightly full test suite
+
+This is a one-month trial, to be judged on 2027-01-22. After each perf job, `airi-nightly-tests.service` runs `pnpm test:run` and `pnpm test:root` in the `perf-track-runner` worktree, on the commit that the perf job checked out there. After the perf timer is installed, install it once, by hand:
+
+```bash
+pnpm test:nightly install
+```
+
+`install` writes the unit beside the perf units, with the runner and the `PATH` of `airi-perf-track.service`, and enables it as a want of that service. The perf units do not change. Run `install` again after you reinstall the perf timer.
+
+To end the trial, run `pnpm test:nightly uninstall`. It disables and removes the unit, and keeps the record and the logs. Uninstall it before you delete its code from `main`, because the unit runs the code in the runner.
+
+The unit has no timer. Starting the perf job queues it, and systemd holds it until the perf job has ended, `ExecStopPost` included. It stops after 2 hours. Each night has one result:
+
+| Result | When | Notification |
+| --- | --- | --- |
+| `passed` | Both commands passed. | None |
+| `skipped` | The commit already has a `passed` or `failed` result. | None |
+| `failed` | A test or a package build failed. | `Nightly tests failed`, with the failed packages, the commit, and the log path |
+| `could-not-run` | The perf job failed before its tick, so the runner may hold an old commit or a broken install; the runner has changes; a command ended without a test result; or the run was stopped. The next night tries the commit again. | `Nightly tests could not run`, with the `journalctl` command that shows why |
+
+A perf job whose tick failed leaves the runner ready, so the suite runs. When the script itself cannot start, only the notification and the journal say so.
+
+The record is `runs.tsv` in `$XDG_STATE_HOME/airi-nightly-tests` (default `~/.local/state/airi-nightly-tests`), beside one log per run. It has one row per run: start time, commit, result, minutes, and the failed packages or the reason. `AIRI_NIGHTLY_TESTS_DIR` moves both. To read it:
+
+```bash
+column -t -s $'\t' ~/.local/state/airi-nightly-tests/runs.tsv
+```
+
+After the suite, the run removes the untracked files and the edits that the tests left in the runner, so the next perf job can check out its commit. Ignored files, such as package builds and Vite caches, stay. To start a run by hand, use `systemctl --user start airi-nightly-tests.service`.
+
 ## Matched secondary bench
 
 `pnpm qa:bench-matched` compares the app frame cost of two builds on the secondary solver, per rig and per activity. Use it for the secondary motion milestone (#331): a reference build and a candidate build, both on the solver. Use `pnpm qa:bench` and `pnpm perf compare --bench` for the app's own backend and for commit history.
