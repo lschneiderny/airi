@@ -5,6 +5,7 @@ import type { CardEffects, CardEvent, CardScript } from './script'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Emotion } from '../../constants/emotions'
 import { placeOf } from './card-ledger'
 import { CardTimerScheduler } from './card-timer-scheduler'
 import { CardPartRuntime } from './part-runtime'
@@ -192,7 +193,7 @@ describe('the timer of a card', () => {
       if (event.name === 'set')
         return { wake: { after: 1000, name: 'due' } }
       const ask = { prompt: 'Your move?' }
-      return event.name === 'answer' ? { act: { emotion: 'happy' }, ...(again && asked === 1 ? { ask } : {}) } : { act: { emotion: 'think' }, ask }
+      return event.name === 'answer' ? { act: { emotion: Emotion.Happy }, ...(again && asked === 1 ? { ask } : {}) } : { act: { emotion: Emotion.Think }, ask }
     })
     vi.spyOn(host, 'capability').mockReturnValue(waits ? 'ask' : 'allowed')
     vi.spyOn(host, 'ask').mockImplementation(async () => {
