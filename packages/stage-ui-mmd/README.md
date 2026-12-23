@@ -854,13 +854,13 @@ On the desktop stage the [shoe surface](../../docs/ai/context/glossary.md#shoe-s
 decides a press at a shoe, because the author's bodies leave parts of a shoe
 uncovered and reach into the empty space beside it. The rule applies when the
 stage ray passes within 10 DIP of a posed shoe's bounds or meets a foot body. The
-nearest drawn point under the ray then answers: a shoe is `body`, empty space is no
-touch even where a body reaches into it, and any other surface keeps the answer of
-the bodies. The bounds and the surface are skinned for that press
-(`MMDShoeSurface`), and the bounds three keeps on the mesh stay as they are. The
-drawn point ignores materials with zero opacity and does not read texture
-transparency. Pointer moves and releases read the bodies only, because the gesture
-classifier takes the region from the press.
+nearest drawn point under the ray then answers: a shoe is `body`, and any other
+surface keeps the answer of the bodies. Over empty space, a foot or lower-leg body
+(knee to ankle) is no touch, and a torso or head body still answers. The bounds and
+the surface are skinned for that press (`MMDShoeSurface`), and the bounds three
+keeps on the mesh stay as they are. The drawn point ignores materials with zero
+opacity and does not read texture transparency. Pointer moves and releases read the
+bodies only, because the gesture classifier takes the region from the press.
 
 `NaturalTouchGestures` from `@proj-airi/motion-driver-natural/touch-gestures`,
 the classifier Live2D uses, turns the samples into pokes and pets. `MMDTouch`

@@ -179,6 +179,16 @@ describe('mmd stage press at a shoe', () => {
     expect(scene.mesh.boundingBox).toEqual(loadBox)
   })
 
+  it('keeps a torso body that reaches past its drawn surface beside a raised shoe', () => {
+    // Reaches down to the raised shoe and 0.7 past the drawn torso.
+    const hipBody = body('hip', 'hips', BOX, [1.9, 1.2, 0.5], [0, 4.6, 0])
+    const scene = stage([...upperBodies, hipBody, ...shortFeet], roots[0])
+    scene.kick('left')
+
+    // 5 DIP outside the raised shoe, over nothing drawn.
+    expect(scene.press(scene.dip('hips', [1.6, 4, 0]))).toEqual(['poke body'])
+  })
+
   it('leaves a shoe behind a drawn garment to the bodies', () => {
     const garment: Part = { bone: 'hips', size: [6, 2, 0.1], at: [0, 1, 3] }
     const at = (scene: ReturnType<typeof stage>) => scene.dip('leftAnkle', [1, 0.4, 1.7])
