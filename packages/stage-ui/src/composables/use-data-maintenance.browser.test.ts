@@ -1408,7 +1408,7 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
 })
 
 /** One window that runs the cards, with a chat whose reply shows a timer card. */
-async function openTimerChat() {
+async function openTimerChat(module = cardModule) {
   const load = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], models: [] })))
   const { pinia, runtime } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
@@ -1418,7 +1418,7 @@ async function openTimerChat() {
   const sessions = useChatSessionStore(pinia)
   await sessions.initialize()
   const recipes = useRecipesStore(pinia)
-  await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: cardModule, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }], permissions: [{ kind: 'model', purpose: 'To cheer' }] })
+  await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }], permissions: [{ kind: 'model', purpose: 'To cheer' }] })
   const kind = `recipe/${recipes.recipes.find(recipe => recipe.name === 'Timer')!.id}/timer`
   const sessionId = sessions.activeSessionId
   await sessions.storeMessage(sessionId, { id: 'reply', role: 'assistant', content: '', slices: [{ type: 'part', id: 'one', kind, data: {}, text: '' }], tool_results: [], createdAt: 1 })
@@ -1448,6 +1448,29 @@ it('keeps no timer that a card sets while its chat is deleted', async () => {
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
   expect(await ledger()).toEqual([[], [], [], []])
   expect(cardRuntime.held).toEqual({})
+})
+
+// ROOT CAUSE:
+// A card reads the storage of its recipe again after its change is kept. A chat that was deleted during that read still
+// let the character say the line and play the emotion of the card.
+it.each([false, true])('plays what a press led to only while its chat is there (deleted: %s)', async (deleted) => {
+  const { sessions, sessionId, cardRuntime, place } = await openTimerChat(`
+export const storage = { version: 1 }
+export const cards = { timer: { view: () => ({ type: 'text', text: 'Timer' }), on: () => ({ end: true, store: { runs: 1 }, act: { emotion: 'happy' } }) } }
+`)
+  const played = vi.fn()
+  cardRuntime.onAct(played)
+  const get = recipeStorageRepo.get
+  // The first read gives the event its value, and the second one follows the change.
+  vi.spyOn(recipeStorageRepo, 'get').mockImplementationOnce(get).mockImplementationOnce(async (...key) => {
+    if (deleted)
+      await sessions.deleteSession(sessionId)
+    return get(...key)
+  })
+
+  expect(await cardRuntime.dispatch(place, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
+
+  expect(played.mock.calls).toEqual(deleted ? [] : [[{ sessionId, emotion: 'happy' }]])
 })
 
 // ROOT CAUSE:

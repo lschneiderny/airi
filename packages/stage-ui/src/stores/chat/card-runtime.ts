@@ -651,9 +651,11 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
         if (found)
           reportListeners.forEach(listener => listener({ sessionId: place.sessionId, recipe: found.recipe.name, recipeId: found.recipe.id, text, mixed }))
       },
-      // A background task runs out of sight, so its cards never move the character.
+      // The owner can delete the chat after the change of the event is kept, so the chat is looked up in this step. A
+      // background task runs out of sight, so its cards never move the character.
       act: (act) => {
-        if (!sessions.sessionMetas[place.sessionId]?.task)
+        const meta = sessions.sessionMetas[place.sessionId]
+        if (meta && !meta.task && !isRecycled(place.sessionId))
           actListeners.forEach(listener => listener({ sessionId: place.sessionId, ...act }))
       },
     }
