@@ -109,6 +109,87 @@ describe('mMD standing acting from the library', () => {
     expect(wrist.x).toBeLessThan(0)
   })
 
+  it.each([
+    [true, 'left'],
+    [true, 'right'],
+    [false, 'left'],
+    [false, 'right'],
+  ] as const)('keeps the pelvis and knees continuous while an act holds the hips past her standing share, groove bone %s, %s hip raised (issue 542)', (groove, raised) => {
+    const { mmd, rig, pipeline, body, bone, input, setInput } = bodyFixture(0, Math.PI, { toes: true, toeIk: true, groove })
+    const pose = new MMDBodyPose(mmd, rig)
+    const axis = new Vector3(0, 0, raised === 'left' ? 1 : -1)
+    const hips = bone('下半身')
+    const translator = rig.hipsTranslation.center ?? rig.hipsTranslation.groove
+    // Natural's stance raises one hip past the reach of its leg, and the library and its acts raise it half as far.
+    pipeline.poseStages.splice(pipeline.poseStages.findIndex(stage => stage.id === 'foot-contact'), 0, { id: 'stance', run: () => {
+      hips.quaternion.premultiply(new Quaternion().setFromAxisAngle(axis, 0.4))
+      hips.updateWorldMatrix(false, true)
+    } })
+    let act = 0
+    const hipsTranslation = { bone: translator, weight: 0 }
+    body.attachLibrary({
+      run: ({ clean }, { own }) => {
+        const weight = Math.max(own, act)
+        hipsTranslation.weight = weight
+        hips.quaternion.slerp(new Quaternion().setFromAxisAngle(axis, 0.2), weight)
+        const center = bone(translator!)
+        const before = center.position.clone()
+        pose.translate(translator, clean, new Vector3(), false)
+        center.position.lerpVectors(before, center.position, weight)
+        center.updateWorldMatrix(true, true)
+      },
+      play: () => {},
+      stop: () => {},
+      reset: () => {},
+      speechLead: () => 0,
+      speak: () => {},
+      cancelSpeech: () => {},
+      setStyle: () => {},
+      toLibrary: () => [0, 0, 0],
+      diagnostics: { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() },
+      armWeights: { left: 0, right: 0 },
+      hipsTranslation,
+    })
+    const samples: Array<{ share: number, act: number, pelvisY: number, knees: number[], error: number }> = []
+    const frames = (count: number, each?: (frame: number) => void) => {
+      for (let frame = 0; frame < count; frame++) {
+        each?.(frame)
+        pipeline.step(1 / 60)
+        const { errorL, errorR } = body.diagnostics.feet!
+        samples.push({ share: body.libraryShare, act, pelvisY: hips.getWorldPosition(new Vector3()).y, knees: ['左ひざ', '右ひざ'].map(name => bone(name).quaternion.angleTo(new Quaternion())), error: Math.max(errorL, errorR) })
+      }
+    }
+    const pet = (active: boolean) => setInput({ intent: { ...input.intent, touch: { ...input.intent.touch, pet: { ...input.intent.touch.pet, active } } } })
+    frames(150)
+    // An act holds the hips when a pet takes her standing back, and eases them out after the share has reached 0.
+    act = 1
+    pet(true)
+    frames(40)
+    frames(30, (frame) => {
+      act = 1 - (frame + 1) / 30
+    })
+    frames(30)
+    // Another act takes the hips while the share stays 0, and the library takes her back under it.
+    frames(30, (frame) => {
+      act = (frame + 1) / 30
+    })
+    pet(false)
+    frames(150)
+    const shown = samples.slice(140)
+    expect(shown.some(sample => sample.share === 0 && sample.act === 1)).toBe(true)
+    expect(shown.some(sample => sample.share === 0 && sample.act === 0)).toBe(true)
+    expect(shown.at(-1)!.share).toBe(1)
+    for (const [index, sample] of shown.entries()) {
+      expect(sample.error).toBeLessThan(0.005)
+      if (index > 0) {
+        // Counted from Natural's hips once the share reached 0, the pelvis dropped in one frame under an act that needed no drop.
+        expect(Math.abs(sample.pelvisY - shown[index - 1].pelvisY)).toBeLessThan(0.02)
+        for (const [side, knee] of sample.knees.entries())
+          expect(Math.abs(knee - shown[index - 1].knees[side])).toBeLessThan(0.05)
+      }
+    }
+  })
+
   it('waits while an idle behaviour plays, and takes her once it has ended though Natural still reports it', async () => {
     const { mmd, rig, pipeline, body, input, setInput } = bodyFixture()
     const pose = new MMDBodyPose(mmd, rig)

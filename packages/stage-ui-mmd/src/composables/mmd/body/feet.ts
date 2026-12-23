@@ -123,8 +123,8 @@ export interface FootContactInput {
    */
   footPitch?: Readonly<Record<Foot, number>>
   /**
-   * The share of her standing that standing library acting holds, the body's linear `libraryOwn`. While it holds any,
-   * it poses the hips after this stage, and `seat` checks the reach from them. Omitted, 0.
+   * The share of the hips that standing library acting holds, by her standing or by an act. While it holds any, it poses
+   * the hips after this stage, and `seat` checks the reach from them. Omitted, 0.
    */
   libraryShare?: number
 }
