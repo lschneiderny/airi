@@ -331,9 +331,9 @@ export class MMDBody {
           root: { x: this.rootX, z: this.rootZ, yaw: this.rootYaw },
           gait: this.gait && this.gait.weight > 0 ? this.gait : null,
           footPitch: this.performer?.footPitch,
-          // An act keeps the hips by its own weight and can outlast her standing's share, so what the library held in the
-          // last frame counts too (issue 542).
-          libraryShare: Math.max(this.libraryOwn, this.library?.hipsTranslation.weight ?? 0),
+          // An act keeps the hips by its own weight and can outlast her standing's share, so the share by which the library
+          // posed them in the last frame counts too (issue 542). Not the translation's: a rig may have no bone to move.
+          libraryShare: Math.max(this.libraryOwn, this.library?.hipsWeight ?? 0),
         })
         if (center && before) {
           center.quaternion.copy(before)
