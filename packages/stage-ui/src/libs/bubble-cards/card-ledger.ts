@@ -463,11 +463,17 @@ export function shownQuestions(ledger: CardLedger) {
   return shown
 }
 
-/** Moves every record of a part to a new part, for example when its chat was archived. */
+/**
+ * Moves every record of a part to a new part, for example when its chat was archived. It returns false and moves
+ * nothing when the part has no timer and no question any more, for example because the owner deleted its chat.
+ */
 export function movePart(ledger: CardLedger, from: CardPlace, to: CardPlace, characterId: string | undefined) {
   const ofPart = inPart(from)
+  if (![...ledger.entries, ...(ledger.questions ?? [])].some(ofPart))
+    return false
   const place = { sessionId: to.sessionId, messageId: to.messageId, partId: to.partId }
   ledger.entries = ledger.entries.map(record => ofPart(record) ? { ...record, ...place, characterId } : record)
   ledger.questions = (ledger.questions ?? []).map(record => ofPart(record) ? { ...record, ...place, characterId } : record)
   ledger.work = (ledger.work ?? []).map(record => ofPart(record) ? { ...record, ...place } : record)
+  return true
 }

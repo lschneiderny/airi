@@ -108,8 +108,15 @@ export function writeCachedCharactersMap<T>(cards: Map<string, T>): void {
     })
   }
   for (const row of characters.values()) {
-    if (row.deletedAt !== null || cards.has(row.id))
+    if (cards.has(row.id))
       continue
+    if (row.deletedAt !== null) {
+      // An older build kept the content of a deleted card. The row without it is only one step newer, so a card that
+      // another window restored meanwhile wins over it.
+      if (row.card !== null)
+        put.push({ ...row, card: null, updatedAt: row.updatedAt + 1 })
+      continue
+    }
     const deletedAt = characters.stamp()
     put.push({ ...row, card: null, dirty: 1, updatedAt: deletedAt, deletedAt })
   }

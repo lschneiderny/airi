@@ -524,6 +524,7 @@ export const useChatStore = defineStore('chat', () => {
     messages: sessionId => chatSession.getSessionMessages(sessionId).map(message => toRaw(message)),
     readMarker: sessionId => chatSessionsRepo.getTaskScope(sessionId),
     writeMarker: (sessionId, marker) => chatSessionsRepo.saveTaskScope(sessionId, marker),
+    whileStored: (sessionId, write) => chatSessionsRepo.whileStored(sessionId, write),
   })
   const taskContexts = taskContext.state
 
@@ -2333,6 +2334,10 @@ export const useChatStore = defineStore('chat', () => {
   /** Deletes one message for the user. The session store also deletes messages for the chat itself, without this check. */
   async function deleteMessage(payload: DeleteChatMessagePayload) {
     assertSessionOpen(payload.sessionId)
+    const messageId = payload.messageId ?? (payload.index === undefined ? undefined : chatSession.getSessionMessagesIfLoaded(payload.sessionId)?.[payload.index]?.id)
+    // The timers of its cards go first. A crash in between leaves a card without them, not timers that bring it back.
+    if (messageId)
+      await cardRuntime.forgetMessages(payload.sessionId, [messageId])
     await chatSession.deleteMessage(payload)
   }
 
@@ -3021,6 +3026,9 @@ export const useChatStore = defineStore('chat', () => {
         ...(sourceMessage?.sentByCard ? { sentByCard: { ...sourceMessage.sentByCard } } : {}),
       })
       await request.accepted
+      // The replaced turn is gone for good only now. Before this, a failure brings it back, with the timers of its cards.
+      await cardRuntime.forgetMessages(sessionId, storedMessages.slice(sourceIndex).flatMap(message => message.id ?? []))
+        .catch(error => console.warn('[chat] The timers of a replaced reply stay:', errorMessageFrom(error)))
     }
     catch (error) {
       // Restore the only copy of the old turn's attachments if the new turn was not stored and this cut still owns the history.
@@ -3114,6 +3122,7 @@ export const useChatStore = defineStore('chat', () => {
     conversationCompacts.get(sessionId)?.reset()
     conversationCompacts.delete(sessionId)
     resetTaskCompact(sessionId)
+    await cardRuntime.forgetMessages(sessionId)
     await chatSession.clearSessionMessages(sessionId)
     chatContext.resetContexts()
     await cancelPendingSends(sessionId)

@@ -119,6 +119,9 @@ export function cardNoticeNameOf(source: string) {
   return source.startsWith(NOTICE_PREFIX) ? source.slice(NOTICE_PREFIX.length) : undefined
 }
 
+/** The owner removed the part of a change that was on its way, so the change keeps nothing. */
+class PartGoneError extends Error {}
+
 /** The key of the row of a question in the lists of timers. */
 const QUESTION_ROW = 'question:'
 
@@ -197,8 +200,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    */
   const runnerId = ref<string>()
 
-  /** The runtime of each part, with the kind of its card. */
-  const runtimes = new Map<string, { runtime: CardPartRuntime, host: CardPartHost, kind: string }>()
+  /** The runtime of each part, with its place. */
+  const runtimes = new Map<string, { runtime: CardPartRuntime, host: CardPartHost, place: CardPlace }>()
   /** Rises with each reset, so an event that still runs reads its part as gone and keeps nothing. */
   let generation = 0
   const reportListeners = new Set<(report: CardReport) => void>()
@@ -320,8 +323,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   }
 
   /** Runs `run` on the ledger in one transaction, with the scheduler of this context (see `withScheduler`). */
-  async function inLedger<T>(run: (ledger: CardLedger) => T): Promise<{ result: T } | undefined> {
-    return withScheduler(current => current.change(run))
+  async function inLedger<T>(run: (ledger: CardLedger) => T, needs?: () => Promise<void>): Promise<{ result: T } | undefined> {
+    return withScheduler(current => current.change(run, undefined, needs))
   }
 
   /** The ledger of the turn `turn`, which takes no change once another context took a newer turn. */
@@ -329,11 +332,11 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     return {
       read: () => ledgerRepo.read(),
       // The storage of an event lands only with a change of this turn, so a context that lost the turn writes nothing.
-      transact: (run, store) => ledgerRepo.transact((ledger) => {
+      transact: (run, store, needs) => ledgerRepo.transact((ledger) => {
         if (ledger.epoch !== turn)
           return 'stale' as const
         return { result: run(ledger), ledger: structuredClone(ledger) }
-      }, store && (result => result === 'stale' ? undefined : store)),
+      }, store && (result => result === 'stale' ? undefined : store), needs),
     }
   }
 
@@ -433,7 +436,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     const changed = new Set(now.filter(([id, module]) => old.has(id) && old.get(id)?.module !== module).map(([id]) => id))
     // The calls of its cards stop too, so an answer on its way cannot set a timer after the recipe turns on again.
     for (const [key, entry] of runtimes) {
-      if (!ended.has(recipeIdOfCardKind(entry.kind)))
+      if (!ended.has(recipeIdOfCardKind(entry.place.kind)))
         continue
       entry.runtime.dispose()
       runtimes.delete(key)
@@ -455,11 +458,19 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   })
 
   /**
+   * The parts whose questions did not move, because the new part did not save. They wait for the next start of the
+   * timers, as a timer does, so a chat that does not save is not tried again and again.
+   */
+  const unmovedQuestions = new Set<string>()
+
+  /**
    * The parts whose question the owner cannot see: in an archived chat, a deleted one, or the hidden session of a
    * background task. There the question comes back on a new part of the card, in the chat of the character.
    */
   function hiddenQuestionKeys() {
     return Object.keys(held.value).filter((key) => {
+      if (unmovedQuestions.has(key))
+        return false
       const meta = sessions.sessionMetas[key.split('/')[0]]
       return meta ? meta.archivedAt !== undefined || meta.hidden === true : sessions.isReady
     })
@@ -662,7 +673,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     let entry = runtimes.get(key)
     if (!entry) {
       const host = hostOf(place)
-      entry = { runtime: new CardPartRuntime(host), host, kind: place.kind }
+      entry = { runtime: new CardPartRuntime(host), host, place }
       runtimes.set(key, entry)
     }
     return entry
@@ -726,7 +737,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    * its write, which the ledger keeps until the chat stored it. So a start completes a write that a quit cut off, and an
    * event that cannot keep its timer keeps nothing. The chat stores the write after the transaction.
    */
-  async function applyChange(place: CardPlace, change: CardPartChange, work: string | undefined, snapshot: CardPartSnapshot, write: CardPartWrite | undefined): Promise<CardApplied> {
+  async function applyChange(place: CardPlace, change: CardPartChange, work: string | undefined, snapshot: CardPartSnapshot, write: CardPartWrite | undefined, needs?: () => Promise<void>): Promise<CardApplied> {
     const begun = generation
     const shows = change.holds?.length ? await questionShows(place) : undefined
     if (begun !== generation)
@@ -735,8 +746,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     if ((change.holds?.length && !shows) || (change.store && !store))
       return { problem: 'The recipe of the card is not there now.' }
     // A transaction that fails keeps nothing, so the card stays as it was and takes the event again.
-    const applied = await withScheduler(current => current.apply(place, change, snapshot, work, { context: contextId, shows }, { part: write, store }))
-      .catch((error: unknown) => ({ problem: `The card cannot keep this change now, because the database of the cards does not save: ${errorMessageFrom(error) ?? 'The ledger did not save.'}` }))
+    const applied = await withScheduler(current => current.apply(place, change, snapshot, work, { context: contextId, shows }, { part: write, store, needs }))
+      .catch((error: unknown) => error instanceof PartGoneError ? undefined : ({ problem: `The card cannot keep this change now, because the database of the cards does not save: ${errorMessageFrom(error) ?? 'The ledger did not save.'}` }))
     if (applied && 'problem' in applied)
       return applied
     if (applied && write && await storeWrite(write) === 'stale')
@@ -750,25 +761,6 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    * and a change that the timers keep says why it cannot apply. See `CardApplied` for what it returns.
    */
   async function applyPart(place: CardPlace, change: CardPartChange, work: string | undefined): Promise<CardApplied> {
-    const hidden = sessions.sessionMetas[place.sessionId]?.hidden
-    const applied = await applyLivePart(place, change, work)
-    // The timers of a hidden chat stay after its deletion, see `deleteHiddenSession`.
-    return applied && !hidden && await dropDeletedChat(place.sessionId) ? undefined : applied
-  }
-
-  /**
-   * Drops the records that this context wrote for a chat whose deletion ended just before, and says whether it did. A
-   * deletion that ends later finds them itself, because it removes the chat and its records in one transaction.
-   */
-  async function dropDeletedChat(sessionId: string) {
-    if (await chatSessionsRepo.hasSession(sessionId))
-      return false
-    const drop = (ledger: CardLedger) => removeRecords(ledger, record => record.sessionId === sessionId)
-    await inLedger(drop) ?? await ledgerRepo.transact(drop)
-    return true
-  }
-
-  async function applyLivePart(place: CardPlace, change: CardPartChange, work: string | undefined): Promise<CardApplied> {
     const begun = generation
     if (starting)
       await starting
@@ -777,6 +769,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       return undefined
     if (resting && owner?.owning)
       await startTimers()
+    // The timers of a hidden chat stay after its deletion, see `deleteHiddenSession`.
+    const needs = sessions.sessionMetas[place.sessionId]?.hidden ? undefined : () => requireMessage(place)
     const snapshot = snapshotOf(place, part, change)
     const write = writeOf(place, change, snapshot)
     if (!scheduler && timersProblem.value && owner?.owning) {
@@ -786,8 +780,10 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       const store = storeWriteOf(place, change)
       if (change.store && !store)
         return { problem: 'The recipe of the card is not there now.' }
-      const unkept = await ledgerRepo.transact(ledger => applyPartChange(ledger, place, change, snapshot, work, { context: contextId }, write), store && (() => store))
-        .then(() => undefined, (error: unknown) => errorMessageFrom(error) ?? 'The ledger did not save.')
+      const unkept = await ledgerRepo.transact(ledger => applyPartChange(ledger, place, change, snapshot, work, { context: contextId }, write), store && (() => store), needs)
+        .then(() => undefined, (error: unknown) => error instanceof PartGoneError ? error : errorMessageFrom(error) ?? 'The ledger did not save.')
+      if (unkept instanceof PartGoneError)
+        return undefined
       // A ledger that does not save, for example a full database, still lets the state change, because the version of the
       // write keeps the order of the writes. An end and a value of the storage wait, because they land only with it.
       if (unkept && (change.ended || store))
@@ -796,7 +792,40 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
         await storeWrite(write)
       return { stopped: [], works: [] }
     }
-    return applyChange(place, change, work, snapshot, write)
+    return applyChange(place, change, work, snapshot, write, needs)
+  }
+
+  /**
+   * Refuses a change of a part whose chat the owner deleted while its event ran. It runs in the transaction of the
+   * change, and a deletion removes the chat and its records in one transaction, so no record of a deleted chat stays.
+   */
+  async function requireChat(sessionId: string) {
+    if (!await chatSessionsRepo.hasSession(sessionId))
+      throw new PartGoneError()
+  }
+
+  /** Refuses a change of a part whose chat or message the owner removed while its event ran. */
+  async function requireMessage(place: CardPlace) {
+    await requireChat(place.sessionId)
+    const messages = sessions.getSessionMessagesIfLoaded(place.sessionId)
+    if (messages && !messages.some(message => message.id === place.messageId))
+      throw new PartGoneError()
+  }
+
+  /**
+   * Stops the cards of messages that the owner removes, and drops what the ledger keeps for their parts: timers,
+   * questions, work, and writes. Without `messageIds`, it takes every message of the chat.
+   */
+  async function forgetMessages(sessionId: string, messageIds?: string[]) {
+    const gone = (record: Pick<CardPlace, 'sessionId' | 'messageId'>) => record.sessionId === sessionId && (!messageIds || messageIds.includes(record.messageId))
+    for (const [key, entry] of runtimes) {
+      if (!gone(entry.place))
+        continue
+      entry.runtime.dispose()
+      runtimes.delete(key)
+    }
+    const drop = (ledger: CardLedger) => removeRecords(ledger, gone)
+    await inLedger(drop) ?? await ledgerRepo.transact(drop)
   }
 
   /** Ends a piece of work: a call after its answer ran, or a use that the owner allowed. */
@@ -894,6 +923,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    */
   async function placeOfRecord(record: CardPlace & CardPartSnapshot, visible = false): Promise<CardPlace | 'ended' | 'unknown'> {
     const place = placeOf(record)
+    const meta = sessions.sessionMetas[place.sessionId]
     const found = await partOfTimer(place)
     if (found === 'unknown')
       return 'unknown'
@@ -916,31 +946,47 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     // The index of the sessions can load again while the conversation loads.
     if (!sessionId || !sessions.index || !scheduler)
       return 'unknown'
-    // The owner deleted the chat or the character after this record was read, so nothing of the part shows again.
-    const { entries, questions = [] } = await scheduler.read()
-    if (![...entries, ...questions].some(kept => cardPlaceKey(kept) === cardPlaceKey(place)))
-      return 'ended'
     const fresh = { sessionId, messageId: nanoid(), partId: nanoid(), kind: place.kind }
-    await sessions.storeMessage(sessionId, {
-      id: fresh.messageId,
-      role: 'assistant',
-      content: '',
-      slices: [{ type: 'part', id: fresh.partId, kind: place.kind, data: record.data, text: record.text ?? '', ...(record.state !== undefined ? { state: record.state } : {}), ...(record.mixed ? { mixed: true } : {}), ...(partRunner() ? { runner: partRunner() } : {}) }],
-      tool_results: [],
-      createdAt: Date.now(),
-    })
-    const moved = await inLedger(ledger => movePart(ledger, place, fresh, record.characterId))
-    if (await dropDeletedChat(sessionId))
+    // The records move before the message is stored. A deletion of the old part that came first left none to move, so
+    // nothing of the part shows again. After a crash in between, the next start finds the new part gone and moves again.
+    const moved = await inLedger(ledger => movePart(ledger, place, fresh, record.characterId), () => requireChat(sessionId))
+    if (!moved)
+      return 'unknown'
+    if (!moved.result)
       return 'ended'
-    return moved ? fresh : 'unknown'
+    try {
+      await sessions.storeMessage(sessionId, {
+        id: fresh.messageId,
+        role: 'assistant',
+        content: '',
+        slices: [{ type: 'part', id: fresh.partId, kind: place.kind, data: record.data, text: record.text ?? '', ...(record.state !== undefined ? { state: record.state } : {}), ...(record.mixed ? { mixed: true } : {}), ...(partRunner() ? { runner: partRunner() } : {}) }],
+        tool_results: [],
+        createdAt: Date.now(),
+      })
+    }
+    catch (error) {
+      // The records go back, so the timer waits for the next start under the key that failed. They go when the owner
+      // deleted the old chat meanwhile. A chat that was gone before, or a hidden one, keeps its timers.
+      const back = () => inLedger(ledger => movePart(ledger, fresh, place, record.characterId), meta && !meta.hidden ? () => requireChat(place.sessionId) : undefined)
+      await back().catch(problem => problem instanceof PartGoneError ? inLedger(ledger => removeRecords(ledger, kept => kept.messageId === fresh.messageId)) : undefined)
+      throw error
+    }
+    return fresh
   }
 
   /** Brings the questions of a part that the owner cannot see to a new part of the card in a chat that the owner sees. */
   function moveQuestionsOf(current: CardTimerScheduler, key: string) {
     return current.serial(async () => {
       const question = (await current.read()).questions?.find(record => cardPlaceKey(record) === key)
-      if (question)
+      if (!question)
+        return
+      try {
         await placeOfRecord(question, true)
+      }
+      catch (error) {
+        unmovedQuestions.add(key)
+        throw error
+      }
     })
   }
 
@@ -1074,6 +1120,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   function startTimers() {
     const attempt = ++starts
     resting = false
+    unmovedQuestions.clear()
     /** The scheduler of this start, so a failure stops it and a retry finds no scheduler. */
     let created: CardTimerScheduler | undefined
     /** The refusals that this start found. They run after it, because their writes wait for the end of the start. */
@@ -1375,7 +1422,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     return () => actListeners.delete(listener)
   }
 
-  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, forgetCharacter, resetState }
+  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, forgetCharacter, forgetMessages, resetState }
 }, {
   synced: {
     // The runtimes, their calls, the ledger, and the clock live in the one context that holds `card-timers`, so each
@@ -1390,6 +1437,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       takeCall: inTimerOwner,
       endFire: inTimerOwner,
       forgetCharacter: inTimerOwnerOrLeader,
+      forgetMessages: inTimerOwnerOrLeader,
       resetState: inTimerOwnerOrLeader,
     },
     state: true,

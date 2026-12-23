@@ -138,6 +138,11 @@ export const recipesRepo = {
       .filter((record): record is RecipeRecord => !('deleted' in record))
       .sort((left, right) => left.order - right.order)
   },
+  /** Whether the recipe is stored and not removed. */
+  async has(id: string) {
+    const stored = await records.getItemRaw<StoredRecipe>(id)
+    return stored != null && !('deleted' in stored)
+  },
   /**
    * Gives each recipe a name that no other recipe has, in one write (see `sharedNamesOf`). The pages, the tools, and an
    * approval keep names apart, but names also come from a restored backup and an app of an earlier version, so the store runs this on each load
