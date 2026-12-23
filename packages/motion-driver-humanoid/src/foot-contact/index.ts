@@ -51,7 +51,20 @@ export interface FootContactInput {
    * hips and planted anchors ask, so a posed leg within that reach changes nothing, and a leg left out keeps the bind
    * check alone.
    */
-  readonly reachFrom?: Partial<Record<Foot, { readonly hip: Vec3, readonly ankle: Vec3 }>>
+  readonly reachFrom?: Partial<Record<Foot, PosedLeg>>
+}
+
+/** One leg as the frame poses it, mesh-local. */
+export interface PosedLeg {
+  readonly hip: Vec3
+  /** The planted ankle target its IK is given at full contact. */
+  readonly ankle: Vec3
+  /**
+   * Where the frame's clips put the ankle goal. At less than full contact the IK goal lies between the two, and the leg
+   * needs the smaller of the drops for the planted target and for that goal: none for a planted place it does not go to,
+   * and none for a clip's goal beyond the leg. Omitted, the planted target alone counts.
+   */
+  readonly clip?: Vec3
 }
 
 interface ContactState {
@@ -148,6 +161,20 @@ class FootContact {
     }
   }
 
+  /** The pelvis drop a posed leg needs to stand within `POSED_REACH_SHARE`, below 0 when it already does. */
+  private posedShortfall(side: Foot, { hip, ankle, clip }: PosedLeg, x: number, y: number, z: number) {
+    const { c } = this.contacts[side]
+    const rMax = POSED_REACH_SHARE * this.lengths[side]
+    const drop = (goal: Vec3) => {
+      const rhoSquared = (hip.x + x - goal.x) ** 2 + (hip.z + z - goal.z) ** 2
+      return hip.y + y - goal.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared))
+    }
+    const planted = drop(ankle)
+    return clip && c < 1
+      ? Math.min(planted, drop({ x: blend(clip.x, ankle.x, c), y: blend(clip.y, ankle.y, c), z: blend(clip.z, ankle.z, c) }))
+      : planted
+  }
+
   step(input: FootContactInput, dt: number) {
     this.ease(input, dt)
 
@@ -180,16 +207,15 @@ class FootContact {
     for (const side of sides) {
       if (this.contacts[side].c === 0 || this.lengths[side] === 0)
         continue
-      const drop = (hip: Vec3, ground: Vec3, share: number) => {
-        const rMax = share * this.lengths[side]
-        const rhoSquared = (hip.x + x - ground.x) ** 2 + (hip.z + z - ground.z) ** 2
-        return hip.y + offset.y - ground.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared))
-      }
-      required = Math.max(required, drop(this.options.legs[side].hip, this.contacts[side].anchor.position, reach))
+      const { hip } = this.options.legs[side]
+      const ground = this.contacts[side].anchor.position
+      const rMax = reach * this.lengths[side]
+      const rhoSquared = (hip.x + x - ground.x) ** 2 + (hip.z + z - ground.z) ** 2
+      required = Math.max(required, hip.y + offset.y - ground.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared)))
       // The posed leg only ever lowers the pelvis further: where it stands within its reach, the bind check decides.
       const posed = input.reachFrom?.[side]
       if (posed)
-        required = Math.max(required, drop(posed.hip, posed.ankle, POSED_REACH_SHARE))
+        required = Math.max(required, this.posedShortfall(side, posed, x, offset.y, z))
     }
     // Never smooth below the geometrically required drop; only recovery is eased.
     this.drop = Math.min(maxDrop, Math.max(required, this.drop * Math.exp(-dt / 0.3)))
@@ -218,15 +244,12 @@ class FootContact {
    * next `step` eases it back like any drop. A writer that poses the hips after `step` moves them where `reachFrom`
    * cannot see (issue 513). Advances no time. Returns the drop it added.
    */
-  reachPosed(legs: Partial<Record<Foot, { readonly hip: Vec3, readonly ankle: Vec3 }>>): number {
+  reachPosed(legs: Partial<Record<Foot, PosedLeg>>): number {
     let need = 0
     for (const side of sides) {
       const leg = legs[side]
-      if (!leg || this.contacts[side].c === 0 || this.lengths[side] === 0)
-        continue
-      const rMax = POSED_REACH_SHARE * this.lengths[side]
-      const rhoSquared = (leg.hip.x - leg.ankle.x) ** 2 + (leg.hip.z - leg.ankle.z) ** 2
-      need = Math.max(need, leg.hip.y - leg.ankle.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared)))
+      if (leg && this.contacts[side].c > 0 && this.lengths[side] > 0)
+        need = Math.max(need, this.posedShortfall(side, leg, 0, 0, 0))
     }
     const added = Math.min(need, this.maxDrop - this.drop)
     // Rounding in the posed hips can read a leg at its reach as 1e-15 past it; that is no shortfall.

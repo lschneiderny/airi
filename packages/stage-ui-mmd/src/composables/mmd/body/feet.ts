@@ -1,8 +1,8 @@
-import type { Foot, FootAnchor, LegGeometry } from '@proj-airi/motion-driver-humanoid/foot-contact'
+import type { Foot, FootAnchor, LegGeometry, PosedLeg } from '@proj-airi/motion-driver-humanoid/foot-contact'
 import type { FootGeometry, LocomotionFoot, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
-import type { AnimationClip, Bone } from 'three'
+import type { AnimationClip, Bone, Object3D } from 'three'
 
 import type { MMDCleanPose, MMDFrameContext } from '../frame-pipeline'
 import type { MMDBodyPose } from './pose'
@@ -322,13 +322,24 @@ export class MMDFootContact {
   }
 
   /**
+   * Where the frame's clips put a leg IK bone, mesh-local: the end `seat` blends the goal from while contact is below 1.
+   * Undefined at full contact, where it has no part in the goal, so a standing foot costs no matrix update.
+   */
+  private clipGoal({ side, chain, ik }: { readonly side: Foot, readonly chain: { readonly ikBoneIndex: number }, readonly ik: Object3D }, clean: MMDCleanPose, toMesh: Matrix4): Vector3 | undefined {
+    if (!ik.parent || (this.result?.feet[side].c ?? 1) >= 1)
+      return undefined
+    ik.parent.updateWorldMatrix(true, false)
+    return ik.parent.localToWorld(new Vector3().copy(clean.positions[chain.ikBoneIndex])).applyMatrix4(toMesh)
+  }
+
+  /**
    * Each settled standing leg as the planner checks its reach: the hip, mesh-local, without the pelvis translation the
    * torso stage already applied, as it stands now that her facing has turned it with the center, and the ankle target
    * `seat` gives a planted foot under its standing roll. A leg with no planted place, a step under way or starting this
    * frame, or a held pivot handing back is left out, because `seat` aims it elsewhere. Reads world matrices as they
    * are: the body applies her facing just before `plan`, which brings the center and every bone below it up to date.
    */
-  private reachFrom(root: MMDRootPose, input: FootContactInput, base: MMDCleanPose): Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> {
+  private reachFrom(root: MMDRootPose, input: FootContactInput, base: MMDCleanPose, clean: MMDCleanPose): Partial<Record<Foot, PosedLeg>> {
     const toMesh = new Matrix4().copy(this.pose.mmd.mesh.matrixWorld).invert()
     const name = this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center
     const translator = this.pose.bone(name)
@@ -339,11 +350,11 @@ export class MMDFootContact {
       applied.sub(new Vector3().copy(base.positions[index]).applyMatrix4(translator.parent.matrixWorld).applyMatrix4(toMesh))
     }
     const starting = new Set<Foot>([...input.turnSteps, ...input.footSteps].map(step => step.foot))
-    const reach: Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> = {}
+    const reach: Partial<Record<Foot, PosedLeg>> = {}
     for (const leg of this.legs) {
       const planted = this.planted[leg.side]
       if (planted && !this.steps[leg.side] && !this.handBacks[leg.side] && !starting.has(leg.side))
-        reach[leg.side] = { hip: new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh).sub(applied), ankle: new Vector3().copy(meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position) }
+        reach[leg.side] = { hip: new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh).sub(applied), ankle: meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position, clip: this.clipGoal(leg, clean, toMesh) }
     }
     return reach
   }
@@ -356,7 +367,7 @@ export class MMDFootContact {
    * cap, eased back by its next step. It scales with the pelvis duck as `plan`'s offset does, so a clip that owns the
    * pelvis keeps it. Reads the hips from their world matrices, which the stages before this left current.
    */
-  private lowerForPosedReach(input: FootContactInput, root: MMDRootPose, replaced: number): void {
+  private lowerForPosedReach(input: FootContactInput, root: MMDRootPose, replaced: number, clean: MMDCleanPose): void {
     const name = this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center
     const translator = this.pose.bone(name)
     // A clip that owns the pelvis keeps it, and the planner gets no drop it would show once the clip lets go.
@@ -367,14 +378,14 @@ export class MMDFootContact {
     // or each frame adds it again and the pelvis sinks when the clip lets go.
     const withheld = (1 - input.duck) * this.result.drop
     const toMesh = new Matrix4().copy(this.pose.mmd.mesh.matrixWorld).invert()
-    const legs: Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> = {}
+    const legs: Partial<Record<Foot, PosedLeg>> = {}
     for (const leg of this.legs) {
       const planted = this.planted[leg.side]
       if (!planted || this.steps[leg.side] || this.handBacks[leg.side])
         continue
       const hip = new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh)
       hip.y -= restored + withheld
-      legs[leg.side] = { hip, ankle: new Vector3().copy(meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position) }
+      legs[leg.side] = { hip, ankle: meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position, clip: this.clipGoal(leg, clean, toMesh) }
     }
     const lower = restored + input.duck * this.planner.reachPosed(legs)
     if (!(lower > 0))
@@ -428,7 +439,7 @@ export class MMDFootContact {
       // can reach once the standing library let go, and its ankle hung up to 0.07 units over its target (issue 472).
       // The gait keeps its own reach. While standing library acting holds any share, `seat` checks it from the hips the
       // library poses after this stage (issue 513).
-      ...input.gait || (input.libraryShare ?? 0) > 0 ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean) },
+      ...input.gait || (input.libraryShare ?? 0) > 0 ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean, clean) },
     }, dt)
     for (const leg of this.legs) {
       const contact = this.result.feet[leg.side]
@@ -480,7 +491,7 @@ export class MMDFootContact {
     const { context: { clean, mmd }, input, samples } = pending
     const root = input.root
     if (!input.gait && !input.disabled)
-      this.lowerForPosedReach(input, root, replaced)
+      this.lowerForPosedReach(input, root, replaced, clean)
     for (const leg of this.legs) {
       const { side, chain, ik, knee } = leg
       const contact = this.result.feet[side]
