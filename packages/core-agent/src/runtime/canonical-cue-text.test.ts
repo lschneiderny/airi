@@ -118,9 +118,7 @@ describe('canonicalizeTurnCues', () => {
     })
   })
 
-  // TODO: the native Responses messages of xsAI v1 are not cleaned yet. Make this a plain `it` once they are; the test
-  // fails as soon as the cleanup covers them.
-  it.fails('rewrites the native Responses messages, and leaves cited text as written', async () => {
+  it('rewrites the native Responses messages, and leaves cited text as written', async () => {
     const turn: AssistantTurn = {
       type: 'assistant',
       id: 'turn',
