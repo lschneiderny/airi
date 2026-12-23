@@ -7,7 +7,7 @@ import { MMDTouch } from './touch'
 
 const SPHERE = 0
 const viewport = { x: 0, y: 0, width: 200, height: 200 }
-const rig = { bones: { head: 'head', hips: 'body' } }
+const rig = { bones: { head: 'head', hips: 'body' }, legIk: { left: null, right: null }, toeIk: { left: null, right: null } }
 
 type Skin = [bone: number, weight: number][]
 

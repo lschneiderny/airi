@@ -6,6 +6,7 @@ import type { CameraCalibration } from '@proj-airi/stage-shared/stage-world'
 import type { Camera, SkinnedMesh } from 'three'
 
 import type { MMDRigProfile } from '../rig'
+import type { SoleReservePmxBone } from '../sole-reserve'
 import type { MMDTouchCollider, MMDTouchRegionRoots, MMDTouchSource } from './colliders'
 
 import { NaturalTouchGestures } from '@proj-airi/motion-driver-natural/touch-gestures'
@@ -14,6 +15,7 @@ import { Raycaster, Vector2, Vector3 } from 'three'
 
 import { projectMMDHead } from '../natural/adapter'
 import { buildMMDTouchColliders, mmdTouchColliderCenter, mmdTouchRegionOf, mmdTouchRegionRoots, raycastMMDTouchColliders } from './colliders'
+import { MMDShoeSurface } from './shoe-surface'
 
 export interface MMDTouchPointer {
   type: string
@@ -31,6 +33,13 @@ export interface MMDTouchDiagnostics {
   events: number
 }
 
+interface MMDTouchTarget {
+  region: NaturalTouchRegion
+  center: Vector3
+  boneIndex: number
+  fromCollider: boolean
+}
+
 const clampUnit = (value: number) => Math.max(-1, Math.min(1, value))
 
 /**
@@ -38,7 +47,8 @@ const clampUnit = (value: number) => Math.max(-1, Math.min(1, value))
  *
  * Pointer rays hit the model's rigid bodies as analytic shapes posed from bone matrices,
  * so touch never reads the physics world. A model without usable rigid bodies falls back
- * to a skinned mesh raycast and the hit face's heaviest bone. Each call returns the touches it
+ * to a skinned mesh raycast and the hit face's heaviest bone. On the desktop stage the drawn
+ * shoe decides a press at its outline ({@link MMDTouch.pressTarget}). Each call returns the touches it
  * classified as reports for the character mind, a poke with its region-relative point (X right,
  * Y down). The scene hands Natural the mind's reaction and {@link MMDTouch.petHand}, so the
  * response is the pre-physics head and body motion that physics then carries into hair and cloth.
@@ -49,6 +59,8 @@ export class MMDTouch {
   private readonly roots: MMDTouchRegionRoots
   private readonly headBoneIndex: number
   private readonly headCollider: MMDTouchCollider | undefined
+  /** Built on the first stage press; the classic window never needs it. */
+  private shoes: MMDShoeSurface | undefined
   private readonly raycaster = new Raycaster()
   private readonly pointerNdc = new Vector2()
   private readonly scratch = new Vector3()
@@ -61,8 +73,8 @@ export class MMDTouch {
 
   constructor(
     private readonly mesh: SkinnedMesh,
-    private readonly source: MMDTouchSource,
-    rig: Pick<MMDRigProfile, 'bones'>,
+    private readonly source: MMDTouchSource & { bones: readonly SoleReservePmxBone[] },
+    private readonly rig: Pick<MMDRigProfile, 'bones' | 'legIk' | 'toeIk'>,
     options: { requireHold?: boolean } = {},
   ) {
     this.gestures = new NaturalTouchGestures(options)
@@ -161,7 +173,8 @@ export class MMDTouch {
     else {
       this.raycaster.setFromCamera(this.pointerNdc, camera)
     }
-    const hit = this.hit()
+    // Only a press uses the body region, so moves and releases skip the drawn surface.
+    const hit = calibration && event.type === 'pointerdown' && event.button === 0 ? this.pressTarget(calibration) : this.hit()
     this.lastRegion = hit?.region ?? null
     this.hitBody = hit?.fromCollider ?? false
     if (event.type === 'pointerdown') {
@@ -179,20 +192,37 @@ export class MMDTouch {
     }
   }
 
-  private hit(): { region: NaturalTouchRegion, center: Vector3, fromCollider: boolean } | null {
+  /**
+   * What a press on the desktop stage lands on. The author's bodies neither cover the drawn shoe nor stop at its outline,
+   * so near a posed shoe the drawn surface decides: the shoe is body, empty space is nothing whatever body reaches into
+   * it, and any other surface keeps the answer of {@link MMDTouch.hit}.
+   */
+  private pressTarget(calibration: CameraCalibration): MMDTouchTarget | null {
+    const hit = this.hit()
+    this.shoes ??= new MMDShoeSurface(this.mesh, this.rig, this.source.bones)
+    const onFootCollider = hit?.fromCollider && this.shoes.isFootBone(hit.boneIndex)
+    if (!onFootCollider && !this.shoes.passesShoe(this.raycaster, calibration.unitsPerDip))
+      return hit
+    const drawn = this.shoes.drawnAt(this.raycaster)
+    if (!drawn)
+      return null
+    return drawn.shoe && hit?.region !== 'body' ? { region: 'body', center: drawn.point, boneIndex: -1, fromCollider: false } : hit
+  }
+
+  private hit(): MMDTouchTarget | null {
     const bones = this.mesh.skeleton.bones
     if (this.colliders.length > 0) {
       const hit = raycastMMDTouchColliders(this.raycaster.ray, this.colliders, index => bones[index]?.matrixWorld)
       if (!hit)
         return null
-      return { region: hit.region, center: mmdTouchColliderCenter(hit.collider, bones[hit.collider.boneIndex].matrixWorld, new Vector3()), fromCollider: true }
+      return { region: hit.region, center: mmdTouchColliderCenter(hit.collider, bones[hit.collider.boneIndex].matrixWorld, new Vector3()), boneIndex: hit.collider.boneIndex, fromCollider: true }
     }
     const face = this.raycaster.intersectObject(this.mesh, false)[0]
     if (!face?.face)
       return null
     const bone = this.heaviestBone([face.face.a, face.face.b, face.face.c])
     const region = bone < 0 ? null : mmdTouchRegionOf(bone, this.source.bones, this.roots)
-    return region ? { region, center: face.point, fromCollider: false } : null
+    return region ? { region, center: face.point, boneIndex: bone, fromCollider: false } : null
   }
 
   private heaviestBone(vertices: number[]): number {
