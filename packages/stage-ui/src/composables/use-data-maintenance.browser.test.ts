@@ -1481,10 +1481,20 @@ it.each(['deletes the message', 'clears the chat'] as const)('keeps nothing of a
   await cardRuntime.dispatch(other, { name: 'press' }, 'hand')
   expect(Object.keys(cardRuntime.held)).toHaveLength(2)
 
-  if (action === 'deletes the message')
-    await chat.deleteMessage({ sessionId, messageId: 'reply' })
-  else
+  if (action === 'deletes the message') {
+    // Another message goes first, so the index of the reply names no message when the deletion reaches it.
+    await sessions.replaceSessionHistory(sessionId, [{ id: 'hello', role: 'user', content: 'Hello', createdAt: 0 }, ...sessions.getSessionMessages(sessionId).map(message => toRaw(message))])
+    const transact = CardLedgerRepo.prototype.transact
+    vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
+      await sessions.deleteMessage({ sessionId, messageId: 'hello' })
+      return transact.apply(this, change)
+    })
+    await chat.deleteMessage({ sessionId, index: 1 })
+    expect(sessions.getSessionMessages(sessionId)).toEqual([])
+  }
+  else {
     await chat.cleanup(sessionId)
+  }
 
   expect((await ledger()).flat().map(record => record.sessionId)).toEqual([other.sessionId, other.sessionId])
   expect(cardRuntime.timers.map(timer => timer.sessionId)).toEqual([other.sessionId])

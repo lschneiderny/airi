@@ -2334,11 +2334,16 @@ export const useChatStore = defineStore('chat', () => {
   /** Deletes one message for the user. The session store also deletes messages for the chat itself, without this check. */
   async function deleteMessage(payload: DeleteChatMessagePayload) {
     assertSessionOpen(payload.sessionId)
-    const messageId = payload.messageId ?? (payload.index === undefined ? undefined : chatSession.getSessionMessagesIfLoaded(payload.sessionId)?.[payload.index]?.id)
+    const { sessionId, index } = payload
+    if (!await chatSession.loadSession(sessionId))
+      throw new Error('Failed to load the target chat session')
+    // The history can change between the two steps, so both name the message by its id.
+    const messageId = payload.messageId ?? (index === undefined ? undefined : chatSession.getSessionMessages(sessionId)[index]?.id)
+    if (!messageId)
+      return
     // The timers of its cards go first. A crash in between leaves a card without them, not timers that bring it back.
-    if (messageId)
-      await cardRuntime.forgetMessages(payload.sessionId, [messageId])
-    await chatSession.deleteMessage(payload)
+    await cardRuntime.forgetMessages(sessionId, [messageId])
+    await chatSession.deleteMessage({ sessionId, messageId })
   }
 
   /**
