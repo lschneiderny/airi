@@ -383,6 +383,18 @@ describe('createChatOrchestratorRuntime', () => {
     expect(harness.stream).toHaveBeenCalledOnce()
   })
 
+  it('sends no stored notice that the owner deletes while its request is prepared', async () => {
+    const harness = createHarness()
+    const target = { sessionId: 'session-1', messageId: 'notice-1', source: 'host:task', generation: 1 }
+    harness.sessionMessages['session-1'].push({ role: 'user', id: target.messageId, content: 'Result', notice: { source: target.source } })
+    const notice = harness.runtime.submitNotice(target, { model: 'test', chatProvider: provider, readModelCapabilities: async () => {
+      harness.sessionMessages['session-1'] = harness.sessionMessages['session-1'].filter(message => message.id !== target.messageId)
+      return { supportsAudioInput: false, supportsVisionInput: false }
+    } })
+    await expect(notice.done).rejects.toThrow('Stored notice identity')
+    expect(harness.stream).not.toHaveBeenCalled()
+  })
+
   // https://github.com/moeru-ai/airi/pull/3289#pullrequestreview-5731937285
   // ROOT CAUSE:
   // Message counts and rounded-down retention split turns and discarded recent replies in small windows.

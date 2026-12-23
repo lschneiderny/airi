@@ -1601,6 +1601,9 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         return
 
       const modelCapabilities = options.readModelCapabilities && await waitForProvider(options.readModelCapabilities(), providerSignal)
+      // The owner can delete the notice while the request is prepared. Its text and tools then stay on the device.
+      if (storedNotice)
+        readStoredNotice(storedNotice)
       const llmRequestStartedAt = monotonicNow()
       let llmFirstTokenEmitted = false
       let generationUsage: LlmUsage = { source: 'unavailable' }
