@@ -22,6 +22,8 @@ import { CardLedgerRepo } from '../database/repos/card-ledger.repo'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
+import { recipeStorageRepo } from '../database/repos/recipe-storage.repo'
+import { recipesRepo } from '../database/repos/recipes.repo'
 import { stickersRepo } from '../database/repos/stickers.repo'
 import { trashRepo } from '../database/repos/trash.repo'
 import { storage } from '../database/storage'
@@ -1419,7 +1421,7 @@ async function openTimerChat() {
     const { entries, questions = [], work = [], parts = [] } = await new CardLedgerRepo().read()
     return [entries, questions, work, parts]
   }
-  return { pinia, sessions, sessionId, cardRuntime, ledger, place: { sessionId, messageId: 'reply', partId: 'one', kind } }
+  return { pinia, sessions, sessionId, recipes, cardRuntime, ledger, place: { sessionId, messageId: 'reply', partId: 'one', kind } }
 }
 
 // ROOT CAUSE:
@@ -1439,6 +1441,24 @@ it('keeps no timer that a card sets while its chat is deleted', async () => {
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
   expect(await ledger()).toEqual([[], [], [], []])
   expect(cardRuntime.held).toEqual({})
+})
+
+// ROOT CAUSE:
+// The removal of a recipe clears its storage before every window knows that the recipe is gone. The value of a card event
+// that landed after it came back for good.
+it('stores no value of a card whose recipe is removed while its event runs', async () => {
+  const { recipes, cardRuntime, place } = await openTimerChat()
+  const transact = CardLedgerRepo.prototype.transact
+  vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
+    // The removal as another window makes it. This window reads its recipes again only later.
+    await recipesRepo.remove([recipes.recipes[0]!.id], Date.now())
+    await recipeStorageRepo.removeRecipe(recipes.recipes[0]!.id)
+    return transact.apply(this, change)
+  })
+
+  expect(await cardRuntime.dispatch(place, { name: 'press' }, 'hand')).toMatchObject({ status: 'problem' })
+
+  expect(await storage.getKeys('recipe-storage')).toEqual([])
 })
 
 // ROOT CAUSE:
