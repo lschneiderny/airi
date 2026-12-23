@@ -3,8 +3,9 @@ import type { Mesh, Object3D, Scene } from 'three'
 
 import { VRMUtils } from '@pixiv/three-vrm'
 import { VRMLookAtQuaternionProxy } from '@pixiv/three-vrm-animation'
-import { Box3, Group, Quaternion, Vector3 } from 'three'
+import { Box3, Group, Vector3 } from 'three'
 
+import { loadedTurn } from './facing'
 import { useVRMLoader } from './loader'
 
 interface GLTFUserdata extends Record<string, any> {
@@ -56,19 +57,12 @@ export async function loadVrm(model: string, options?: {
   }
 
   // Preset the facing direction
-  const targetDirection = new Vector3(0, 0, -1) // Default facing direction
-  const lookAt = _vrm.lookAt
-  const quaternion = new Quaternion()
-  if (lookAt) {
-    const facingDirection = lookAt.faceFront
-    quaternion.setFromUnitVectors(facingDirection.normalize(), targetDirection.normalize())
-    _vrmGroup.quaternion.premultiply(quaternion)
-    _vrmGroup.updateMatrixWorld(true)
-  }
-  else {
+  _vrmGroup.quaternion.copy(loadedTurn(_vrm))
+  if (!_vrm.lookAt)
     console.warn('No look-at target found in VRM model')
-  }
-  (_vrm as VRM).springBoneManager?.reset()
+  // The spring bones take their rest from the world matrices, so these must hold the turn first.
+  _vrmGroup.updateMatrixWorld(true)
+  _vrm.springBoneManager?.reset()
   _vrmGroup.updateMatrixWorld(true)
 
   function computeBoundingBox(vrm: Object3D) {

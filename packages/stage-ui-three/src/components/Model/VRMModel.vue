@@ -79,9 +79,9 @@ import {
 } from '../../composables/vrm/animation'
 import { loadVrm } from '../../composables/vrm/core'
 import { useVRMEmote } from '../../composables/vrm/expression'
+import { turnForStage, turnForWindow } from '../../composables/vrm/facing'
 import { createVrmInteractionColliders } from '../../composables/vrm/interaction'
 import { resolveInternalVrmHooks } from '../../composables/vrm/internal-hooks'
-import { facingFlip } from '../../composables/vrm/library'
 import { useVRMLipSync } from '../../composables/vrm/lip-sync'
 import { VRMMotion } from '../../composables/vrm/motion'
 import { measureStageBounds } from '../../composables/vrm/stage-bounds'
@@ -403,10 +403,10 @@ function publishStagePlacement(rootX: number) {
   emit('root', rootX)
 }
 
-function applyModelTransform(group: Group, model: VRM | undefined = vrm.value) {
+function applyModelTransform(group: Group, model: VRM) {
   if (props.stage) {
     group.position.set(0, -stageFootBaselineY, 0)
-    group.rotation.y = model && facingFlip(model) ? Math.PI : 0
+    turnForStage(group, model)
     return
   }
   group.position.set(
@@ -414,7 +414,7 @@ function applyModelTransform(group: Group, model: VRM | undefined = vrm.value) {
     modelOffset.value.y,
     modelOffset.value.z,
   )
-  group.rotation.y = MathUtils.degToRad(modelRotationY.value)
+  turnForWindow(group, model, MathUtils.degToRad(modelRotationY.value))
 }
 
 function applyManagedVrmInstance(instance: ManagedVrmInstance) {
@@ -975,6 +975,8 @@ async function loadModel() {
           vrm: reusableInstance.vrm,
           vrmGroup: reusableInstance.group,
         })
+        // The bootstrap frames the window's view, so a model that last stood on the stage is turned back before it is read.
+        turnForWindow(reusableInstance.group, reusableInstance.vrm, MathUtils.degToRad(modelRotationY.value))
         emit('sceneBootstrap', buildSceneBootstrap(reusableInstance.vrm, true))
         commitManagedVrmInstance(reusableInstance, currentLoadReason)
         didCommitLoad = true
@@ -1263,13 +1265,13 @@ onMounted(async () => {
   }, { immediate: true })
   // update model position
   watch(modelOffset, () => {
-    if (vrmGroup.value)
-      applyModelTransform(vrmGroup.value)
+    if (vrmGroup.value && vrm.value)
+      applyModelTransform(vrmGroup.value, vrm.value)
   }, { immediate: true, deep: true })
   // update model rotation
   watch(modelRotationY, () => {
-    if (vrmGroup.value)
-      applyModelTransform(vrmGroup.value)
+    if (vrmGroup.value && vrm.value)
+      applyModelTransform(vrmGroup.value, vrm.value)
   }, { immediate: true })
   // Entering or leaving the stage moves the group; on the stage she is measured standing on the next frame.
   watch(() => !!props.stage, (stage) => {
@@ -1277,8 +1279,8 @@ onMounted(async () => {
     stageExtent = undefined
     stagePlacement = undefined
     stageMeasurePending = stage
-    if (vrmGroup.value)
-      applyModelTransform(vrmGroup.value)
+    if (vrmGroup.value && vrm.value)
+      applyModelTransform(vrmGroup.value, vrm.value)
     if (!stage)
       emit('stageModel', null)
   })
