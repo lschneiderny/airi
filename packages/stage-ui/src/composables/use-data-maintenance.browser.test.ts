@@ -1492,34 +1492,43 @@ it.each(['deletes the message', 'clears the chat'] as const)('keeps nothing of a
 })
 
 // ROOT CAUSE:
-// A question of an archived chat moves to a new part in another chat. The message of the new part was stored before the
-// records moved, so a deletion of the archived chat in between left the text of the card in the other chat.
-it('copies no card of an archived chat that is deleted while its question moves to another chat', async () => {
+// A question of an archived chat moves to a new part in another chat. The records and the message moved in two writes, so
+// a deletion of the archived chat in between left the text of the card in the other chat, and a failed save of the list
+// of chats sent the records back and left a copy.
+it.each(['the archived chat is deleted', 'the list of chats does not save'] as const)('moves the question of an archived chat with its card, or neither, when %s', async (event) => {
   const { pinia, sessions, sessionId, cardRuntime, ledger, place } = await openTimerChat()
   await cardRuntime.dispatch(place, { name: 'press' }, 'hand')
   expect(Object.keys(cardRuntime.held)).toHaveLength(1)
   // The character goes on in another chat, so the question moves there.
-  await sessions.createSession(useAiriCardStore(pinia).activeCardId)
-  const transact = CardLedgerRepo.prototype.transact
-  const deleted = Promise.withResolvers<void>()
+  const target = await sessions.createSession(useAiriCardStore(pinia).activeCardId)
   const ensureCharacterSession = sessions.ensureCharacterSession
+  const settled = Promise.withResolvers<void>()
+  sessions.$onAction(({ name, after, onError }) => {
+    if (name !== 'receiveCard')
+      return
+    after(() => settled.resolve())
+    onError(() => settled.resolve())
+  })
+  let archived: Promise<unknown> | undefined
   vi.spyOn(sessions, 'ensureCharacterSession').mockImplementationOnce(async (characterId) => {
-    const target = await ensureCharacterSession(characterId)
-    // The next change of the ledger moves the records. It waits until the archived chat is gone.
-    vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
+    const found = await ensureCharacterSession(characterId)
+    await archived
+    if (event === 'the archived chat is deleted')
       await sessions.deleteSession(sessionId)
-      deleted.resolve()
-      return transact.apply(this, change)
-    })
-    return target
+    else
+      vi.spyOn(chatSessionsRepo, 'saveIndex').mockRejectedValueOnce(new Error('The storage failed'))
+    return found
   })
 
-  await sessions.setSessionsArchived([sessionId], true)
-  await deleted.promise
+  archived = sessions.setSessionsArchived([sessionId], true)
+  await settled.promise
 
-  await vi.waitFor(() => expect(cardRuntime.held).toEqual({}))
-  expect(await ledger()).toEqual([[], [], [], []])
-  expect(Object.values((await sessions.exportSessions()).sessions).flatMap(session => session.messages)).toEqual([])
+  const moved = event === 'the list of chats does not save'
+  await vi.waitFor(() => expect(Object.keys(cardRuntime.held).map(key => key.split('/')[0])).toEqual(moved ? [target] : []))
+  const messages = (await chatSessionsRepo.getSession(target))?.messages ?? []
+  expect(messages.map(message => message.id)).toEqual(Object.keys(cardRuntime.held).map(key => key.split('/')[1]))
+  expect(sessions.getSessionMessages(target).map(message => message.id)).toEqual(messages.map(message => message.id))
+  expect((await ledger()).flat().map(record => record.sessionId)).toEqual(moved ? [target, target] : [])
 })
 
 // ROOT CAUSE:

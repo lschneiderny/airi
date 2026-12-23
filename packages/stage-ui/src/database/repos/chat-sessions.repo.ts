@@ -1,3 +1,4 @@
+import type { CardPlace } from '../../libs/bubble-cards/card-ledger'
 import type { TaskContextOwner } from '../../libs/task-context-storage'
 import type { RequestComposition } from '../../stores/devtools/context-prompt-projection'
 import type { ChatSessionRecord, ChatSessionsIndex } from '../../types/chat-session'
@@ -7,7 +8,7 @@ import { omit } from 'es-toolkit'
 
 import * as v from 'valibot'
 
-import { removeRecords } from '../../libs/bubble-cards/card-ledger'
+import { movePart, removeRecords } from '../../libs/bubble-cards/card-ledger'
 import { chatAssetIdsOf, extractInlineChatAssets } from '../../libs/chat-assets'
 import { sessionTaskContextKey, taskScopeMarkerSchema } from '../../libs/task-context-storage'
 import { withLock } from '../lock'
@@ -34,6 +35,20 @@ export interface ChatContextComposition extends RequestComposition {
   /** The round of the reply that the request made. A composition whose round is not the last one is out of date. */
   roundId: string
 }
+
+/** A card part whose records in the ledger go to a new part, in the turn `turn` of the ledger. */
+export interface CardMove {
+  from: CardPlace
+  to: CardPlace
+  characterId?: string
+  turn: number
+}
+
+/**
+ * What a move of a card did. `empty`: the ledger holds no timer and no question of the old part any more. `gone`: the
+ * chat that the card goes to is not there. `stale`: another context took a newer turn of the ledger.
+ */
+export type CardMoveResult = 'moved' | 'empty' | 'gone' | 'stale'
 
 /** Asset IDs that each session already owns in this window. A save adds the session as owner only for new IDs. */
 const ownedAssets = new Map<string, Set<string>>()
@@ -135,6 +150,32 @@ export const chatSessionsRepo = {
     const key = `local:chat/sessions/${sessionId}`
     await retainAssets(sessionId, record)
     await storage.setItemRaw(key, record)
+  },
+
+  /**
+   * Saves a stored session with the new part of a card, and moves the records of the old part to it, in one transaction.
+   * The deletion of either chat removes its records in its own transaction, so it comes before the move or after it.
+   */
+  async saveMovedCard(sessionId: string, record: ChatSessionRecord, { from, to, characterId, turn }: CardMove): Promise<CardMoveResult> {
+    return withSessionLock(sessionId, async () => {
+      if (!await chatSessionsRepo.hasSession(sessionId))
+        return 'gone'
+      await retainAssets(sessionId, record)
+      const save = async () => {
+        const result = await new CardLedgerRepo().transact((ledger): CardMoveResult => {
+          if (ledger.epoch !== turn)
+            return 'stale'
+          return movePart(ledger, from, to, characterId) ? 'moved' : 'empty'
+        })
+        if (result === 'moved')
+          await storage.setItemRaw(`local:chat/sessions/${sessionId}`, record)
+        return result
+      }
+      if (!isIndexedDbAvailable())
+        return save()
+      const database = profileDatabase(getBootProfileId())
+      return database.transaction('rw', database.sync_meta, save)
+    })
   },
 
   /**

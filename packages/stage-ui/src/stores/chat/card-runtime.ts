@@ -17,7 +17,7 @@ import { CardLedgerRepo } from '../../database/repos/card-ledger.repo'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { recipeIdOfCardKind } from '../../libs/bubble-cards'
 import { fetchForCard } from '../../libs/bubble-cards/card-fetch'
-import { CARD_HELD_KINDS, cardPlaceKey, cardTimerKey, chainMembers, donePartWrite, movePart, placeOf, questionChain, removeChain, removePart, removeRecords, shownQuestions, takeQuestion } from '../../libs/bubble-cards/card-ledger'
+import { CARD_HELD_KINDS, cardPlaceKey, cardTimerKey, chainMembers, donePartWrite, placeOf, questionChain, removeChain, removePart, removeRecords, shownQuestions, takeQuestion } from '../../libs/bubble-cards/card-ledger'
 import { applyPartChange, CardTimerScheduler } from '../../libs/bubble-cards/card-timer-scheduler'
 import { CardPartRuntime, heldUseOf, livePartOf } from '../../libs/bubble-cards/part-runtime'
 import { keepRecipeScripts, recipeScriptOf } from '../../libs/bubble-cards/recipe-scripts'
@@ -323,8 +323,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   }
 
   /** Runs `run` on the ledger in one transaction, with the scheduler of this context (see `withScheduler`). */
-  async function inLedger<T>(run: (ledger: CardLedger) => T, needs?: () => Promise<void>): Promise<{ result: T } | undefined> {
-    return withScheduler(current => current.change(run, undefined, needs))
+  async function inLedger<T>(run: (ledger: CardLedger) => T): Promise<{ result: T } | undefined> {
+    return withScheduler(current => current.change(run))
   }
 
   /** The ledger of the turn `turn`, which takes no change once another context took a newer turn. */
@@ -458,19 +458,11 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   })
 
   /**
-   * The parts whose questions did not move, because the new part did not save. They wait for the next start of the
-   * timers, as a timer does, so a chat that does not save is not tried again and again.
-   */
-  const unmovedQuestions = new Set<string>()
-
-  /**
    * The parts whose question the owner cannot see: in an archived chat, a deleted one, or the hidden session of a
    * background task. There the question comes back on a new part of the card, in the chat of the character.
    */
   function hiddenQuestionKeys() {
     return Object.keys(held.value).filter((key) => {
-      if (unmovedQuestions.has(key))
-        return false
       const meta = sessions.sessionMetas[key.split('/')[0]]
       return meta ? meta.archivedAt !== undefined || meta.hidden === true : sessions.isReady
     })
@@ -796,17 +788,13 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   }
 
   /**
-   * Refuses a change of a part whose chat the owner deleted while its event ran. It runs in the transaction of the
-   * change, and a deletion removes the chat and its records in one transaction, so no record of a deleted chat stays.
+   * Refuses a change of a part whose chat or message the owner removed while its event ran. It runs in the transaction
+   * of the change, and a deletion removes the chat and its records in one transaction, so no record of a deleted chat
+   * stays.
    */
-  async function requireChat(sessionId: string) {
-    if (!await chatSessionsRepo.hasSession(sessionId))
-      throw new PartGoneError()
-  }
-
-  /** Refuses a change of a part whose chat or message the owner removed while its event ran. */
   async function requireMessage(place: CardPlace) {
-    await requireChat(place.sessionId)
+    if (!await chatSessionsRepo.hasSession(place.sessionId))
+      throw new PartGoneError()
     const messages = sessions.getSessionMessagesIfLoaded(place.sessionId)
     if (messages && !messages.some(message => message.id === place.messageId))
       throw new PartGoneError()
@@ -923,7 +911,6 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    */
   async function placeOfRecord(record: CardPlace & CardPartSnapshot, visible = false): Promise<CardPlace | 'ended' | 'unknown'> {
     const place = placeOf(record)
-    const meta = sessions.sessionMetas[place.sessionId]
     const found = await partOfTimer(place)
     if (found === 'unknown')
       return 'unknown'
@@ -947,46 +934,32 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     if (!sessionId || !sessions.index || !scheduler)
       return 'unknown'
     const fresh = { sessionId, messageId: nanoid(), partId: nanoid(), kind: place.kind }
-    // The records move before the message is stored. A deletion of the old part that came first left none to move, so
-    // nothing of the part shows again. After a crash in between, the next start finds the new part gone and moves again.
-    const moved = await inLedger(ledger => movePart(ledger, place, fresh, record.characterId), () => requireChat(sessionId))
-    if (!moved)
-      return 'unknown'
-    if (!moved.result)
-      return 'ended'
-    try {
-      await sessions.storeMessage(sessionId, {
+    // The records and the message land in one transaction, so a deletion of either chat finds both of them or none.
+    const moved = await withScheduler(async (current) => {
+      const result = await sessions.receiveCard({
         id: fresh.messageId,
         role: 'assistant',
         content: '',
         slices: [{ type: 'part', id: fresh.partId, kind: place.kind, data: record.data, text: record.text ?? '', ...(record.state !== undefined ? { state: record.state } : {}), ...(record.mixed ? { mixed: true } : {}), ...(partRunner() ? { runner: partRunner() } : {}) }],
         tool_results: [],
         createdAt: Date.now(),
-      })
-    }
-    catch (error) {
-      // The records go back, so the timer waits for the next start under the key that failed. They go when the owner
-      // deleted the old chat meanwhile. A chat that was gone before, or a hidden one, keeps its timers.
-      const back = () => inLedger(ledger => movePart(ledger, fresh, place, record.characterId), meta && !meta.hidden ? () => requireChat(place.sessionId) : undefined)
-      await back().catch(problem => problem instanceof PartGoneError ? inLedger(ledger => removeRecords(ledger, kept => kept.messageId === fresh.messageId)) : undefined)
-      throw error
-    }
-    return fresh
+      }, { from: place, to: fresh, characterId: record.characterId, turn: turnOf.get(current)! })
+      // The clock and the lists follow the move.
+      if (result === 'moved')
+        await current.change(() => {})
+      return result
+    })
+    if (moved === 'moved')
+      return fresh
+    return moved === 'empty' ? 'ended' : 'unknown'
   }
 
   /** Brings the questions of a part that the owner cannot see to a new part of the card in a chat that the owner sees. */
   function moveQuestionsOf(current: CardTimerScheduler, key: string) {
     return current.serial(async () => {
       const question = (await current.read()).questions?.find(record => cardPlaceKey(record) === key)
-      if (!question)
-        return
-      try {
+      if (question)
         await placeOfRecord(question, true)
-      }
-      catch (error) {
-        unmovedQuestions.add(key)
-        throw error
-      }
     })
   }
 
@@ -1120,7 +1093,6 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   function startTimers() {
     const attempt = ++starts
     resting = false
-    unmovedQuestions.clear()
     /** The scheduler of this start, so a failure stops it and a retry finds no scheduler. */
     let created: CardTimerScheduler | undefined
     /** The refusals that this start found. They run after it, because their writes wait for the end of the start. */

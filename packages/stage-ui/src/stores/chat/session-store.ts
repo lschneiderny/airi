@@ -1,5 +1,6 @@
 import type {} from 'pinia-plugin-synced'
 
+import type { CardMove, CardMoveResult } from '../../database/repos/chat-sessions.repo'
 import type { TaskContextOwner } from '../../libs/task-context-storage'
 import type { ChatHistoryItem } from '../../types/chat'
 import type { ChatSessionImportOrigin, ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
@@ -242,31 +243,31 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     })
   }
 
+  /** The record of a session with `messages`, as the storage keeps it now. */
+  function sessionRecord(meta: ChatSessionMeta, messages: ChatHistoryItem[]): ChatSessionRecord {
+    return {
+      // Nested meta fields, such as the bindings, are reactive proxies. IndexedDB cannot clone them, so the record stores a plain copy.
+      // The summary changes with the messages, so each save of the messages writes it.
+      meta: { ...cloneDeep(meta), summary: summarizeSessionMessages(messages), updatedAt: Date.now() },
+      messages,
+    }
+  }
+
+  function showSessionMeta(meta: ChatSessionMeta) {
+    sessionMetas.value[meta.sessionId] = meta
+    const characterIndex = index.value?.characters[meta.characterId]
+    if (characterIndex)
+      characterIndex.sessions[meta.sessionId] = meta
+  }
+
   async function persistSession(sessionId: string) {
     await enqueuePersist(async () => {
       const meta = sessionMetas.value[sessionId]
       if (!meta)
         return
 
-      const messages = snapshotMessages(ensureSessionMessageIds(sessionId))
-      const now = Date.now()
-      // Nested meta fields, such as the bindings, are reactive proxies. IndexedDB cannot clone them, so the record stores a plain copy.
-      // The summary changes with the messages, so each save of the messages writes it.
-      const updatedMeta = {
-        ...cloneDeep(meta),
-        summary: summarizeSessionMessages(messages),
-        updatedAt: now,
-      }
-
-      sessionMetas.value[sessionId] = updatedMeta
-      const characterIndex = index.value?.characters[meta.characterId]
-      if (characterIndex)
-        characterIndex.sessions[sessionId] = updatedMeta
-
-      const record: ChatSessionRecord = {
-        meta: updatedMeta,
-        messages,
-      }
+      const record = sessionRecord(meta, snapshotMessages(ensureSessionMessageIds(sessionId)))
+      showSessionMeta(record.meta)
 
       await chatSessionsRepo.saveSession(sessionId, record)
 
@@ -383,6 +384,31 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const index = messages.findIndex(item => item.id === message.id)
     replaceSessionMessages(sessionId, index < 0 ? [...messages, message] : messages.with(index, message), { persist: false })
     await persistSession(sessionId)
+  }
+
+  /**
+   * Adds the message of a card that moves here from another part, together with its records in the ledger. The message
+   * shows only after both are stored. It runs in the queue of the saves, so no older copy of the chat lands after it.
+   */
+  async function receiveCard(message: ChatHistoryItem & { id: string }, move: CardMove): Promise<CardMoveResult> {
+    const { sessionId } = move.to
+    let result: CardMoveResult = 'gone'
+    await enqueuePersist(async () => {
+      const meta = sessionMetas.value[sessionId]
+      if (!meta || !sessionMessages.value[sessionId])
+        return
+      const record = sessionRecord(meta, snapshotMessages([...ensureSessionMessageIds(sessionId), message]))
+      result = await chatSessionsRepo.saveMovedCard(sessionId, record, move)
+      if (result !== 'moved')
+        return
+      showSessionMeta(record.meta)
+      // A message that came meanwhile has a save of its own in the queue.
+      replaceSessionMessages(sessionId, [...(sessionMessages.value[sessionId] ?? []), message], { persist: false })
+    })
+    // The card moved already. An index that did not save is saved with the next change of a chat.
+    if (result === 'moved')
+      await persistIndex().catch(error => console.warn('[chat-session] The list of chats did not save after a card moved:', errorMessageFrom(error)))
+    return result
   }
 
   /** Replaces fields of one stored user message. It ignores a message that the session no longer has. */
@@ -1594,6 +1620,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     appendSessionMessage,
     commitUserMessage,
     storeMessage,
+    receiveCard,
     storePartState,
     updateUserMessage,
     replaceSessionHistory,
@@ -1642,6 +1669,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       'commitUserMessage',
       'replaceSessionHistory',
       'storeMessage',
+      'receiveCard',
       'storePartState',
       'updateUserMessage',
       'recordInterruption',
