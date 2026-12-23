@@ -1071,8 +1071,13 @@ it('keeps the new empty chat session in storage after all chat sessions are dele
   const sessions = useChatSessionStore(pinia)
   await sessions.initialize()
 
+  // The tasks of a chat that is gone already. No chat names them any more.
+  const oldTasks = 'airi.experimental.task-context.v1:gone'
+  localStorage.setItem(oldTasks, marker)
+
   await maintenance.deleteAllChatSessions()
 
+  expect(localStorage.getItem(oldTasks)).toBeNull()
   expect(sessions.activeSessionId).not.toBe('')
   expect(await chatSessionsRepo.getSession(sessions.activeSessionId)).not.toBeNull()
   expect(Object.values((await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))?.characters ?? {}).flatMap(character => Object.keys(character.sessions))).toContain(sessions.activeSessionId)
