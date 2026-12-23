@@ -194,8 +194,8 @@ export class MMDTouch {
 
   /**
    * What a press on the desktop stage lands on. The author's bodies neither cover the drawn shoe nor stop at its outline,
-   * so near a posed shoe the drawn surface decides: the shoe is body, empty space is nothing whatever body reaches into
-   * it, and any other surface keeps the answer of {@link MMDTouch.hit}.
+   * so near a posed shoe the drawn surface decides: the shoe is body, and empty space is nothing when the nearest body
+   * is a foot's or a lower leg's. Every other press keeps the answer of {@link MMDTouch.hit}.
    */
   private pressTarget(calibration: CameraCalibration): MMDTouchTarget | null {
     const hit = this.hit()
@@ -205,7 +205,7 @@ export class MMDTouch {
       return hit
     const drawn = this.shoes.drawnAt(this.raycaster)
     if (!drawn)
-      return null
+      return hit && this.shoes.isLowerLegBone(hit.boneIndex) ? null : hit
     return drawn.shoe && hit?.region !== 'body' ? { region: 'body', center: drawn.point, boneIndex: -1, fromCollider: false } : hit
   }
 

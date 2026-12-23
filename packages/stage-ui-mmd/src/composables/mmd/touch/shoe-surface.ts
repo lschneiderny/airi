@@ -23,6 +23,7 @@ export interface MMDDrawnPoint {
  */
 export class MMDShoeSurface {
   private readonly isFoot: ((bone: number) => boolean)[]
+  private readonly isBelowKnee: (bone: number) => boolean
   /** Per foot, the vertices of its shoe's triangles. */
   private readonly shoeVertices: number[][]
   /** Per triangle, 1 when it belongs to a shoe. */
@@ -34,6 +35,9 @@ export class MMDShoeSurface {
     const { geometry } = mesh
     const count = geometry.getAttribute('position').count
     this.isFoot = (['left', 'right'] as const).map(side => footBoneTest(readFootBones(mesh, rig, pmxBones, [side])))
+    const feet = readFootBones(mesh, rig, pmxBones)
+    // The same rule one joint up: the knee, a bone on it, a copy of it and everything below, with the shin as the scale.
+    this.isBelowKnee = footBoneTest({ ...feet, ankles: feet.knees, knees: feet.ankles, toes: [], footDrivers: [] })
     const cornerCount = geometry.index?.count ?? count
     this.shoeFaces = new Uint8Array(cornerCount / 3)
     this.shoeVertices = this.isFoot.map((isFoot) => {
@@ -59,6 +63,11 @@ export class MMDShoeSurface {
 
   isFootBone(bone: number): boolean {
     return this.isFoot.some(isFoot => isFoot(bone))
+  }
+
+  /** Whether the bone moves a foot or the leg between knee and ankle. */
+  isLowerLegBone(bone: number): boolean {
+    return this.isFootBone(bone) || this.isBelowKnee(bone)
   }
 
   /** Whether the ray passes a shoe's current bounds within the outline reach. */
