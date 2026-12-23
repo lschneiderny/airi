@@ -208,7 +208,7 @@ it('keeps the sidecar and marker if the indexed chat does not exist', async () =
   try {
     const key = fixture.putSidecar(meta)
     const marker = { version: 1 as const, key, incarnation: 'fixture-incarnation', enabled: true }
-    await chatSessionsRepo.saveTaskScope(sessionId, marker)
+    await storage.setItemRaw(`local:chat/task-scope/${sessionId}`, marker)
 
     await chatSessionsRepo.deleteSession(sessionId, meta)
 

@@ -58,18 +58,29 @@ export const chatSessionsRepo = {
     return await storage.getItemRaw<unknown>(taskScopeKey(sessionId))
   },
 
+  /** Rejects for a session that is deleted, so its marker does not come back and its working set is not saved. */
   async saveTaskScope(sessionId: string, marker: ChatTaskScopeMarker) {
-    await storage.setItemRaw(taskScopeKey(sessionId), marker)
+    await withSessionLock(sessionId, async () => {
+      if (!await chatSessionsRepo.hasSession(sessionId))
+        throw new Error('The chat of the task is deleted.')
+      await storage.setItemRaw(taskScopeKey(sessionId), marker)
+    })
   },
 
   async getContextComposition(sessionId: string) {
     return await storage.getItemRaw<ChatContextComposition>(contextCompositionKey(sessionId))
   },
 
-  /** Leaves out the text of each section. A copy of it here can outlive a deleted message, a memory, or a revoked reference. */
+  /**
+   * Leaves out the text of each section. A copy of it here can outlive a deleted message, a memory, or a revoked
+   * reference. A reply can end after its chat is deleted, also in another window, and then stores nothing.
+   */
   async saveContextComposition(sessionId: string, composition: ChatContextComposition) {
     const sections = composition.breakdown.sections.map(section => omit(section, ['preview']))
-    await storage.setItemRaw(contextCompositionKey(sessionId), { ...composition, breakdown: { ...composition.breakdown, sections } })
+    await withSessionLock(sessionId, async () => {
+      if (await chatSessionsRepo.hasSession(sessionId))
+        await storage.setItemRaw(contextCompositionKey(sessionId), { ...composition, breakdown: { ...composition.breakdown, sections } })
+    })
   },
 
   async getIndex(userId: string) {
