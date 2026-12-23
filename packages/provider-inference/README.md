@@ -80,9 +80,19 @@ The Anthropic provider's `api` setting selects the endpoint of its chat requests
 
 With `messages`, `createAnthropic` fits each request to the Claude catalog: the output limit, the thinking field, the sampling settings, and the tool choice of the model. It leaves out the thinking blocks of earlier turns. A call that Claude writes as text is sent again. The compatibility endpoint takes no thinking setting, so the provider offers no thinking choices with it.
 
-The model list comes from the live endpoint, with vision, context length, and deprecation.
+`createAnthropic` marks the prompt cache on copies of the input, at up to three places:
 
-`createAnthropicMessagesFetch` translates Chat Completions requests into Messages requests at the `fetch` boundary. No provider uses it.
+- The end of the system prompt.
+- The end of the history before the newest user input. When the history ends in a tool call or an image, the last text before it carries the mark.
+- The end of a request that ends in tool results, with the top-level `cache_control` field. A gateway in front of Amazon Bedrock can reject that field.
+
+No tool runs after a reply that Claude refused, or that the output limit or the context window cut. After the output limit, Claude gets an error result for each call and can try again. After the other two, the turn ends, the chat shows each call as failed, and the next request does not repeat it.
+
+Blank text parts are left out.
+
+The Anthropic Compatible provider sends its chat requests by the same rules. Its base URL is the whole path before `messages`. The Anthropic provider adds `/v1` to a base URL without a version path, with the Messages API only.
+
+The model list comes from the live endpoint, with vision, context length, and deprecation.
 
 ## Model metadata
 

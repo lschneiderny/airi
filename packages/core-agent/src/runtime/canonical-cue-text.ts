@@ -79,7 +79,8 @@ export async function canonicalCueText(text: string, recoverCueNames: readonly s
  *   either projection sends the same history.
  *
  * Returns:
- * - Nothing. Text that carries citations is left as written, because citation offsets index into it.
+ * - Nothing. Text that carries Responses citations is left as written, because their offsets index into it. The
+ *   citations of the Messages API point into the cited source, so its text is rewritten.
  */
 export async function canonicalizeTurnCues(turn: AssistantTurn, recoverCueNames: readonly string[]): Promise<void> {
   for (const round of turn.rounds) {
@@ -90,8 +91,9 @@ export async function canonicalizeTurnCues(turn: AssistantTurn, recoverCueNames:
 
     // A request replays only native data of version 2. Older data stays in storage, and the portable content above is sent.
     const continuation = round.continuation
-    if (continuation?.version !== 2 || continuation.protocol !== 'chat-completions')
+    if (continuation?.version !== 2)
       continue
+    // Chat Completions, Messages, and Responses all store their native steps as xsAI messages.
     for (const message of continuation.data) {
       if (message.role !== 'assistant')
         continue
@@ -100,7 +102,7 @@ export async function canonicalizeTurnCues(turn: AssistantTurn, recoverCueNames:
         continue
       }
       for (const part of message.content) {
-        if (part.type === 'text')
+        if (part.type === 'text' && !part.providerMetadata?.responses?.citations?.length)
           part.text = await canonicalCueText(part.text, recoverCueNames)
       }
     }

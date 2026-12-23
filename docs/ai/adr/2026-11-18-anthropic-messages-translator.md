@@ -1,7 +1,7 @@
 # Anthropic Messages API through a fetch translator
 
 Date: 2026-11-18
-Status: accepted. Current reference: [provider-inference README](../../../packages/provider-inference/README.md#anthropic-messages-api).
+Status: superseded by [Thinking choices for each model, and Claude on the Messages API](2026-12-21-thinking-choices-and-claude-messages-api.md). The translator is removed. Current reference: [provider-inference README](../../../packages/provider-inference/README.md#anthropic-messages-api).
 
 ## Context
 

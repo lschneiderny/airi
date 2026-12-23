@@ -19,7 +19,7 @@ import ToolCallPayload from './tool-call-payload.vue'
 import { tablerIconMask } from '../../../../libs/tabler-icons'
 import { readCallSummary } from '../../../../stores/ai/chat-llm/tool-call-summary'
 import { useLlmToolsStore } from '../../../../stores/ai/chat-llm/tools'
-import { canRerunToolCall } from '../../../../stores/tool-call-rerun'
+import { canRerunToolCall, isStoppedToolCall } from '../../../../stores/tool-call-rerun'
 import { readToolCardCall, useToolCardsStore } from '../../../../stores/tool-cards'
 import { toolIconOf } from '../../../../tools/icons'
 import { readComputerUseReceipt } from './computer-use-receipt'
@@ -94,7 +94,7 @@ const calls = computed(() => {
       summary: receipt ? undefined : summary,
       evidence,
       needsManualCheck: receipt?.needsManualCheck,
-      canRerun: canRerunToolCall(item.toolCall.toolName),
+      canRerun: canRerunToolCall(item.toolCall.toolName) && (!props.receiptOwner || !isStoppedToolCall(props.receiptOwner, item.toolCall.toolCallId)),
       name: title ? t(title.key, title.params ?? {}) : toolDisplayName(item.toolCall.toolName),
       // A widget title already says the state of the call.
       titled: Boolean(title),

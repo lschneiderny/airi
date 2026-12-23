@@ -1823,6 +1823,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       }
 
       generationCompleted = true
+      // A failed content call waits for the model to write on, and the model wrote its last text.
+      delete buildingMessage.pendingContent
       // A user turn answered by the decline marker before any text is wordless with an ACT, and silent without one.
       // One assistant message keeps the user's message from looking ignored. Its transcript would carry the marker,
       // so providers receive its cue text instead. A task working set reads the transcript as its receipt, so it keeps it.

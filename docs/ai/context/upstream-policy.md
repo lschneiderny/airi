@@ -184,6 +184,7 @@ Each row is behavior where the merged tree differs from upstream.
 | Speech field status | Four arguments, with a catalog-loading flag | Three arguments | No fork provider picks a voice from a catalog | If one is added |
 | Hearing analytics | `useAnalytics()` inside the hearing store | A direct consent-gated `capture` | The store can be created outside a component | Not planned |
 | Anthropic chat endpoint | The native Messages API by default, with the OpenAI compatibility endpoint as an option (#3890); a fixed model list | The same endpoints and default. The model list comes from the live endpoint with vision, context length, and deprecation | A new Claude model appears without a sync | When upstream lists models live |
+| Claude on the Messages API | No cache breakpoints. A tool call runs after a refusal or a full context window. Blank text is sent. The base URL must end in the version | Up to three cache breakpoints (`cache-breakpoints.ts`), no tool call after either stop (`stopped-calls.ts`), no blank text, and `/v1` added to a base URL without a version, for the Anthropic provider and not for Anthropic Compatible | Long chats stay cheap, and a partial call never acts | For each part, when upstream ships it |
 
 ### Updates, releases, and reporting
 
