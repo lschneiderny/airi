@@ -69,8 +69,8 @@ export interface CardChangeUses {
  * ledger. A scheduler applies it in its turn, and the chat applies a change of the part alone with it when no scheduler
  * runs, so an end drops the records of the part in both. It returns the members of the chains that a stop removed (see
  * `applyTimers`), whether the timers of the part changed, a question about a timer that waits for the owner included,
- * the uses whose questions it wrote (`waits`), and the work of each call, in order, or no work when the work of the
- * event left first.
+ * the uses whose questions it wrote (`waits`), and the work of each call, in order, or no work and `over` when the work
+ * of the event left first.
  */
 export function applyPartChange(ledger: CardLedger, place: CardPlace, change: CardPartChange, snapshot: CardPartSnapshot, work: string | undefined, uses: CardChangeUses, part?: CardPartWrite) {
   const alive = work === undefined || workAlive(ledger, work)
@@ -82,7 +82,7 @@ export function applyPartChange(ledger: CardLedger, place: CardPlace, change: Ca
     keepPartWrite(ledger, part)
   const waits: Array<{ kind: CardHeldKind, name: string }> = []
   if (!alive)
-    return { stopped, works: [], timers, waits }
+    return { stopped, works: [], over: true as const, timers, waits }
   for (const held of change.holds ?? []) {
     const shows = uses.shows?.[held.use.kind]
     if (!shows)

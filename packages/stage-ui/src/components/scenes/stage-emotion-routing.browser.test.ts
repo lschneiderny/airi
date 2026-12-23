@@ -38,7 +38,7 @@ import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusCo
 import { useLLM } from '../../stores/ai/chat-llm/llm'
 import { useLlmStreamingControlStore } from '../../stores/ai/chat-llm/streaming-control'
 import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
-import { useAudioContext } from '../../stores/audio'
+import { useAudioContext, useSpeakingStore } from '../../stores/audio'
 import { useCharacterMindStore } from '../../stores/character-mind'
 import { characterStateContext, useCharacterStateStore } from '../../stores/character-state'
 import { useAvatarTouchStore } from '../../stores/character/avatar-touch'
@@ -797,40 +797,56 @@ describe('stage emotion routing on Live2D', () => {
     expect(heard.value).toEqual(['clip-start', 'turn-end'])
   })
 
-  it('plays what a press on a card led to while its character is on stage only, and gives way to the owner', async () => {
+  it('plays what a press on a card led to in its own chat, and moves only the character on stage', async () => {
     const { episodes, playCard } = await renderStage('natural')
     const { sessionId } = await holdProviderRequests()
     const guest = await openGuestSession()
     await loadSpeechGate(useAudioContext().audioContext)
     const audio = pcmWav(48_000, 96_000, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)
-    const said: string[] = []
-    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({
+    const said: Array<{ text: string, sessionId: string, voice: unknown }> = []
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((turn, voice, output) => ({
       ...output,
       synthesize: async ({ text }) => {
-        said.push(text)
+        said.push({ text, sessionId: turn.sessionId, voice })
         return new Blob([audio], { type: 'audio/wav' })
       },
     }))
+    const cards = useAiriCardStore()
+    const guestVoice = { ...cards.getModules(guest.guestId).speech, voice_id: 'guest-voice' }
+    const { getModules } = cards
+    vi.spyOn(cards, 'getModules').mockImplementation((id) => {
+      const modules = getModules(id)
+      return id === guest.guestId ? { ...modules, speech: guestVoice } : modules
+    })
     const chat = useChatStore()
     const voice = useVoiceStore()
     const cancelTurn = vi.spyOn(chat, 'cancelTurn')
 
+    // The character of this chat is not on stage, so she speaks with her own voice, and the one on stage does not move.
     playCard({ sessionId: guest.sessionId, emotion: Emotion.Sad, line: 'From a guest.' })
-    expect(voice.activeTurns).toEqual([])
+    playCard({ sessionId: guest.sessionId, line: 'And one more.' })
+    await until(() => useSpeakingStore().nowSpeaking, speaking => speaking)
+    expect(said).toContainEqual({ text: 'From a guest.', sessionId: guest.sessionId, voice: guestVoice })
+    expect(voice.activeTurns).toHaveLength(2)
+    // The line that plays and the line that waits stop with their chat.
+    await chat.deleteSession(guest.sessionId)
+    await vi.waitFor(() => expect(voice.activeTurns).toEqual([]))
+    expect(episodes.value).toEqual([])
 
     const moved = until(() => episodes.value.length, count => count > 0)
     playCard({ sessionId, emotion: Emotion.Happy, line: 'Your move.' })
     await moved
     expect(episodes.value.map(episode => episode.emotion)).toEqual([Emotion.Happy])
-    await vi.waitFor(() => expect(said).toEqual(['Your move.']))
+    await vi.waitFor(() => expect(said.at(-1)).toMatchObject({ text: 'Your move.', sessionId }))
     const [line] = voice.activeTurns
     expect(voice.activeTurns).toEqual([{ sessionId, turnId: expect.any(String) }])
 
     // The owner writes to another character. The line stops, and the chat holds no turn of it to cancel.
-    voice.startResponse({ sessionId: guest.sessionId, turnId: 'reply' })
+    const other = await useChatSessionStore().createSession(guest.guestId, { setActive: false })
+    voice.startResponse({ sessionId: other, turnId: 'reply' })
     await vi.waitFor(() => expect(voice.activeTurns).not.toContainEqual(line))
     expect(cancelTurn).not.toHaveBeenCalled()
-    await voice.finishResponse({ sessionId: guest.sessionId, turnId: 'reply' })
+    await voice.finishResponse({ sessionId: other, turnId: 'reply' })
   })
 
   it('consumes a MOOD cue before the streaming-control controller, so it is never dispatched or rejected', async () => {

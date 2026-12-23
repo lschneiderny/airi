@@ -475,6 +475,15 @@ export const useVoiceStore = defineStore('voice', () => {
           speech?.cancel('Speech is disabled')
         }
       }, { flush: 'sync' }),
+      // A deleted chat goes silent: what it says now and what waits to play. The end of a cancelled generation stops a
+      // reply that is still written, but no generation holds the line of a card or a reply that only plays on.
+      watch(() => Object.keys(sessions.sessionMetas), (_, before) => {
+        for (const { response } of responses.values()) {
+          const { sessionId } = response.turn
+          if (before.includes(sessionId) && !sessions.sessionMetas[sessionId])
+            response.cancel('Chat deleted')
+        }
+      }, { flush: 'sync' }),
       voiceMessages.connect(),
       // The microphone switch ends every input, also dictation in a composer. The input is cancelled, not submitted,
       // because the user turned the microphone off and did not finish speaking.
