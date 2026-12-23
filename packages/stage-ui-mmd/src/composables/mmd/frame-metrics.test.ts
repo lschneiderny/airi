@@ -221,10 +221,10 @@ describe('mmd frame metrics rolling percentiles', () => {
       expect(metrics.measurement()?.stages ?? null).toEqual(oracle.stages())
     }
 
-    // Warm and wrapped rings before the first read: the first stage passes 600 samples twice over.
+    // Uneven, partly filled rings before the first read: the first stage gets 500 samples, and two MMD stages get none.
     for (let sample = 0; sample < 1500; sample++)
       record(stages[sample % 3 === 0 ? 0 : 1 + (sample % (stages.length - 1))], Math.round(random() * 400) / 100)
-    // Every ring wraps at least once more and every read path is taken by step 6200; the rest is margin.
+    // Every ring wraps at least once and every read path is taken by step 6200; the rest is margin.
     for (let step = 0; step < 12_000; step++) {
       const roll = random()
       if (roll < 0.70) {
