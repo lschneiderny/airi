@@ -101,7 +101,7 @@ async function main() {
   rmSync(`${csproj}.old`, { force: true })
 
   rmSync(distDir, { recursive: true, force: true })
-  await step('app build', 'pnpm', ['slots', 'run', '--class', 'build', '--', 'pnpm', '-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], { cwd: root })
+  await step('app build', 'pnpm', ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], { cwd: root })
   await step(bundleCheck.title, bundleCheck.command, bundleCheck.args, { cwd: root })
   // The rpm step stages the unpacked app twice, about 4 GB, under the temporary directory. On Linux that is usually a
   // RAM-backed tmpfs with a per-user quota, and an interrupted run leaves its copies there, so the next run fails with
@@ -113,7 +113,7 @@ async function main() {
     mkdirSync(packagingTmpDir, { recursive: true })
     packagingEnv.TMPDIR = packagingTmpDir
   }
-  await step('installer packaging', 'pnpm', ['slots', 'run', '--class', 'build', '--', 'pnpm', '-F', '@proj-airi/stage-tamagotchi', 'exec', 'electron-builder', target.builderFlag, '--publish', 'never', `-c.extraMetadata.version=${args.version}`], {
+  await step('installer packaging', 'pnpm', ['-F', '@proj-airi/stage-tamagotchi', 'exec', 'electron-builder', target.builderFlag, '--publish', 'never', `-c.extraMetadata.version=${args.version}`], {
     cwd: root,
     env: packagingEnv,
   })
