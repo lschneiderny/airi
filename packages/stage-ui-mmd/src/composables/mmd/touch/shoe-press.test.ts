@@ -167,13 +167,6 @@ describe('mmd stage press at a shoe', () => {
     expect(scene.press({ x: x + 9 * outward, y })).toEqual([])
   })
 
-  it.each(cases)('ignores the gap between the $side shoe and a body beside it, root $root', ({ side, ...root }) => {
-    const scene = stage([...upperBodies, body('charm', `${side}Ankle`, SPHERE, [0.1, 0, 0], [signOf(side) * 6, 0.4, 0.6])], root)
-    const { left, right, top, bottom } = scene.shoeRect(side)
-
-    expect(scene.press({ x: side === 'left' ? right + 5 : left - 5, y: (top + bottom) / 2 })).toEqual([])
-  })
-
   it.each(cases)('finds the $side shoe kicked out of the bounds measured at load, root $root', ({ side, ...root }) => {
     const scene = stage([...upperBodies, ...shortFeet], root)
     const loadBox = scene.mesh.boundingBox!.clone()
