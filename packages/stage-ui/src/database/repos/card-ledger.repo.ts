@@ -42,10 +42,11 @@ export class CardLedgerRepo {
    * Runs `change` on the ledger in one transaction and saves the ledger when `change` changed it. `change` runs at once
    * and awaits nothing, as a transaction of the database needs. It returns what `change` returns. `stores` gives the
    * storage of a recipe that the change keeps, for the result of `change`, and the same transaction writes it, so both
-   * land or neither does.
+   * land or neither does. `needs` runs in the transaction before the change, and nothing changes when it rejects.
    */
-  async transact<T>(change: (ledger: CardLedger) => T, stores?: (result: T) => CardStoreWrite | undefined): Promise<T> {
+  async transact<T>(change: (ledger: CardLedger) => T, stores?: (result: T) => CardStoreWrite | undefined, needs?: () => Promise<void>): Promise<T> {
     if (!isIndexedDbAvailable()) {
+      await needs?.()
       const ledger = structuredClone(memoryLedger)
       const result = change(ledger)
       // The ledger takes the change after the storage kept its value, so both land or neither does.
@@ -58,6 +59,7 @@ export class CardLedgerRepo {
     const database = profileDatabase(getBootProfileId())
     const tables = stores ? [database.sync_meta, database.recipe_state] : [database.sync_meta]
     return database.transaction('rw', tables, async () => {
+      await needs?.()
       const row = await database.sync_meta.get(LEDGER_KEY)
       const ledger = parsed(row?.value)
       const before = JSON.stringify(ledger)

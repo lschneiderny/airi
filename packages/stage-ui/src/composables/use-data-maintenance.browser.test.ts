@@ -1397,10 +1397,8 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
   expect(await storage.getItem('local:card-wakes/profile')).toBeNull()
 })
 
-// ROOT CAUSE:
-// A card reads its chat before it writes its timer. A chat that was deleted in between left the new timer, with the text
-// of the card, and the timer showed a new part of the card in another chat.
-it('keeps no timer that a card sets while its chat is deleted', async () => {
+/** One window that runs the cards, with a chat whose reply shows a timer card. */
+async function openTimerChat() {
   const load = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], models: [] })))
   const { pinia, runtime } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
@@ -1416,19 +1414,61 @@ it('keeps no timer that a card sets while its chat is deleted', async () => {
   await sessions.storeMessage(sessionId, { id: 'reply', role: 'assistant', content: '', slices: [{ type: 'part', id: 'one', kind, data: {}, text: '' }], tool_results: [], createdAt: 1 })
   const cardRuntime = useCardRuntimeStore(pinia)
   await vi.waitFor(() => expect(cardRuntime.timersReady).toBe(true))
+  const ledger = async () => {
+    const { entries, questions = [], work = [], parts = [] } = await new CardLedgerRepo().read()
+    return [entries, questions, work, parts]
+  }
+  return { pinia, sessions, sessionId, cardRuntime, ledger, place: { sessionId, messageId: 'reply', partId: 'one', kind } }
+}
+
+// ROOT CAUSE:
+// A card reads its chat before it writes its timer. A chat that was deleted in between left the new timer, with the text
+// of the card, and the timer showed a new part of the card in another chat.
+it('keeps no timer that a card sets while its chat is deleted', async () => {
+  const { sessions, sessionId, cardRuntime, ledger, place } = await openTimerChat()
   const transact = CardLedgerRepo.prototype.transact
   // The write of the event waits until the chat is gone. The deletion writes the ledger itself.
-  vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, change, stores) {
+  vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
     await sessions.deleteSession(sessionId)
-    return transact.call(this, change, stores)
+    return transact.apply(this, change)
   })
 
-  await cardRuntime.dispatch({ sessionId, messageId: 'reply', partId: 'one', kind }, { name: 'press' }, 'hand')
+  await cardRuntime.dispatch(place, { name: 'press' }, 'hand')
 
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
-  const ledger = await new CardLedgerRepo().read()
-  expect([ledger.entries, ledger.questions ?? [], ledger.work ?? [], ledger.parts ?? []]).toEqual([[], [], [], []])
+  expect(await ledger()).toEqual([[], [], [], []])
   expect(cardRuntime.held).toEqual({})
+})
+
+// ROOT CAUSE:
+// A question of an archived chat moves to a new part in another chat. The message of the new part was stored before the
+// records moved, so a deletion of the archived chat in between left the text of the card in the other chat.
+it('copies no card of an archived chat that is deleted while its question moves to another chat', async () => {
+  const { pinia, sessions, sessionId, cardRuntime, ledger, place } = await openTimerChat()
+  await cardRuntime.dispatch(place, { name: 'press' }, 'hand')
+  expect(Object.keys(cardRuntime.held)).toHaveLength(1)
+  // The character goes on in another chat, so the question moves there.
+  await sessions.createSession(useAiriCardStore(pinia).activeCardId)
+  const transact = CardLedgerRepo.prototype.transact
+  const deleted = Promise.withResolvers<void>()
+  const ensureCharacterSession = sessions.ensureCharacterSession
+  vi.spyOn(sessions, 'ensureCharacterSession').mockImplementationOnce(async (characterId) => {
+    const target = await ensureCharacterSession(characterId)
+    // The next change of the ledger moves the records. It waits until the archived chat is gone.
+    vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
+      await sessions.deleteSession(sessionId)
+      deleted.resolve()
+      return transact.apply(this, change)
+    })
+    return target
+  })
+
+  await sessions.setSessionsArchived([sessionId], true)
+  await deleted.promise
+
+  await vi.waitFor(() => expect(cardRuntime.held).toEqual({}))
+  expect(await ledger()).toEqual([[], [], [], []])
+  expect(Object.values((await sessions.exportSessions()).sessions).flatMap(session => session.messages)).toEqual([])
 })
 
 // ROOT CAUSE:

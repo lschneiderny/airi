@@ -14,14 +14,19 @@ import { timerEvent } from './part-runtime'
  */
 export interface CardLedgerStore {
   read: () => Promise<CardLedger>
-  /** Runs one transaction. `store` is the storage of a recipe that lands in it, while the turn holds. */
-  transact: <T>(run: (ledger: CardLedger) => T, store?: CardStoreWrite) => Promise<{ result: T, ledger: CardLedger } | 'stale'>
+  /**
+   * Runs one transaction. `store` is the storage of a recipe that lands in it, while the turn holds. `needs` runs in it
+   * first, and the change rejects with it, for example when the chat of a part is deleted.
+   */
+  transact: <T>(run: (ledger: CardLedger) => T, store?: CardStoreWrite, needs?: () => Promise<void>) => Promise<{ result: T, ledger: CardLedger } | 'stale'>
 }
 
 /** The writes of an event that land with its change: the write of its part to the chat, and the storage of its recipe. */
 export interface CardEventWrites {
   part?: CardPartWrite
   store?: CardStoreWrite
+  /** See `CardLedgerStore.transact`. */
+  needs?: () => Promise<void>
 }
 
 /** How the fire of a timer ended. `handed` leaves the timer for the context that runs the timers now. */
@@ -155,14 +160,14 @@ export class CardTimerScheduler {
    * Runs `run` on the ledger in one transaction, then arms the clock and shows the ledger as it is after it. The
    * budgets that nothing names any more leave in the same transaction.
    */
-  async change<T>(run: (ledger: CardLedger) => T, store?: CardStoreWrite): Promise<{ result: T } | 'stale'> {
+  async change<T>(run: (ledger: CardLedger) => T, store?: CardStoreWrite, needs?: () => Promise<void>): Promise<{ result: T } | 'stale'> {
     if (this.stopped)
       return 'stale'
     const ran = await this.ledger.transact((ledger) => {
       const result = run(ledger)
       pruneBudgets(ledger)
       return result
-    }, store)
+    }, store, needs)
     if (ran === 'stale')
       this.host.stale?.()
     if (ran === 'stale' || this.stopped)
@@ -182,7 +187,7 @@ export class CardTimerScheduler {
    * with the writes of the event.
    */
   async apply(place: CardPlace, change: CardPartChange, snapshot: CardPartSnapshot, work: string | undefined, uses: CardChangeUses, writes: CardEventWrites = {}) {
-    const ran = await this.change(ledger => applyPartChange(ledger, place, change, snapshot, work, uses, writes.part), writes.store)
+    const ran = await this.change(ledger => applyPartChange(ledger, place, change, snapshot, work, uses, writes.part), writes.store, writes.needs)
     return ran === 'stale' ? ran : ran.result
   }
 
