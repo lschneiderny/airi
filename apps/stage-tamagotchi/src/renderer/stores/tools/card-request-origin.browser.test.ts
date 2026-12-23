@@ -678,6 +678,24 @@ describe('request origin of a turn that a card started', () => {
     })
 
     // ROOT CAUSE:
+    // The notice kept the card as it was when the command ended. A command that ended before the turn used the other
+    // recipe announced its result with the grant.
+    it('marks the result of a command that ended before the turn used the other recipe', async () => {
+      const { pinia, chat, sessionId, otherId, grant, admit, timer, settle, waiting } = await setupOther()
+      vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+        void settle('press', { recipeId: timer.recipeId })
+        await vi.waitFor(() => expect(waiting).toHaveLength(1))
+        const useRecipe = (await executableToolsOf(options)).find(tool => tool.name === 'builtIn_useRecipe')!
+        await useRecipe.execute({ recipe: otherId, task: '' }, { callId: 'use' })
+        await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+        await options?.onStreamEvent?.({ type: 'finish' })
+      })
+      await chat.send({ sessionId, text: 'Go.', messageId: 'press', sentByCard: timer })
+      await grant(['terminal'])
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    })
+
+    // ROOT CAUSE:
     // The stored reply named the card as it was when the turn started. A tool call of the reply that ran again after the
     // owner gave a grant acted with it.
     it.each(['a finished', 'an interrupted'] as const)('marks a tool call of %s turn when it runs again', async (end) => {

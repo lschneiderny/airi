@@ -28,7 +28,7 @@ export interface NoticeRecord {
   text: string
   tools: ChatToolReference[]
   sourceTurnId: string | null
-  /** The card that the stored message names, read when the announcement runs. */
+  /** The card that the stored message names when the announcement runs. */
   sentByCard?: NoticeCard
 }
 
@@ -50,6 +50,8 @@ export interface NoticePorts {
   }
   now: () => number
   createId: () => string
+  /** The card of a turn, with the mark that the turn got since `card` was read. */
+  cardOfTurn: (sessionId: string, turnId: string, card: NoticeCard) => NoticeCard
   /** Owns announcement admission. It receives no cancellation authority from the original delivery. */
   request: (record: NoticeRecord) => Promise<unknown>
   run: (record: NoticeRecord) => Promise<ChatUnpromptedResult>
@@ -168,11 +170,13 @@ export class NoticeOwner {
     if (!entry.execution) {
       const source = messages?.find(message => message.role === 'user' && message.id === record.sourceTurnId)
       const tools = record.tools.filter(tool => source?.tools?.some(current => current.name === tool.name))
+      // The turn that this notice continues can use another recipe after the notice was stored.
+      const sentByCard = stored.sentByCard && record.sourceTurnId ? this.ports.cardOfTurn(target.sessionId, record.sourceTurnId, stored.sentByCard) : stored.sentByCard
       entry.execution = (async () => {
-        // A later continuation reads this notice's references. Persist the smaller intersection before tools run.
-        if (tools.length !== record.tools.length)
-          await this.ports.session.store(target.sessionId, { ...stored, id: target.messageId, tools })
-        return this.ports.run({ ...record, tools, sentByCard: stored.sentByCard })
+        // The turn and a later continuation read the stored notice. Persist the smaller intersection and the mark before tools run.
+        if (tools.length !== record.tools.length || sentByCard?.mixed !== stored.sentByCard?.mixed)
+          await this.ports.session.store(target.sessionId, { ...stored, id: target.messageId, tools, ...(sentByCard ? { sentByCard } : {}) })
+        return this.ports.run({ ...record, tools, sentByCard })
       })()
     }
     return entry.execution

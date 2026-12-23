@@ -30,6 +30,7 @@ function harness() {
     },
     now: () => 1_700_000_000_000,
     createId: () => 'notice-1',
+    cardOfTurn: (_sessionId, _turnId, card) => card,
     request,
     run,
     cancel: vi.fn(),

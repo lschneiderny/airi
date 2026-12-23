@@ -676,6 +676,7 @@ export const useChatStore = defineStore('chat', () => {
     },
     now: Date.now,
     createId: nanoid,
+    cardOfTurn: (sessionId, turnId, card) => cardOfTurn(sessionId, turnId, card) ?? card,
     // The leader's mind decides whether the stored result is announced; its turn id is the stored message id.
     request: record => situationStore.requestNotice({
       turnId: record.target.messageId,
