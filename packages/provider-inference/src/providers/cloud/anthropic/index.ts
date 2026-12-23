@@ -14,6 +14,8 @@ import { ProviderValidationCheck } from '../../../types'
 import { createOpenAICompatibleValidators } from '../../../validators'
 import { createCatalogProvider } from '../../../xsai'
 import { defineProvider } from '../../registry'
+import { placeCacheBreakpoints } from './cache-breakpoints'
+import { dropStoppedCalls } from './stopped-calls'
 import { retryWrittenCalls } from './text-call-retry'
 
 const DEFAULT_BASE_URL = 'https://api.anthropic.com/v1/'
@@ -29,6 +31,28 @@ const anthropicConfigSchema = z.object({
 })
 
 type AnthropicConfig = z.input<typeof anthropicConfigSchema>
+
+/**
+ * The base URL of the native API. The adapter appends only `messages` or `models`, and a user can save the address of a
+ * proxy without the version. A URL that does not parse stays, so the request reports it.
+ *
+ * @example
+ * versionedBaseURL('https://proxy.example.com') // => 'https://proxy.example.com/v1'
+ * versionedBaseURL('https://proxy.example.com/v1/') // => 'https://proxy.example.com/v1/'
+ */
+export function versionedBaseURL(baseURL: string): string {
+  const url = URL.parse(baseURL)
+  if (!url || /\/v\d\w*\/*$/.test(url.pathname))
+    return baseURL
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/v1`
+  return url.href
+}
+
+/** The base URL of the endpoint that the config selects. */
+function baseURLOf(config: Partial<AnthropicConfig>): string {
+  const baseURL = config.baseUrl ?? DEFAULT_BASE_URL
+  return (config.api ?? anthropicProtocols.defaultProtocol) === 'messages' ? versionedBaseURL(baseURL) : baseURL
+}
 
 /** The fields AIRI reads from an Anthropic `GET /v1/models` entry. */
 interface AnthropicModel {
@@ -122,6 +146,20 @@ function repairToolCalls(message: Message): Message {
 }
 
 /**
+ * Leaves out text without visible characters, which fails the request. Claude can write such text before a tool call,
+ * and a stored reply can be empty. A message that keeps nothing goes too.
+ */
+function dropBlankText(message: Message): Message[] {
+  if (typeof message.content === 'string')
+    return message.content.trim() ? [message] : []
+  const isShown = (part: { type: string, text?: string, refusal?: string }) => (part.type !== 'text' && part.type !== 'refusal') || Boolean((part.text ?? part.refusal)?.trim())
+  const content = message.content.filter(isShown)
+    .map(part => part.type === 'tool-result' && typeof part.output !== 'string' ? { ...part, output: part.output.filter(isShown) } : part)
+  // The content keeps the part types of its own role, because parts only leave it.
+  return content.length > 0 ? [{ ...message, content } as Message] : []
+}
+
+/**
  * The API binds each thinking block to the conversation before it, and AIRI writes the context of each turn anew. So a
  * block of an earlier turn fails as bound to a different conversation. The request keeps the thinking of the current
  * turn, which its tool calls need, and leaves out the thinking of the turns before the last message of the owner.
@@ -181,19 +219,21 @@ function dropUnboundThinking(options: LanguageModelOptions): LanguageModelOption
  *   \`strict\`, as on the Chat Completions endpoint, which ignores it.
  * - A model without forced tool choices answers a forced choice with an error, so the request lets it choose.
  * - A model without sampling settings answers temperature or top P with an error, so the request leaves them out.
+ * - The API caches a prompt only up to the breakpoints of the request.
  */
 function fitRequest(model: string, options: LanguageModelOptions): LanguageModelOptions {
   const entry = catalog.models[model]
   const forced = options.toolChoice === 'required' ? 'required' : typeof options.toolChoice === 'object' ? 'tool' : undefined
-  return {
+  const input: Message[] = typeof options.input === 'string' ? [{ role: 'user', content: options.input }] : options.input
+  return placeCacheBreakpoints({
     ...options,
-    input: typeof options.input === 'string' ? options.input : dropEarlierThinking(options.input.map(repairToolCalls)),
+    input: dropEarlierThinking(input.map(repairToolCalls).flatMap(dropBlankText)),
     maxOutputTokens: options.maxOutputTokens ?? entry?.limit?.output ?? SHARED_OUTPUT_LIMIT,
     temperature: entry?.capabilities?.temperature === false ? undefined : options.temperature,
     toolChoice: forced && entry?.routes.messages?.capabilities?.tools?.choice?.includes(forced) === false ? 'auto' : options.toolChoice,
     tools: options.tools?.map(({ strict: _strict, ...tool }) => tool),
     topP: entry?.capabilities?.top_p === false ? undefined : options.topP,
-  }
+  })
 }
 
 /** Sends a request. One that offers tools also catches a call that Claude writes as text. */
@@ -209,7 +249,7 @@ function sendWithTools(options: LanguageModelOptions, send: () => ReturnType<Lan
 export function createAnthropic(config: Partial<AnthropicConfig>) {
   const provider = createCatalogProvider(catalog, {
     apiKey: config.apiKey,
-    baseURL: config.baseUrl ?? DEFAULT_BASE_URL,
+    baseURL: baseURLOf(config),
     // The window of the app is a browser, and the API serves a browser only with this header.
     headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
     protocol: config.api ?? anthropicProtocols.defaultProtocol,
@@ -235,7 +275,7 @@ export function createAnthropic(config: Partial<AnthropicConfig>) {
         return await request.model(retry)
       }
     }
-    const fitted: LanguageModel = modelOptions => sendWithTools(modelOptions, () => send(fitRequest(model, modelOptions)))
+    const fitted: LanguageModel = modelOptions => sendWithTools(modelOptions, async () => dropStoppedCalls(await send(fitRequest(model, modelOptions))))
     return {
       ...request,
       config: {
@@ -286,8 +326,9 @@ export const providerAnthropic = defineProvider<AnthropicConfig, 'anthropic'>({
   extraMethods: {
     // The endpoint lists active and deprecated models by default and pages at
     // 20, so request the largest page to get the whole catalog in one call.
-    listModels: async ({ apiKey, baseUrl }) => {
-      const url = new URL('models', `${(baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '')}/`)
+    listModels: async (config) => {
+      const { apiKey } = config
+      const url = new URL('models', `${baseURLOf(config).replace(/\/$/, '')}/`)
       url.searchParams.set('limit', '1000')
       // The native models endpoint requires its own version and key headers,
       // unlike the OpenAI-compatible chat endpoint.
