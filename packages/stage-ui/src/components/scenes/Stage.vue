@@ -1388,10 +1388,10 @@ chatHookCleanups.push(onAssistantResponseEnd(async (_message, context) => {
 
 // A press on a card plays its emotion and its line on the character as a reply does. What no press led to never comes
 // here, because the character mind decides about it. The line plays as a notice: it waits for the reply that she says
-// now, and a newer message of the owner stops it. No chat turn holds the line, so that only stops the playback.
+// now, and a newer message of the owner stops it. No chat turn holds the line, so that only stops the playback. In a chat
+// with a character who is not on stage, the line plays with the voice of that character, and the cue of the emotion moves
+// nothing (see `movesStage`).
 chatHookCleanups.push(cardRuntime.onAct(({ sessionId, emotion, line }) => {
-  if (!movesStage(sessionId))
-    return
   const token = emotion ? `<|ACT ${JSON.stringify({ emotion: { name: emotion, intensity: 1 } })}|>` : undefined
   if (!line || speechMuted.value) {
     if (token)
