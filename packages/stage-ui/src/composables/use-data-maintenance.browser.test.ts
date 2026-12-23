@@ -1090,9 +1090,16 @@ it('keeps no character and no chat session in storage after all data is deleted'
   expect(cards.activeCardId).not.toBe('')
   const sessionId = sessions.activeSessionId
   expect(await chatSessionsRepo.getSession(sessionId)).not.toBeNull()
+  const deletedCard = await cards.addCard({ name: 'Luna', version: '1.0.0' }, 'scratch')
+  await cards.removeCard(deletedCard)
+  await flushAllClientStorage()
+  const { characters } = profileDatabase(getBootProfileId())
+  // The recycle bin holds the content of a deleted card. Its row stays without it, so no older copy comes back.
+  expect(await characters.get(deletedCard)).toMatchObject({ card: null, deletedAt: expect.any(Number) })
 
   await maintenance.deleteAllData()
 
+  expect(await characters.count()).toBe(0)
   expect(cards.cards.size).toBe(0)
   expect(cards.activeCardId).toBe('')
   expect(sessions.activeSessionId).toBe('')

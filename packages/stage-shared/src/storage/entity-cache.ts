@@ -88,8 +88,9 @@ export function readDeletedCharacterIds(): Set<string> {
  * Replaces the stored cards with `cards`. Only the cards that changed get a new version, so a window that writes its
  * map does not replace the newer card that another window wrote meanwhile.
  *
- * A card that leaves the map keeps its record with `deletedAt`. This record is the only signal that the card sync
- * reads as a deletion.
+ * A card that leaves the map keeps its record with `deletedAt` and without its content, which the recycle bin holds. This
+ * record is the only signal that the card sync reads as a deletion. It is also newer than a change of the card that
+ * another window still has to write, so that change does not bring the card back.
  */
 export function writeCachedCharactersMap<T>(cards: Map<string, T>): void {
   const put: StoredCharacterRow[] = []
@@ -110,7 +111,7 @@ export function writeCachedCharactersMap<T>(cards: Map<string, T>): void {
     if (row.deletedAt !== null || cards.has(row.id))
       continue
     const deletedAt = characters.stamp()
-    put.push({ ...row, dirty: 1, updatedAt: deletedAt, deletedAt })
+    put.push({ ...row, card: null, dirty: 1, updatedAt: deletedAt, deletedAt })
   }
   characters.commit({ put })
 }

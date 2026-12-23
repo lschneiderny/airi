@@ -101,7 +101,8 @@ export interface LocalProfile {
 
 export interface StoredCharacterRow<T = unknown> {
   id: string
-  card: T
+  /** Null in the record of a deleted card. */
+  card: T | null
   revision: number
   dirty: 0 | 1
   updatedAt: number
