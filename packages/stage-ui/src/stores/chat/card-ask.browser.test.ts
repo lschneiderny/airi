@@ -78,6 +78,7 @@ it('asks the character that owns the session with her persona, her register, and
   expect(system).toContain('You are Bea.')
   expect(system).toContain('You are talking with them out loud.')
   expect(system).toContain('Your reply goes back to the card, not to the chat')
+  expect(system).toContain('When your JSON has a `line`')
   expect(system).toContain('Purpose: Plays chess.\nRecipe steps:\nAnswer with one move.')
   expect(system).not.toContain('The owner likes the Dutch.')
   expect(system).not.toContain('builtIn_readMemory')

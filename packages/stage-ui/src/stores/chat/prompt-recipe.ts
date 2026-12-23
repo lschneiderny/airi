@@ -40,5 +40,5 @@ export function composeRecipeSpacePrompt(recipe: Recipe) {
  * for every ask of the recipe, so the prefix stays cacheable. The card's own words arrive in the user message.
  */
 export function composeCardAskPrompt(recipe: Recipe) {
-  return `\n\nA card of your recipe "${recipe.name}" asks you something. Your reply goes back to the card, not to the chat, and nobody else reads it. You have no tools for this reply. Answer the request in one reply. When the request asks for JSON, write only the JSON.\n\n${recipeSteps(recipe)}`
+  return `\n\nA card of your recipe "${recipe.name}" asks you something. Your reply goes back to the card, not to the chat, and nobody else reads it. You have no tools for this reply. Answer the request in one reply. When the request asks for JSON, write only the JSON. When your JSON has a \`line\`, that field holds what you want to say to the owner with your voice. Write it as one short sentence to say aloud.\n\n${recipeSteps(recipe)}`
 }
