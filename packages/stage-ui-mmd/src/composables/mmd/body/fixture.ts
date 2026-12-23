@@ -200,9 +200,10 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   const setInput = (next: Partial<MMDBodyInput>) => {
     current = { ...current, ...next }
   }
-  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root, re-bases the body, and only a teleport resets physics. */
+  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root to `x` on the ground line, re-bases the body, and only a teleport resets physics. */
   const setRootX = (x: number, { teleport }: { teleport: boolean }) => {
     mesh.position.x = x
+    mesh.position.z = 0
     mesh.updateMatrixWorld(true)
     body.rebase(x)
     if (teleport)

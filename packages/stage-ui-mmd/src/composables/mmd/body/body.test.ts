@@ -5,6 +5,7 @@ import type { MMDBodyEvent, MMDBodyInput } from './index'
 
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { STROLL_URGENCY, WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { AnimationClip, Euler, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { describe, expect, it } from 'vitest'
 
@@ -20,6 +21,47 @@ const FULL_BODY: readonly ClipMaskGroup[] = ['root', 'leftLegIk', 'rightLegIk']
 function holdClip(name: string, bone: string, rotation: Euler, duration = 2) {
   const pose = new Quaternion().setFromEuler(rotation).toArray()
   return new AnimationClip(name, duration, [new QuaternionKeyframeTrack(`.bones[${bone}].quaternion`, [0, duration], [...pose, ...pose])])
+}
+
+/**
+ * She stands turned to a cursor at `aside`, having walked off the ground line first with `depth`; then a drag of 20
+ * frames and its release. `placed` also moves her root each frame, as the host does. Legs are read in the model's space.
+ */
+async function standingPickup(aside: number, depth: boolean, placed: boolean) {
+  const { pipeline, body, mesh, bone, input, setInput, setRootX } = bodyFixture(0, Math.PI, { toes: true, toeIk: true })
+  const step = () => {
+    setInput(cursorAt(input.intent, mesh.localToWorld(new Vector3(aside, 18, 2))))
+    pipeline.step(1 / 60)
+  }
+  if (depth) {
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(await loadMotionLibrary())
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    for (let frame = 0; frame < 1200 && Math.abs(mesh.position.x - 10) > 1.5; frame++)
+      step()
+    body.setLocomotionGoal(null)
+  }
+  for (let frame = 0; frame < 480; frame++)
+    step()
+  expect(body.diagnostics.locomotion?.mode ?? 'idle').toBe('idle')
+  const depthAt = mesh.position.z
+  const frames: Array<Array<{ ankle: Vector3, turn: Quaternion, knee: Quaternion }>> = []
+  for (let frame = 0; frame < 40; frame++) {
+    setInput({ dragging: frame < 20 })
+    if (placed && frame <= 20)
+      setRootX(mesh.position.x + (frame < 20 ? 0.3 : 0), { teleport: frame === 20 })
+    step()
+    const upright = mesh.getWorldQuaternion(new Quaternion()).invert()
+    frames.push(['左', '右'].map((prefix) => {
+      const ankle = bone(`${prefix}足首`)
+      return {
+        ankle: mesh.worldToLocal(ankle.getWorldPosition(new Vector3())),
+        turn: upright.clone().multiply(ankle.getWorldQuaternion(new Quaternion())),
+        knee: bone(`${prefix}ひざ`).quaternion.clone(),
+      }
+    }))
+  }
+  return { depth: depthAt, turned: Math.min(...frames[0].map(leg => leg.turn.angleTo(new Quaternion()))), frames }
 }
 
 describe('mmd full-body stages', () => {
@@ -554,6 +596,59 @@ describe('mmd full-body stages', () => {
       const beside = mesh.localToWorld(new Vector3(x, 1, 0))
       expect(bone(name).getWorldPosition(new Vector3()).distanceTo(beside)).toBeLessThan(0.01)
     }
+  })
+
+  // A placement used to put both feet back at their bind places under a body turned to the cursor, and the knees jumped
+  // up to 17.74 degrees in that frame (issue 544).
+  it.each([
+    { aside: 30, depth: false },
+    { aside: -30, depth: false },
+    { aside: 30, depth: true },
+    { aside: -30, depth: true },
+  ])('drags her standing as she stands: legs and feet match a drag without a placement, cursor $aside to her side, off the ground line $depth (issue 544)', async ({ aside, depth }) => {
+    const [still, dragged] = await Promise.all([standingPickup(aside, depth, false), standingPickup(aside, depth, true)])
+    expect(dragged.turned).toBeGreaterThan(0.5)
+    if (depth)
+      expect(Math.abs(dragged.depth)).toBeGreaterThan(0.2)
+    for (const [frame, legs] of dragged.frames.entries()) {
+      for (const [side, leg] of legs.entries()) {
+        const matched = still.frames[frame][side]
+        expect(leg.ankle.distanceTo(matched.ankle), `ankle ${side}, frame ${frame}`).toBeLessThan(1e-6)
+        expect(leg.turn.angleTo(matched.turn), `foot turn ${side}, frame ${frame}`).toBeLessThan(1e-6)
+        expect(leg.knee.angleTo(matched.knee), `knee ${side}, frame ${frame}`).toBeLessThan(1e-6)
+      }
+    }
+  })
+
+  it('finishes a turn step under way when a drag starts, carried with her root (issue 544)', () => {
+    const run = (placed: boolean) => {
+      const { pipeline, body, mesh, bone, input, setInput, setRootX } = bodyFixture()
+      const heights: number[] = []
+      const places: Vector3[] = []
+      let picked = -1
+      for (let frame = 0; frame < 240; frame++) {
+        if (picked < 0 && Math.max(...heights.slice(-2)) > 1.1)
+          picked = frame
+        if (picked >= 0) {
+          setInput({ dragging: true })
+          if (placed)
+            setRootX(mesh.position.x + 0.3, { teleport: false })
+        }
+        setInput(cursorAt(input.intent, mesh.localToWorld(new Vector3(30, 18, 2))))
+        pipeline.step(1 / 60)
+        const ankles = ['左足首', '右足首'].map(name => mesh.worldToLocal(bone(name).getWorldPosition(new Vector3())))
+        heights.push(...ankles.map(ankle => ankle.y))
+        places.push(...ankles)
+      }
+      expect(body.diagnostics.lookAt.turns).toBeGreaterThan(0)
+      return { picked, places }
+    }
+    const still = run(false)
+    const dragged = run(true)
+    expect(dragged.picked).toBeGreaterThan(0)
+    expect(dragged.picked).toBe(still.picked)
+    for (const [index, place] of dragged.places.entries())
+      expect(place.distanceTo(still.places[index]), `foot ${index % 2}, frame ${index >> 1}`).toBeLessThan(1e-6)
   })
 
   it('ignores a goal while a stance clip plays', () => {

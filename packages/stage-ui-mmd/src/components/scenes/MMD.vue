@@ -509,8 +509,8 @@ function publishPlacement() {
 }
 
 /**
- * Moves the root along the floor line in model units, for drags and teleports. The body re-plants both feet beside the
- * new root and drops its walk goal, so the next gait frame never undoes the move. `teleport: true` resets physics once;
+ * Moves the root along the floor line in model units, for drags and teleports. The body takes her feet along and drops
+ * its walk goal, so the next gait frame never undoes the move. `teleport: true` resets physics once;
  * `teleport: false` leaves physics simulating. Locomotion moves the root through the body's root handle instead.
  */
 function setRootX(x: number, options: { teleport: boolean }) {
