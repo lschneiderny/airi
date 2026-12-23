@@ -651,7 +651,8 @@ export class MMDBody {
     this.gait = this.locomotion?.frame ?? null
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
-    if (keepFeet)
+    // Her first placement comes before any frame has planted her feet, so there is no stance to carry.
+    if (keepFeet && this.feet.hasStance)
       this.feet.carry({ x, z, yaw })
     else
       this.feet.rebase({ x, z, yaw })
