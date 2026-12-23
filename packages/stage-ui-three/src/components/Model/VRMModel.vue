@@ -1324,7 +1324,8 @@ onMounted(async () => {
     })
     updateIblProbe(mode)
   }, { immediate: true })
-  watch(eyePos, (newPos) => {
+  // A model committed on the stage starts without a look-at target, and the viewer it aims at does not change with it.
+  watch([eyePos, () => props.stage && vrm.value], ([newPos]) => {
     idleEyeSaccades.instantUpdate(vrm.value, newPos)
   }, { immediate: true })
   // Under Natural the head follows the eyes to the look point, on a new model too; with tracking off she looks ahead
