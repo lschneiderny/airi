@@ -106,7 +106,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 Use workspace `package.json` names with pnpm filters, for example `@proj-airi/stage-tamagotchi`. ESLint also formats: fix style with `pnpm lint:fix`, not another formatter.
 
 Checks. [Testing and QA](docs/ai/context/testing.md) says what each check proves and which checks a change needs:
-- Inner loop: the narrowest project of the package, `pnpm -F <package> exec vitest run --project <node or browser> <path>`, with `<path>` relative to the package.
+- Inner loop: `pnpm -F <package> exec vitest run <path>`, with `<path>` relative to the package. Add `--project node` or `--project browser` only when the package's Vitest config defines that project; most define neither.
 - After each change: `pnpm verify`. It lints the changed files, typechecks the changed packages and their dependents, and runs the tests related to the changed code in each changed package and its dependents. To keep working while it runs, start `pnpm verify --detach`, then block once with `pnpm verify --wait` under a 10-minute tool timeout.
 - Pull requests and branches need `pnpm verify` and the checks [Testing and QA](docs/ai/context/testing.md) lists for the change. Do not run `pnpm verify --gate` for them. Before a desktop release, run `pnpm release`.
 - Platforms: only macOS and Linux KDE Wayland are checked. Windows, sway, and X11 are planned, not checked.
