@@ -40,7 +40,7 @@ type AnthropicConfig = z.input<typeof anthropicConfigSchema>
  * versionedBaseURL('https://proxy.example.com') // => 'https://proxy.example.com/v1'
  * versionedBaseURL('https://proxy.example.com/v1/') // => 'https://proxy.example.com/v1/'
  */
-export function versionedBaseURL(baseURL: string): string {
+function versionedBaseURL(baseURL: string): string {
   const url = URL.parse(baseURL)
   if (!url || /\/v\d\w*\/*$/.test(url.pathname))
     return baseURL
@@ -249,7 +249,7 @@ function sendWithTools(options: LanguageModelOptions, send: () => ReturnType<Lan
 export function createAnthropic(config: Partial<AnthropicConfig>) {
   const provider = createCatalogProvider(catalog, {
     apiKey: config.apiKey,
-    baseURL: baseURLOf(config),
+    baseURL: config.baseUrl ?? DEFAULT_BASE_URL,
     // The window of the app is a browser, and the API serves a browser only with this header.
     headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
     protocol: config.api ?? anthropicProtocols.defaultProtocol,
@@ -321,7 +321,7 @@ export const providerAnthropic = defineProvider<AnthropicConfig, 'anthropic'>({
       placeholderLocalized: t('settings.pages.providers.catalog.edit.config.common.fields.field.base-url.placeholder'),
     }),
   }),
-  createProvider: createAnthropic,
+  createProvider: config => createAnthropic({ ...config, baseUrl: baseURLOf(config) }),
 
   extraMethods: {
     // The endpoint lists active and deprecated models by default and pages at

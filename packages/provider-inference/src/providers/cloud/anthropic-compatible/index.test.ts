@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { providerAnthropicCompatible } from '.'
 
-const baseUrl = 'https://proxy.example.com/v1/'
+/** The path is the user's own, so nothing is added to it. */
+const baseUrl = 'https://proxy.example.com/claude/'
 
 async function createProvider() {
   return await providerAnthropicCompatible.createProvider({ apiKey: 'sk-test', baseUrl }) as ChatProvider & ModelProvider

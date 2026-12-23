@@ -88,9 +88,9 @@ With `messages`, `createAnthropic` fits each request to the Claude catalog: the 
 
 No tool runs after a reply that Claude refused, or that the output limit or the context window cut. After the output limit, Claude gets an error result for each call and can try again. After the other two, the turn ends, the chat shows each call as failed, and the next request does not repeat it.
 
-Blank text parts are left out. A base URL without a version path gets `/v1`, with the Messages API only.
+Blank text parts are left out.
 
-The Anthropic Compatible provider sends its chat requests by the same rules.
+The Anthropic Compatible provider sends its chat requests by the same rules. Its base URL is the whole path before `messages`. The Anthropic provider adds `/v1` to a base URL without a version path, with the Messages API only.
 
 The model list comes from the live endpoint, with vision, context length, and deprecation.
 

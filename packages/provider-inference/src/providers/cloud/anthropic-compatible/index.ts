@@ -7,7 +7,7 @@ import { anthropicCompatibleProtocols } from '../../../generation'
 import { ProviderValidationCheck } from '../../../types'
 import { createOpenAICompatibleValidators } from '../../../validators'
 import { defineProvider } from '../../registry'
-import { anthropicReasoning, createAnthropic, versionedBaseURL } from '../anthropic'
+import { anthropicReasoning, createAnthropic } from '../anthropic'
 
 const configSchema = z.object({
   apiKey: z
@@ -35,7 +35,7 @@ const BROWSER_ACCESS_HEADERS = Object.freeze({ 'anthropic-dangerous-direct-brows
 function modelCatalogOf(config: Config): ModelCatalog {
   return models({
     apiKey: config.apiKey,
-    baseURL: versionedBaseURL(config.baseUrl ?? 'https://api.anthropic.com/v1/'),
+    baseURL: config.baseUrl ?? 'https://api.anthropic.com/v1/',
     headers: {
       ...BROWSER_ACCESS_HEADERS,
       'anthropic-version': '2023-06-01',
