@@ -212,7 +212,7 @@ export const useRecipesStore = defineStore('recipes', () => {
   /** Removes a recipe, with what its cards stored for every account. */
   async function remove(id: string) {
     await recipesRepo.remove([id], Date.now())
-    await useRecipeStorageStore().removeRecipe(id)
+    useRecipeStorageStore().forgetRecipe(id)
     await publish([id])
     announce(id, false)
   }
@@ -224,7 +224,7 @@ export const useRecipesStore = defineStore('recipes', () => {
   async function discard(id: string) {
     if (!await recipesRepo.discard(id, Date.now()))
       return
-    await useRecipeStorageStore().removeRecipe(id)
+    useRecipeStorageStore().forgetRecipe(id)
     await publish([id])
     announce(id, false)
   }

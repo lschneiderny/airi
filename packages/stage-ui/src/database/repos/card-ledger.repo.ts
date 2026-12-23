@@ -28,7 +28,7 @@ function recordOf({ value, version, mixed }: CardStoreWrite): RecipeStorageRecor
 
 /**
  * Refuses the storage of a recipe that the owner removed, so an event on its way does not bring it back. The removal
- * takes the recipe before its storage, so a write that still finds the recipe is there when the storage goes.
+ * takes the recipe and its storage in one transaction, so a write that still finds the recipe goes with it.
  */
 async function requireRecipe({ recipeId }: CardStoreWrite) {
   if (!await recipesRepo.has(recipeId))

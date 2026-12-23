@@ -111,9 +111,8 @@ export const useRecipeStorageStore = defineStore('recipe-storage', () => {
     post([key])
   }
 
-  /** Removes the storage of a recipe for every account, when the owner removes the recipe. */
-  async function removeRecipe(recipeId: string) {
-    await recipeStorageRepo.removeRecipe(recipeId)
+  /** Drops the records of a removed recipe in every window. `recipesRepo` removed them from the database. */
+  function forgetRecipe(recipeId: string) {
     forget(`${recipeId}:`)
     post([`${recipeId}:`])
   }
@@ -154,5 +153,5 @@ export const useRecipeStorageStore = defineStore('recipe-storage', () => {
     void read(key, key.slice(0, colon), key.slice(colon + 1))
   })
 
-  return { records, load, recordOf, change, clear, removeRecipe, clearAll }
+  return { records, load, recordOf, change, clear, forgetRecipe, clearAll }
 })

@@ -1474,7 +1474,7 @@ export const cards = { timer: { view: () => ({ type: 'text', text: 'Timer' }), o
 })
 
 // ROOT CAUSE:
-// The removal of a recipe clears its storage before every window knows that the recipe is gone. The value of a card event
+// The removal of a recipe takes its storage before every window knows that the recipe is gone. The value of a card event
 // that landed after it came back for good.
 it('stores no value of a card whose recipe is removed while its event runs', async () => {
   const { recipes, cardRuntime, place } = await openTimerChat()
@@ -1482,7 +1482,6 @@ it('stores no value of a card whose recipe is removed while its event runs', asy
   vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, ...change) {
     // The removal as another window makes it. This window reads its recipes again only later.
     await recipesRepo.remove([recipes.recipes[0]!.id], Date.now())
-    await recipeStorageRepo.removeRecipe(recipes.recipes[0]!.id)
     return transact.apply(this, change)
   })
 

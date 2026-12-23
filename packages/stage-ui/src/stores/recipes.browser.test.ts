@@ -1,8 +1,9 @@
-import { bootstrapClientStorage, resetClientStorageForTesting } from '@proj-airi/stage-shared/storage'
+import { bootstrapClientStorage, getBootProfileId, profileDatabase, resetClientStorageForTesting } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { prefixStorage } from 'unstorage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { recipeStorageRepo } from '../database/repos/recipe-storage.repo'
 import { storage } from '../database/storage'
 import { useRecipesStore } from './recipes'
 
@@ -102,6 +103,28 @@ describe('recipes store', () => {
     await vi.waitFor(() => expect(chat.recipes).toEqual([]))
     // The removal stays as a tombstone.
     expect(await records.getItemRaw(music.id)).toEqual({ id: music.id, updatedAt: expect.any(Number), deleted: true })
+  })
+
+  // ROOT CAUSE:
+  // The recipe went before the storage of its cards. When the storage could not be cleared, nothing named the recipe any
+  // more, so its values stayed for good.
+  it.each(['remove', 'discard'] as const)('keeps a recipe whose storage cannot be cleared, so a second %s takes both', async (action) => {
+    const recipes = createStore()
+    const { id } = (await recipes.propose({ name: 'Water', description: '', instructions: 'Drink.', keywords: [] }, 'model'))!
+    await recipeStorageRepo.set(id, 'profile', { value: 'private', version: 1, updatedAt: 1 })
+    const { recipe_state } = profileDatabase(getBootProfileId())
+    const refuse = () => {
+      throw new Error('The database refused the deletion')
+    }
+    recipe_state.hook('deleting', refuse)
+
+    await expect(recipes[action](id)).rejects.toThrow('The database refused the deletion').finally(() => recipe_state.hook('deleting').unsubscribe(refuse))
+    expect((await records.getItemRaw<object>(id))).not.toHaveProperty('deleted')
+    expect(await recipeStorageRepo.get(id, 'profile')).toMatchObject({ value: 'private' })
+
+    await recipes[action](id)
+    expect(recipes.recipes).toEqual([])
+    expect(await recipeStorageRepo.get(id, 'profile')).toBeUndefined()
   })
 
   it('moves the recipes from localStorage once, with their ids and order, before it is ready', async () => {

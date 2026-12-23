@@ -1,10 +1,12 @@
 import type { Recipe, RecipeContent, RecipePermission } from '@proj-airi/core-agent'
 
+import { getBootProfileId, isIndexedDbAvailable, profileDatabase } from '@proj-airi/stage-shared/storage'
 import { isEqual } from 'es-toolkit'
 import { prefixStorage } from 'unstorage'
 
 import { changedKeys, declaredPermissions, RECIPE_CONTENT_KEYS, recipeContentOf, recipeNameKeyOf, recipeNamesOf, recipeWithName, sharedRecipeNamesOf, uniqueRecipeName } from '../../libs/recipe-content'
 import { listRawItems, storage } from '../storage'
+import { recipeStorageRepo } from './recipe-storage.repo'
 
 /** One recipe, its place in the list, and when it was added and last changed. */
 export interface RecipeRecord {
@@ -106,6 +108,21 @@ function write<T>(run: () => Promise<T>) {
 /** A recipe from the editor can hold reactive arrays that IndexedDB cannot clone, so each record goes in as a JSON copy. */
 function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
+}
+
+/**
+ * Leaves the tombstone of a removed recipe and removes what its cards stored, in one transaction. So a removal that
+ * fails keeps both, and a second one finds them.
+ */
+async function bury(id: string, updatedAt: number) {
+  const run = async () => {
+    await records.setItemRaw<RecipeTombstone>(id, { id, updatedAt, deleted: true })
+    await recipeStorageRepo.removeRecipe(id)
+  }
+  if (!isIndexedDbAvailable())
+    return run()
+  const database = profileDatabase(getBootProfileId())
+  await database.transaction('rw', database.recipes, database.recipe_state, run)
 }
 
 async function storedRecipes() {
@@ -328,13 +345,13 @@ export const recipesRepo = {
       const stored = await records.getItemRaw<StoredRecipe>(id)
       if (!stored || 'deleted' in stored || stored.recipe.approved)
         return false
-      await records.setItemRaw<RecipeTombstone>(id, { id, updatedAt, deleted: true })
+      await bury(id, updatedAt)
       return true
     })
   },
-  /** Replaces each recipe with a tombstone. */
+  /** Replaces each recipe with a tombstone, and removes what its cards stored for every account. */
   async remove(ids: string[], updatedAt: number) {
-    await write(() => Promise.all(ids.map(id => records.setItemRaw<RecipeTombstone>(id, { id, updatedAt, deleted: true }))))
+    await write(() => Promise.all(ids.map(id => bury(id, updatedAt))))
   },
   /** Deletes every record, tombstones too. Only deleting all data uses it. */
   async clear() {

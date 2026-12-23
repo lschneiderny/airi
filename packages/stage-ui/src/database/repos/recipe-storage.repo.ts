@@ -51,7 +51,7 @@ export const recipeStorageRepo = {
   async remove(recipeId: string, userId: string) {
     await records.removeItem(keyOf(recipeId, userId))
   },
-  /** Removes the storage of a recipe for every account, when the owner removes the recipe. */
+  /** Removes the storage of a recipe for every account. `recipesRepo` runs it in the transaction that removes the recipe. */
   async removeRecipe(recipeId: string) {
     const stored = await listRawItems<RecipeStorageRecord>(records, `${recipeId}:`)
     await Promise.all(stored.map(([key]) => records.removeItem(key)))
