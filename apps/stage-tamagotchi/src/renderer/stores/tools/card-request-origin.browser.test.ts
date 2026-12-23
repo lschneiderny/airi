@@ -171,8 +171,10 @@ afterEach(() => {
 // whose origin is a card, so a request without that origin would run the script's wish under the mode of the session.
 describe('request origin of a turn that a card started', () => {
   it('names the card of a report after the report waited for the mind', async () => {
-    const { chat, sessions, recipes, sessionId, waiting, admit } = await setup()
+    const { pinia, chat, sessions, recipes, sessionId, waiting, admit } = await setup()
     await recipes.add({ name: 'Chess', description: '', instructions: 'Play.', keywords: [], enabled: true })
+    await recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: [], enabled: true })
+    const other = recipes.recipes.find(entry => entry.name === 'Other')!
     const recipe = recipes.recipes.find(entry => entry.name === 'Chess')!
     void chat.notifyConversation(sessionId, { source: 'card:Chess', text: 'White won.', messageId: 'report', sentByCard: { source: 'card:Chess', recipeId: recipe.id } }, { waitForCompletion: false })
 
@@ -182,8 +184,18 @@ describe('request origin of a turn that a card started', () => {
 
     // The owner can let the cards of the recipe keep the mode of a lane. The turn reads that when it starts.
     await recipes.update(recipe.id, { name: 'Chess', description: '', instructions: 'Play.', keywords: [], keepsSessionMode: ['terminal'] }, undefined)
+    let used: unknown
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      const useRecipe = (await executableToolsOf(options)).find(tool => tool.name === 'builtIn_useRecipe')
+      used = await Promise.resolve(useRecipe?.execute({ recipe: other.id, task: '' }, { callId: 'use' })).catch((error: Error) => error.message)
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
     await admit()
     expect(requestOf('report')?.origin).toEqual({ kind: 'card', recipeId: recipe.id, keeps: ['terminal'] })
+    // ROOT CAUSE:
+    // The recipe tool of an admitted report did not know the card, so a turn with the grant could read another recipe.
+    expect(JSON.stringify(used)).not.toContain('Clean up.')
   })
 
   it('names the card when the owner presses it, and when the owner retries that turn', async () => {

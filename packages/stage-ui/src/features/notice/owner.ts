@@ -28,6 +28,8 @@ export interface NoticeRecord {
   text: string
   tools: ChatToolReference[]
   sourceTurnId: string | null
+  /** The card that the stored message names, read when the announcement runs. */
+  sentByCard?: NoticeCard
 }
 
 /** The newest message the owner wrote; a newer one makes a waiting announcement stale. */
@@ -170,7 +172,7 @@ export class NoticeOwner {
         // A later continuation reads this notice's references. Persist the smaller intersection before tools run.
         if (tools.length !== record.tools.length)
           await this.ports.session.store(target.sessionId, { ...stored, id: target.messageId, tools })
-        return this.ports.run({ ...record, tools })
+        return this.ports.run({ ...record, tools, sentByCard: stored.sentByCard })
       })()
     }
     return entry.execution

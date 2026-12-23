@@ -689,7 +689,7 @@ export const useChatStore = defineStore('chat', () => {
     }),
     run: async (record) => {
       const { sessionId, messageId } = record.target
-      await startSend({ sessionId, messageId, text: record.text, tools: record.tools }, { notice: { source: record.target.source } }, undefined, record.target).done
+      await startSend({ sessionId, messageId, text: record.text, tools: record.tools }, { notice: { source: record.target.source }, ...(record.sentByCard ? { sentByCard: { ...record.sentByCard } } : {}) }, undefined, record.target).done
       const reply = chatSession.getSessionMessagesIfLoaded(sessionId)?.find(message => message.role === 'assistant' && message.proactive?.turnId === messageId)
       return reply?.role === 'assistant' && !reply.interrupted ? { status: 'spoken', text: extractMessageText(reply) } : { status: 'declined' }
     },

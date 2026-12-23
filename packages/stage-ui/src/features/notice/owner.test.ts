@@ -51,7 +51,8 @@ describe('notice storage owner', () => {
       return owner.execute(record.target)
     })
     await owner.deliver('session-1', { ...notice, sentByCard }, { continueFrom: { turnId: 'source', tools: [{ name: 'terminal' }] } })
-    expect(run).toHaveBeenCalledOnce()
+    // The turn takes its recipe scope from this card, so a run without it could reach every recipe.
+    expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sentByCard, tools: [] }))
     expect(messages.find(message => message.id === notice.messageId)).toMatchObject({ notice: { source: notice.source }, sentByCard, tools: [] })
   })
 
