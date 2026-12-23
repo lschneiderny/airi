@@ -125,7 +125,7 @@ A thinking block that fails the [prefix check](https://platform.claude.com/docs/
 
 Build a speech model with `speech` from `src/speech.ts`, not with the one of `@xsai/audio`.
 It keeps a clip in the format the server chose. xsAI rejects a clip in another format than the requested one, and many local servers send WAV whatever the request asks for.
-A JSON or text response still fails, and so do raw PCM samples that no request asked for. A request for PCM accepts only PCM.
+A response with a media type that is not audio still fails, and so do raw samples that no request asked for. A request for PCM accepts only PCM.
 
 ## OpenRouter speech
 

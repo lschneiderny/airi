@@ -3,8 +3,8 @@ import type { HttpOptions } from '@xsai/shared'
 
 import { speech as xsaiSpeech } from '@xsai/audio'
 
-/** Media types that hold no playable file: error documents, and raw samples without a header. */
-const NOT_A_CLIP = /^(?:text\/|application\/json|audio\/(?:pcm|l16)\b)/i
+/** Media types of an audio file. Raw samples, such as `audio/L24`, have no header to play them by. */
+const AUDIO_FILE = /^(?:audio\/(?!(?:x-)?(?:pcm|raw|basic|l\d+)\b)|application\/ogg\b)/i
 
 /**
  * The xsAI speech adapter, for servers that choose the format of a clip themselves.
@@ -27,7 +27,7 @@ export function speech(options: HttpOptions): SpeechModel {
       fetch: async (request) => {
         const response = await (options.fetch ?? globalThis.fetch)(request)
         const contentType = response.headers.get('Content-Type')
-        if (!response.ok || !contentType || NOT_A_CLIP.test(contentType))
+        if (!response.ok || !contentType || !AUDIO_FILE.test(contentType))
           return response
 
         clipType = contentType

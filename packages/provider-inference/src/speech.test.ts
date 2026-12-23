@@ -21,14 +21,14 @@ function server(contentType: string, status = 200) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('speech', () => {
-  it.each(['audio/wav', 'audio/ogg; codecs=opus', 'audio/webm', 'application/ogg'])('keeps a %s clip that answers a request for MP3', async (contentType) => {
+  it.each(['audio/wav', 'audio/x-m4a', 'audio/ogg; codecs=opus', 'audio/webm', 'application/ogg'])('keeps a %s clip that answers a request for MP3', async (contentType) => {
     const audio = await generateSpeech(speech({ baseURL, fetch: server(contentType), model: 'tts-1' }), { input: 'Hello.', voice: 'alloy' })
 
     expect(audio.type.replaceAll(' ', '')).toBe(contentType.replaceAll(' ', ''))
     expect(new Uint8Array(await audio.arrayBuffer())).toEqual(clip)
   })
 
-  it.each(['application/json', 'text/html; charset=utf-8', 'audio/pcm', 'audio/L16; rate=24000'])('rejects a %s response to a request for MP3', async (contentType) => {
+  it.each(['application/json', 'application/problem+json', 'application/xml', 'text/html; charset=utf-8', 'audio/pcm', 'audio/L16; rate=24000', 'audio/L24'])('rejects a %s response to a request for MP3', async (contentType) => {
     const audio = generateSpeech(speech({ baseURL, fetch: server(contentType), model: 'tts-1' }), { input: 'Hello.', voice: 'alloy' })
 
     await expect(audio).rejects.toMatchObject({ code: 'invalid-response' })
