@@ -980,21 +980,19 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     // One task of the queue, so no `persistSession` runs between the deletion of a record and the removal from memory.
     // One that waits in the queue finds no metadata afterwards, so it cannot bring the record back.
     await enqueuePersist(async () => {
-      const deleted: string[] = []
       for (const sessionId of ids) {
-        const meta = sessionMetas.value[sessionId]
-        if (!meta)
+        const stored = sessionMetas.value[sessionId]
+        if (!stored)
           continue
         try {
-          await chatSessionsRepo.deleteSession(sessionId, taskContextOwner(meta))
-          deleted.push(sessionId)
+          await chatSessionsRepo.deleteSession(sessionId, taskContextOwner(stored))
         }
         catch (error) {
           failures.push(error)
+          continue
         }
-      }
 
-      for (const sessionId of deleted) {
+        // The session leaves the memory before the next record goes, so nothing speaks for it while the batch runs.
         const meta = sessionMetas.value[sessionId]
         // Another action, such as an import of chats, can have replaced the sessions meanwhile.
         if (!meta)

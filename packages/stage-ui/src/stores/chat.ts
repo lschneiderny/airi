@@ -3156,6 +3156,8 @@ export const useChatStore = defineStore('chat', () => {
       conversationCompacts.get(sessionId)?.reset()
       conversationCompacts.delete(sessionId)
       await cancelPendingSends(sessionId)
+      // A cancelled retry first puts the turn back that it cut, so a chat whose deletion fails keeps it.
+      await retryHistoryWrites.get(sessionId)?.released
     }
     try {
       await chatSession.deleteSessions(sessionIds, options)
