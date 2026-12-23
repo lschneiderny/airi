@@ -173,8 +173,10 @@ afterEach(() => {
 // whose origin is a card, so a request without that origin would run the script's wish under the mode of the session.
 describe('request origin of a turn that a card started', () => {
   it('names the card of a report after the report waited for the mind', async () => {
-    const { chat, sessions, recipes, sessionId, waiting, admit } = await setup()
+    const { pinia, chat, sessions, recipes, sessionId, waiting, admit } = await setup()
     await recipes.add({ name: 'Chess', description: '', instructions: 'Play.', keywords: [], enabled: true })
+    await recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: [], enabled: true })
+    const other = recipes.recipes.find(entry => entry.name === 'Other')!
     const recipe = recipes.recipes.find(entry => entry.name === 'Chess')!
     void chat.notifyConversation(sessionId, { source: 'card:Chess', text: 'White won.', messageId: 'report', sentByCard: { source: 'card:Chess', recipeId: recipe.id } }, { waitForCompletion: false })
 
@@ -184,8 +186,18 @@ describe('request origin of a turn that a card started', () => {
 
     // The owner can let the cards of the recipe keep the mode of a lane. The turn reads that when it starts.
     await recipes.update(recipe.id, { name: 'Chess', description: '', instructions: 'Play.', keywords: [], keepsSessionMode: ['terminal'] }, undefined)
+    let used: unknown
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      const useRecipe = (await executableToolsOf(options)).find(tool => tool.name === 'builtIn_useRecipe')
+      used = await Promise.resolve(useRecipe?.execute({ recipe: other.id, task: '' }, { callId: 'use' })).catch((error: Error) => error.message)
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
     await admit()
     expect(requestOf('report')?.origin).toEqual({ kind: 'card', recipeId: recipe.id, keeps: ['terminal'] })
+    // ROOT CAUSE:
+    // The recipe tool of an admitted report did not know the card, so a turn with the grant could read another recipe.
+    expect(JSON.stringify(used)).not.toContain('Clean up.')
   })
 
   it('names the card when the owner presses it, and when the owner retries that turn', async () => {
@@ -718,6 +730,24 @@ describe('request origin of a turn that a card started', () => {
       await grant(['terminal'])
       expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
       await settle('press', { recipeId: timer.recipeId })
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    })
+
+    // ROOT CAUSE:
+    // The notice kept the card as it was when the command ended. A command that ended before the turn used the other
+    // recipe announced its result with the grant.
+    it('marks the result of a command that ended before the turn used the other recipe', async () => {
+      const { pinia, chat, sessionId, otherId, grant, admit, timer, settle, waiting } = await setupOther()
+      vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+        void settle('press', { recipeId: timer.recipeId })
+        await vi.waitFor(() => expect(waiting).toHaveLength(1))
+        const useRecipe = (await executableToolsOf(options)).find(tool => tool.name === 'builtIn_useRecipe')!
+        await useRecipe.execute({ recipe: otherId, task: '' }, { callId: 'use' })
+        await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+        await options?.onStreamEvent?.({ type: 'finish' })
+      })
+      await chat.send({ sessionId, text: 'Go.', messageId: 'press', sentByCard: timer })
+      await grant(['terminal'])
       expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
     })
 
