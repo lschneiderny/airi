@@ -36,6 +36,7 @@ import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
 import { answerFlushRequests } from '../persistence/window-flush'
 import { useCharacterStateStore } from '../stores/character-state'
+import { useChatStore } from '../stores/chat'
 import { useChatMigrationStore } from '../stores/chat-migration'
 import { useCardRuntimeStore } from '../stores/chat/card-runtime'
 import { useChatSessionStore } from '../stores/chat/session-store'
@@ -1438,6 +1439,29 @@ it('keeps no timer that a card sets while its chat is deleted', async () => {
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
   expect(await ledger()).toEqual([[], [], [], []])
   expect(cardRuntime.held).toEqual({})
+})
+
+// ROOT CAUSE:
+// The removal of a message left the timers, the question, and the work of its cards. The next timer found its part gone,
+// so it showed a new part of the card, with the text that the owner removed.
+it.each(['deletes the message', 'clears the chat'] as const)('keeps nothing of a card when the owner %s, and leaves the cards of another chat', async (action) => {
+  const { pinia, sessions, sessionId, cardRuntime, ledger, place } = await openTimerChat()
+  const chat = useChatStore(pinia)
+  cleanups.push(() => chat.dispose())
+  const other = { ...place, sessionId: await sessions.createSession(useAiriCardStore(pinia).activeCardId, { setActive: false }) }
+  await sessions.storeMessage(other.sessionId, { ...structuredClone(toRaw(sessions.getSessionMessages(sessionId)[0]!)), id: 'reply' })
+  await cardRuntime.dispatch(place, { name: 'press' }, 'hand')
+  await cardRuntime.dispatch(other, { name: 'press' }, 'hand')
+  expect(Object.keys(cardRuntime.held)).toHaveLength(2)
+
+  if (action === 'deletes the message')
+    await chat.deleteMessage({ sessionId, messageId: 'reply' })
+  else
+    await chat.cleanup(sessionId)
+
+  expect((await ledger()).flat().map(record => record.sessionId)).toEqual([other.sessionId, other.sessionId])
+  expect(cardRuntime.timers.map(timer => timer.sessionId)).toEqual([other.sessionId])
+  expect(Object.keys(cardRuntime.held)).toEqual([`${other.sessionId}/reply/one`])
 })
 
 // ROOT CAUSE:

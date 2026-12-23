@@ -200,8 +200,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    */
   const runnerId = ref<string>()
 
-  /** The runtime of each part, with the kind of its card. */
-  const runtimes = new Map<string, { runtime: CardPartRuntime, host: CardPartHost, kind: string }>()
+  /** The runtime of each part, with its place. */
+  const runtimes = new Map<string, { runtime: CardPartRuntime, host: CardPartHost, place: CardPlace }>()
   /** Rises with each reset, so an event that still runs reads its part as gone and keeps nothing. */
   let generation = 0
   const reportListeners = new Set<(report: CardReport) => void>()
@@ -436,7 +436,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     const changed = new Set(now.filter(([id, module]) => old.has(id) && old.get(id)?.module !== module).map(([id]) => id))
     // The calls of its cards stop too, so an answer on its way cannot set a timer after the recipe turns on again.
     for (const [key, entry] of runtimes) {
-      if (!ended.has(recipeIdOfCardKind(entry.kind)))
+      if (!ended.has(recipeIdOfCardKind(entry.place.kind)))
         continue
       entry.runtime.dispose()
       runtimes.delete(key)
@@ -673,7 +673,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     let entry = runtimes.get(key)
     if (!entry) {
       const host = hostOf(place)
-      entry = { runtime: new CardPartRuntime(host), host, kind: place.kind }
+      entry = { runtime: new CardPartRuntime(host), host, place }
       runtimes.set(key, entry)
     }
     return entry
@@ -770,7 +770,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     if (resting && owner?.owning)
       await startTimers()
     // The timers of a hidden chat stay after its deletion, see `deleteHiddenSession`.
-    const needs = sessions.sessionMetas[place.sessionId]?.hidden ? undefined : () => requireChat(place.sessionId)
+    const needs = sessions.sessionMetas[place.sessionId]?.hidden ? undefined : () => requireMessage(place)
     const snapshot = snapshotOf(place, part, change)
     const write = writeOf(place, change, snapshot)
     if (!scheduler && timersProblem.value && owner?.owning) {
@@ -802,6 +802,30 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   async function requireChat(sessionId: string) {
     if (!await chatSessionsRepo.hasSession(sessionId))
       throw new PartGoneError()
+  }
+
+  /** Refuses a change of a part whose chat or message the owner removed while its event ran. */
+  async function requireMessage(place: CardPlace) {
+    await requireChat(place.sessionId)
+    const messages = sessions.getSessionMessagesIfLoaded(place.sessionId)
+    if (messages && !messages.some(message => message.id === place.messageId))
+      throw new PartGoneError()
+  }
+
+  /**
+   * Stops the cards of messages that the owner removes, and drops what the ledger keeps for their parts: timers,
+   * questions, work, and writes. Without `messageIds`, it takes every message of the chat.
+   */
+  async function forgetMessages(sessionId: string, messageIds?: string[]) {
+    const gone = (record: Pick<CardPlace, 'sessionId' | 'messageId'>) => record.sessionId === sessionId && (!messageIds || messageIds.includes(record.messageId))
+    for (const [key, entry] of runtimes) {
+      if (!gone(entry.place))
+        continue
+      entry.runtime.dispose()
+      runtimes.delete(key)
+    }
+    const drop = (ledger: CardLedger) => removeRecords(ledger, gone)
+    await inLedger(drop) ?? await ledgerRepo.transact(drop)
   }
 
   /** Ends a piece of work: a call after its answer ran, or a use that the owner allowed. */
@@ -1398,7 +1422,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     return () => actListeners.delete(listener)
   }
 
-  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, forgetCharacter, resetState }
+  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, forgetCharacter, forgetMessages, resetState }
 }, {
   synced: {
     // The runtimes, their calls, the ledger, and the clock live in the one context that holds `card-timers`, so each
@@ -1413,6 +1437,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       takeCall: inTimerOwner,
       endFire: inTimerOwner,
       forgetCharacter: inTimerOwnerOrLeader,
+      forgetMessages: inTimerOwnerOrLeader,
       resetState: inTimerOwnerOrLeader,
     },
     state: true,
