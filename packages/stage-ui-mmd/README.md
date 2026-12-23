@@ -476,8 +476,7 @@ groove bone, the library moves the same center bone that `foot-contact` lowered.
 of the drop that the library replaced. With full standing-library ownership, the heel lifted up to 0.17 units while
 the cap still had room (issue 513). While the library holds any share, `foot-contact` leaves this check to `foot-seat`.
 Counted from Natural's hips just below full share, the drop stepped up 0.15 units in one frame. While a clip owns part
-of the pelvis and the feet stay planted, the check counts the part of the drop the clip withholds as a new shortfall
-each frame. The planned drop then grows past what the pose needs, up to the cap, and shows when the clip lets go.
+of the pelvis, the check counts the full planned drop and only Natural's share of it is applied.
 Under the Natural driver the whole body is posed by the pure performer of
 `@proj-airi/motion-driver-humanoid/performance`, seeded with FNV-1a over the
 model key; no stage maps Natural's head and body channels onto bones in fixed

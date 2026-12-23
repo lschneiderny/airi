@@ -363,6 +363,9 @@ export class MMDFootContact {
     if (!translator || !this.planner || !this.result || !(input.duck > 0))
       return
     const restored = replaced * input.duck * this.result.drop
+    // The planner tracks the full drop. Count the part the clip withheld as already planned,
+    // or each frame adds it again and the pelvis sinks when the clip lets go.
+    const withheld = (1 - input.duck) * this.result.drop
     const toMesh = new Matrix4().copy(this.pose.mmd.mesh.matrixWorld).invert()
     const legs: Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> = {}
     for (const leg of this.legs) {
@@ -370,7 +373,7 @@ export class MMDFootContact {
       if (!planted || this.steps[leg.side] || this.handBacks[leg.side])
         continue
       const hip = new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh)
-      hip.y -= restored
+      hip.y -= restored + withheld
       legs[leg.side] = { hip, ankle: new Vector3().copy(meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position) }
     }
     const lower = restored + input.duck * this.planner.reachPosed(legs)
