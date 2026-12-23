@@ -7,10 +7,10 @@ import process from 'node:process'
 
 import { readFileSync, writeFileSync } from 'node:fs'
 
-import { createAnthropicMessagesFetch } from '@proj-airi/provider-inference'
+import { getDefinedProvider, getGenerationProvider } from '@proj-airi/provider-inference'
 import { tool } from '@xsai/text'
 import { chat } from '@xsai/text-chat'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { streamFrom } from './llm-service'
 
@@ -28,6 +28,8 @@ interface Exchange {
 }
 
 const recording = process.env.AIRI_RECORD_PROVIDER_STREAM
+/** A recording goes out through this one, because the Claude test replaces the global `fetch`. */
+const network = globalThis.fetch
 /** A recording waits for the provider, and a local model can take a minute to load. */
 const timeout = recording ? 180_000 : undefined
 
@@ -45,7 +47,7 @@ function wire(file: string) {
       // Only the content type is kept, so no credential, account, or request header reaches the file.
       const request = new Request(input, init)
       const asked: unknown = JSON.parse(await request.clone().text())
-      const response = await fetch(request)
+      const response = await network(request)
       // An error reply, such as the answer to an expired key, is no recording. The runtime reports it.
       if (!response.ok)
         return response
@@ -219,26 +221,24 @@ it('reads a turn with a tool call from OpenCode Go', async () => {
 }, timeout)
 
 // The file holds the exchanges of the native Messages API: named events, pings, and tool arguments as pieces of JSON.
-// The translator of provider-inference turns them into Chat Completions chunks for the runtime.
+// The Claude provider takes no `fetch` of its own, so the recording answers the global one.
 it('reads a turn with a tool call from the Claude Messages API', async () => {
   const apiKey = process.env.ANTHROPIC_API_KEY ?? 'replayed'
-  const baseURL = 'https://api.anthropic.com/v1/'
-  const turn = await generate('anthropic-messages-tool-call.json', fetch => ({
-    model: 'claude-haiku-5-5',
-    chatProvider: chatCompletions({ baseURL, apiKey, fetch: createAnthropicMessagesFetch({ apiKey, baseURL, fetch }) }),
-    conversation: weatherQuestion,
-    options: { tools: [weatherTool] },
-  }))
+  const chatProvider = getGenerationProvider(await getDefinedProvider('anthropic')!.createProvider({ apiKey }))!
+  const turn = await generate('anthropic-messages-tool-call.json', (fetch) => {
+    vi.stubGlobal('fetch', fetch)
+    return { model: 'claude-haiku-5-5', chatProvider, conversation: weatherQuestion, options: { tools: [weatherTool] } }
+  }).finally(() => vi.unstubAllGlobals())
 
   expect(turn.rounds).toEqual([
-    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 412, outputTokens: 50, totalTokens: 462, cacheReadInputTokens: 0 } },
+    { ...weatherCall('{"city": "Paris"}'), usage: { inputTokens: 412, outputTokens: 50, totalTokens: 462, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, reasoningTokens: 0 } },
     {
       text: 'It\'s sunny in Paris right now, at 21°C.',
       toolCalls: [],
       finishReason: 'stop',
-      usage: { inputTokens: 483, outputTokens: 20, totalTokens: 503, cacheReadInputTokens: 0 },
+      usage: { inputTokens: 483, outputTokens: 20, totalTokens: 503, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, reasoningTokens: 0 },
     },
   ])
   expect(turn.streamed).toEqual({ text: 'It\'s sunny in Paris right now, at 21°C.', reasoning: '' })
-  expect(turn.usage).toEqual({ inputTokens: 895, outputTokens: 70, totalTokens: 965, cacheReadInputTokens: 0, source: 'reported' })
+  expect(turn.usage).toEqual({ inputTokens: 895, outputTokens: 70, totalTokens: 965, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, reasoningTokens: 0, source: 'reported' })
 }, timeout)

@@ -94,8 +94,6 @@ The Anthropic Compatible provider sends its chat requests by the same rules.
 
 The model list comes from the live endpoint, with vision, context length, and deprecation.
 
-`createAnthropicMessagesFetch` translates Chat Completions requests into Messages requests at the `fetch` boundary. No provider uses it.
-
 ## Model metadata
 
 OpenAI and OpenRouter use their provider-specific [model-bank](https://github.com/lobehub/lobehub/tree/canary/packages/model-bank) catalogs.
