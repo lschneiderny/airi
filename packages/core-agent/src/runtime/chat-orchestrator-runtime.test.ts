@@ -25,7 +25,7 @@ const provider: GenerationProvider = {
 /** Mirrors the stage rules that AIRI hosts pass; core-agent cannot import them from stage-shared. */
 const liveStage: ChatOrchestratorStageConfig = { declineMarker: '<|SILENT|>', recoverCueNames: ['ACT', 'DELAY', 'SILENT'] }
 
-function createHarness(getActiveProvider = () => 'mock-provider', stage = liveStage) {
+function createHarness(getActiveProvider = () => 'mock-provider', stage = liveStage, toolContents?: ChatOrchestratorRuntimeDeps['toolContents']) {
   const sessionMessages: Record<string, ChatHistoryItem[]> = {
     'session-1': [
       {
@@ -104,6 +104,7 @@ function createHarness(getActiveProvider = () => 'mock-provider', stage = liveSt
 
   const runtime = createChatOrchestratorRuntime({
     stage,
+    toolContents,
     session: {
       commitUserMessage,
       getSessionMessages: sessionId => sessionMessages[sessionId] ?? [],
@@ -541,6 +542,51 @@ describe('createChatOrchestratorRuntime', () => {
     expect(stored.map(message => message.generationTranscript?.rounds[0]?.content)).toMatchObject(replies.map(text => [{ type: 'text', text }]))
     expect(stored.map(message => message.generationTranscript?.rounds[0]?.continuation)).toMatchObject(replies.map(text => ({ protocol, data: [{ role: 'assistant', content: [{ type: 'text', text }] }] })))
     expect(stored.map(message => message.content)).toEqual([' Well formed.', ' Bracketed. ', 'Third.'])
+  })
+
+  it.each(['refusal', 'model_context_window_exceeded'])('stores the calls of a reply that Claude stopped with %s as failed, and the chat goes on', async (stopReason) => {
+    const harness = createHarness(undefined, undefined, { show_card: { kind: 'card', contentOf: () => [] } })
+    const blocks = [
+      [{ type: 'text', text: '' }, { type: 'text_delta', text: 'Let me look.' }],
+      [{ type: 'tool_use', id: 'call-1', name: 'get_weather', input: {} }, { type: 'input_json_delta', partial_json: '{"city":"Par' }],
+      [{ type: 'tool_use', id: 'call-2', name: 'show_card', input: {} }, { type: 'input_json_delta', partial_json: '{' }],
+    ]
+    const bodies: { messages: { role: string, content: { type: string }[] }[] }[] = []
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      bodies.push(JSON.parse(await new Request(input, init).text()))
+      const stopped = bodies.length === 1
+      const events = [
+        { type: 'message_start', message: { model: 'test', usage: { input_tokens: 1, output_tokens: 1 } } },
+        ...(stopped ? blocks : blocks.slice(0, 1)).flatMap(([content_block, delta], index) => [
+          { type: 'content_block_start', index, content_block },
+          { type: 'content_block_delta', index, delta },
+          { type: 'content_block_stop', index },
+        ]),
+        { type: 'message_delta', delta: { stop_reason: stopped ? stopReason : 'end_turn' }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ]
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    try {
+      const chatProvider = await getDefinedProvider('anthropic')!.createProvider({ apiKey: 'test-key' })
+      if (!('generation' in chatProvider))
+        throw new Error('Expected a chat provider')
+      harness.stream.mockImplementation((model, chatProvider, conversation, options) => streamFrom({ model, chatProvider, conversation, options }))
+      for (const input of ['one', 'two'])
+        await harness.runtime.ingest(input, { model: 'test', chatProvider })
+    }
+    finally {
+      fetchMock.mockRestore()
+    }
+
+    const [stored] = harness.sessionMessages['session-1'].filter(message => message.role === 'assistant')
+    expect(stored).not.toHaveProperty('pendingCalls')
+    expect(stored).not.toHaveProperty('pendingContent')
+    expect(stored?.slices).toMatchObject([{ type: 'text', text: 'Let me look.' }, { type: 'tool-call', toolCall: { toolCallId: 'call-1' } }])
+    expect(stored?.tool_results).toMatchObject([{ id: 'call-1', isError: true }])
+    // The next turn repeats the text and neither call.
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]!.messages.map(message => message.content.map(part => part.type))).toEqual([['text'], ['text'], ['text']])
   })
 
   it('shows, speaks, and sends back a swapped marker and a closer that ends the reply without their pipes', async () => {

@@ -228,9 +228,9 @@ describe('anthropic provider', () => {
   })
 
   describe('a tool call of a reply that stopped early', () => {
-    async function run(stopReason: string, input = '{"city":"Paris"}') {
+    async function run(stopReason: string) {
       const requests = stubReplies(
-        messagesReply([{ text: 'Let me look.' }, { call: 'call_1', name: 'get_weather', input }], stopReason),
+        messagesReply([{ text: 'Let me look.' }, { call: 'call_1', name: 'get_weather', input: '{"city":"Paris"}' }, { text: 'Back soon.' }], stopReason),
         messagesReply([{ text: 'Ok.' }], 'end_turn'),
       )
       const execute = vi.fn(() => 'Sunny.')
@@ -240,20 +240,21 @@ describe('anthropic provider', () => {
         events.push(event)
       return { events, execute, requests }
     }
-    const calls = (events: TextEvent[]) => events.filter(event => event.type === 'content.end' && event.content.type === 'tool-call')
+    /** What a listener sees finish, in order. */
+    const finished = (events: TextEvent[]) => events.flatMap(event => event.type === 'content.end' ? [event.content.type === 'tool-result' && event.content.isError ? 'tool-error' : event.content.type] : [])
     const reasons = (events: TextEvent[]) => events.flatMap(event => event.type === 'step.end' ? [event.reason] : [])
 
     it.each([
       ['refusal', 'refusal'],
       ['model_context_window_exceeded', 'length'],
-    ])('does not run after %s, and the turn ends', async (stopReason, reason) => {
+    ])('does not run after %s, fails for the listeners, and the turn ends', async (stopReason, reason) => {
       const { events, execute, requests } = await run(stopReason)
 
       expect(execute).not.toHaveBeenCalled()
       expect(requests).toHaveLength(1)
-      expect(calls(events)).toEqual([])
+      expect(finished(events)).toEqual(['text', 'tool-call', 'text', 'tool-error'])
       expect(reasons(events)).toEqual([reason])
-      expect(events.at(-1)).toMatchObject({ message: { content: [{ type: 'text', text: 'Let me look.' }] } })
+      expect(events.find(event => event.type === 'step.end')?.message.content).toMatchObject([{ type: 'text', text: 'Let me look.' }, { type: 'text', text: 'Back soon.' }])
     })
 
     it('does not run after max_tokens, and Claude reads why', async () => {
@@ -265,11 +266,11 @@ describe('anthropic provider', () => {
       expect(body.messages.at(-1)?.content).toMatchObject([{ type: 'tool_result', tool_use_id: 'call_1', is_error: true }])
     })
 
-    it('runs after tool_use', async () => {
+    it('runs after tool_use, and the text after the call stays after it', async () => {
       const { events, execute } = await run('tool_use')
 
       expect(execute).toHaveBeenCalledOnce()
-      expect(calls(events)).toHaveLength(1)
+      expect(finished(events).slice(0, 4)).toEqual(['text', 'tool-call', 'text', 'tool-result'])
     })
   })
 })

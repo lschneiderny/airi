@@ -86,7 +86,7 @@ With `messages`, `createAnthropic` fits each request to the Claude catalog: the 
 - The end of the history before the newest user input. When the history ends in a tool call or an image, the last text before it carries the mark.
 - The end of a request that ends in tool results, with the top-level `cache_control` field. A gateway in front of Amazon Bedrock can reject that field.
 
-No tool runs after a reply that Claude refused, or that the output limit or the context window cut. After the output limit, Claude gets an error result for each call and can try again. After the other two, the turn ends.
+No tool runs after a reply that Claude refused, or that the output limit or the context window cut. After the output limit, Claude gets an error result for each call and can try again. After the other two, the turn ends, the chat shows each call as failed, and the next request does not repeat it.
 
 Blank text parts are left out. A base URL without a version path gets `/v1`, with the Messages API only.
 

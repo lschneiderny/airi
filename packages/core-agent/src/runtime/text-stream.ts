@@ -283,7 +283,9 @@ export function streamTextProtocol(input: {
     },
     recordToolResult(content) {
       const step = steps.at(-1)
-      if (step)
+      // A provider can fail a call that it left out of the message, for example after a refusal. The listeners need that
+      // result, and the history has no call that it could belong to.
+      if (step?.toolCalls.some(call => call.callId === content.callId))
         step.toolResults.push(content)
     },
     finalize() {

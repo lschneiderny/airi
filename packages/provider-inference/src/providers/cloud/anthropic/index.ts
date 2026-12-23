@@ -15,7 +15,7 @@ import { createOpenAICompatibleValidators } from '../../../validators'
 import { createCatalogProvider } from '../../../xsai'
 import { defineProvider } from '../../registry'
 import { placeCacheBreakpoints } from './cache-breakpoints'
-import { dropStoppedCalls } from './stopped-calls'
+import { failStoppedCalls } from './stopped-calls'
 import { retryWrittenCalls } from './text-call-retry'
 
 const DEFAULT_BASE_URL = 'https://api.anthropic.com/v1/'
@@ -275,7 +275,7 @@ export function createAnthropic(config: Partial<AnthropicConfig>) {
         return await request.model(retry)
       }
     }
-    const fitted: LanguageModel = modelOptions => sendWithTools(modelOptions, async () => dropStoppedCalls(await send(fitRequest(model, modelOptions))))
+    const fitted: LanguageModel = modelOptions => sendWithTools(modelOptions, async () => failStoppedCalls(await send(fitRequest(model, modelOptions))))
     return {
       ...request,
       config: {
