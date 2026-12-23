@@ -392,7 +392,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
    */
   async function receiveCard(message: ChatHistoryItem & { id: string }, move: CardMove): Promise<CardMoveResult> {
     const { sessionId } = move.to
-    let result: CardMoveResult = 'gone'
+    let result = 'gone' as CardMoveResult
     await enqueuePersist(async () => {
       const meta = sessionMetas.value[sessionId]
       if (!meta || !sessionMessages.value[sessionId])
