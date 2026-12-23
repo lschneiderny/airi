@@ -14,7 +14,8 @@ interface VRMWorldContext {
   defaultLookAt: Vector3
   /**
    * The desktop stage camera's calibration. Its camera draws orthographically, so the cursor's line of sight comes from
-   * the calibration's viewer eye (`dipToPlane`), not from the camera's projection.
+   * the calibration's viewer eye (`dipToPlane`), not from the camera's projection. Camera tracking aims at that eye too,
+   * because the stored camera position belongs to the window.
    */
   calibration?: CameraCalibration
 }
@@ -47,12 +48,12 @@ export function useVRMEyeFocusFor(options: {
 }) {
   const focusPos = computed<Vector3>(() => {
     const trackingMode = toValue(options.trackingMode)
+    const ctx = toValue(options.context)
     if (trackingMode === 'camera') {
-      const cameraPosition = toValue(options.cameraPosition)
+      const cameraPosition = ctx.calibration?.position ?? toValue(options.cameraPosition)
       return new Vector3(cameraPosition.x, cameraPosition.y, cameraPosition.z)
     }
 
-    const ctx = toValue(options.context)
     const trackingSource = toValue(options.source)
     if (trackingMode === 'none' || !trackingSource)
       return ctx.defaultLookAt

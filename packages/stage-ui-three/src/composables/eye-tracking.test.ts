@@ -122,4 +122,22 @@ describe('useVRMEyeFocusFor', () => {
       expect(stage.z).toBeCloseTo(before.z, 9)
     }
   })
+
+  it('aims camera tracking at the viewer the desktop stage draws for, and at the stored camera in the window', async () => {
+    const { useVRMEyeFocusFor } = await import('./eye-tracking')
+    const calibration = calibrateCamera({ workArea: { width: 1920, height: 1080 }, modelHeight: 1.6, characterHeightDip: 560, floorRowDip: 1072 })
+    const focusOn = (stage?: typeof calibration) => useVRMEyeFocusFor({
+      // The window's camera stands in front of its model at -Z and stays stored while the stage shows.
+      cameraPosition: () => ({ x: 0.1, y: 1.4, z: -2 }),
+      context: () => ({ raycaster: new Raycaster(), camera: new PerspectiveCamera(), defaultLookAt: new Vector3(0, 1.4, -100), calibration: stage }),
+      screenBoundingBox: () => ({ top: 0, left: 0, width: 1920, height: 1080 }),
+      source: () => null,
+      trackingMode: () => 'camera',
+    }).value
+
+    const stageCamera = new PerspectiveCamera()
+    applyStageCamera(stageCamera, calibration)
+    expect(focusOn(calibration)).toEqual(stageCamera.position)
+    expect(focusOn()).toEqual(new Vector3(0.1, 1.4, -2))
+  })
 })
