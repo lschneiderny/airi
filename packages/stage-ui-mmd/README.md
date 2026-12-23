@@ -859,8 +859,12 @@ surface keeps the answer of the bodies. Over empty space, a foot or lower-leg bo
 (knee to ankle) is no touch, and a torso or head body still answers. The bounds and
 the surface are skinned for that press (`MMDShoeSurface`), and the bounds three
 keeps on the mesh stay as they are. The drawn point ignores materials with zero
-opacity and does not read texture transparency. Pointer moves and releases read the
-bodies only, because the gesture classifier takes the region from the press.
+opacity and does not read texture transparency. The shoe copy is skinned with linear
+blend weights, while the renderer deforms SDEF-marked vertices differently, so a shoe
+whose ankle vertices are marked for SDEF can differ from its drawn outline by a few
+DIP at strong ankle bends. No such shoe was found on the rigs checked. Pointer moves
+and releases read the bodies only, because the gesture classifier takes the region
+from the press.
 
 `NaturalTouchGestures` from `@proj-airi/motion-driver-natural/touch-gestures`,
 the classifier Live2D uses, turns the samples into pokes and pets. `MMDTouch`
