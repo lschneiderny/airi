@@ -1453,24 +1453,40 @@ it('keeps no timer that a card sets while its chat is deleted', async () => {
 // ROOT CAUSE:
 // A card reads the storage of its recipe again after its change is kept. A chat that was deleted during that read still
 // let the character say the line and play the emotion of the card.
-it.each([false, true])('plays what a press led to only while its chat is there (deleted: %s)', async (deleted) => {
+it.each([0, 1, 2])('plays what a press led to only while its chat is there (chats in the deletion: %s)', async (count) => {
   const { sessions, sessionId, cardRuntime, place } = await openTimerChat(`
 export const storage = { version: 1 }
 export const cards = { timer: { view: () => ({ type: 'text', text: 'Timer' }), on: () => ({ end: true, store: { runs: 1 }, act: { emotion: 'happy' } }) } }
 `)
   const played = vi.fn()
   cardRuntime.onAct(played)
+  const batch = count > 1 ? [sessionId, await sessions.createSession(useAiriCardStore().activeCardId)] : [sessionId]
+  // The deletion of the other chat waits, so the batch is not over when the card plays.
+  const done = Promise.withResolvers<void>()
+  const other = Promise.withResolvers<void>()
+  const deleteSession = chatSessionsRepo.deleteSession
+  let deletion: Promise<void> | undefined
   const get = recipeStorageRepo.get
   // The first read gives the event its value, and the second one follows the change.
   vi.spyOn(recipeStorageRepo, 'get').mockImplementationOnce(get).mockImplementationOnce(async (...key) => {
-    if (deleted)
-      await sessions.deleteSession(sessionId)
+    if (count > 1) {
+      vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(deleteSession).mockImplementationOnce(async (...args) => {
+        other.resolve()
+        await done.promise
+        return deleteSession.apply(chatSessionsRepo, args)
+      })
+    }
+    if (count)
+      deletion = sessions.deleteSessions(batch)
+    await (count > 1 ? other.promise : deletion)
     return get(...key)
   })
 
   expect(await cardRuntime.dispatch(place, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
 
-  expect(played.mock.calls).toEqual(deleted ? [] : [[{ sessionId, emotion: 'happy' }]])
+  done.resolve()
+  await deletion
+  expect(played.mock.calls).toEqual(count ? [] : [[{ sessionId, emotion: 'happy' }]])
 })
 
 // ROOT CAUSE:
