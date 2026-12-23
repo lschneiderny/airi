@@ -824,9 +824,13 @@ describe('stage emotion routing on Live2D', () => {
 
     // The character of this chat is not on stage, so she speaks with her own voice, and the one on stage does not move.
     playCard({ sessionId: guest.sessionId, emotion: Emotion.Sad, line: 'From a guest.' })
+    playCard({ sessionId: guest.sessionId, line: 'And one more.' })
     await until(() => useSpeakingStore().nowSpeaking, speaking => speaking)
     expect(said).toContainEqual({ text: 'From a guest.', sessionId: guest.sessionId, voice: guestVoice })
-    await voice.interrupt(voice.activeTurns, 'test').done
+    expect(voice.activeTurns).toHaveLength(2)
+    // The line that plays and the line that waits stop with their chat.
+    await chat.deleteSession(guest.sessionId)
+    await vi.waitFor(() => expect(voice.activeTurns).toEqual([]))
     expect(episodes.value).toEqual([])
 
     const moved = until(() => episodes.value.length, count => count > 0)
