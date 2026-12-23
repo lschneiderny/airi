@@ -123,8 +123,10 @@ export interface FootContactInput {
    */
   footPitch?: Readonly<Record<Foot, number>>
   /**
-   * The share of the hips that standing library acting holds, by her standing or by an act. While it holds any, it poses
-   * the hips after this stage, and `seat` checks the reach from them. Omitted, 0.
+   * The larger of this frame's standing share and the hips weight the library held in the previous frame. The library
+   * poses after this stage, so an act's own weight arrives a frame late: an act that starts at zero standing share still
+   * gets the early reach check on its first frame, and skips it on the frame it releases. Above 0 the early check is
+   * skipped. `seat` checks the reach from the posed hips on both frames. Omitted, 0.
    */
   libraryShare?: number
 }
@@ -437,7 +439,7 @@ export class MMDFootContact {
       // ankles as she stands. Natural's weight shift raises the hip over the carrying foot, and her facing turns both
       // hips and feet; counted only from the bind hips to the unturned anchors, that leg stood straighter than its IK
       // can reach once the standing library let go, and its ankle hung up to 0.07 units over its target (issue 472).
-      // The gait keeps its own reach. While standing library acting holds any share, `seat` checks it from the hips the
+      // The gait keeps its own reach. While `libraryShare` is above 0, only `seat` checks it, from the hips the
       // library poses after this stage (issue 513).
       ...input.gait || (input.libraryShare ?? 0) > 0 ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean, clean) },
     }, dt)

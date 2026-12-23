@@ -476,8 +476,10 @@ groove bone, the library moves the same center bone that `foot-contact` lowered.
 of the drop that the library replaced. With full standing-library ownership, the heel lifted up to 0.17 units while
 the cap still had room (issue 513). While the library holds any share of the hips, `foot-contact` leaves this check to
 `foot-seat`. Counted from Natural's hips just below full share, the drop stepped up 0.15 units in one frame. An act
-counts by its own weight: it can still hold the hips after her standing share has reached 0 (issue 542). While a clip
-owns part of the pelvis, the check counts the full planned drop and only Natural's share of it is applied.
+counts by its own weight: it can still hold the hips after her standing share has reached 0 (issue 542). That weight is
+the previous frame's, because the library poses after `foot-contact`. `foot-seat` checks the posed hips on every standing
+frame. While a clip owns part of the pelvis, the check counts the full planned drop and only Natural's share of it is
+applied.
 A foot that a clip partly holds gets a leg IK goal between its planted place and the clip's. Both checks then take the
 smaller of the drops for the planted place and for that goal.
 Under the Natural driver the whole body is posed by the pure performer of
