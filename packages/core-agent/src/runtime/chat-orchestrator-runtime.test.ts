@@ -7,6 +7,7 @@ import type { StreamEvent, StreamOptions } from '../types/llm'
 import type { ChatOrchestratorPromptProjection, ChatOrchestratorRuntimeDeps, ChatOrchestratorRuntimeState, ChatOrchestratorSessionPort, ChatOrchestratorStageConfig } from './chat-orchestrator-runtime'
 
 import { chunkTtsInput } from '@proj-airi/pipelines-audio'
+import { getDefinedProvider } from '@proj-airi/provider-inference'
 import { ContextUpdateStrategy } from '@proj-airi/server-shared/types'
 import { chat } from '@xsai/text-chat'
 import { responses } from '@xsai/text-responses'
@@ -470,39 +471,75 @@ describe('createChatOrchestratorRuntime', () => {
     expect(JSON.stringify(turns)).toContain('third input')
   })
 
-  it('sends an earlier reply back with the cues the runtime accepted and keeps the stored reply as written', async () => {
+  it.each([
+    {
+      protocol: 'chat-completions',
+      providerId: 'openai-compatible',
+      eventsOf: (text: string) => [{ choices: [{ index: 0, delta: { content: text }, finish_reason: 'stop' }] }],
+    },
+    {
+      protocol: 'messages',
+      providerId: 'anthropic',
+      eventsOf: (text: string) => [
+        { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'test', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ],
+    },
+    {
+      protocol: 'responses',
+      providerId: 'openai-compatible',
+      eventsOf: (text: string) => {
+        const item = { type: 'message', id: 'msg-1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] }
+        return [
+          { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: text },
+          { type: 'response.output_item.done', output_index: 0, item },
+          { type: 'response.completed', response: { status: 'completed', output: [item], usage: null } },
+        ]
+      },
+    },
+  ] as const)('sends an earlier reply back over $protocol with the cues the runtime accepted and keeps the stored reply as written', async ({ protocol, providerId, eventsOf }) => {
     const harness = createHarness()
     const replies = ['<|ACT happy|> Well formed.', '[ACT happy] Bracketed. [DELAY 1s]', 'Third.']
-    harness.stream.mockImplementation(async (_model, _provider, _context, options) => {
-      const text = replies[harness.stream.mock.calls.length - 1]!
-      const [turn] = chatMessagesToTurns([{ role: 'assistant', content: text }])
-      if (turn?.type !== 'assistant')
-        throw new Error('Expected assistant turn')
-      // A live generation stores the provider's own messages beside the portable content.
-      turn.rounds[0]!.continuation = { protocol: 'chat-completions', version: 2, scope: 'scope', data: [{ role: 'assistant', content: text }] }
-      await options?.onStreamEvent?.({ type: 'text-delta', text })
-      await options?.onGeneratedTurn?.(turn)
-      await options?.onStreamEvent?.({ type: 'finish' })
+    interface WireMessage { role?: string, content: string | { text: string }[] }
+    const bodies: { messages?: WireMessage[], input?: WireMessage[] }[] = []
+    const textOf = ({ content }: WireMessage) => typeof content === 'string' ? content : content.map(part => part.text).join('')
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const text = replies[bodies.length]!
+      bodies.push(JSON.parse(await new Request(input, init).text()))
+      return new Response(eventsOf(text).map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
     })
-    for (const input of ['one', 'two', 'three'])
-      await harness.runtime.ingest(input, { model: 'gpt-test', chatProvider: provider })
-
-    // Both projections of the same history: the provider's own messages, and the portable content another provider gets.
-    for (const scope of ['scope', undefined]) {
-      const requests = harness.stream.mock.calls.map(call => conversationToChatMessages(call[2], true, scope))
-      const repliesSent = requests.map(messages => messages.filter(message => message.role === 'assistant').map(message => message.content))
-      expect(repliesSent).toEqual([
-        [],
-        ['<|ACT happy|> Well formed.'],
-        ['<|ACT happy|> Well formed.', '<|ACT happy|> Bracketed. '],
-      ])
-      // Each request repeats the one before it byte for byte, so a provider prompt cache keeps its prefix.
-      expect(requests[2]!.slice(0, requests[1]!.length)).toEqual(requests[1])
+    try {
+      const chatProvider = await getDefinedProvider(providerId)!.createProvider({ api: protocol, apiKey: 'test-key', baseUrl: 'https://example.com/v1/' })
+      if (!('generation' in chatProvider))
+        throw new Error('Expected a chat provider')
+      harness.stream.mockImplementation((model, chatProvider, conversation, options) => streamFrom({ model, chatProvider, conversation, options }))
+      for (const input of ['one', 'two', 'three'])
+        await harness.runtime.ingest(input, { model: 'test', chatProvider })
+    }
+    finally {
+      fetchMock.mockRestore()
     }
 
+    const sent = [
+      [],
+      ['<|ACT happy|> Well formed.'],
+      ['<|ACT happy|> Well formed.', '<|ACT happy|> Bracketed. '],
+    ]
+    // The provider's own messages, in the body that reaches it.
+    expect(bodies.map(body => (body.messages ?? body.input ?? []).filter(message => message.role === 'assistant').map(textOf))).toEqual(sent)
+    // The portable content that another provider gets.
+    const portable = harness.stream.mock.calls.map(call => conversationToChatMessages(call[2]))
+    expect(portable.map(messages => messages.filter(message => message.role === 'assistant').map(message => message.content))).toEqual(sent)
+    // Each request repeats the one before it byte for byte, so a provider prompt cache keeps its prefix.
+    expect(portable[2]!.slice(0, portable[1]!.length)).toEqual(portable[1])
+
     const stored = harness.sessionMessages['session-1'].filter(message => message.role === 'assistant')
-    expect(stored.map(message => message.generationTranscript?.rounds[0]?.content)).toEqual(replies.map(text => [{ type: 'text', text }]))
-    expect(stored.map(message => message.generationTranscript?.rounds[0]?.continuation?.data)).toEqual(replies.map(text => [{ role: 'assistant', content: text }]))
+    expect(stored.map(message => message.generationTranscript?.rounds[0]?.content)).toMatchObject(replies.map(text => [{ type: 'text', text }]))
+    expect(stored.map(message => message.generationTranscript?.rounds[0]?.continuation)).toMatchObject(replies.map(text => ({ protocol, data: [{ role: 'assistant', content: [{ type: 'text', text }] }] })))
     expect(stored.map(message => message.content)).toEqual([' Well formed.', ' Bracketed. ', 'Third.'])
   })
 
