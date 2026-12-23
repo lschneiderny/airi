@@ -1,10 +1,11 @@
+import type { Foot } from '@proj-airi/motion-driver-humanoid/foot-contact'
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
 import type { Bone } from 'three'
 
 import type { FootContactInput } from './feet'
 
 import { Quaternion, Vector3 } from 'three'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { MMDFootContact } from './feet'
 import { bodyFixture } from './fixture'
@@ -290,4 +291,135 @@ it('lets the pelvis down into the standing reach as the gait fades, not in one f
   // The gait's reach holds the pelvis 0.008 L higher; the fade ends at the standing height.
   expect(walking - standing).toBeGreaterThan(0.006 * length)
   expect(heights.at(-1)!).toBeCloseTo(standing, 4)
+})
+
+/**
+ * The body's stage order around standing acting, with stand-ins for Natural and the standing library. Natural's stance
+ * rolls the lower body while she holds any of her standing. The planner plans. The library then rolls it further and
+ * moves its own hips translation bone (`center ?? groove`) from the clean pose, blended by its eased share, as
+ * `MMDLibraryBody` does after the foot stage. The legs seat on the final hips. `share` is the body's linear `libraryOwn`.
+ * Positive rolls raise the hip on the `raised` side; the other foot stands on its ball.
+ */
+function libraryStanding(groove: boolean, raised: Foot) {
+  const fixture = bodyFixture(0, Math.PI, { toes: true, toeIk: true, groove })
+  const pose = new MMDBodyPose(fixture.mmd, fixture.rig)
+  const feet = new MMDFootContact(pose)
+  fixture.pipeline.poseStages.length = 0
+  fixture.pipeline.surfaceStages.length = 0
+  const lowerBody = fixture.bone('下半身')
+  const plannerBone = fixture.rig.hipsTranslation.groove ?? fixture.rig.hipsTranslation.center
+  const libraryBone = fixture.rig.hipsTranslation.center ?? fixture.rig.hipsTranslation.groove
+  const roll = new Vector3(0, 0, raised === 'left' ? 1 : -1)
+  const state = { share: 1, naturalRoll: 0.2, libraryRoll: 0.4, duck: 1 }
+  const eased = (share: number) => share * share * (3 - 2 * share)
+  const offset = new Vector3()
+  const samples: Array<{ errorL: number, errorR: number, pelvisY: number, knee: number }> = []
+  fixture.pipeline.poseStages.push(
+    { id: 'body-torso', run: (context) => {
+      lowerBody.quaternion.setFromAxisAngle(roll, state.share < 1 ? state.naturalRoll : 0)
+      pose.translate(plannerBone, context.clean, offset)
+    } },
+    { id: 'foot-contact', run: (context) => {
+      feet.plan(context, { offset, duck: state.duck, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null, footPitch: { left: raised === 'left' ? 0 : -0.2, right: raised === 'left' ? -0.2 : 0 }, libraryShare: state.share })
+    } },
+    { id: 'library', run: (context) => {
+      const own = eased(state.share)
+      lowerBody.quaternion.slerp(new Quaternion().setFromAxisAngle(roll, state.libraryRoll), own)
+      const bone = fixture.bone(libraryBone!)
+      const before = bone.position.clone()
+      pose.translate(libraryBone, context.clean, new Vector3(), false)
+      bone.position.lerpVectors(before, bone.position, own)
+      bone.updateWorldMatrix(true, true)
+    } },
+    { id: 'foot-seat', run: context => feet.seat(context, libraryBone === plannerBone ? eased(state.share) : 0) },
+  )
+  fixture.pipeline.surfaceStages.push({ id: 'measure', run: () => {
+    const { errorL, errorR } = feet.measure()
+    samples.push({ errorL, errorR, pelvisY: lowerBody.getWorldPosition(new Vector3()).y, knee: fixture.bone(raised === 'left' ? '左ひざ' : '右ひざ').quaternion.angleTo(new Quaternion()) })
+  } })
+  const frames = (count: number) => {
+    for (let frame = 0; frame < count; frame++)
+      fixture.pipeline.step(1 / 60)
+  }
+  return { state, frames, samples }
+}
+
+describe.each([
+  [true, 'left'],
+  [true, 'right'],
+  [false, 'left'],
+  [false, 'right'],
+] as const)('hips the standing library poses after the plan, groove bone %s, %s hip raised (issue 513)', (groove, raised) => {
+  it('keeps both planted feet on target at full share and as the share leaves and returns to it', () => {
+    const run = libraryStanding(groove, raised)
+    run.frames(120)
+    // A take-back and hand-over as on macOS: the share drops from 1 by 0.037 a frame and comes back.
+    for (const share of [0.963, 0.926, 0.963, 1]) {
+      run.state.share = share
+      run.frames(1)
+    }
+    run.frames(30)
+    const shown = run.samples.slice(60)
+    for (const [index, sample] of shown.entries()) {
+      // Checked only before the library, the raised side's ankle hung 0.24 (groove) and 0.39 (center only) over its target.
+      expect(sample.errorL).toBeLessThan(0.005)
+      expect(sample.errorR).toBeLessThan(0.005)
+      if (index > 0) {
+        expect(Math.abs(sample.pelvisY - shown[index - 1].pelvisY)).toBeLessThan(0.02)
+        expect(Math.abs(sample.knee - shown[index - 1].knee)).toBeLessThan(0.05)
+      }
+    }
+  })
+
+  it('lets the pelvis back up over the planner\'s recovery once the library lowers the hip, not in one frame', () => {
+    const run = libraryStanding(groove, raised)
+    run.frames(120)
+    const low = run.samples.at(-1)!.pelvisY
+    run.state.libraryRoll = 0
+    run.frames(1)
+    const first = run.samples.at(-1)!.pelvisY - low
+    run.frames(120)
+    const total = run.samples.at(-1)!.pelvisY - low
+    expect(total).toBeGreaterThan(0.1)
+    expect(first).toBeLessThan(total * 0.2)
+  })
+
+  it('keeps the pelvis and knees continuous where Natural raises the hip more than the library, through 1 and through 0', () => {
+    const run = libraryStanding(groove, raised)
+    run.state.naturalRoll = 0.4
+    run.state.libraryRoll = 0.2
+    run.frames(120)
+    // A take-back and hand-over at full share, then a let-go to 0 over 0.5 s, a small share and back, and up to 1.
+    const shares = [0.967, 1, ...Array.from({ length: 30 }, (_, i) => 1 - (i + 1) / 30), 0.05, 0, 0.05, ...Array.from({ length: 30 }, (_, i) => (i + 1) / 30)]
+    for (const share of shares) {
+      run.state.share = share
+      run.frames(1)
+    }
+    run.frames(30)
+    const shown = run.samples.slice(119)
+    for (const [index, sample] of shown.entries()) {
+      expect(sample.errorL).toBeLessThan(0.005)
+      expect(sample.errorR).toBeLessThan(0.005)
+      if (index > 0) {
+        // Counted from Natural's hips at a share just under 1, the pelvis stepped 0.19 and the knee 11 degrees.
+        expect(Math.abs(sample.pelvisY - shown[index - 1].pelvisY)).toBeLessThan(0.02)
+        expect(Math.abs(sample.knee - shown[index - 1].knee)).toBeLessThan(0.05)
+      }
+    }
+  })
+
+  it('adds no drop while a clip owns the pelvis, so none shows when it lets go', () => {
+    const released = (clipFrames: number) => {
+      const run = libraryStanding(groove, raised)
+      run.state.duck = 0
+      run.state.libraryRoll = 0.4
+      run.frames(clipFrames)
+      run.state.duck = 1
+      run.state.libraryRoll = 0
+      run.frames(1)
+      return run.samples.at(-1)!.pelvisY
+    }
+    // Held by the clip, the hips stand above the planned drop. Read as a shortfall, that added a drop the release showed.
+    expect(released(60)).toBeCloseTo(released(0), 6)
+  })
 })

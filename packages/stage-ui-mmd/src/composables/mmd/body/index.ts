@@ -331,7 +331,7 @@ export class MMDBody {
           root: { x: this.rootX, z: this.rootZ, yaw: this.rootYaw },
           gait: this.gait && this.gait.weight > 0 ? this.gait : null,
           footPitch: this.performer?.footPitch,
-          hipsPosed: this.libraryOwn < 1,
+          libraryShare: this.libraryOwn,
         })
         if (center && before) {
           center.quaternion.copy(before)
@@ -381,7 +381,11 @@ export class MMDBody {
           this.performer.clearDrawnArms(this.performer.readTrunk(null, this.drawnTrunk), this.drawnArms)
       } },
       // The legs seat on the planned feet from the hips as every writer before this left them, the library's last (issue 448).
-      { id: 'foot-seat', run: context => this.feet.seat(context) },
+      // On a rig without a groove bone the library moves the bone foot contact lowered; the seat restores that share.
+      { id: 'foot-seat', run: (context) => {
+        const moved = this.library?.hipsTranslation
+        this.feet.seat(context, moved && moved.bone === (rig.hipsTranslation.groove ?? rig.hipsTranslation.center) ? moved.weight : 0)
+      } },
       { id: 'eyes', run: (context) => {
         const clean = this.frameClean ?? context.clean
         if (!this.input?.enabled)
