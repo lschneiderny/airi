@@ -6,7 +6,7 @@ import { flushAllClientStorage, getBootProfileId, getProfileSettingValue, profil
 import { createOpenCodeGoDesktopProvider } from '@proj-airi/stage-ui/libs/providers/providers/opencode-go/index'
 import { defineProvider } from '@proj-airi/stage-ui/libs/providers/providers/registry'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
-import { createPinia } from 'pinia'
+import { createPinia, disposePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { page } from 'vitest/browser'
@@ -32,7 +32,12 @@ beforeEach(async () => {
   await resetClientStorageForTesting()
 })
 
+let mounted: ReturnType<typeof createPinia>[] = []
+
 afterEach(() => {
+  // The page validates a saved key half a second later, also after it closed. Its store must not write into the next test.
+  mounted.forEach(disposePinia)
+  mounted = []
   vi.restoreAllMocks()
   localStorage.clear()
 })
@@ -78,6 +83,7 @@ async function mountSettings(retainedKey?: string) {
     bodies.delete(requestId)
   })
   const pinia = createPinia()
+  mounted.push(pinia)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
   await router.push('/')
   await router.isReady()
