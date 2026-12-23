@@ -156,6 +156,11 @@ export interface MMDLibraryBody {
    */
   readonly armWeights: Readonly<Record<'left' | 'right', number>>
   /**
+   * The share by which the last `run` posed the hips, 0 to 1, by her standing or by an act. It turns them by this share
+   * even on a rig where it moves no translation bone.
+   */
+  readonly hipsWeight: number
+  /**
    * The bone the last `run` moved the hips translation on, and the share it moved there, 0 to 1: the share of what
    * earlier stages wrote to that bone it replaced. Weight 0 when it moved none.
    */
@@ -425,6 +430,9 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     toLibrary,
     diagnostics,
     armWeights,
+    get hipsWeight() {
+      return weights.get('hips') ?? 0
+    },
     hipsTranslation,
   }
 }

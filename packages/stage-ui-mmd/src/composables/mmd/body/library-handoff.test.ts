@@ -87,6 +87,7 @@ describe('mMD standing acting from the library', () => {
       toLibrary: () => [0, 0, 0],
       diagnostics: { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() },
       armWeights,
+      hipsWeight: 0,
       hipsTranslation: { bone: null, weight: 0 },
     }
     body.attachLibrary(stub)
@@ -110,11 +111,13 @@ describe('mMD standing acting from the library', () => {
   })
 
   it.each([
-    [true, 'left'],
-    [true, 'right'],
-    [false, 'left'],
-    [false, 'right'],
-  ] as const)('keeps the pelvis and knees continuous while an act holds the hips past her standing share, groove bone %s, %s hip raised (issue 542)', (groove, raised) => {
+    [true, 'left', true],
+    [true, 'right', true],
+    [false, 'left', true],
+    [false, 'right', true],
+    // A rig whose hips the library turns but cannot move.
+    [true, 'left', false],
+  ] as const)('keeps the pelvis and knees continuous while an act holds the hips past her standing share, groove bone %s, %s hip raised, hips moved %s (issue 542)', (groove, raised, moves) => {
     const { mmd, rig, pipeline, body, bone, input, setInput } = bodyFixture(0, Math.PI, { toes: true, toeIk: true, groove })
     const pose = new MMDBodyPose(mmd, rig)
     const axis = new Vector3(0, 0, raised === 'left' ? 1 : -1)
@@ -126,12 +129,17 @@ describe('mMD standing acting from the library', () => {
       hips.updateWorldMatrix(false, true)
     } })
     let act = 0
+    let hipsWeight = 0
     const hipsTranslation = { bone: translator, weight: 0 }
     body.attachLibrary({
       run: ({ clean }, { own }) => {
         const weight = Math.max(own, act)
-        hipsTranslation.weight = weight
+        hipsWeight = weight
         hips.quaternion.slerp(new Quaternion().setFromAxisAngle(axis, 0.2), weight)
+        hips.updateWorldMatrix(false, true)
+        if (!moves)
+          return
+        hipsTranslation.weight = weight
         const center = bone(translator!)
         const before = center.position.clone()
         pose.translate(translator, clean, new Vector3(), false)
@@ -148,6 +156,9 @@ describe('mMD standing acting from the library', () => {
       toLibrary: () => [0, 0, 0],
       diagnostics: { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() },
       armWeights: { left: 0, right: 0 },
+      get hipsWeight() {
+        return hipsWeight
+      },
       hipsTranslation,
     })
     const samples: Array<{ share: number, act: number, pelvisY: number, knees: number[], error: number }> = []

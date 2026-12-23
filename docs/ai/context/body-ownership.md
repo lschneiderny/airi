@@ -286,7 +286,7 @@ Slot names resolve to model morph names through `createMorphController` (`packag
    - `body-head`;
    - `body-arms`;
    - `library`, the library performer's standing ownership of the hips, trunk and head, and its acts;
-   - `foot-seat`, which lowers the pelvis further where a planted leg cannot reach its target from the hips as `library` left them (while her standing share is above 0, or the library held the hips in the previous frame, `foot-contact` does not check that reach), then seeds and aims each leg and writes the leg IK goals that `foot-contact` planned;
+   - `foot-seat`, which lowers the pelvis further where a planted leg cannot reach its target from the hips as `library` left them (while her standing share is above 0, or the library posed the hips with any weight in the previous frame, `foot-contact` does not check that reach), then seeds and aims each leg and writes the leg IK goals that `foot-contact` planned;
    - `eyes`;
    - `classic-gaze`;
    - `classic-face`;

@@ -123,7 +123,7 @@ export interface FootContactInput {
    */
   footPitch?: Readonly<Record<Foot, number>>
   /**
-   * The larger of this frame's standing share and the hips weight the library held in the previous frame. The library
+   * The larger of this frame's standing share and the library's hips pose weight in the previous frame. The library
    * poses after this stage, so an act's own weight arrives a frame late: an act that starts at zero standing share still
    * gets the early reach check on its first frame, and skips it on the frame it releases. Above 0 the early check is
    * skipped. `seat` checks the reach from the posed hips on both frames. Omitted, 0.
