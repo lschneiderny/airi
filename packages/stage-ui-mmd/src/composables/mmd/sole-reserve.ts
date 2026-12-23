@@ -1,4 +1,3 @@
-import type { HumanoidBoneName } from '@proj-airi/motion-driver-humanoid/types'
 import type { SkinnedMesh } from 'three'
 
 import type { BoundsVec3 } from './camera-bounds'
@@ -21,7 +20,8 @@ export interface SoleReserveBone {
   appendParent: number
 }
 
-export interface SoleReserveInput {
+/** The bones {@link footBoneTest} starts from, as indices into `bones`. */
+export interface FootBonesInput {
   /** Every bone of the skeleton, in the bind pose. */
   bones: readonly SoleReserveBone[]
   /** The mapped ankle bones. */
@@ -32,35 +32,24 @@ export interface SoleReserveInput {
   knees: readonly number[]
   /** Other bones the rig says drive a foot: its leg and toe IK bones and their targets. */
   footDrivers: readonly number[]
+}
+
+export interface SoleReserveInput extends FootBonesInput {
   /** Every vertex in the bind pose, with the bone that weighs most on it. */
   vertices: Iterable<{ position: BoundsVec3, bone: number }>
 }
 
 /**
- * How far below the stage's foot baseline, the lowest ankle or toe joint, her drawn soles may reach, in model units.
- *
- * Use when:
- * - Placing the floor row for an MMD model, whose baseline is a joint and not the surface of her soles
- *
- * Expects:
- * - Bind-pose positions in one space. A vertex belongs to a foot when its heaviest bone is a mapped ankle or toe, a bone
- *   on one of those joints, a leg or toe IK bone or target, a bone that copies one of these by append transform (a
- *   deformation copy such as 足首D), or a descendant of any of them. A skirt or hem bone beside the ankle is none of
- *   those, whatever its position; a cloth bone placed exactly on an ankle joint would still count
- *
- * Returns:
- * - The depth of the lowest foot vertex below the baseline, plus {@link TOE_PITCH_ALLOWANCE} times the farthest
- *   horizontal reach of a foot vertex from its nearest ankle. 0 without ankles or foot vertices
+ * Whether a bone moves a foot: a mapped ankle or toe, a bone on one of those joints, a foot driver, a bone that copies
+ * one of these by append transform (a deformation copy such as 足首D), or a descendant of any of them. A skirt or hem
+ * bone beside the ankle is none of those; a cloth bone placed exactly on an ankle joint would still count.
  */
-export function resolveSoleReserve(input: SoleReserveInput): number {
+export function footBoneTest(input: FootBonesInput): (bone: number) => boolean {
   const { bones } = input
   const ankles = input.ankles.map(i => bones[i]!.position)
-  if (ankles.length === 0)
-    return 0
   const joints = [...ankles, ...input.toes.map(i => bones[i]!.position)]
-  const baselineY = Math.min(...joints.map(p => p[1]))
   const knees = input.knees.map(i => bones[i]!.position)
-  const shin = knees.length > 0
+  const shin = knees.length > 0 && ankles.length > 0
     ? Math.min(...ankles.map(ankle => Math.min(...knees.map(knee => distance(ankle, knee)))))
     : 0
   const tolerance = SAME_JOINT_SHIN_FRACTION * shin
@@ -83,6 +72,30 @@ export function resolveSoleReserve(input: SoleReserveInput): number {
     isFoot.set(i, result)
     return result
   }
+  return footBone
+}
+
+/**
+ * How far below the stage's foot baseline, the lowest ankle or toe joint, her drawn soles may reach, in model units.
+ *
+ * Use when:
+ * - Placing the floor row for an MMD model, whose baseline is a joint and not the surface of her soles
+ *
+ * Expects:
+ * - Bind-pose positions in one space. A vertex belongs to a foot when its heaviest bone passes {@link footBoneTest}
+ *
+ * Returns:
+ * - The depth of the lowest foot vertex below the baseline, plus {@link TOE_PITCH_ALLOWANCE} times the farthest
+ *   horizontal reach of a foot vertex from its nearest ankle. 0 without ankles or foot vertices
+ */
+export function resolveSoleReserve(input: SoleReserveInput): number {
+  const { bones } = input
+  const ankles = input.ankles.map(i => bones[i]!.position)
+  if (ankles.length === 0)
+    return 0
+  const joints = [...ankles, ...input.toes.map(i => bones[i]!.position)]
+  const baselineY = Math.min(...joints.map(p => p[1]))
+  const footBone = footBoneTest(input)
 
   let sole = Number.POSITIVE_INFINITY
   let reach = 0
@@ -104,16 +117,19 @@ export interface SoleReservePmxBone {
   ik?: { target: number }
 }
 
+/** The rig fields that name her feet. */
+export type FootRig = Pick<MMDRigProfile, 'bones' | 'legIk' | 'toeIk'>
+
 /**
- * {@link resolveSoleReserve} for a loaded PMX mesh, from its bind pose.
+ * The foot bones of a loaded PMX mesh, for one foot or both.
  *
  * Expects:
  * - `rig` is the mesh's rig profile and `pmxBones` its PMX bones, in skeleton order
  */
-export function measureSoleReserve(mesh: SkinnedMesh, rig: Pick<MMDRigProfile, 'bones' | 'legIk' | 'toeIk'>, pmxBones: readonly SoleReservePmxBone[]): number {
+export function readFootBones(mesh: SkinnedMesh, rig: FootRig, pmxBones: readonly SoleReservePmxBone[], sides: readonly ('left' | 'right')[] = ['left', 'right']): FootBonesInput {
   const skeleton = mesh.skeleton
   const index = new Map(skeleton.bones.map((bone, i) => [bone.name, i]))
-  const skeletonBones = skeleton.bones.map((bone, i): SoleReserveBone => {
+  const bones = skeleton.bones.map((bone, i): SoleReserveBone => {
     const e = skeleton.boneInverses[i]!.clone().invert().elements
     const parent = bone.parent ? index.get(bone.parent.name) : undefined
     return { position: [e[12], e[13], e[14]], parent: parent ?? -1, appendParent: pmxBones[i]?.appendTransform?.parentIndex ?? -1 }
@@ -121,11 +137,24 @@ export function measureSoleReserve(mesh: SkinnedMesh, rig: Pick<MMDRigProfile, '
   const named = (names: (string | null | undefined)[]) => names
     .map(name => name == null ? undefined : index.get(name))
     .filter((i): i is number => i !== undefined)
-  const mapped = (names: HumanoidBoneName[]) => named(names.map(name => rig.bones[name]))
-  const legs = [rig.legIk.left, rig.legIk.right]
   // The leg and toe IK bones and, for a toe IK the rig names only by its controller, the target it moves.
-  const drivers = named([...legs.flatMap(leg => [leg?.ikBone, leg?.target]), rig.toeIk.left, rig.toeIk.right])
+  const drivers = named(sides.flatMap(side => [rig.legIk[side]?.ikBone, rig.legIk[side]?.target, rig.toeIk[side]]))
+  return {
+    bones,
+    ankles: named(sides.map(side => rig.bones[`${side}Foot`])),
+    toes: named(sides.map(side => rig.bones[`${side}Toes`])),
+    knees: named(sides.map(side => rig.bones[`${side}LowerLeg`])),
+    footDrivers: [...drivers, ...drivers.map(i => pmxBones[i]?.ik?.target ?? -1).filter(i => i >= 0)],
+  }
+}
 
+/**
+ * {@link resolveSoleReserve} for a loaded PMX mesh, from its bind pose.
+ *
+ * Expects:
+ * - `rig` is the mesh's rig profile and `pmxBones` its PMX bones, in skeleton order
+ */
+export function measureSoleReserve(mesh: SkinnedMesh, rig: FootRig, pmxBones: readonly SoleReservePmxBone[]): number {
   const geometry = mesh.geometry
   const position = geometry.getAttribute('position')
   const skinIndex = geometry.getAttribute('skinIndex')
@@ -144,14 +173,7 @@ export function measureSoleReserve(mesh: SkinnedMesh, rig: Pick<MMDRigProfile, '
       yield { position: [position.getX(i), position.getY(i), position.getZ(i)] as const, bone: heaviest }
     }
   }
-  return resolveSoleReserve({
-    bones: skeletonBones,
-    ankles: mapped(['leftFoot', 'rightFoot']),
-    toes: mapped(['leftToes', 'rightToes']),
-    knees: mapped(['leftLowerLeg', 'rightLowerLeg']),
-    footDrivers: [...drivers, ...drivers.map(i => pmxBones[i]?.ik?.target ?? -1).filter(i => i >= 0)],
-    vertices: vertices(),
-  })
+  return resolveSoleReserve({ ...readFootBones(mesh, rig, pmxBones), vertices: vertices() })
 }
 
 function distance(a: BoundsVec3, b: BoundsVec3) {
