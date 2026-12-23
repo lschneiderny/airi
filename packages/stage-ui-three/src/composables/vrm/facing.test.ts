@@ -1,11 +1,11 @@
 import type { VRMHumanBoneName } from '@pixiv/three-vrm-core'
 import type { Vector3Tuple } from 'three'
 
-import { AnimationMixer, Vector3 } from 'three'
+import { AnimationMixer, Object3D, Vector3 } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { loadVrm } from './core'
-import { turnForStage, turnForWindow } from './facing'
+import { pointAhead, turnForStage, turnForWindow } from './facing'
 import { useVRMLoader } from './loader'
 import { VRMMotion } from './motion'
 
@@ -132,4 +132,39 @@ describe.each(['VRM 0.x', 'VRM 1.0', 'VRM 1.0 with look-at'] as const)('the faci
       expectFront(front(), WINDOW_FRONT[body][yaw])
     }
   })
+})
+
+it.each(['VRM 0.x', 'VRM 1.0 with look-at'] as const)('rests the eyes of a %s ahead of her body as she stands, turns and walks on the stage', async (body) => {
+  const { vrm, group, front } = await load(body)
+  const motion = new VRMMotion(vrm, new AnimationMixer(vrm.scene))
+  await motion.setMode('natural')
+  turnForStage(group, vrm)
+  const lookAt = vrm.lookAt!
+  lookAt.target = new Object3D()
+  // Far along a row of displays, where a point that follows only her heading lies 31 degrees aside.
+  motion.place(60)
+  /** The widest eye turn, in degrees from straight ahead of the head, over the last second of `seconds`. */
+  const play = (seconds: number) => {
+    let widest = 0
+    for (let frame = 0; frame < seconds * 60; frame++) {
+      motion.update(1 / 60)
+      pointAhead(vrm, 1.5, lookAt.target!.position)
+      vrm.humanoid.update()
+      lookAt.update(1 / 60)
+      if (frame >= (seconds - 1) * 60)
+        widest = Math.max(widest, Math.abs(lookAt.yaw))
+    }
+    return widest
+  }
+
+  expect(play(3)).toBeLessThan(5)
+  expect(front().z).toBeGreaterThan(0.9)
+  motion.setTravel({ goal: null, facing: Math.PI / 2 })
+  expect(play(6)).toBeLessThan(5)
+  expect(front().x).toBeGreaterThan(0.9)
+  motion.setTravel({ goal: { x: 0, urgency: 0.5 }, facing: 0 })
+  // The walk turns her head on her body by itself, so only a look over her shoulder fails here.
+  expect(play(8)).toBeLessThan(20)
+  expect(front().x).toBeLessThan(-0.7)
+  expect(motion.travelRoot.mode).not.toBe('idle')
 })

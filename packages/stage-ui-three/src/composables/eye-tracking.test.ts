@@ -114,7 +114,7 @@ describe('useVRMEyeFocusFor', () => {
         screenBoundingBox: () => ({ top: 0, left: 0, width: 1920, height: 1080 }),
         source: () => source,
         trackingMode: () => 'mouse',
-      }).value
+      }).value!
       const stage = focusThrough(stageCamera, calibration)
       const before = focusThrough(perspective)
       expect(stage.x).toBeCloseTo(before.x, 9)
@@ -139,5 +139,22 @@ describe('useVRMEyeFocusFor', () => {
     applyStageCamera(stageCamera, calibration)
     expect(focusOn(calibration)).toEqual(stageCamera.position)
     expect(focusOn()).toEqual(new Vector3(0.1, 1.4, -2))
+  })
+
+  it('has no target on the desktop stage and the fixed default in the window when nothing holds her gaze', async () => {
+    const { useVRMEyeFocusFor } = await import('./eye-tracking')
+    const calibration = calibrateCamera({ workArea: { width: 1920, height: 1080 }, modelHeight: 1.6, characterHeightDip: 560, floorRowDip: 1072 })
+    const defaultLookAt = new Vector3(0, 1.4, -100)
+    const focusOn = (trackingMode: 'none' | 'mouse', source: { x: number, y: number } | null, stage?: typeof calibration) => useVRMEyeFocusFor({
+      cameraPosition: () => ({ x: 0, y: 1.4, z: -2 }),
+      context: () => ({ raycaster: new Raycaster(), camera: new PerspectiveCamera(), defaultLookAt, calibration: stage }),
+      screenBoundingBox: () => ({ top: 0, left: 0, width: 1920, height: 1080 }),
+      source: () => source,
+      trackingMode: () => trackingMode,
+    }).value
+
+    expect(focusOn('none', { x: 300, y: 300 }, calibration)).toBeNull()
+    expect(focusOn('mouse', null, calibration)).toBeNull()
+    expect(focusOn('none', { x: 300, y: 300 })).toBe(defaultLookAt)
   })
 })

@@ -33,3 +33,14 @@ export function turnForWindow(group: Object3D, vrm: VRMCore, yaw: number): void 
 export function turnForStage(group: Object3D, vrm: VRMCore): void {
   group.rotation.set(0, facingFlip(vrm) ? Math.PI : 0, 0)
 }
+
+/** How far ahead of her body `pointAhead` lies, in model units: as far as the window's fixed point lies from its origin. */
+const AHEAD_REACH = 100
+
+/**
+ * The point far ahead of her body at world height `height`, written to `out`. Her body is `vrm.scene`, which her travel
+ * moves and turns, so read it again after each frame's motion.
+ */
+export function pointAhead(vrm: VRMCore, height: number, out: Vector3): Vector3 {
+  return vrm.scene.localToWorld(out.set(0, 0, facingFlip(vrm) ? -AHEAD_REACH : AHEAD_REACH)).setY(height)
+}

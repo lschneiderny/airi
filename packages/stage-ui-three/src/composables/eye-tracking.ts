@@ -11,6 +11,7 @@ import { computed, toValue } from 'vue'
 interface VRMWorldContext {
   raycaster: Raycaster
   camera: PerspectiveCamera
+  /** Where the classic window aims with nothing to look at: a fixed point past its camera. */
   defaultLookAt: Vector3
   /**
    * The desktop stage camera's calibration. Its camera draws orthographically, so the cursor's line of sight comes from
@@ -37,7 +38,8 @@ export interface VRMEyeFocusSource {
  * - Screen bounds are in the same client coordinate space as the source.
  *
  * Returns:
- * - A computed Three.js vector suitable for VRM eye focus updates.
+ * - A computed Three.js vector suitable for VRM eye focus updates, or null on the desktop stage with nothing to look at:
+ *   her body turns and walks there, so neutral is ahead of her (`pointAhead`) and no fixed point can stand for it.
  */
 export function useVRMEyeFocusFor(options: {
   cameraPosition: MaybeRefOrGetter<Vec3>
@@ -46,7 +48,7 @@ export function useVRMEyeFocusFor(options: {
   source: MaybeRefOrGetter<VRMEyeFocusSource | null | undefined>
   trackingMode: MaybeRefOrGetter<TrackingMode>
 }) {
-  const focusPos = computed<Vector3>(() => {
+  const focusPos = computed<Vector3 | null>(() => {
     const trackingMode = toValue(options.trackingMode)
     const ctx = toValue(options.context)
     if (trackingMode === 'camera') {
@@ -54,9 +56,10 @@ export function useVRMEyeFocusFor(options: {
       return new Vector3(cameraPosition.x, cameraPosition.y, cameraPosition.z)
     }
 
+    const neutral = ctx.calibration ? null : ctx.defaultLookAt
     const trackingSource = toValue(options.source)
     if (trackingMode === 'none' || !trackingSource)
-      return ctx.defaultLookAt
+      return neutral
     const screen = toValue(options.screenBoundingBox)
     if (trackingMode === 'mouse') {
       if (ctx.calibration)
@@ -70,7 +73,7 @@ export function useVRMEyeFocusFor(options: {
       )
       return castedPos
     }
-    return ctx.defaultLookAt
+    return neutral
   })
 
   return focusPos
