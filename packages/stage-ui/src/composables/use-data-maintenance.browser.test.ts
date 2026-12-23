@@ -1542,20 +1542,33 @@ it.each(['the archived chat is deleted', 'the list of chats does not save'] as c
     onError(() => settled.resolve())
   })
   let archived: Promise<unknown> | undefined
+  let pinned: Promise<unknown> | undefined
   vi.spyOn(sessions, 'ensureCharacterSession').mockImplementationOnce(async (characterId) => {
     const found = await ensureCharacterSession(characterId)
     await archived
-    if (event === 'the archived chat is deleted')
+    if (event === 'the archived chat is deleted') {
       await sessions.deleteSession(sessionId)
-    else
-      vi.spyOn(chatSessionsRepo, 'saveIndex').mockRejectedValueOnce(new Error('The storage failed'))
+      return found
+    }
+    // A pin that comes while the move is written stays. It saves the list first, and then the save of the move fails.
+    const saveIndex = chatSessionsRepo.saveIndex
+    vi.spyOn(chatSessionsRepo, 'saveIndex').mockImplementationOnce(saveIndex).mockRejectedValueOnce(new Error('The storage failed'))
+    const saveMovedCard = chatSessionsRepo.saveMovedCard
+    vi.spyOn(chatSessionsRepo, 'saveMovedCard').mockImplementationOnce(async (...args) => {
+      const result = await saveMovedCard(...args)
+      pinned = sessions.setSessionPinned(target, true)
+      await vi.waitFor(() => expect(sessions.sessionMetas[target]?.pinnedAt).toBeDefined())
+      return result
+    })
     return found
   })
 
   archived = sessions.setSessionsArchived([sessionId], true)
   await settled.promise
 
+  await pinned
   const moved = event === 'the list of chats does not save'
+  expect(sessions.sessionMetas[target]?.pinnedAt !== undefined).toBe(moved)
   await vi.waitFor(() => expect(Object.keys(cardRuntime.held).map(key => key.split('/')[0])).toEqual(moved ? [target] : []))
   const messages = (await chatSessionsRepo.getSession(target))?.messages ?? []
   expect(messages.map(message => message.id)).toEqual(Object.keys(cardRuntime.held).map(key => key.split('/')[1]))

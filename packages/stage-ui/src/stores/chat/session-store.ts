@@ -401,8 +401,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       result = await chatSessionsRepo.saveMovedCard(sessionId, record, move)
       if (result !== 'moved')
         return
-      showSessionMeta(record.meta)
-      // A message that came meanwhile has a save of its own in the queue.
+      const latest = sessionMetas.value[sessionId]
+      if (!latest)
+        return
+      // A title, a pin, or a message that came meanwhile stays, and has a save of its own in the queue.
+      showSessionMeta({ ...latest, summary: record.meta.summary, updatedAt: record.meta.updatedAt })
       replaceSessionMessages(sessionId, [...(sessionMessages.value[sessionId] ?? []), message], { persist: false })
     })
     // The card moved already. An index that did not save is saved with the next change of a chat.
