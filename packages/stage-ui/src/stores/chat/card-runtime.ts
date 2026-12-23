@@ -33,7 +33,7 @@ import { useChatSessionStore } from './session-store'
 export type { CardPlace }
 export { cardPlaceKey }
 
-/** A line that a card reports to its conversation. The chat delivers it as a notice that the character answers. */
+/** A line that a card reports to its conversation, or that an answer gave it without a press. The chat delivers it as a notice that the character answers. */
 export interface CardReport {
   sessionId: string
   /** The name of the recipe, which the notice shows as its source. */
@@ -94,7 +94,7 @@ export function timerRepeats(timer: CardTimerView) {
   return Boolean(timer.repeats || timer.every || timer.asking)
 }
 
-/** What a card plays on the character of its session: an emotion, and the line of an answer to the card. */
+/** What a card plays on the character of its session after a press: an emotion, and the line of an answer to the card. */
 interface CardAct {
   sessionId: string
   emotion?: Emotion
@@ -641,8 +641,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
         if (found)
           reportListeners.forEach(listener => listener({ sessionId: place.sessionId, recipe: found.recipe.name, recipeId: found.recipe.id, text, mixed }))
       },
-      // No stage listens yet. A line that no press of the owner led to must go through her mind, and an act does not say
-      // whether a press led to it. A background task runs out of sight, so its cards never move the character.
+      // A background task runs out of sight, so its cards never move the character.
       act: (act) => {
         if (!sessions.sessionMetas[place.sessionId]?.task)
           actListeners.forEach(listener => listener({ sessionId: place.sessionId, ...act }))

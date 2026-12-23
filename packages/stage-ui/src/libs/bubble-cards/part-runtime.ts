@@ -89,6 +89,8 @@ export interface CardCallStart {
   operation: 'ask' | 'fetch'
   event: string
   from?: CardSource
+  /** The ask follows from a press. See `CardDispatchOptions.pressed`. */
+  pressed?: true
 }
 
 /**
@@ -130,7 +132,6 @@ interface CommittedEvent {
   changed: boolean
   report: string | undefined
   listed: ReturnType<CardScript['explainActions']> | undefined
-  missed: boolean
   toModel: boolean
   marked: boolean
 }
@@ -176,9 +177,15 @@ export interface CardPartHost {
   take: (budget: string, call: CardCall) => Promise<boolean>
   ask: (prompt: string, text: string, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
   fetch: (request: CardFetchRequest, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
-  /** `mixed` is the mark of the part after this event. The part can be over by now, so the runtime passes the mark. */
+  /**
+   * Delivers a report, or a line that no press led to. The character decides whether she answers it. `mixed` is the mark
+   * of the part after this event. The part can be over by now, so the runtime passes the mark.
+   */
   report: (text: string, mixed: boolean) => void
-  /** Shows an emotion on the character beside the chat, and says the line of an answer with its voice. */
+  /**
+   * Shows an emotion on the character beside the chat, and says the line of an answer with its voice. Only an event that
+   * follows from a press reaches it (see `CardDispatchOptions.pressed`).
+   */
   act: (act: { emotion?: Emotion, line?: string }) => void
   /**
    * Runs an event of the part in the context that runs the cards now. A released runtime hands on each event that has
@@ -226,7 +233,10 @@ export interface CardModelEffects {
  * - `endsTimer`: the event brings the refusal or the stop of a timer, so it sets no timer. A timer that the owner refused
  *   or stopped does not come back, also when the card reads the event as the time of the timer. The refusal of an ask or
  *   a fetch can set a timer, for example to try again later.
- * - `line`: the line of the answer of an ask, which the character says with the emotion of the event.
+ * - `line`: the line of the answer of an ask. After a press, the character says it with the emotion of the event.
+ * - `pressed`: the event answers an ask that follows from a press. An event of the hand is a press itself. A timer, a
+ *   fetch, and an event of the model are none, so the events after them are not pressed. What is not pressed plays
+ *   nothing on the character: its emotion drops, and its line goes out as a report does.
  * - `afterReply`: an event of the model that waited for the end of its reply. No model reads its result, so its ask and
  *   its report go out as the calls of an answer do.
  * - `fromTimer`: the event follows from a timer: the event of the timer, and its answers and refusals.
@@ -242,6 +252,7 @@ export interface CardDispatchOptions {
   quiet?: true
   endsTimer?: true
   line?: string
+  pressed?: true
   afterReply?: true
   fromTimer?: CardSource
   work?: string
@@ -432,6 +443,7 @@ export class CardPartRuntime {
     const { base, line, fromTimer, work } = options
     const quiet = options.quiet ?? false
     const afterReply = options.afterReply ?? false
+    const pressed = origin === 'hand' || (origin === 'answer' && options.pressed === true)
     // After the release, an event that starts runs in the next context. That context fires again a timer whose event did
     // not finish here, so an event of a timer writes nothing more here, and makes no call, report, or emotion.
     const handedOver = () => origin === 'wake' && this.released
@@ -553,7 +565,7 @@ export class CardPartRuntime {
       if (askCall) {
         const { prompt, name = 'answer', taken } = askCall
         if (taken)
-          this.addUse(change, requests, refusals, 'model', name, fromTimer, { kind: 'model', prompt, text, ...(handOn ? { budget: handOn.id } : {}) }, work)
+          this.addUse(change, requests, refusals, 'model', name, fromTimer, { kind: 'model', prompt, text, ...(handOn ? { budget: handOn.id } : {}), ...(pressed ? { pressed: true } : {}) }, work)
         else
           refusals.push(() => this.refuse(name, 'limit', fromTimer, false, work))
       }
@@ -584,7 +596,7 @@ export class CardPartRuntime {
         || (update !== undefined && (!isEqual(update.state, state) || text !== part.text))
         || (change.store !== undefined && !isEqual(change.store.value, stored))
       // Every origin keeps the storage, an event of the model included.
-      return { result: { effects, applied, change, requests, refusals, update, text, changed, report, listed, missed, toModel, marked }, store: effects.store }
+      return { result: { effects, applied, change, requests, refusals, update, text, changed, report, listed, toModel, marked }, store: effects.store }
     })
     if ('handedOver' in step)
       return HANDED_OVER
@@ -592,7 +604,7 @@ export class CardPartRuntime {
       return { status: 'problem', problem: step.problem, ...(step.marked ? { mixed: true } : {}) }
     if ('press' in step)
       return { status: 'done', changed: false, text: part.text, ...(afterReply ? {} : { model: { press: step.press } }), ...(step.marked ? { mixed: true } : {}) }
-    const { effects, applied, change, requests, refusals, text, changed, report, listed, missed, toModel, marked } = step
+    const { effects, applied, change, requests, refusals, text, changed, report, listed, toModel, marked } = step
     // A stop that ended a chain also removed its other members, and the card hears their stop after this event.
     for (const name of applied.stopped)
       later.push(this.dispatch({ name, value: { stopped: true } }, 'answer', { quiet: true, endsTimer: true }))
@@ -605,10 +617,13 @@ export class CardPartRuntime {
     // report has no answer, so one over the limit drops.
     if (report)
       this.host.report(report, marked)
-    // An emotion costs nothing, so every event on time shows it. A refusal or a stop is no time of the card, and a card
+    // An emotion costs nothing, so every pressed event shows it. A refusal or a stop is no time of the card, and a card
     // that reads it as one shows the emotion of that time. A line comes only with the answer of an ask, which paid for it.
-    if ((effects.act && !missed && !quiet) || line)
+    // Without a press, the character mind decides whether she speaks, so the line goes to it as a report.
+    if (pressed && ((effects.act && !quiet) || line))
       this.host.act({ ...effects.act, ...(line ? { line } : {}) })
+    else if (line)
+      this.host.report(line, marked)
     const model: CardModelEffects = {}
     if (toModel) {
       if (effects.ask && !effects.end)
@@ -705,7 +720,7 @@ export class CardPartRuntime {
       change.timers = { ...change.timers, [name]: { ...timer, repeats: true, purpose: this.host.purpose('timers') } }
       return
     }
-    change.calls = [...change.calls ?? [], { operation: use.kind === 'model' ? 'ask' : 'fetch', event, ...(from ? { from } : {}) }]
+    change.calls = [...change.calls ?? [], { operation: use.kind === 'model' ? 'ask' : 'fetch', event, ...(from ? { from } : {}), ...(use.kind === 'model' && use.pressed ? { pressed: true } : {}) }]
     requests.push(use.kind === 'model' ? signal => this.host.ask(use.prompt, use.text, signal) : signal => this.host.fetch(use.request, signal))
   }
 
@@ -718,7 +733,7 @@ export class CardPartRuntime {
       const call = change.calls?.[index]
       const request = requests[index]
       if (call && request)
-        void this.answer(work, call.operation, call.event, call.from, change.budget?.id, request)
+        void this.answer(work, call, change.budget?.id, request)
     })
   }
 
@@ -726,7 +741,7 @@ export class CardPartRuntime {
    * Waits for the answer of a call and runs it. The answer ends the work after it ran and after its refusals ran, so a
    * stop of the chain while the call is on its way drops what the answer and its refusals set.
    */
-  private async answer(work: string, operation: 'ask' | 'fetch', event: string, from: CardSource | undefined, budget: string | undefined, request: CallRequest) {
+  private async answer(work: string, { operation, event, from, pressed }: CardCallStart, budget: string | undefined, request: CallRequest) {
     const signal = this.calls.signal
     try {
       const answer = await request(signal)
@@ -734,7 +749,7 @@ export class CardPartRuntime {
         return
       const value = 'error' in answer ? { error: answer.error } : answer.value
       const line = operation === 'ask' && !('error' in answer) ? lineOf(answer.value) : undefined
-      await this.dispatch({ name: event, value }, 'answer', { ...(budget ? { budget } : { allows: [] }), ...(line ? { line } : {}), ...(from ? { fromTimer: from } : {}), work })
+      await this.dispatch({ name: event, value }, 'answer', { ...(budget ? { budget } : { allows: [] }), ...(line ? { line } : {}), ...(pressed ? { pressed } : {}), ...(from ? { fromTimer: from } : {}), work })
     }
     catch (error) {
       console.warn('[cards] The answer of a call did not run:', error)

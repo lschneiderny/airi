@@ -20,6 +20,7 @@ import { useCardRuntimeStore } from '@proj-airi/stage-ui/stores/chat/card-runtim
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
 import { useRecipeStorageStore } from '@proj-airi/stage-ui/stores/recipe-storage'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { useSituationStore } from '@proj-airi/stage-ui/stores/situation'
@@ -65,7 +66,8 @@ async function setup() {
   seedProfileSetting('card.legacy-module-defaults', modules)
   const pinia = createPinia()
   // The cards and their timers run only in a window that the coordination of the windows gives them to.
-  const synced = setupSynced({ profileId: crypto.randomUUID(), leadership: 'leader-only' })
+  const profileId = crypto.randomUUID()
+  const synced = setupSynced({ profileId, leadership: 'leader-only' })
   pinia.use(synced.pinia)
   const view = render(defineComponent({ setup() {
     useTamagotchiMcpToolsStore()
@@ -148,7 +150,7 @@ async function setup() {
     })
   }
 
-  return { pinia, chat, sessions, recipes, sessionId, waiting, admit, settle }
+  return { pinia, profileId, chat, sessions, recipes, sessionId, waiting, admit, settle }
 }
 
 const card = { source: 'card:Chess', recipeId: 'user:chess' }
@@ -331,6 +333,60 @@ describe('request origin of a turn that a card started', () => {
     }
     return { ...context, kind, fields, grant, turn, storedPart, timer: { source: 'card:Timer', recipeId: id } }
   }
+
+  // Nobody pressed the card when its timer fires, so the line that she wrote for it waits for her mind like a report.
+  it('brings the line that a timer led to before her mind once, with two windows and the chat of another character open', async () => {
+    const module = `export const cards = { board: {
+      view: () => h('p', {}, 'Board'),
+      on: event => event.name === 'arm'
+        ? { wake: { after: 1000, name: 'due' } }
+        : event.name === 'due' ? { act: { emotion: 'happy' }, ask: { prompt: 'Say that time is up.' } } : { act: { emotion: 'happy' } },
+    } }`
+    const context = await setupTimer(module, ['terminal'], [{ kind: 'model', purpose: 'Say when time is up.', allowed: true }])
+    const { pinia, profileId, sessions, sessionId, kind, turn, timer, waiting, admit } = context
+    vi.spyOn(useProviderStore(pinia), 'getChatProviderInstance').mockResolvedValue(provider)
+    const guestId = await useAiriCardStore(pinia).addCard({ name: 'Guest', version: '1.0' }, 'scratch')
+
+    // The second window follows the first one, and both show the chat of the guest.
+    const synced = setupSynced({ profileId, leadership: 'follower-only' })
+    const second = createPinia()
+    second.use(synced.pinia)
+    const view = render(defineComponent({ setup() {
+      useTamagotchiMcpToolsStore()
+      return () => h('div')
+    } }), { global: { plugins: [synced.vue, second, PiniaColada, createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })] } })
+    onTestFinished(() => {
+      useChatStore(second).dispose()
+      view.unmount()
+      disposePinia(second)
+    })
+    await useChatSessionStore(second).initialize()
+    const guestSessionId = await sessions.createSession(guestId)
+    const played = vi.fn()
+    const requested = vi.spyOn(useSituationStore(pinia), 'requestNotice')
+    const requestedInSecond = vi.spyOn(useSituationStore(second), 'requestNotice')
+    useCardRuntimeStore(pinia).onAct(played)
+    useCardRuntimeStore(second).onAct(played)
+
+    await turn(undefined, [
+      ['builtIn_showPart', { kind, data: '{}', text: 'Board' }],
+      ['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }],
+    ])
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      await options?.onStreamEvent?.({ type: 'text-delta', text: '{"line":"Time is up!"}' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    await vi.waitFor(() => expect(waiting).toHaveLength(1), { timeout: 5_000 })
+
+    expect(sessions.activeSessionId).toBe(guestSessionId)
+    expect(waiting).toMatchObject([{ sessionId, characterId: 'default', source: 'card:Timer' }])
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, keeps: ['terminal'] })
+    expect(sessions.getSessionMessages(sessionId).filter(message => message.role === 'user' && message.notice)).toMatchObject([{ content: 'Time is up!', notice: { source: 'card:Timer' } }])
+    expect(sessions.getSessionMessages(guestSessionId)).toEqual([])
+    expect(requested).toHaveBeenCalledOnce()
+    expect(requestedInSecond).not.toHaveBeenCalled()
+    expect(played).not.toHaveBeenCalled()
+  })
 
   // ROOT CAUSE:
   // A turn that a card of one recipe started could show a card of another recipe, or send it an event. The later report

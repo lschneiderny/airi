@@ -37,7 +37,7 @@ async function createPart(on: (event: CardEvent) => CardEffects) {
   const host: CardPartHost = {
     script: vi.fn(async () => ({ script })),
     read: () => ({ data: {}, text: '' }),
-    apply: async (change, work) => unless(await schedulerOf().apply(place, change, {}, work, { context: 'test' })),
+    apply: async (change, work) => unless(await schedulerOf().apply(place, change, {}, work, { context: 'test', shows: { model: { purpose: '', module: '' } } })),
     capability: () => 'missing',
     purpose: () => '',
     withStored: async use => (await use(undefined)).result,
@@ -177,5 +177,37 @@ describe('the timer of a card', () => {
 
     await scheduler.recover(timer => timer.stalled === 'failed')
     expect(events).toEqual(['start', 'due'])
+  })
+
+  // A line or an emotion that no press led to would play without her mind, also in do-not-disturb.
+  it.each([
+    { by: 'a press', start: 'ask', plays: true },
+    { by: 'a press whose ask waited for the owner', start: 'ask', waits: true, plays: true },
+    { by: 'a press whose answer asked again', start: 'ask', again: true, plays: true },
+    { by: 'a timer that a press set', start: 'set', plays: false },
+    { by: 'an event of the model', start: 'ask', origin: 'model' as const, plays: false },
+  ])('plays what follows from $by: $plays', async ({ start, origin = 'hand' as const, waits, again, plays }) => {
+    let asked = 0
+    const { book, host, runtime, scheduler } = await createPart((event) => {
+      if (event.name === 'set')
+        return { wake: { after: 1000, name: 'due' } }
+      const ask = { prompt: 'Your move?' }
+      return event.name === 'answer' ? { act: { emotion: 'happy' }, ...(again && asked === 1 ? { ask } : {}) } : { act: { emotion: 'think' }, ask }
+    })
+    vi.spyOn(host, 'capability').mockReturnValue(waits ? 'ask' : 'allowed')
+    vi.spyOn(host, 'ask').mockImplementation(async () => {
+      asked += 1
+      return { value: { line: 'Your move.' } }
+    })
+    const act = vi.spyOn(host, 'act')
+    const report = vi.spyOn(host, 'report')
+    await runtime.dispatch({ name: start }, origin, origin === 'model' ? { afterReply: true } : {})
+    if (waits)
+      await scheduler.decide('once', book.ledger.questions![0].id, async () => true)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const line = { emotion: 'happy', line: 'Your move.' }
+    expect(act.mock.calls.map(([played]) => played)).toEqual(plays ? [{ emotion: 'think' }, line, ...(again ? [line] : [])] : [])
+    expect(report.mock.calls).toEqual(plays ? [] : [['Your move.', false]])
   })
 })
