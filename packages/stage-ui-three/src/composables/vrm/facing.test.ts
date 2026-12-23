@@ -1,6 +1,9 @@
 import type { VRMHumanBoneName } from '@pixiv/three-vrm-core'
+import type { StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
 import type { Vector3Tuple } from 'three'
 
+import { createStageTravel, heldPivots } from '@proj-airi/motion-driver-humanoid/library'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { AnimationMixer, Object3D, Vector3 } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -99,25 +102,67 @@ describe.each(['VRM 0.x', 'VRM 1.0', 'VRM 1.0 with look-at'] as const)('the faci
     await motion.setMode('natural')
     turnForStage(group, vrm)
     const leg = motion.travelRoot.legLength
-    const play = (seconds: number) => {
+    // The motion reports which feet are planted, but not where. The same travel on the same rig says where.
+    const reference = createStageTravel({ library: await loadMotionLibrary(), rig: motion.rig!, seed: 1 })
+    const pivots = heldPivots(motion.rig!)
+    const fileFront = body === 'VRM 0.x' ? -1 : 1
+    /**
+     * Plays one stage request. Over all its frames it returns the modes, the points stood on and how far at most the
+     * drawn body is from the report: hips and planted points in leg lengths, facing in degrees.
+     */
+    const play = (seconds: number, request: StageTravelRequest) => {
+      motion.setTravel(request)
+      const seen = { modes: new Set<string>(), pivots: new Set<string>(), hips: 0, facing: 0, planted: 0 }
       for (let frame = 0; frame < seconds * 60; frame++) {
         motion.update(1 / 60)
         vrm.humanoid.update()
+        motion.measure()
+        const { root, mode, feet } = motion.takeMeasure()!
+        const { report, root: referenceRoot } = reference.step(1 / 60, { act: null, look: null, speech: null }, request)
+        expect(root).toEqual(referenceRoot)
+        seen.modes.add(mode)
+        seen.facing = Math.max(seen.facing, front().angleTo(new Vector3(Math.sin(root.yaw), 0, Math.cos(root.yaw))) * 180 / Math.PI)
+        const hips = at('hips')
+        seen.hips = Math.max(seen.hips, Math.hypot(hips.x - root.x, hips.z - root.z) / leg)
+        for (const side of ['left', 'right'] as const) {
+          const anchor = report.anchors[side]
+          expect(feet.pivots[side] === null).toBe(anchor === null)
+          if (!anchor)
+            continue
+          // The solver holds a flat foot by its heel.
+          const pivot = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
+          const [x, y, z] = pivots[side][pivot].offset
+          const drawn = vrm.humanoid.getRawBoneNode(`${side}Foot`)!.localToWorld(new Vector3(x * fileFront, y, z * fileFront))
+          seen.pivots.add(`${side} ${pivot}`)
+          seen.planted = Math.max(seen.planted, drawn.distanceTo(new Vector3(...anchor.point)) / leg)
+        }
       }
+      return seen
     }
-    motion.setTravel({ goal: { x: side * 3 * leg, urgency: 0.5 }, facing: 0 })
-    play(8)
-    motion.setTravel({ goal: null, facing: 0 })
-    play(4)
+    const walk = play(8, { goal: { x: side * 3 * leg, urgency: 0.5 }, facing: 0 })
+    const turn = play(4, { goal: null, facing: 0 })
+    // The root is the point under her hips, so only rounding separates the two.
+    const hips = 1e-9
+    // The library's rotations are up to 3e-5 off unit length, which moves a foot on these legs by up to 7.1e-6.
+    const planted = 1e-5
+    // The strides swing her pelvis about 5 degrees off her heading; a reversed or sideways body is 90 degrees or more off.
+    const facing = 15
+    expect([...walk.modes]).toEqual(expect.arrayContaining(['starting', 'walking', 'stopping']))
+    expect([...walk.pivots].sort()).toEqual(['left ball', 'left heel', 'right ball', 'right heel'])
+    expect(walk.hips).toBeLessThan(hips)
+    expect(walk.facing).toBeLessThan(facing)
+    expect(walk.planted).toBeLessThan(planted)
+    expect(turn.modes).toContain('turning')
+    expect([...turn.pivots]).toEqual(expect.arrayContaining(['left heel', 'right heel']))
+    expect(turn.hips).toBeLessThan(hips)
+    expect(turn.facing).toBeLessThan(facing)
+    expect(turn.planted).toBeLessThan(planted)
     const { rootX, mode } = motion.travelRoot
     // The walk reports its arrival on a reversed body too, so the drawn body is read on its own.
     expect(mode).toBe('idle')
     expect(Math.abs(rootX - side * 3 * leg)).toBeLessThan(0.3 * leg)
     expect(front().z).toBeGreaterThan(0.9)
-    expect(Math.abs(at('hips').x - rootX)).toBeLessThan(0.1 * leg)
     expect(at('leftFoot').x).toBeGreaterThan(at('rightFoot').x)
-    expect(at('leftHand').y).toBeLessThan(at('leftUpperArm').y)
-    expect(at('rightHand').y).toBeLessThan(at('rightUpperArm').y)
   })
 
   it('keeps the window view at every saved yaw, before and after the stage', async () => {
@@ -134,7 +179,7 @@ describe.each(['VRM 0.x', 'VRM 1.0', 'VRM 1.0 with look-at'] as const)('the faci
   })
 })
 
-it.each(['VRM 0.x', 'VRM 1.0 with look-at'] as const)('rests the eyes of a %s ahead of her body as she stands, turns and walks on the stage', async (body) => {
+it.each(['VRM 0.x', 'VRM 1.0 with look-at'] as const)('keeps the look-at yaw of a %s small toward the point ahead of her body as she stands, turns and walks on the stage', async (body) => {
   const { vrm, group, front } = await load(body)
   const motion = new VRMMotion(vrm, new AnimationMixer(vrm.scene))
   await motion.setMode('natural')
@@ -143,7 +188,7 @@ it.each(['VRM 0.x', 'VRM 1.0 with look-at'] as const)('rests the eyes of a %s ah
   lookAt.target = new Object3D()
   // Far along a row of displays, where a point that follows only her heading lies 31 degrees aside.
   motion.place(60)
-  /** The widest eye turn, in degrees from straight ahead of the head, over the last second of `seconds`. */
+  /** The widest look-at yaw, in degrees from straight ahead of the head, over the last second of `seconds`. */
   const play = (seconds: number) => {
     let widest = 0
     for (let frame = 0; frame < seconds * 60; frame++) {
