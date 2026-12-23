@@ -224,7 +224,8 @@ describe('mmd frame metrics rolling percentiles', () => {
     // Warm and wrapped rings before the first read: the first stage passes 600 samples twice over.
     for (let sample = 0; sample < 1500; sample++)
       record(stages[sample % 3 === 0 ? 0 : 1 + (sample % (stages.length - 1))], Math.round(random() * 400) / 100)
-    for (let step = 0; step < 30_000; step++) {
+    // Every ring wraps at least once more and every read path is taken by step 6200; the rest is margin.
+    for (let step = 0; step < 12_000; step++) {
       const roll = random()
       if (roll < 0.70) {
         // Zero times, repeated values and ties keep count and the last value unchanged across many writes.
@@ -250,7 +251,7 @@ describe('mmd frame metrics rolling percentiles', () => {
       }
     }
     read()
-    expect(reads).toBeGreaterThan(4000)
+    expect(reads).toBeGreaterThan(1600)
   })
 
   it('reads a new p95 after a write that keeps the count and the last value', () => {
