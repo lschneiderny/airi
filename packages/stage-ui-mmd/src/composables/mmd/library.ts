@@ -155,6 +155,11 @@ export interface MMDLibraryBody {
    * body clears an arm the library turned against the trunk she shows (`MMDBodyPerformer.clearDrawnArms`).
    */
   readonly armWeights: Readonly<Record<'left' | 'right', number>>
+  /**
+   * The bone the last `run` moved the hips translation on, and the share it moved there, 0 to 1: the share of what
+   * earlier stages wrote to that bone it replaced. Weight 0 when it moved none.
+   */
+  readonly hipsTranslation: { readonly bone: string | null, readonly weight: number }
 }
 
 /**
@@ -207,6 +212,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   const libWorld = new Map<LibraryBone, Quaternion>()
   const weights = new Map<BodyGroup, number>()
   const armWeights = { left: 0, right: 0 }
+  const hipsTranslation = { bone: translator, weight: 0 }
   const base = new Quaternion()
   const target = new Quaternion()
   const parentQuat = new Quaternion()
@@ -292,6 +298,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       before.copy(translatorNode.position)
       pose.translate(translator, context.clean, offset, false)
       translatorNode.position.lerpVectors(before, translatorNode.position, hipsWeight)
+      hipsTranslation.weight = hipsWeight
     }
   }
 
@@ -367,6 +374,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     }
     armWeights.left = weights.get('leftArm') ?? 0
     armWeights.right = weights.get('rightArm') ?? 0
+    hipsTranslation.weight = 0
     const layered = BODY_GROUPS.some(group => (weights.get(group) ?? 0) > 0)
     if (layered)
       layer(context, solver.solve(frame.pose, context.dt).pose)
@@ -417,5 +425,6 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     toLibrary,
     diagnostics,
     armWeights,
+    hipsTranslation,
   }
 }

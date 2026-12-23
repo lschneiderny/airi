@@ -87,6 +87,7 @@ describe('mMD standing acting from the library', () => {
       toLibrary: () => [0, 0, 0],
       diagnostics: { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() },
       armWeights,
+      hipsTranslation: { bone: null, weight: 0 },
     }
     body.attachLibrary(stub)
     for (let frame = 0; frame < 60; frame++)

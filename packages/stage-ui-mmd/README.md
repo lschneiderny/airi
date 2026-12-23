@@ -469,7 +469,15 @@ it out. The library never writes a leg bone on MMD, so foot contact and IK keep 
 `foot-contact` plans the feet and moves the pelvis by the planner's offset; `foot-seat` seeds each knee, aims each leg
 and writes the leg IK goals from the hips as every earlier stage left them, the standing library's last. A leg seeded
 from the hips the feet were planned from left the CCD solve stuck up to 0.17 units off a reachable ankle target while
-the library shifted her weight (issue 448).
+the library shifted her weight (issue 448). Before it seats the legs, `foot-seat` measures each planted standing leg
+from those final hips. Where one stands past 0.99 of its length, it lowers the pelvis on the bone `foot-contact` moved.
+That extra drop is part of the planner's drop: it shares the 6% cap and eases back the same way. On a rig without a
+groove bone, the library moves the same center bone that `foot-contact` lowered. `foot-seat` first restores the share
+of the drop that the library replaced. With full standing-library ownership, the heel lifted up to 0.17 units while
+the cap still had room (issue 513). While the library holds any share, `foot-contact` leaves this check to `foot-seat`.
+Counted from Natural's hips just below full share, the drop stepped up 0.15 units in one frame. While a clip owns part
+of the pelvis and the feet stay planted, the check counts the part of the drop the clip withholds as a new shortfall
+each frame. The planned drop then grows past what the pose needs, up to the cap, and shows when the clip lets go.
 Under the Natural driver the whole body is posed by the pure performer of
 `@proj-airi/motion-driver-humanoid/performance`, seeded with FNV-1a over the
 model key; no stage maps Natural's head and body channels onto bones in fixed

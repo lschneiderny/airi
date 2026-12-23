@@ -292,6 +292,14 @@ One sitting in which the owner says whether a fix removed the fault it answers. 
 **Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `FixReviewSchema`, `AnswerSchema`, `storedFixReview`; `packages/lab-tools/src/t2-3d/cli/review-fix.ts` `reviewFixMotion3d`, `reviewAnswersMotion3d`; `apps/motion-review/src/page/fix-review-panel.vue` takes the answer.
 **Not to be confused with:** a [scene review](#scene-review), which looks for what is worst in one recording.
 
+### Foot placement
+
+Where each foot of a standing MMD body is anchored on the ground and which way it points. The anchor stays fixed in the ground frame while she shifts her weight. A turn step, a re-plant, a walk or a drag gives a foot a new one. A foot that rolls keeps its placement: the ankle moves about the ball, which stays where it stands.
+
+**Code:** `packages/motion-driver-humanoid/src/foot-contact/index.ts` `FootAnchor`, `planFootPlacement`, `planFootSteps`; `packages/stage-ui-mmd/src/composables/mmd/body/feet.ts` `MMDFootContact` (`anchors`, `standingPivots`).
+**Not to be confused with:** a [stance](#stance), the body's base pose; and [support](#support), whether the foot carries weight there.
+**Avoid:** "stance" for where the feet stand.
+
 ### Garment
 
 One piece of simulated geometry of the [body model](#body-model) that hangs from the hips or the spine: a skirt, a coat, a cape, a bow. Simulated chains that hang from the same bone are one garment when a triangle of the mesh ties them, or when that bone is not the hips or a spine bone. The model keeps its bones, the canonical bone it hangs from, and its rest shape. The arm guard does not treat a garment as an obstacle; the resting arm keeps clear of it within bounds, and the simulator moves it. A free-swinging garment that still holds the resting arm within those bounds is pinched.
@@ -855,7 +863,7 @@ A chat session whose character is on [stage](#stage). Several sessions of that c
 The MMD body's base pose, which the body director holds: `stand`, `sit`, or `sleep`, each played by a looping stance clip that the user assigns, or a procedural `rest` or `doze` when no clip is assigned. The character mind's idle policy settles her in after 120 s of active idle, and the director sits her or rests her at home on its `settle` intent; Natural's `asleep` maps to sleep. A performing clip other than a gesture forces a stand, and a stance holds for at least 3 s.
 
 **Code:** `packages/motion-driver-humanoid/src/types/index.ts` `BodyIntent` (`stance`); `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyRest`; `packages/motion-driver-humanoid/src/director/index.ts` `STANCE_MIN_DWELL_MS`, `IDLE_TO_SIT_MS`; `packages/stage-ui-mmd/src/composables/mmd/stance.ts` `MMDStanceDirector`.
-**Not to be confused with:** posture, Natural's continuous pose; and the `shift-stance` idle activity, a weight shift while standing.
+**Not to be confused with:** posture, Natural's continuous pose; the `shift-stance` idle activity, a weight shift while standing; and [foot placement](#foot-placement), where the feet stand.
 **Avoid:** "pose" or "state" for a stance.
 
 ### State registry
@@ -875,6 +883,13 @@ An observation the character mind answers. Alongside declaration and behavior up
 **Code:** `packages/character-mind/src/types.ts` `MindStimulus`, `TouchReport`; sent by `packages/stage-ui/src/composables/performance/use-stage-performance-conductor.ts` `StagePerformanceConductor` (`emotion`, `expression`, `clearExpression`, `touch`, `desktop`, `idleReport`, `idlePlay`, `cursor`, `interaction`, `chat`, `gesture`); `idle-wake` comes from `MindHost`, and `music` from `useCharacterMindStore`, `music` through `packages/stage-ui/src/composables/performance/mind-music.ts` `MindMusic`; the voice stimuli come from `packages/stage-ui/src/stores/situation/index.ts` `useSituationStore` through `VoicePort` `connect`, to which `packages/stage-ui/src/stores/character-mind.ts` `useCharacterMindStore` connects.
 **Not to be confused with:** an affect signal, which is the decider's input and carries what the mind already decided.
 **Avoid:** "event" alone, "trigger".
+
+### Support
+
+Whether a foot carries weight at its [foot placement](#foot-placement). A foot is loaded while its contact weight is full, foot contact is on and no step moves it. A loaded foot loses its support when the hip stands farther from the ankle target than the leg reaches, so the ankle leaves the target. Foot contact lowers the pelvis to prevent that, by at most 6% of the leg's length. The ankle and its pivot are bones: a still pivot does not show that the drawn shoe touches the floor.
+
+**Code:** `packages/motion-driver-humanoid/src/foot-contact/index.ts` `createFootContact` (`step`, `reachPosed`), `POSED_REACH_SHARE`; `packages/stage-ui-mmd/src/composables/mmd/body/feet.ts` `MMDFootContact` (`seat`, `measure`).
+**Not to be confused with:** a [stance](#stance); and the gait's and the performer's `support` number, the side her weight leans to, positive for the right foot.
 
 ### Synced settings document
 

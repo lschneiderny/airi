@@ -76,6 +76,7 @@ function spineKeyFixture(spine: 2 | 4, side: Side, key: { bone: string, axis: ke
     toLibrary: () => [0, 0, 0],
     diagnostics: { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() },
     armWeights,
+    hipsTranslation: { bone: null, weight: 0 },
   }
   body.attachLibrary(library)
   const draw = () => {

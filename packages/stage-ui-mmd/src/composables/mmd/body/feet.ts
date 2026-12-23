@@ -9,7 +9,7 @@ import type { MMDBodyPose } from './pose'
 
 import { createFootContact, planFootPlacement, planFootSteps, STANDING_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/foot-contact'
 import { ballRoll, GAIT_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import { Euler, Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
 
 import { toRigTraits } from '../rig'
 
@@ -123,10 +123,10 @@ export interface FootContactInput {
    */
   footPitch?: Readonly<Record<Foot, number>>
   /**
-   * Whether the hips this stage reads are the hips she shows: false while standing library acting owns her hips, which
-   * it poses after this stage. Omitted, true.
+   * The share of her standing that standing library acting holds, the body's linear `libraryOwn`. While it holds any,
+   * it poses the hips after this stage, and `seat` checks the reach from them. Omitted, 0.
    */
-  hipsPosed?: boolean
+  libraryShare?: number
 }
 
 /**
@@ -349,6 +349,40 @@ export class MMDFootContact {
   }
 
   /**
+   * Lowers the pelvis, on the bone `plan` moved, so each settled standing leg reaches its ankle target from the hips as
+   * every writer left them. Standing library acting poses the hips after `plan`, where `reachFrom` cannot see them; it
+   * raised and turned a hip away from its planted foot until the leg stood past its length, and the heel lifted up to
+   * 0.17 units while the drop cap still had room (issue 513). The extra drop joins the planner's one budget: the same
+   * cap, eased back by its next step. It scales with the pelvis duck as `plan`'s offset does, so a clip that owns the
+   * pelvis keeps it. Reads the hips from their world matrices, which the stages before this left current.
+   */
+  private lowerForPosedReach(input: FootContactInput, root: MMDRootPose, replaced: number): void {
+    const name = this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center
+    const translator = this.pose.bone(name)
+    // A clip that owns the pelvis keeps it, and the planner gets no drop it would show once the clip lets go.
+    if (!translator || !this.planner || !this.result || !(input.duck > 0))
+      return
+    const restored = replaced * input.duck * this.result.drop
+    const toMesh = new Matrix4().copy(this.pose.mmd.mesh.matrixWorld).invert()
+    const legs: Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> = {}
+    for (const leg of this.legs) {
+      const planted = this.planted[leg.side]
+      if (!planted || this.steps[leg.side] || this.handBacks[leg.side])
+        continue
+      const hip = new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh)
+      hip.y -= restored
+      legs[leg.side] = { hip, ankle: new Vector3().copy(meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position) }
+    }
+    const lower = restored + input.duck * this.planner.reachPosed(legs)
+    if (!(lower > 0))
+      return
+    // Mesh down into the translator's parent frame, from the current matrices.
+    const toParent = translator.parent ? new Matrix4().copy(translator.parent.matrixWorld).invert() : new Matrix4()
+    translator.position.add(new Vector3(0, -lower, 0).applyMatrix3(new Matrix3().setFromMatrix4(toParent.multiply(this.pose.mmd.mesh.matrixWorld))))
+    translator.updateWorldMatrix(false, true)
+  }
+
+  /**
    * Plans this frame's contacts and moves the pelvis by the planner's offset. The legs are seated on the planned targets
    * by `seat`, once every writer of the hips and trunk has run.
    */
@@ -389,8 +423,9 @@ export class MMDFootContact {
       // ankles as she stands. Natural's weight shift raises the hip over the carrying foot, and her facing turns both
       // hips and feet; counted only from the bind hips to the unturned anchors, that leg stood straighter than its IK
       // can reach once the standing library let go, and its ankle hung up to 0.07 units over its target (issue 472).
-      // The gait keeps its own reach, and standing library acting poses the hips after this stage.
-      ...input.gait || input.hipsPosed === false ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean) },
+      // The gait keeps its own reach. While standing library acting holds any share, `seat` checks it from the hips the
+      // library poses after this stage (issue 513).
+      ...input.gait || (input.libraryShare ?? 0) > 0 ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean) },
     }, dt)
     for (const leg of this.legs) {
       const contact = this.result.feet[leg.side]
@@ -429,14 +464,20 @@ export class MMDFootContact {
    * other stages left them, then writes the leg IK goal. The hips must be final first: standing library acting moves and
    * turns them after the plan, and a leg seeded from the planned hips left CCD stuck up to 0.17 model units off a
    * reachable ankle target (issue 448). Does nothing on a frame without a plan; a plan from an earlier frame is dropped.
+   *
+   * `replaced` is the share of the pelvis translation `plan` wrote that a later writer replaced on the same bone: the
+   * standing library moves the center from the clean pose, which on a rig without a groove bone is the bone `plan`
+   * lowered. That share of the drop is restored before the legs are seated.
    */
-  seat(context: MMDFrameContext): void {
+  seat(context: MMDFrameContext, replaced = 0): void {
     const pending = this.pending
     this.pending = null
     if (!pending || pending.context !== context || !this.result)
       return
     const { context: { clean, mmd }, input, samples } = pending
     const root = input.root
+    if (!input.gait && !input.disabled)
+      this.lowerForPosedReach(input, root, replaced)
     for (const leg of this.legs) {
       const { side, chain, ik, knee } = leg
       const contact = this.result.feet[side]
