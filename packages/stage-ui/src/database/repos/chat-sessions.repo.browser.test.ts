@@ -1,4 +1,5 @@
 import type { ChatSessionRecord } from '../../types/chat-session'
+import type { ChatContextComposition } from './chat-sessions.repo'
 
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -71,6 +72,12 @@ it('does not bring back a chat that is deleted while its images move into the as
 
   expect(await storage.getItemRaw(key)).toBeNull()
   expect(await assetIds()).toEqual([])
+
+  // What a reply or a task of the chat still writes, also from a window that does not know the deletion yet.
+  const sections = [{ key: 'system', label: 'Prompt', tokens: 1, preview: 'private' }]
+  await chatSessionsRepo.saveContextComposition(sessionId, { roundId: 'round', breakdown: { sections } } as unknown as ChatContextComposition)
+  await expect(chatSessionsRepo.saveTaskScope(sessionId, { version: 1, key: 'key', incarnation: 'fixture', enabled: true })).rejects.toThrow('deleted')
+  expect((await storage.getKeys('local:chat')).filter(stored => stored.includes(sessionId))).toEqual([])
 })
 
 // ROOT CAUSE:

@@ -197,7 +197,7 @@ export function useDataMaintenance() {
 
   /** Deletes every chat. Like {@link deleteAllData}, it deletes nothing while an import or a restore runs. */
   async function deleteAllChatSessions() {
-    await withoutDataChanges(() => resetRegisteredState(context, ['chat-sessions', 'chat-assets']))
+    await withoutDataChanges(() => resetRegisteredState(context, ['chat-sessions', 'chat-assets', 'task-contexts']))
   }
 
   /** Deletes all data of the renderer and reports the first failure only after every step ran. */
