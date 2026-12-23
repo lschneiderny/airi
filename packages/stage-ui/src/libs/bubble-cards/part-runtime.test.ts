@@ -211,4 +211,38 @@ describe('the timer of a card', () => {
     expect(act.mock.calls.map(([played]) => played)).toEqual(plays ? [{ emotion: 'think' }, line, ...(again ? [line] : [])] : [])
     expect(report.mock.calls).toEqual(plays ? [] : [['Your move.', false]])
   })
+
+  // ROOT CAUSE:
+  // An answer with nothing but a line changed nothing, so nothing checked whether its chat or its timer was still there.
+  // The line then played, or became a notice, after the owner deleted the chat or stopped the timer.
+  it.each([
+    { gone: 'its chat', start: 'ask' },
+    { gone: 'its chat', start: 'set' },
+    { gone: 'its timer', start: 'set' },
+    { gone: 'nothing, and the answer ends the card', start: 'ask', says: true },
+  ])('says the line of an answer to $start only while its card is there, without $gone', async ({ gone, start, says }) => {
+    const { book, host, runtime } = await createPart((event) => {
+      if (event.name === 'answer')
+        return says ? { end: true } : {}
+      return event.name === 'set' ? { wake: { after: 1000, name: 'due' } } : { ask: { prompt: 'Your move?' } }
+    })
+    vi.spyOn(host, 'capability').mockReturnValue('allowed')
+    const answer = Promise.withResolvers<{ value: unknown }>()
+    const ask = vi.spyOn(host, 'ask').mockReturnValue(answer.promise)
+    const act = vi.spyOn(host, 'act')
+    const report = vi.spyOn(host, 'report')
+    await runtime.dispatch({ name: start }, 'hand')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ask).toHaveBeenCalledOnce()
+
+    if (gone === 'its chat')
+      vi.spyOn(host, 'apply').mockResolvedValue(undefined)
+    if (gone === 'its timer')
+      book.ledger = { entries: [] }
+    answer.resolve({ value: { line: 'Your move.' } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(act.mock.calls).toEqual(says ? [[{ line: 'Your move.' }]] : [])
+    expect(report).not.toHaveBeenCalled()
+  })
 })

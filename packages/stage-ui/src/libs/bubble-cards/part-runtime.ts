@@ -96,11 +96,11 @@ export interface CardCallStart {
 /**
  * What the host did with a change. `stopped` names the other members of the chains that a stop removed, whose card hears
  * their stop. `works` names the work of each call of the change, in order, and is empty when the work of the event left
- * the ledger first. `timers` says whether a timer of the part was set or removed. `waits` names the uses whose questions
+ * the ledger first. `over` says that it left, for example because the owner stopped its timer. `timers` says whether a timer of the part was set or removed. `waits` names the uses whose questions
  * the change wrote for the owner. `problem` says why the change did not apply, for example timers that did not start,
  * and then the host keeps nothing. Undefined means that the part is gone or that another context runs the cards now.
  */
-export type CardApplied = { stopped: string[], works: string[], timers?: boolean, waits?: Array<{ kind: CardHeldKind, name: string }> } | { problem: string } | undefined
+export type CardApplied = { stopped: string[], works: string[], over?: true, timers?: boolean, waits?: Array<{ kind: CardHeldKind, name: string }> } | { problem: string } | undefined
 
 /** A use that waits for the owner, as the runtime gives it to its host. The host keeps it with what the question shows. */
 export interface CardHeld {
@@ -584,7 +584,9 @@ export class CardPartRuntime {
       if (effects.store && declared)
         change.store = { value: effects.store.value, version: declared.version, ...(marked ? { mixed: true } : {}) }
 
-      const applied = Object.keys(change).length ? await this.host.apply(change, work) : { stopped: [], works: [] }
+      // A report or a line goes through the host also when nothing else changes, because the host knows whether the chat,
+      // the part, and the work of the event are still there.
+      const applied = Object.keys(change).length || report || line ? await this.host.apply(change, work) : { stopped: [], works: [] }
       if (!applied)
         return { result: { handedOver: true } }
       if ('problem' in applied)
@@ -613,16 +615,18 @@ export class CardPartRuntime {
       return { status: 'done', changed, text, ...(marked ? { mixed: true } : {}) }
     later.push(...refusals.map(refuse => refuse()))
 
+    // The work of the event ended while it ran, for example because the owner stopped its timer, so it says nothing.
+    const says = !applied.over
     // The end of an activity is the moment that a card reports most, so the report goes out before the part closes. A
     // report has no answer, so one over the limit drops.
-    if (report)
+    if (says && report)
       this.host.report(report, marked)
     // An emotion costs nothing, so every pressed event shows it. A refusal or a stop is no time of the card, and a card
     // that reads it as one shows the emotion of that time. A line comes only with the answer of an ask, which paid for it.
     // Without a press, the character mind decides whether she speaks, so the line goes to it as a report.
-    if (pressed && ((effects.act && !quiet) || line))
+    if (says && pressed && ((effects.act && !quiet) || line))
       this.host.act({ ...effects.act, ...(line ? { line } : {}) })
-    else if (line)
+    else if (says && line)
       this.host.report(line, marked)
     const model: CardModelEffects = {}
     if (toModel) {
