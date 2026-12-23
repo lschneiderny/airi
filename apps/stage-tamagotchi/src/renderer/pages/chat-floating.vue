@@ -787,7 +787,7 @@ const gripListeners = {
             <!-- The grip sits at the end of the island that faces into the window, as the grip of the Controls Island. -->
             <ChatMoveGrip variant="island" :tooltip-side="columnTooltipSide" v-on="gripListeners" />
           </div>
-          <!-- A pick puts the character on the stage at once, and the list shows its conversations. -->
+          <!-- A pick shows the conversations of the character in the list. The character on the stage stays. -->
           <CharacterRail
             variant="island"
             :tooltip-side="columnTooltipSide"
