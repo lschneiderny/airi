@@ -215,6 +215,11 @@ export class MMDFootContact {
     return geometry.left && geometry.right ? { left: geometry.left, right: geometry.right } : null
   }
 
+  /** Whether both feet have a planted place, from a first placement or the first planned frame on. */
+  get hasStance(): boolean {
+    return this.planted.left !== undefined && this.planted.right !== undefined
+  }
+
   /** Planted anchors in the ground frame, falling back to the bind ankles beside the root. */
   anchors(): Record<Foot, FootAnchor> {
     const bind = this.bindAnchors()
