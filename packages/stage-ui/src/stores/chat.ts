@@ -31,7 +31,7 @@ import { ATTR_GEN_AI_AGENT_ID, ATTR_GEN_AI_CONVERSATION_ID, ATTR_GEN_AI_OPERATIO
 import { AgentAttributes, AgentIdKeys, AgentNames, AgentTracks } from '@proj-airi/trace-kit/agent'
 import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
 import { until } from '@vueuse/core'
-import { isEqual } from 'es-toolkit'
+import { partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia, storeToRefs } from 'pinia'
 import { computed, onScopeDispose, shallowRef, toRaw, watch } from 'vue'
@@ -3036,14 +3036,13 @@ export const useChatStore = defineStore('chat', () => {
         .catch(error => console.warn('[chat] The timers of a replaced reply stay:', errorMessageFrom(error)))
     }
     catch (error) {
-      // Restore the only copy of the old turn's attachments if the new turn was not stored and this cut still owns the
-      // history. A message that came meanwhile, for example the card of a timer, stays after the old turn.
-      const history = chatSession.getSessionMessagesIfLoaded(sessionId)?.map(message => toRaw(message)) ?? []
-      const added = history.slice(sourceIndex)
-      if (generation === chatSession.getSessionGeneration(sessionId)
-        && isEqual(history.slice(0, sourceIndex).map(message => message.id), storedMessages.slice(0, sourceIndex).map(message => message.id))
-        && !added.some(message => message.id === messageId)) {
-        await chatSession.replaceSessionHistory(sessionId, [...storedMessages, ...added])
+      // Restore the only copy of the old turn's attachments if the new turn was not stored and nothing cleared the chat.
+      // What the owner deleted before the turn stays deleted, and a card that a timer added meanwhile stays after it.
+      const history = chatSession.getSessionMessagesIfLoaded(sessionId)?.map(message => toRaw(message))
+      if (history && generation === chatSession.getSessionGeneration(sessionId) && !history.some(message => message.id === messageId)) {
+        const kept = new Set(storedMessages.slice(0, sourceIndex).map(message => message.id))
+        const [before, added] = partition(history, message => kept.has(message.id))
+        await chatSession.replaceSessionHistory(sessionId, [...before, ...storedMessages.slice(sourceIndex), ...added])
       }
       throw appendSendError(sessionId, error)
     }
