@@ -408,6 +408,24 @@ describe.each([
     }
   })
 
+  it('applies the pelvis share once and releases to the same height after a partial hold', () => {
+    const hold = (duck: number) => {
+      const run = libraryStanding(groove, raised)
+      run.state.libraryRoll = 0.15
+      run.state.duck = duck
+      run.frames(60)
+      const held = run.samples.at(-1)!.pelvisY
+      run.state.duck = 1
+      run.frames(1)
+      return { held, released: run.samples.at(-1)!.pelvisY }
+    }
+    const clip = hold(0)
+    const full = hold(1)
+    const half = hold(0.5)
+    expect(half.held).toBeCloseTo((clip.held + full.held) / 2, 6)
+    expect(half.released).toBeCloseTo(full.released, 6)
+  })
+
   it('adds no drop while a clip owns the pelvis, so none shows when it lets go', () => {
     const released = (clipFrames: number) => {
       const run = libraryStanding(groove, raised)
