@@ -105,6 +105,11 @@ class FootContact {
     this.lengths = { left: length(options.legs.left), right: length(options.legs.right) }
   }
 
+  /** The most the pelvis may drop: 6% of the shorter leg. */
+  private get maxDrop() {
+    return 0.06 * Math.min(this.lengths.left, this.lengths.right)
+  }
+
   /** Re-bases the planted anchors, for example after root motion or a gait hand-back. Contact weights are kept. */
   setAnchors(anchors: Record<Foot, FootAnchor>) {
     for (const side of sides)
@@ -146,7 +151,7 @@ class FootContact {
   step(input: FootContactInput, dt: number) {
     this.ease(input, dt)
 
-    const maxDrop = 0.06 * Math.min(this.lengths.left, this.lengths.right)
+    const maxDrop = this.maxDrop
     const reach = input.reach ?? STANDING_REACH_SHARE
     const offset = input.pelvisOffset
     let lateralScale = 1
@@ -204,6 +209,31 @@ class FootContact {
       lateralScale,
       feet: { left: output('left'), right: output('right') },
     }
+  }
+
+  /**
+   * Lowers the pelvis further for each planted leg as the frame finally poses it, after `step`: the hip as the frame
+   * shows it, this step's drop included, and the ankle target its IK will be given. Where a leg stands past
+   * `POSED_REACH_SHARE`, the drop `step` chose grows by what the farthest leg still needs, within the same cap, and the
+   * next `step` eases it back like any drop. A writer that poses the hips after `step` moves them where `reachFrom`
+   * cannot see (issue 513). Advances no time. Returns the drop it added.
+   */
+  reachPosed(legs: Partial<Record<Foot, { readonly hip: Vec3, readonly ankle: Vec3 }>>): number {
+    let need = 0
+    for (const side of sides) {
+      const leg = legs[side]
+      if (!leg || this.contacts[side].c === 0 || this.lengths[side] === 0)
+        continue
+      const rMax = POSED_REACH_SHARE * this.lengths[side]
+      const rhoSquared = (leg.hip.x - leg.ankle.x) ** 2 + (leg.hip.z - leg.ankle.z) ** 2
+      need = Math.max(need, leg.hip.y - leg.ankle.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared)))
+    }
+    const added = Math.min(need, this.maxDrop - this.drop)
+    // Rounding in the posed hips can read a leg at its reach as 1e-15 past it; that is no shortfall.
+    if (!(added > 1e-9))
+      return 0
+    this.drop += added
+    return added
   }
 }
 

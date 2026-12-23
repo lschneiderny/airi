@@ -137,6 +137,26 @@ describe('foot contact', () => {
     }
   })
 
+  it('adds a posed leg\'s shortfall to the step\'s drop within the cap, and eases it back from there on the next step', () => {
+    const planner = createFootContact({ legs, traits })
+    for (let frame = 0; frame < 60; frame++)
+      planner.step(standing, 1 / 60)
+    const before = planner.step(standing, 1 / 60).drop
+    // A hip a later writer raised 0.3 over its foot: the leg stands past 0.99 of its length until the pelvis drops.
+    const raised = { left: { hip: { ...legs.left.hip, y: legs.left.hip.y + 0.3 }, ankle: legs.left.ankle } }
+    const length = distance(legs.left.hip, legs.left.knee) + distance(legs.left.knee, legs.left.ankle)
+    const added = planner.reachPosed(raised)
+    const rhoSquared = (legs.left.hip.x - legs.left.ankle.x) ** 2 + (legs.left.hip.z - legs.left.ankle.z) ** 2
+    expect(added).toBeCloseTo(raised.left.hip.y - legs.left.ankle.y - Math.sqrt((0.99 * length) ** 2 - rhoSquared), 9)
+    // No time passed: asked again at once, the same pose needs only what the added drop did not cover, which is nothing.
+    expect(planner.reachPosed({ left: { hip: { ...raised.left.hip, y: raised.left.hip.y - added }, ankle: legs.left.ankle } })).toBe(0)
+    const next = planner.step(standing, 1 / 60).drop
+    expect(next).toBeCloseTo(Math.max(before, (before + added) * Math.exp(-1 / 60 / 0.3)), 9)
+    // However far the hip, the drop stays within 6% of the leg.
+    planner.reachPosed({ left: { hip: { ...legs.left.hip, y: legs.left.hip.y + 5 }, ankle: legs.left.ankle } })
+    expect(planner.step(standing, 0).drop).toBeCloseTo(0.06 * Math.min(length, distance(legs.right.hip, legs.right.knee) + distance(legs.right.knee, legs.right.ankle)), 9)
+  })
+
   it('keeps a degenerate zero-length leg finite', () => {
     const zero = { x: 0, y: 0, z: 0 }
     const leg = { hip: zero, knee: zero, ankle: zero }
