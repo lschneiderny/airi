@@ -58,13 +58,18 @@ export const chatSessionsRepo = {
     return await storage.getItemRaw<unknown>(taskScopeKey(sessionId))
   },
 
-  /** Rejects for a session that is deleted, so its marker does not come back and its working set is not saved. */
-  async saveTaskScope(sessionId: string, marker: ChatTaskScopeMarker) {
-    await withSessionLock(sessionId, async () => {
+  /** Runs a write for the tasks of a stored session, apart from its deletion. It rejects for a session that is deleted. */
+  async whileStored<T>(sessionId: string, write: () => T | Promise<T>): Promise<T> {
+    return withSessionLock(sessionId, async () => {
       if (!await chatSessionsRepo.hasSession(sessionId))
         throw new Error('The chat of the task is deleted.')
-      await storage.setItemRaw(taskScopeKey(sessionId), marker)
+      return write()
     })
+  },
+
+  /** Rejects for a session that is deleted, so its marker does not come back. */
+  async saveTaskScope(sessionId: string, marker: ChatTaskScopeMarker) {
+    await chatSessionsRepo.whileStored(sessionId, () => storage.setItemRaw(taskScopeKey(sessionId), marker))
   },
 
   async getContextComposition(sessionId: string) {

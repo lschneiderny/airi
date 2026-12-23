@@ -6,7 +6,7 @@ import { createTaskContexts, TASK_CONTEXT_STORAGE_PREFIX } from './task-contexts
 const fixture = { sessionId: 'public-fixture', actor: 'local/fixture', createdAt: 1, generation: 0 }
 const storageKey = TASK_CONTEXT_STORAGE_PREFIX + JSON.stringify([fixture.actor, fixture.sessionId, fixture.createdAt])
 
-function setup() {
+function setup(whileStored = async <T>(_sessionId: string, write: () => T) => write()) {
   const scope = effectScope()
   onTestFinished(() => scope.stop())
   return scope.run(() => createTaskContexts({
@@ -15,6 +15,7 @@ function setup() {
     messages: () => [],
     readMarker: async () => undefined,
     writeMarker: async () => {},
+    whileStored,
   }))!
 }
 
@@ -52,6 +53,18 @@ describe('optional task context storage', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: storageKey, storageArea: localStorage }))
     expect(contexts.state.value.error).toBeTruthy()
     expect(() => contexts.capture(fixture.sessionId)).toThrow(/lost its local state/)
+  })
+
+  // ROOT CAUSE:
+  // A change of the tasks saved them without the lock of the deletion of the chat, so the names of its tasks stayed.
+  it('saves no tasks for a chat that is deleted while they change', async () => {
+    const contexts = setup(async () => {
+      throw new Error('The chat of the task is deleted.')
+    })
+
+    await expect(contexts.enable(fixture.sessionId)).rejects.toThrow('The chat of the task is deleted.')
+
+    expect(localStorage.getItem(storageKey)).toBeNull()
   })
 
   it('does not fall back to ordinary chat for a corrupt stored record', () => {

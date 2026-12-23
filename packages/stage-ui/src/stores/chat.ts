@@ -524,6 +524,7 @@ export const useChatStore = defineStore('chat', () => {
     messages: sessionId => chatSession.getSessionMessages(sessionId).map(message => toRaw(message)),
     readMarker: sessionId => chatSessionsRepo.getTaskScope(sessionId),
     writeMarker: (sessionId, marker) => chatSessionsRepo.saveTaskScope(sessionId, marker),
+    whileStored: (sessionId, write) => chatSessionsRepo.whileStored(sessionId, write),
   })
   const taskContexts = taskContext.state
 

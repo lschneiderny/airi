@@ -54,6 +54,8 @@ interface Ports {
   messages: (sessionId: string) => ChatHistoryItem[]
   readMarker: (sessionId: string) => Promise<unknown>
   writeMarker: (sessionId: string, marker: ChatTaskScopeMarker) => Promise<void>
+  /** Runs `write` while the chat is stored, apart from its deletion, so the working set of a deleted chat stays gone. */
+  whileStored: <T>(sessionId: string, write: () => T) => Promise<T>
 }
 
 export interface TaskContextRequest extends NonNullable<ChatOrchestratorSendOptions['contextScope']> {
@@ -376,7 +378,8 @@ export function createTaskContexts(ports: Ports) {
     return { raw, state, readable: true }
   }
 
-  function save(bound: Binding, state: State) {
+  /** Saves the tasks at once. Only a caller that found the stored record in the same step uses it without `save`. */
+  function write(bound: Binding, state: State) {
     assertBinding(bound)
     const raw = JSON.stringify(state)
     try {
@@ -393,6 +396,11 @@ export function createTaskContexts(ports: Ports) {
       // The durable marker may have advanced even if publishing the sidecar failed.
       sync()
     }
+  }
+
+  /** Saves the tasks of a chat that is still stored. The deletion of the chat waits for it, or it rejects. */
+  function save(bound: Binding, state: State) {
+    return ports.whileStored(bound.sessionId, () => write(bound, state))
   }
 
   async function alter<T>(sessionId: string, change: (state: State, bound: Binding) => Promise<T> | T, mode?: 'on' | 'off') {
@@ -434,7 +442,7 @@ export function createTaskContexts(ports: Ports) {
         assertBinding(bound)
       }
       state.selectionEpoch = crypto.randomUUID()
-      save(bound, state)
+      await save(bound, state)
       return result
     })
   }
@@ -587,7 +595,7 @@ export function createTaskContexts(ports: Ports) {
           await checkpoint(state, bound, task)
           if (taskStorage().getItem(key(bound)) !== expected)
             throw new TaskContextError('state-changed', 'Task working-set state changed while saving')
-          expected = save(bound, state)
+          expected = await save(bound, state)
           snapshot = view(state, task.id, ports.messages(bound.sessionId)).map(evidence)
         },
         assertProvider: (scope, route) => assertPinnedProvider(route, scope),
@@ -598,7 +606,7 @@ export function createTaskContexts(ports: Ports) {
             if (!effectPossible && task.pending) {
               assertCurrent()
               delete task.pending
-              save(bound, state)
+              write(bound, state)
             }
           }
           catch (error) {
