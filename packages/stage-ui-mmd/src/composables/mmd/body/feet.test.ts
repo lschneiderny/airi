@@ -367,6 +367,19 @@ it('lowers the pelvis for the IK goal a partly loaded foot gets, not for its ful
   expect(held(0.5)).toBeCloseTo(held(0), 6)
 })
 
+it('restores the drop the library overwrote on a rig without a groove bone, and eases it back once the hip is lowered', () => {
+  const run = libraryStanding(false, 'left')
+  run.frames(120)
+  const low = run.samples.at(-1)!.pelvisY
+  run.state.libraryRoll = 0
+  run.frames(1)
+  const first = run.samples.at(-1)!.pelvisY - low
+  run.frames(120)
+  const total = run.samples.at(-1)!.pelvisY - low
+  expect(total).toBeGreaterThan(0.1)
+  expect(first).toBeLessThan(total * 0.2)
+})
+
 describe.each([
   [true, 'left'],
   [true, 'right'],
@@ -392,19 +405,6 @@ describe.each([
         expect(Math.abs(sample.knee - shown[index - 1].knee)).toBeLessThan(0.05)
       }
     }
-  })
-
-  it('lets the pelvis back up over the planner\'s recovery once the library lowers the hip, not in one frame', () => {
-    const run = libraryStanding(groove, raised)
-    run.frames(120)
-    const low = run.samples.at(-1)!.pelvisY
-    run.state.libraryRoll = 0
-    run.frames(1)
-    const first = run.samples.at(-1)!.pelvisY - low
-    run.frames(120)
-    const total = run.samples.at(-1)!.pelvisY - low
-    expect(total).toBeGreaterThan(0.1)
-    expect(first).toBeLessThan(total * 0.2)
   })
 
   it('keeps the pelvis and knees continuous where Natural raises the hip more than the library, through 1 and through 0', () => {
