@@ -79,7 +79,7 @@ import {
 } from '../../composables/vrm/animation'
 import { loadVrm } from '../../composables/vrm/core'
 import { useVRMEmote } from '../../composables/vrm/expression'
-import { turnForStage, turnForWindow } from '../../composables/vrm/facing'
+import { pointAhead, turnForStage, turnForWindow } from '../../composables/vrm/facing'
 import { createVrmInteractionColliders } from '../../composables/vrm/interaction'
 import { resolveInternalVrmHooks } from '../../composables/vrm/internal-hooks'
 import { useVRMLipSync } from '../../composables/vrm/lip-sync'
@@ -1191,21 +1191,39 @@ const cursorFocusPos = useVRMEyeFocusFor({
 const lookPos = computed<Vector3 | null>(() => props.trackingMode !== 'none'
   ? focusPos.value
   : props.noticeCursor ? cursorFocusPos.value : null)
-/** Where the look-at aims her eyes: a notice while the walk lets her look, otherwise the tracking point or ahead. */
+/**
+ * Where the look-at aims her eyes: a notice while the walk lets her look, otherwise the tracking point or ahead. Null is
+ * ahead of her body, which only the desktop stage asks for.
+ */
 const eyePos = computed(() => props.trackingMode === 'none' && lookPos.value && !gazeReturning.value ? lookPos.value : focusPos.value)
+
+const aheadPoint = new Vector3()
+/** The last aim was ahead of her body, so the look-at's target follows her each frame until another aim or an explicit look. */
+let aimsAhead = false
+function aimEyes() {
+  const target = eyePos.value
+  aimsAhead = target === null
+  if (target)
+    idleEyeSaccades.instantUpdate(vrm.value, target)
+  else if (vrm.value)
+    idleEyeSaccades.instantUpdate(vrm.value, pointAhead(vrm.value, eyeHeight.value, aheadPoint))
+}
 
 const eyeLeadPoint = new Vector3()
 let eyeLeading = false
 /**
  * While the walk leads her eyes toward a new goal (issue 465), the look-at aims along that lead from the same frame; when
- * it ends, back at `eyePos`. Tracking `mouse` and `camera` keep their own target as the only writer.
+ * it ends, back at `eyePos`. Tracking `mouse` and `camera` keep their own target as the only writer. A neutral aim moves
+ * with her body here, and the frame's own look-at update then turns the eyes.
  */
 function followEyeLead(motion: VRMMotion | undefined) {
   const lead = props.trackingMode === 'none' ? motion?.eyeLead(eyeLeadPoint) ?? null : null
   if (lead)
     idleEyeSaccades.instantUpdate(vrm.value, lead)
   else if (eyeLeading)
-    idleEyeSaccades.instantUpdate(vrm.value, eyePos.value)
+    aimEyes()
+  else if (aimsAhead && vrm.value?.lookAt?.target)
+    pointAhead(vrm.value, eyeHeight.value, vrm.value.lookAt.target.position)
   eyeLeading = lead !== null
 }
 
@@ -1324,10 +1342,8 @@ onMounted(async () => {
     })
     updateIblProbe(mode)
   }, { immediate: true })
-  // A model committed on the stage starts without a look-at target, and the viewer it aims at does not change with it.
-  watch([eyePos, () => props.stage && vrm.value], ([newPos]) => {
-    idleEyeSaccades.instantUpdate(vrm.value, newPos)
-  }, { immediate: true })
+  // A model committed on the stage starts without a look-at target, and a neutral `eyePos` stays null across the commit.
+  watch([eyePos, () => props.stage && vrm.value], aimEyes, { immediate: true })
   // Under Natural the head follows the eyes to the look point, on a new model too; with tracking off she looks ahead
   // unless Natural notices the cursor.
   watch([lookPos, vrmMotion], ([newPos, motion]) => {
@@ -1469,6 +1485,7 @@ defineExpose({
     return true
   },
   lookAtUpdate(target: Vec3) {
+    aimsAhead = false
     idleEyeSaccades.instantUpdate(vrm.value, target)
   },
 })
