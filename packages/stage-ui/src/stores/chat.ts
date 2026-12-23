@@ -3036,10 +3036,15 @@ export const useChatStore = defineStore('chat', () => {
         .catch(error => console.warn('[chat] The timers of a replaced reply stay:', errorMessageFrom(error)))
     }
     catch (error) {
-      // Restore the only copy of the old turn's attachments if the new turn was not stored and this cut still owns the history.
-      const historyIds = chatSession.getSessionMessagesIfLoaded(sessionId)?.map(message => message.id)
-      if (generation === chatSession.getSessionGeneration(sessionId) && isEqual(historyIds, retryHistory.map(message => message.id)))
-        await chatSession.replaceSessionHistory(sessionId, storedMessages)
+      // Restore the only copy of the old turn's attachments if the new turn was not stored and this cut still owns the
+      // history. A message that came meanwhile, for example the card of a timer, stays after the old turn.
+      const history = chatSession.getSessionMessagesIfLoaded(sessionId)?.map(message => toRaw(message)) ?? []
+      const added = history.slice(sourceIndex)
+      if (generation === chatSession.getSessionGeneration(sessionId)
+        && isEqual(history.slice(0, sourceIndex).map(message => message.id), storedMessages.slice(0, sourceIndex).map(message => message.id))
+        && !added.some(message => message.id === messageId)) {
+        await chatSession.replaceSessionHistory(sessionId, [...storedMessages, ...added])
+      }
       throw appendSendError(sessionId, error)
     }
     finally {

@@ -1869,7 +1869,7 @@ describe('chat store contract', () => {
   // https://github.com/moeru-ai/airi/pull/3803
   // ROOT CAUSE:
   // Retry did not own a cancellable send until after storage. The cut now also listens for session cancellation.
-  it('restores the old turn when a retry is cancelled before submission', async () => {
+  it('restores the old turn before a card that came meanwhile when a retry is cancelled before submission', async () => {
     const sessionId = 'session-1'
     sessionMessages[sessionId].push(
       { role: 'user', content: 'Summarize the note.', id: 'failed-user' },
@@ -1886,13 +1886,14 @@ describe('chat store contract', () => {
     const retry = expect(store.retry({ sessionId, index: 2 })).rejects.toMatchObject({ name: 'AbortError' })
     try {
       await cut.promise
+      sessionMessages[sessionId].push({ role: 'assistant', content: '', slices: [], tool_results: [], id: 'timer-card' })
       await store.cancelPendingSends(sessionId)
     }
     finally {
       released.resolve()
       await retry
     }
-    expect(sessionMessages[sessionId].map(message => message.id)).toEqual(['system', 'failed-user', 'failed-error'])
+    expect(sessionMessages[sessionId].map(message => message.id)).toEqual(['system', 'failed-user', 'failed-error', 'timer-card'])
     expect(llmStreamMock).not.toHaveBeenCalled()
   })
 
