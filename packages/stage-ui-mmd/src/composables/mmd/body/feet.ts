@@ -141,7 +141,8 @@ export class MMDFootContact {
   private result: ReturnType<ReturnType<typeof createFootContact>['step']> | null = null
   private readonly targets: Partial<Record<Foot, FootAnchor>> = {}
   private readonly planted: Partial<Record<Foot, FootAnchor>> = {}
-  private readonly steps: Partial<Record<Foot, { start: number, arc: { readonly duration: number, sample: (elapsed: number) => FootAnchor } }>> = {}
+  /** Steps under way, on arcs in the ground frame. `from` is the root an arc was planned beside, once `carry` has moved her. */
+  private readonly steps: Partial<Record<Foot, { start: number, arc: { readonly duration: number, sample: (elapsed: number) => FootAnchor }, from?: MMDRootPose }>> = {}
   private readonly last: Record<Foot, Vector3>
   /** Each ankle's mesh-local yaw at the last measurement. */
   private readonly lastYaw: Record<Foot, number> = { left: 0, right: 0 }
@@ -229,6 +230,30 @@ export class MMDFootContact {
    */
   faceRoot(): void {
     this.plannedYaw = 0
+  }
+
+  /**
+   * The host placed her at `root` while she stands on her own feet: they keep their places and headings beside the root,
+   * and a step under way or a held pivot handing back finishes there. Re-planted at their bind offsets under a body her
+   * turn steps had turned, they moved her knees up to 17.74 degrees in one frame (issue 544). The planner's anchors are
+   * mesh-local and turn steps never move them, so they stay: given the real foot places, it dropped the pelvis.
+   */
+  carry(root: MMDRootPose): void {
+    const from = this.root
+    this.root = root
+    const beside = (anchor: FootAnchor) => toGroundAnchor(toMeshAnchor(anchor, from), root)
+    for (const side of sides) {
+      delete this.carried[side]
+      const planted = this.planted[side]
+      if (planted)
+        this.planted[side] = beside(planted)
+      const step = this.steps[side]
+      if (step)
+        step.from ??= from
+      const handBack = this.handBacks[side]
+      if (handBack)
+        handBack.ground = beside(handBack.ground)
+    }
   }
 
   /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. */
@@ -501,7 +526,8 @@ export class MMDFootContact {
       if (step) {
         // A step lifts the foot off the pivot it was handed back on.
         delete this.handBacks[side]
-        this.planted[side] = step.arc.sample(input.now - step.start)
+        const at = step.arc.sample(input.now - step.start)
+        this.planted[side] = step.from ? toGroundAnchor(toMeshAnchor(at, step.from), root) : at
         if (input.now - step.start >= step.arc.duration)
           delete this.steps[side]
       }

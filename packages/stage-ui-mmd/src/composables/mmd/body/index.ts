@@ -230,6 +230,11 @@ export class MMDBody {
   private skateContactPeak = 0
   /** Library travel's pivot skate and error after the pose stages, the largest since the last snapshot (`resetSkateContactPeak`). */
   private readonly posedPeak = { skate: 0, error: 0 }
+  /**
+   * A placement took her while a walk still posed her legs, so she had no standing feet to keep: every placement of that
+   * drag re-plants both feet at bind. Her knees still jump on such a pickup (issue 544).
+   */
+  private pickedUpWalking = false
   private facing = 0
   private turns = 0
   private turning = false
@@ -627,15 +632,17 @@ export class MMDBody {
   }
 
   /**
-   * The host has put the root at `x` (a drag or a teleport). The gait returns to idle there, both feet re-plant beside
-   * the new root and the goal is cleared, so the next gait frame never undoes the move. Physics is the host's call.
+   * The host has put the root at `x` on the ground line (a drag or a teleport). The gait returns to idle there and the
+   * goal is cleared, so the next gait frame never undoes the move. Standing, she keeps her feet as they stand beside the
+   * root; taken from a walk, both re-plant at bind. Physics is the host's call.
    */
   rebase(x: number, yaw = this.rootYaw): void {
-    this.placeRoot(x, 0, yaw)
+    this.pickedUpWalking ||= ((this.libraryTravel ?? this.gait)?.weight ?? 0) > 0
+    this.placeRoot(x, 0, yaw, !this.pickedUpWalking)
   }
 
-  /** Re-plants her where her root stands at `x`, depth `z` and `yaw`, as `rebase` does on the host's ground line. */
-  private placeRoot(x: number, z: number, yaw: number): void {
+  /** Puts her root at `x`, depth `z` and `yaw`, with her feet as they stand beside it (`keepFeet`) or re-planted at bind. */
+  private placeRoot(x: number, z: number, yaw: number, keepFeet = false): void {
     this.goal = null
     this.rootX = x
     this.rootZ = z
@@ -644,7 +651,10 @@ export class MMDBody {
     this.gait = this.locomotion?.frame ?? null
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
-    this.feet.rebase({ x, z, yaw })
+    if (keepFeet)
+      this.feet.carry({ x, z, yaw })
+    else
+      this.feet.rebase({ x, z, yaw })
     this.libraryTravel?.place(x, yaw, z)
   }
 
@@ -701,6 +711,8 @@ export class MMDBody {
     const input = this.input
     if (!input)
       return
+    if (!input.dragging)
+      this.pickedUpWalking = false
     this.gaitEnabled = input.rootMotion && this.root !== undefined && !this.clipOwnsTravel && !input.fullLayerPlaying
     if (!this.gaitEnabled)
       this.goal = null
