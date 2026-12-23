@@ -2,13 +2,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { runMotion3d } from '../cli/run'
 import { parseRunArguments } from './arguments'
 
 const directories: string[] = []
-afterEach(() => directories.splice(0).forEach(path => rmSync(path, { recursive: true, force: true })))
+// A model named in the caller's shell would turn the missing-model case into a real run.
+beforeEach(() => vi.stubEnv('AIRI_QA_MMD_MODEL', undefined))
+afterEach(() => {
+  vi.unstubAllEnvs()
+  directories.splice(0).forEach(path => rmSync(path, { recursive: true, force: true }))
+})
 
 function fixture() {
   const cwd = mkdtempSync(join(tmpdir(), 'motion3d-arguments-'))
@@ -23,6 +28,15 @@ it('resolves paths against the caller and applies scenario defaults', () => {
   expect(options.model).toBe(join(context.cwd, 'model.pmx'))
   expect(options.out).toBe(join(context.cwd, 'capture'))
   expect([options.seed, options.seconds, options.warmupSeconds, options.verifyDeterminism]).toEqual([2, 60, 10, true])
+})
+
+it('reads the model from AIRI_QA_MMD_MODEL unless --model names one', () => {
+  const context = fixture()
+  writeFileSync(join(context.cwd, 'other.pmx'), 'external model bytes')
+  vi.stubEnv('AIRI_QA_MMD_MODEL', join(context.cwd, 'model.pmx'))
+  const parse = (extra: string[]) => parseRunArguments(['--scenario', 'idle', '--out', 'capture', ...extra], context.cwd)
+  expect(parse([]).model).toBe(join(context.cwd, 'model.pmx'))
+  expect(parse(['--model', 'other.pmx']).model).toBe(join(context.cwd, 'other.pmx'))
 })
 
 it.each([

@@ -1,3 +1,5 @@
+import process from 'node:process'
+
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -30,11 +32,12 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
       strict: true,
       allowPositionals: false,
     })
-    if (!values.model)
-      throw new Motion3dUsageError('--model <pmx> is required')
-    const model = resolve(cwd, values.model)
+    const modelPath = values.model ?? process.env.AIRI_QA_MMD_MODEL
+    if (!modelPath)
+      throw new Motion3dUsageError('--model <pmx> is required when AIRI_QA_MMD_MODEL is unset')
+    const model = resolve(cwd, modelPath)
     if (extname(model).toLowerCase() !== '.pmx' || !statSync(model).isFile())
-      throw new Motion3dUsageError('--model must name a PMX file')
+      throw new Motion3dUsageError(`${values.model === undefined ? 'AIRI_QA_MMD_MODEL' : '--model'} must name a PMX file`)
     accessSync(model, constants.R_OK)
     const recipe = runRecipeFrom(values)
     if (!values.out)

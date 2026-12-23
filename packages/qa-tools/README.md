@@ -126,11 +126,11 @@ and travel arbitrate them as in the app. Speech uses a synthetic level envelope 
 contains no audio.
 
 ```bash
-pnpm qa:motion3d run --model "$AIRI_QA_MMD_MODEL" --scenario performance --seed 1 --out .temp/qa/performance
-pnpm qa:motion3d run --model "$AIRI_QA_MMD_MODEL" --scenario performance-attention --seed 1 --out .temp/qa/performance-attention
+pnpm qa:motion3d run --scenario performance --seed 1 --out .temp/qa/performance
+pnpm qa:motion3d run --scenario performance-attention --seed 1 --out .temp/qa/performance-attention
 ```
 
-For a body preview use `pnpm lab:motion3d clip .temp/qa/performance --model "$AIRI_QA_MMD_MODEL" --window 10:40 --pose trace --camera progress --out .temp/qa/performance.mp4`;
+`--model <pmx>` runs another rig than the one `AIRI_QA_MMD_MODEL` names. For a body preview use `pnpm lab:motion3d clip .temp/qa/performance --model "$AIRI_QA_MMD_MODEL" --window 10:40 --pose trace --camera progress --out .temp/qa/performance.mp4`;
 the window is on the trace clock, so the scored take is 10 to 40. `capture` in place of `run` also records the
 simulated skeleton for textured replay.
 
