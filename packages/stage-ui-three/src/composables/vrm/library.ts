@@ -15,20 +15,20 @@ export function facingFlip(vrm: VRMCore): boolean {
 
 /**
  * The normalized humanoid's rest joints in library axes, for `buildLibraryRig`. The normalized rest is a T-pose with
- * every bone's world rotation at the identity, so the library's rotations apply through it without a rest turn. Resets
- * the normalized pose.
+ * every bone's rotation in `vrm.scene`'s frame at the identity, so the library's rotations apply through it without a
+ * rest turn. The joints are read in that frame, as `applyVRMLibraryPose` writes them, so a host that turned or moved the
+ * model's group before the read does not change them. Resets the normalized pose.
  */
 export function readVRMLibraryRest(vrm: VRMCore): LibraryRigRest {
   const flip = facingFlip(vrm)
   vrm.humanoid.resetNormalizedPose()
   vrm.scene.updateMatrixWorld(true)
-  const origin = vrm.scene.getWorldPosition(new Vector3())
   const joints: Partial<Record<LibraryBone, Vec3>> = {}
   for (const bone of LIBRARY_BONES) {
     const node = vrm.humanoid.getNormalizedBoneNode(bone)
     if (!node)
       continue
-    const at = node.getWorldPosition(new Vector3()).sub(origin)
+    const at = vrm.scene.worldToLocal(node.getWorldPosition(new Vector3()))
     joints[bone] = flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
   }
   return { joints }

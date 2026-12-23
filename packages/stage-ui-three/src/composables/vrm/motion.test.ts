@@ -15,8 +15,9 @@ beforeAll(async () => {
   library = await loadMotionLibrary()
 })
 
-function setup(options: { omit?: Parameters<typeof createRig>[1], loadLibrary?: () => Promise<MotionLibrary>, metaVersion?: '0' | '1' } = {}) {
+function setup(options: { omit?: Parameters<typeof createRig>[1], loadLibrary?: () => Promise<MotionLibrary>, metaVersion?: '0' | '1', groupYaw?: number } = {}) {
   const rig = createRig(options.metaVersion ?? '1', options.omit)
+  rig.group.rotation.y = options.groupYaw ?? 0
   const mixer = new AnimationMixer(rig.group)
   const statuses: Omit<VRMMotionStatus, 'modelId'>[] = []
   const motion = new VRMMotion(rig.vrm, mixer, { loadLibrary: options.loadLibrary ?? (async () => library) })
@@ -45,6 +46,23 @@ describe('vrm motion', () => {
     expect(motion.status).toEqual({ mode: 'natural', state: 'ready', failure: null, travel: { available: true } })
     expect(handDrop()).toBeGreaterThan(0.2)
     expect(mixer.stats.actions.inUse).toBe(0)
+  })
+
+  it('reads the same rest and poses the same arms and feet whichever way the model group is turned at load', async () => {
+    const straight = setup()
+    // The loader turns a VRM 1.0 with a look-at half a turn before the motion reads its rest (issue 551).
+    const turned = setup({ groupYaw: Math.PI })
+    expect(turned.motion.rig!.rest.leftFoot![0]).toBeCloseTo(0.1)
+    expect(turned.motion.rig!.rest.rightFoot![0]).toBeCloseTo(-0.1)
+    for (const { motion, play } of [straight, turned]) {
+      await motion.setMode('natural')
+      play(1)
+    }
+    expect(turned.handDrop()).toBeGreaterThan(0.3)
+    for (const bone of ['leftHand', 'rightHand', 'leftFoot', 'rightFoot'] as const) {
+      const inModel = (rig: typeof turned) => rig.vrm.scene.worldToLocal(rig.vrm.humanoid.getRawBoneNode(bone)!.getWorldPosition(new Vector3()))
+      expect(inModel(turned).distanceTo(inModel(straight))).toBeLessThan(1e-6)
+    }
   })
 
   it('waves, turns her head toward a look and reacts to a touch under Natural, and refuses acts in the animation mode', async () => {
