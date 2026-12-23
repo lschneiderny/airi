@@ -100,10 +100,13 @@ export interface CardSource {
   purpose?: string
 }
 
-/** What a question runs when the owner allows it. A call names the budget that its answer spends. */
+/**
+ * What a question runs when the owner allows it. A call names the budget that its answer spends. `pressed` says that the
+ * ask follows from a press (see `CardDispatchOptions.pressed`).
+ */
 export type CardUse
   = | { kind: 'timers', next: { name: string, timer: CardTimer } }
-    | { kind: 'model', prompt: string, text: string, budget?: string }
+    | { kind: 'model', prompt: string, text: string, budget?: string, pressed?: true }
     | { kind: 'network', request: CardFetchRequest, budget?: string }
 
 /**

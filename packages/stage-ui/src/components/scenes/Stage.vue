@@ -49,6 +49,7 @@ import { createEventHook, useBroadcastChannel, useDocumentVisibility, useEventLi
 // import { createTransformers } from '@xsai-transformers/embed'
 // import embedWorkerURL from '@xsai-transformers/embed/worker?worker&url'
 // import { embed } from '@xsai/embed'
+import { nanoid } from 'nanoid'
 import { storeToRefs } from 'pinia'
 import { computed, defineAsyncComponent, getCurrentInstance, getCurrentScope, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 
@@ -220,10 +221,7 @@ const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, o
 // This context registers the hooks that speak a reply, so chat actions must run here.
 const releaseSpeechPlayerRole = usePiniaSynced().addRole(syncedRoles.speechPlayer)
 // The timers of the recipe cards can run in this context, so their store exists from the start.
-// The Stage does not listen to `onAct`. An event can come from a timer that nobody pressed, and the character mind
-// decides whether she speaks unasked, so the lines and the emotions of cards stay silent until the runtime can tell a
-// press from a timer (https://github.com/lschneiderny/airi/issues/538).
-useCardRuntimeStore()
+const cardRuntime = useCardRuntimeStore()
 // A proposal of the character lives as long as its card. One that a restart left without its call goes. The chat runs
 // the sweep where its turns run, because another context sees none of the calls that hold the cards.
 void useChatStore().dropOrphanProposals()
@@ -1386,6 +1384,35 @@ chatHookCleanups.push(onAssistantResponseEnd(async (_message, context) => {
   if (!holdsVoice(context))
     return
   void voice.finishResponse(context).catch(error => console.error('Speech response completion failed', error))
+}))
+
+// A press on a card plays its emotion and its line on the character as a reply does. What no press led to never comes
+// here, because the character mind decides about it. The line plays as a notice: it waits for the reply that she says
+// now, and a newer message of the owner stops it. No chat turn holds the line, so that only stops the playback.
+chatHookCleanups.push(cardRuntime.onAct(({ sessionId, emotion, line }) => {
+  if (!movesStage(sessionId))
+    return
+  const token = emotion ? `<|ACT ${JSON.stringify({ emotion: { name: emotion, intensity: 1 } })}|>` : undefined
+  if (!line || speechMuted.value) {
+    if (token)
+      void playSpecialToken(token, { sessionId })
+    return
+  }
+  void (async () => {
+    const turn = { sessionId, turnId: nanoid() }
+    voice.startResponse(turn, { notice: true, recorded: false })
+    try {
+      setupAnalyser()
+      await setupLipSync()
+      const speech = voice.getSpeech(turn)
+      if (token)
+        speech?.special(token)
+      await speech?.write(line)
+    }
+    finally {
+      await voice.finishResponse(turn)
+    }
+  })().catch(error => console.error('[Stage] The line of a card did not play:', errorMessageFrom(error) ?? 'unknown error'))
 }))
 
 // Resume audio context on first user interaction (browser requirement)

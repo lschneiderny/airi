@@ -4,6 +4,7 @@ import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-mot
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
 import type { ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-shared/expression-performance'
+import type { MockInstance } from 'vitest'
 import type { Component, ComponentInternalInstance, VNode } from 'vue'
 
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
@@ -42,6 +43,7 @@ import { useCharacterMindStore } from '../../stores/character-mind'
 import { characterStateContext, useCharacterStateStore } from '../../stores/character-state'
 import { useAvatarTouchStore } from '../../stores/character/avatar-touch'
 import { useChatStore } from '../../stores/chat'
+import { useCardRuntimeStore } from '../../stores/chat/card-runtime'
 import { useChatSessionStore } from '../../stores/chat/session-store'
 import { useChatStreamStore } from '../../stores/chat/stream-store'
 import { useAiriCardStore } from '../../stores/modules/airi-card'
@@ -231,9 +233,12 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
 
   // Assigned in the host setup below; the cast keeps TypeScript from narrowing it to `null`.
   let host = null as ComponentInternalInstance | null
+  // The runtime of the cards calls the listener of the stage for what a press on a card led to.
+  let onAct!: MockInstance<ReturnType<typeof useCardRuntimeStore>['onAct']>
   render(defineComponent({
     setup() {
       host = getCurrentInstance()
+      onAct = vi.spyOn(useCardRuntimeStore(), 'onAct')
       return () => h('div', { style: 'width:640px;height:480px' }, [h(Stage)])
     },
   }), {
@@ -275,7 +280,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
     motionGroups.value = [...motionGroups.value, motion.group]
   }, { flush: 'sync' })
 
-  return { params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, override: useNaturalPerformanceOverride() }
+  return { params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, playCard: onAct.mock.calls[0][0], override: useNaturalPerformanceOverride() }
 }
 
 /**
@@ -790,6 +795,42 @@ describe('stage emotion routing on Live2D', () => {
     expect(voice.activeTurns.map(turn => turn.turnId)).toEqual(['left-turn'])
     await until(() => voice.activeTurns, turns => turns.length === 0)
     expect(heard.value).toEqual(['clip-start', 'turn-end'])
+  })
+
+  it('plays what a press on a card led to while its character is on stage only, and gives way to the owner', async () => {
+    const { episodes, playCard } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    await loadSpeechGate(useAudioContext().audioContext)
+    const audio = pcmWav(48_000, 96_000, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)
+    const said: string[] = []
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({
+      ...output,
+      synthesize: async ({ text }) => {
+        said.push(text)
+        return new Blob([audio], { type: 'audio/wav' })
+      },
+    }))
+    const chat = useChatStore()
+    const voice = useVoiceStore()
+    const cancelTurn = vi.spyOn(chat, 'cancelTurn')
+
+    playCard({ sessionId: guest.sessionId, emotion: Emotion.Sad, line: 'From a guest.' })
+    expect(voice.activeTurns).toEqual([])
+
+    const moved = until(() => episodes.value.length, count => count > 0)
+    playCard({ sessionId, emotion: Emotion.Happy, line: 'Your move.' })
+    await moved
+    expect(episodes.value.map(episode => episode.emotion)).toEqual([Emotion.Happy])
+    await vi.waitFor(() => expect(said).toEqual(['Your move.']))
+    const [line] = voice.activeTurns
+    expect(voice.activeTurns).toEqual([{ sessionId, turnId: expect.any(String) }])
+
+    // The owner writes to another character. The line stops, and the chat holds no turn of it to cancel.
+    voice.startResponse({ sessionId: guest.sessionId, turnId: 'reply' })
+    await vi.waitFor(() => expect(voice.activeTurns).not.toContainEqual(line))
+    expect(cancelTurn).not.toHaveBeenCalled()
+    await voice.finishResponse({ sessionId: guest.sessionId, turnId: 'reply' })
   })
 
   it('consumes a MOOD cue before the streaming-control controller, so it is never dispatched or rejected', async () => {
