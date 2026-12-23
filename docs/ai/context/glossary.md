@@ -778,6 +778,13 @@ The key a held arm form settles to while she speaks: for love's hand to chest, l
 **Not to be confused with:** a ready hand sinking toward its hang and a retracting arm homing (`ArmTrack.sinking`, `ArmTrack.homing`), and the `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
 **Avoid:** "settle offset" for the request, which is a share, not angles.
 
+### Shoe surface
+
+The drawn triangles of an MMD model that hang on a foot by more than half of their skin weight, in the current pose. On the desktop stage it decides a press at the outline of a shoe. A bare foot counts as a shoe.
+
+**Code:** `packages/stage-ui-mmd/src/composables/mmd/touch/shoe-surface.ts` `MMDShoeSurface`; the foot bones come from `packages/stage-ui-mmd/src/composables/mmd/sole-reserve.ts` `footBoneTest`.
+**Not to be confused with:** a touch collider, which is an authored rigid body used as a hit target; and the sole reserve, which is how far below her foot baseline the soles may draw.
+
 ### Situation
 
 The leader window's bounded, unpersisted model of what is happening around the character: presence, the current and recent apps, busy state, a ring of salience-scored events (app switches, long sessions, returns, touches, notifications), conversation threads, context sources, her own recent activity, and stage facts. A pure reducer folds sensor observations into it, and the gate picks topics from it.

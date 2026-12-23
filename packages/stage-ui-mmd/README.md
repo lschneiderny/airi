@@ -714,7 +714,7 @@ running (no model, the Classic driver, or the classic window).
 | `feet { maxError, errorL, errorR, contact }` | Ankle error after IK and physics in model units, and the foot-contact weight. While library travel holds her legs (`locomotion.source` `library`), each error is instead a planted foot's distance from where it first stood on that landing and pivot, measured at the heel or ball the library's solver holds still, and `contact` is the share of feet planted. |
 | `lookAt { target, yaw, pitch, turning, turns }` | The world-space sustained gaze point (the cursor or chat point while Natural looks at it, otherwise `null`), the head bone's local yaw and the neck plus head pitch channels in radians, whether the performer's turn planner is turning the center bone, and the turn count. |
 | `director` | The body director (below). |
-| `touch { lastRegion, hitBody, petActive, headScreenPoint, events }` | The touch classifier state; `headScreenPoint` is in canvas client pixels. |
+| `touch { lastRegion, hitBody, petActive, headScreenPoint, events }` | The touch classifier state; `headScreenPoint` is in canvas client pixels. `lastRegion` and `hitBody` follow every pointer event, so read a press before the next move or release. `hitBody` is false when the drawn mesh, such as a shoe on the desktop stage, gave the region. |
 | `animation { idle, currentAction, actionsStarted, layer, physics }` | The looping base clip, the one-shot in progress, the one-shot count and the layered clip (`{ seq, name, state }` or null). `physics` (appended) is the physics service `init` installed, `{ backend: 'bullet' \| 'secondary', updates }`, where `updates` counts the secondary solver's updates (null on Bullet); null before physics starts. |
 | `action { performing, lastActionSeq, refusal, retryAfterMs, drops }` | The action layer: the clip the director accepted (`{ name, layer, phase, seq }` or null), the last request it read, the last refusal (`refractory`, `busy`, `asleep`, `dragging`) with its retry time, and the ACT drop counters (`unknown`, `notExposed`, `notGesture`, `superseded`). |
 | `clips [{ name, kind, layer, loop, label, exposed, downgraded, notes }]` | The imported clips of the loaded model with the effective kind and layer; `downgraded` marks a gesture override that forced a full-body clip onto the upper layer, and `notes` are the derivation notes (`no-animated-bones`, `bad-duration`, and so on). |
@@ -849,6 +849,19 @@ cylinder height along Y), posed from bone matrices through a body-to-bone offset
 stored at load; the Ammo world is never read. Bodies under 頭/首 are `head`, and
 bodies under 上半身/上半身2/上半身3/下半身 are `body`. A model without usable rigid
 bodies falls back to a skinned mesh raycast and the hit face's heaviest bone.
+
+On the desktop stage the [shoe surface](../../docs/ai/context/glossary.md#shoe-surface)
+decides a press at a shoe, because the author's bodies leave parts of a shoe
+uncovered and reach into the empty space beside it. The rule applies when the
+stage ray passes within 10 DIP of a posed shoe's bounds or meets a foot body. The
+nearest drawn point under the ray then answers: a shoe is `body`, empty space is no
+touch even where a body reaches into it, and any other surface keeps the answer of
+the bodies. The bounds and the surface are skinned for that press
+(`MMDShoeSurface`), and the bounds three keeps on the mesh stay as they are. The
+drawn point ignores materials with zero opacity and does not read texture
+transparency. Pointer moves and releases read the bodies only, because the gesture
+classifier takes the region from the press.
+
 `NaturalTouchGestures` from `@proj-airi/motion-driver-natural/touch-gestures`,
 the classifier Live2D uses, turns the samples into pokes and pets. `MMDTouch`
 returns each as a `TouchReport` of `@proj-airi/character-mind`, a poke with its
