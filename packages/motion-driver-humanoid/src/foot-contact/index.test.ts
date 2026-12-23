@@ -157,6 +157,23 @@ describe('foot contact', () => {
     expect(planner.step(standing, 0).drop).toBeCloseTo(0.06 * Math.min(length, distance(legs.right.hip, legs.right.knee) + distance(legs.right.knee, legs.right.ankle)), 9)
   })
 
+  it('lowers a partly loaded leg by the smaller of the drops for its planted ankle and for the goal a clip leads it to', () => {
+    const planner = createFootContact({ legs, traits })
+    const half = { ...standing, duck: 0.5 }
+    for (let frame = 0; frame < 60; frame++)
+      planner.step(half, 1 / 60)
+    const { hip, ankle } = legs.left
+    const raised = { hip: { ...hip, y: hip.y + 0.3 }, ankle }
+    const at = (dy: number) => ({ left: { ...raised, clip: { ...ankle, y: ankle.y + dy } } })
+    const planted = createFootContact({ legs, traits }).step({ ...standing, reachFrom: { left: raised } }, 1 / 60).drop
+    const bind = planner.step(half, 0).drop
+    expect(planted).toBeGreaterThan(bind + 0.1)
+    // Half loaded, a clip 0.8 up leads the ankle 0.4 up, within reach; a clip under the floor asks for no more than the planted place.
+    expect(planner.step({ ...half, reachFrom: at(0.8) }, 0).drop).toBeCloseTo(bind, 9)
+    expect(planner.reachPosed(at(0.8))).toBe(0)
+    expect(planner.step({ ...half, reachFrom: at(-2) }, 0).drop).toBeCloseTo(planted, 9)
+  })
+
   it('keeps a degenerate zero-length leg finite', () => {
     const zero = { x: 0, y: 0, z: 0 }
     const leg = { hip: zero, knee: zero, ankle: zero }

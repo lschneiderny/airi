@@ -4,7 +4,7 @@ import type { Bone } from 'three'
 
 import type { FootContactInput } from './feet'
 
-import { Quaternion, Vector3 } from 'three'
+import { AnimationClip, Quaternion, Vector3, VectorKeyframeTrack } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { MMDFootContact } from './feet'
@@ -313,6 +313,7 @@ function libraryStanding(groove: boolean, raised: Foot) {
   const state = { share: 1, naturalRoll: 0.2, libraryRoll: 0.4, duck: 1 }
   const eased = (share: number) => share * share * (3 - 2 * share)
   const offset = new Vector3()
+  const clips = new Map<string, AnimationClip>()
   const samples: Array<{ errorL: number, errorR: number, pelvisY: number, knee: number }> = []
   fixture.pipeline.poseStages.push(
     { id: 'body-torso', run: (context) => {
@@ -320,7 +321,7 @@ function libraryStanding(groove: boolean, raised: Foot) {
       pose.translate(plannerBone, context.clean, offset)
     } },
     { id: 'foot-contact', run: (context) => {
-      feet.plan(context, { offset, duck: state.duck, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null, footPitch: { left: raised === 'left' ? 0 : -0.2, right: raised === 'left' ? -0.2 : 0 }, libraryShare: state.share })
+      feet.plan(context, { offset, duck: state.duck, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips, root: { x: 0, z: 0, yaw: 0 }, gait: null, footPitch: { left: raised === 'left' ? 0 : -0.2, right: raised === 'left' ? -0.2 : 0 }, libraryShare: state.share })
     } },
     { id: 'library', run: (context) => {
       const own = eased(state.share)
@@ -341,8 +342,30 @@ function libraryStanding(groove: boolean, raised: Foot) {
     for (let frame = 0; frame < count; frame++)
       fixture.pipeline.step(1 / 60)
   }
-  return { state, frames, samples }
+  /** A clip that keys only the raised side's leg IK, `lift` over its bind place, held at `weight`. */
+  const liftFoot = (lift: number, weight: number) => {
+    const ik = fixture.bone(raised === 'left' ? '左足ＩＫ' : '右足ＩＫ')
+    const at = ik.position.clone().setY(ik.position.y + lift).toArray()
+    const clip = new AnimationClip('foot', 60, [new VectorKeyframeTrack(`.bones[${ik.name}].position`, [0, 60], [...at, ...at])])
+    clips.set(clip.name, clip)
+    fixture.pipeline.registerClip(clip.name, clip)
+    fixture.pipeline.enqueue(() => fixture.mixer.clipAction(clip).setEffectiveWeight(weight).play())
+  }
+  return { state, frames, samples, liftFoot }
 }
+
+it('lowers the pelvis for the IK goal a partly loaded foot gets, not for its full anchor', () => {
+  const held = (libraryRoll: number) => {
+    const run = libraryStanding(true, 'left')
+    // Half of the library's roll raises the hip 0.25: 10.1 from the anchor, but under 9.9 from the goal 0.3 above it.
+    Object.assign(run.state, { share: 0.5, naturalRoll: 0, libraryRoll })
+    run.liftFoot(1.2, 0.5)
+    run.frames(120)
+    return run.samples.at(-1)!.pelvisY
+  }
+  // Measured to the anchor, the seat lowered the pelvis 0.2 for a goal the leg already reached.
+  expect(held(0.5)).toBeCloseTo(held(0), 6)
+})
 
 describe.each([
   [true, 'left'],
