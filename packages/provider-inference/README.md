@@ -121,6 +121,12 @@ A chosen level sends `output_config.effort` and adaptive thinking with `display:
 A request leaves out the thinking of earlier turns, because the system prompt of AIRI changes between turns.
 A thinking block that fails the [prefix check](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks) inside a turn gets one retry with `drop_block`.
 
+## Speech clips
+
+Build a speech model with `speech` from `src/speech.ts`, not with the one of `@xsai/audio`.
+It keeps a clip in the format the server chose. xsAI rejects a clip in another format than the requested one, and many local servers send WAV whatever the request asks for.
+A JSON or text response still fails, and so do raw PCM samples that no request asked for. A request for PCM accepts only PCM.
+
 ## OpenRouter speech
 
 The speech provider discovers dedicated speech and supported chat-audio models with one request to `models?output_modalities=speech,audio`.

@@ -17,7 +17,7 @@ import type {
 } from './types'
 
 import { createProvider } from '@xsai-ext/providers/core'
-import { speech, transcriptions, transcriptionsNonStreaming } from '@xsai/audio'
+import { transcriptions, transcriptionsNonStreaming } from '@xsai/audio'
 import { embeddings } from '@xsai/embed'
 import { models } from '@xsai/model'
 import { chat } from '@xsai/text-chat'
@@ -25,6 +25,7 @@ import { messages } from '@xsai/text-messages'
 import { responses } from '@xsai/text-responses'
 
 import { reasoningFields } from './reasoning'
+import { speech } from './speech'
 
 export const xsaiProtocols = {
   embed: { embeddings },

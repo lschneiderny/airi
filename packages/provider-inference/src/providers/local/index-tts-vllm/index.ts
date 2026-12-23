@@ -1,7 +1,7 @@
 import { errorMessageFrom } from '@moeru/std'
-import { speech } from '@xsai/audio'
 import { z } from 'zod'
 
+import { speech } from '../../../speech'
 import { defineProvider } from '../../registry'
 
 const indexTtsConfigSchema = z.object({
