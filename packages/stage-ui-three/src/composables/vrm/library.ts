@@ -67,7 +67,8 @@ export function applyVRMLibraryPose(vrm: VRMCore, pose: RigPose): void {
     const rotation = pose.rotations[bone]
     if (rotation) {
       value.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
-      // `LIBRARY_BONES` lists parents before children, so the parent's world matrix already holds this pose.
+      // `LIBRARY_BONES` lists parents before children, so the parent's world matrix already holds this pose. This relies on
+      // three-vrm hanging the hips from the rig root and every other library bone directly from another library bone.
       if (node.parent)
         node.parent.matrixWorld.decompose(parentAt, parentQuat, parentScale)
       else
