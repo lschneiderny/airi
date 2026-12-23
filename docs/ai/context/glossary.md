@@ -661,7 +661,7 @@ A named set of steps, or one question with an action for each answer, that the o
 
 ### Recipe card
 
-A card in a chat bubble whose look and behavior come from the script of a [recipe](#recipe). It draws one part of a reply. The script answers events: a press of the owner, an event that the model sends, and a wake that the script set for itself. It can change its part, store a value for its recipe, ask the character, fetch, or report a line, which becomes a [notice](#notice). Work that a card starts keeps the mark of the card, so the desktop Host asks for it unless the owner granted the recipe that lane. When the work of another recipe reached the card, it is *mixed*, and the Host asks on every lane.
+A card in a chat bubble whose look and behavior come from the script of a [recipe](#recipe). It draws one part of a reply. The script answers events: a press of the owner, an event that the model sends, and a timer that the script set. It can change its part, store a value for its recipe, ask the character, fetch, or report a line, which becomes a [notice](#notice). Work that a card starts keeps the mark of the card, so the desktop Host asks for it unless the owner granted the recipe that lane. When the work of another recipe reached the card, it is *mixed*, and the Host asks on every lane.
 
 **Code:** `packages/stage-ui/src/stores/chat/card-runtime.ts` `useCardRuntimeStore`; `packages/stage-ui/src/libs/bubble-cards/part-runtime.ts` `CardPartRuntime`; `packages/stage-ui/src/libs/bubble-cards/index.ts` `mixesRecipes`; `packages/core-agent/src/types/chat.ts` `ChatSlicesPart`, `ChatCardSender`.
 **Not to be confused with:** a character card, which defines a character; and a reply card that the model draws without a recipe.

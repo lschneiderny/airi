@@ -76,6 +76,7 @@ The fork does not develop these. It changes them only to keep the workspace buil
 | `packages/extension-protocol` | Kept | The extension identity and permission types |
 | `packages/mathjson`, `packages/speech-transformer-math`, `packages/speech-transformer-chem` | Kept | The speech transformers that read formulas and chemistry as words |
 | `packages/trace-kit`, `packages/ui-trace` | Kept | The trace records and trace UI behind IO tracing |
+| `packages/saved-source-navigation` | Kept | The reference search in saved JavaScript and TypeScript, behind a tool of the desktop app |
 | `packages/timeline-canvas`, `packages/ui-timeline`, `packages/ui-panes` | Kept | The timeline and docking-pane UI of the tool pages |
 | `evals/*` | Kept | The upstream eval suites |
 | `packages/stage-pages/src/pages/v2` | Kept | The upstream v2 pages |

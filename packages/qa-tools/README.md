@@ -416,7 +416,7 @@ The KWin backend needs the default `kwin` QA display (with or without `--portals
 
 ## Chat and speech replay server
 
-`qa:llm` is a development-only OpenAI-compatible HTTP server for testing chat, ACT cues, tool calls, and speech playback without provider tokens. It uses `node:http`, makes no provider calls, and never launches Electron.
+`qa:llm` is a development-only OpenAI-compatible HTTP server for testing chat, ACT cues, tool calls, and speech playback without provider tokens. It uses `node:http`, makes no provider calls, and never launches Electron. It speaks Chat Completions only, so a run does not exercise the Messages API that Claude uses, or Responses.
 
 ```bash
 pnpm qa:llm serve --script packages/qa-tools/fixtures/llm/example.json --port 0 --log .temp/qa/replay-requests.jsonl
