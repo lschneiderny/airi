@@ -4,6 +4,7 @@ import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-mot
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
 import type { ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-shared/expression-performance'
+import type { MockInstance } from 'vitest'
 import type { Component, ComponentInternalInstance, VNode } from 'vue'
 
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
