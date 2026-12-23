@@ -14,9 +14,10 @@ import { defineStore, getActivePinia } from 'pinia'
 import { hasInjectionContext, inject, onScopeDispose, ref, toRaw, watch } from 'vue'
 
 import { CardLedgerRepo } from '../../database/repos/card-ledger.repo'
+import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { recipeIdOfCardKind } from '../../libs/bubble-cards'
 import { fetchForCard } from '../../libs/bubble-cards/card-fetch'
-import { CARD_HELD_KINDS, cardPlaceKey, cardTimerKey, chainMembers, donePartWrite, movePart, placeOf, questionChain, removeChain, removePart, shownQuestions, takeQuestion } from '../../libs/bubble-cards/card-ledger'
+import { CARD_HELD_KINDS, cardPlaceKey, cardTimerKey, chainMembers, donePartWrite, movePart, placeOf, questionChain, removeChain, removePart, removeRecords, shownQuestions, takeQuestion } from '../../libs/bubble-cards/card-ledger'
 import { applyPartChange, CardTimerScheduler } from '../../libs/bubble-cards/card-timer-scheduler'
 import { CardPartRuntime, heldUseOf, livePartOf } from '../../libs/bubble-cards/part-runtime'
 import { keepRecipeScripts, recipeScriptOf } from '../../libs/bubble-cards/recipe-scripts'
@@ -150,7 +151,7 @@ function moduleHashOf(recipe: Recipe) {
  */
 const inTimerOwner = { roles: [syncedRoles.cardTimers], fallback: 'reject' as const }
 
-/** Deleting all data empties the ledger also while no context runs the timers, so it runs in the leader then. */
+/** A deletion for good empties the ledger also while no context runs the timers, so it runs in the leader then. */
 const inTimerOwnerOrLeader = { roles: [syncedRoles.cardTimers], fallback: 'leader' as const }
 
 /** The characters while they do not read, as one value, so a watcher of them sees no new array. */
@@ -476,6 +477,12 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       moveHiddenQuestions(scheduler)
   })
 
+  // The deletion of a chat removes the records of its cards from the ledger. The clock and the lists follow it here.
+  watch(() => Object.keys(sessions.sessionMetas), (now, before) => {
+    if (scheduler && before.some(id => !now.includes(id)))
+      void inLedger(() => {}).catch(error => console.warn('[cards] The timers did not follow the deletion of a chat:', error))
+  })
+
   // A question shows the purpose and runs the code of its recipe from the moment the card asked. A change of either
   // ends it at once, so the owner never answers a question about a purpose or code that is gone.
   watch(() => recipes.usable.map(recipe => JSON.stringify([recipe.id, recipe.module ?? '', recipe.permissions?.map(permission => [permission.kind, permission.purpose]) ?? NO_PURPOSES])).join('\n'), () => {
@@ -744,6 +751,25 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    * and a change that the timers keep says why it cannot apply. See `CardApplied` for what it returns.
    */
   async function applyPart(place: CardPlace, change: CardPartChange, work: string | undefined): Promise<CardApplied> {
+    const hidden = sessions.sessionMetas[place.sessionId]?.hidden
+    const applied = await applyLivePart(place, change, work)
+    // The timers of a hidden chat stay after its deletion, see `deleteHiddenSession`.
+    return applied && !hidden && await dropDeletedChat(place.sessionId) ? undefined : applied
+  }
+
+  /**
+   * Drops the records that this context wrote for a chat whose deletion ended just before, and says whether it did. A
+   * deletion that ends later finds them itself, because it removes the chat and its records in one transaction.
+   */
+  async function dropDeletedChat(sessionId: string) {
+    if (await chatSessionsRepo.hasSession(sessionId))
+      return false
+    const drop = (ledger: CardLedger) => removeRecords(ledger, record => record.sessionId === sessionId)
+    await inLedger(drop) ?? await ledgerRepo.transact(drop)
+    return true
+  }
+
+  async function applyLivePart(place: CardPlace, change: CardPartChange, work: string | undefined): Promise<CardApplied> {
     const begun = generation
     if (starting)
       await starting
@@ -891,6 +917,10 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     // The index of the sessions can load again while the conversation loads.
     if (!sessionId || !sessions.index || !scheduler)
       return 'unknown'
+    // The owner deleted the chat or the character after this record was read, so nothing of the part shows again.
+    const { entries, questions = [] } = await scheduler.read()
+    if (![...entries, ...questions].some(kept => cardPlaceKey(kept) === cardPlaceKey(place)))
+      return 'ended'
     const fresh = { sessionId, messageId: nanoid(), partId: nanoid(), kind: place.kind }
     await sessions.storeMessage(sessionId, {
       id: fresh.messageId,
@@ -901,6 +931,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       createdAt: Date.now(),
     })
     const moved = await inLedger(ledger => movePart(ledger, place, fresh, record.characterId))
+    if (await dropDeletedChat(sessionId))
+      return 'ended'
     return moved ? fresh : 'unknown'
   }
 
@@ -1321,6 +1353,17 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     })
   }
 
+  /**
+   * Drops what the ledger keeps for a character that is deleted for good: the records of its chats went with them, and
+   * the ones of a finished background task name the character.
+   */
+  async function forgetCharacter(characterId: string) {
+    const drop = (ledger: CardLedger) => removeRecords(ledger, record => record.characterId === characterId)
+    await inLedger(drop) ?? await ledgerRepo.transact(drop)
+  }
+  // The purge of the recycle bin runs in the leader and waits for this.
+  onScopeDispose(characters.onCardRemoval(characterId => store().forgetCharacter(characterId)))
+
   /** Listens to the reports of the cards. Returns the function that stops it. */
   function onReport(listener: (report: CardReport) => void) {
     reportListeners.add(listener)
@@ -1333,7 +1376,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     return () => actListeners.delete(listener)
   }
 
-  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, resetState }
+  return { held, timers, timersReady, timersProblem, runnerId, partRunner, dispatch, decide, stopTimer, retryTimers, applyPart, endWork, takeCall, endFire, onReport, onAct, showInReply, partsInReply, dispatchAfterReply, settleReply, dropReply, forgetCharacter, resetState }
 }, {
   synced: {
     // The runtimes, their calls, the ledger, and the clock live in the one context that holds `card-timers`, so each
@@ -1347,6 +1390,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       endWork: inTimerOwner,
       takeCall: inTimerOwner,
       endFire: inTimerOwner,
+      forgetCharacter: inTimerOwnerOrLeader,
       resetState: inTimerOwnerOrLeader,
     },
     state: true,

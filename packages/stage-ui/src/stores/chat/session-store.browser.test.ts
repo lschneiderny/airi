@@ -314,6 +314,8 @@ describe('chat session synchronization', () => {
 
     expect(await store.deleteHiddenSession(selected)).toBe(false)
     expect(await store.deleteHiddenSession(task)).toBe(true)
+    // The timers of its cards show in the chat of the character next, so they stay.
+    expect(chatSessionsRepo.deleteSession).toHaveBeenLastCalledWith(task, expect.anything(), { keepTimers: true })
 
     expect(store.sessionMetas[task]).toBeUndefined()
     expect(Object.keys(store.sessionMetas)).toHaveLength(sessionCount - 1)

@@ -1406,7 +1406,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const characterIndex = index.value?.characters[meta.characterId]
     if (characterIndex)
       delete characterIndex.sessions[sessionId]
-    await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId, taskContextOwner(meta)))
+    // The owner still waits for the timers that a task set, so they show in the chat of the character next.
+    await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId, taskContextOwner(meta), { keepTimers: true }))
     await persistIndex()
     return true
   }

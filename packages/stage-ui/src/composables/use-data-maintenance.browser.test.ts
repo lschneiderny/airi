@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, toRaw } from 'vue'
 import { createI18n } from 'vue-i18n'
 
+import { CardLedgerRepo } from '../database/repos/card-ledger.repo'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
@@ -1389,6 +1390,40 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
   expect(JSON.stringify(await chatSessionsRepo.getIndex(PROFILE_CHAT_SCOPE_ID))).not.toContain(sessionId)
   expect(await storage.getItem('local:card-wakes/profile')).toBeNull()
+})
+
+// ROOT CAUSE:
+// A card reads its chat before it writes its timer. A chat that was deleted in between left the new timer, with the text
+// of the card, and the timer showed a new part of the card in another chat.
+it('keeps no timer that a card sets while its chat is deleted', async () => {
+  const load = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], models: [] })))
+  const { pinia, runtime } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  cleanups.push(runtime.addRole(syncedRoles.speechPlayer))
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  await useAiriCardStore(pinia).initialize()
+  const sessions = useChatSessionStore(pinia)
+  await sessions.initialize()
+  const recipes = useRecipesStore(pinia)
+  await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: cardModule, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }], permissions: [{ kind: 'model', purpose: 'To cheer' }] })
+  const kind = `recipe/${recipes.recipes.find(recipe => recipe.name === 'Timer')!.id}/timer`
+  const sessionId = sessions.activeSessionId
+  await sessions.storeMessage(sessionId, { id: 'reply', role: 'assistant', content: '', slices: [{ type: 'part', id: 'one', kind, data: {}, text: '' }], tool_results: [], createdAt: 1 })
+  const cardRuntime = useCardRuntimeStore(pinia)
+  await vi.waitFor(() => expect(cardRuntime.timersReady).toBe(true))
+  const transact = CardLedgerRepo.prototype.transact
+  // The write of the event waits until the chat is gone. The deletion writes the ledger itself.
+  vi.spyOn(CardLedgerRepo.prototype, 'transact').mockImplementationOnce(async function (this: CardLedgerRepo, change, stores) {
+    await sessions.deleteSession(sessionId)
+    return transact.call(this, change, stores)
+  })
+
+  await cardRuntime.dispatch({ sessionId, messageId: 'reply', partId: 'one', kind }, { name: 'press' }, 'hand')
+
+  expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
+  const ledger = await new CardLedgerRepo().read()
+  expect([ledger.entries, ledger.questions ?? [], ledger.work ?? [], ledger.parts ?? []]).toEqual([[], [], [], []])
+  expect(cardRuntime.held).toEqual({})
 })
 
 // ROOT CAUSE:

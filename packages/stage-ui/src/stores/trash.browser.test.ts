@@ -13,6 +13,7 @@ import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, toRaw } from 'vue'
 
+import { CardLedgerRepo } from '../database/repos/card-ledger.repo'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
@@ -254,10 +255,26 @@ describe('a character in the recycle bin', () => {
     const { leader, settings } = await createWindows()
     const luna = await createLuna(leader)
     const kept = await createLuna(leader)
+    const cardRuntime = useCardRuntimeStore(leader.pinia)
+    await vi.waitFor(() => expect(cardRuntime.timersReady).toBe(true))
+    const recipes = useRecipesStore(leader.pinia)
+    await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: 'export const cards = {}', cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }] })
+    const { id: recipeId, enabledId } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
+    const timer = { messageId: 'reply', partId: 'part', kind: `recipe/${recipeId}/timer`, enabledId, at: 1, stalled: 'missed' as const, text: 'private' }
+    await new CardLedgerRepo().transact((ledger) => {
+      ledger.entries = [
+        { ...timer, name: 'chat', sessionId: luna.sessionId, characterId: luna.id },
+        // The hidden chat of a background task went before, and its timer stayed.
+        { ...timer, name: 'task', sessionId: 'finished-task', characterId: luna.id },
+        { ...timer, name: 'kept', sessionId: kept.sessionId, characterId: kept.id },
+      ]
+    })
     await settings.cards.removeCard(luna.id)
 
     await settings.trash.purgeExpired(afterRetention())
 
+    expect((await new CardLedgerRepo().read()).entries.map(entry => entry.name)).toEqual(['kept'])
+    await vi.waitFor(() => expect(cardRuntime.timers.map(entry => entry.name)).toEqual(['kept']))
     expect(await characterStateRepo.load(luna.id)).toBeNull()
     expect(await chatSessionsRepo.getSession(luna.sessionId)).toBeNull()
     expect(await memoriesOf(luna.id)).toEqual([])

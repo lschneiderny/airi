@@ -283,6 +283,19 @@ export function removePart(ledger: CardLedger, place: CardPlace) {
 }
 
 /**
+ * Removes every record whose place `gone` picks, for a chat or a character that is deleted for good. The records hold the
+ * data and the text of the parts, so the writes to the chat and the budgets go too.
+ */
+export function removeRecords(ledger: CardLedger, gone: (record: CardPlace & Pick<CardPartSnapshot, 'characterId'>) => boolean) {
+  ledger.entries = ledger.entries.filter(record => !gone(record))
+  for (const kind of ['questions', 'work', 'parts'] as const) {
+    if (ledger[kind])
+      Object.assign(ledger, { [kind]: ledger[kind].filter(record => !gone(record)) })
+  }
+  pruneBudgets(ledger)
+}
+
+/**
  * A change of the timers of a part. `timers` sets a timer by name, or removes one with null. `stop` marks a removal as
  * the stop of the card, from the chain `from` of the event that stops. `ended` removes every record of the part.
  * `budget` keeps the calls that the press still allows, for the timers and the calls that name it.
