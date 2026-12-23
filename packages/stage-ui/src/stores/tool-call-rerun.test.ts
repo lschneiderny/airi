@@ -4,7 +4,7 @@ import type { ChatAssistantMessage, ChatHistoryItem } from '../types/chat'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { canRerunToolCall, executeToolCallRerun, replaceToolCallResult } from './tool-call-rerun'
+import { canRerunToolCall, executeToolCallRerun, isStoppedToolCall, replaceToolCallResult } from './tool-call-rerun'
 
 function assistantMessage(overrides: Partial<ChatAssistantMessage> = {}): ChatAssistantMessage {
   return {
@@ -41,6 +41,27 @@ function tool(name: string, execute: ExecutableTool['execute']): ExecutableTool 
 }
 
 describe('replaceToolCallResult', () => {
+  it('refuses a call that the provider stopped, and reruns the calls of old and interrupted replies', async () => {
+    const generationTranscript: ChatAssistantMessage['generationTranscript'] = {
+      type: 'assistant',
+      id: 'turn',
+      status: 'completed',
+      rounds: [{ id: 'round-0', content: [], projectionIssues: [], toolInvocations: [] }],
+    }
+    const execute = vi.fn().mockResolvedValue('sunny')
+    const resolveTools = async () => [tool('weather', execute)]
+    const payload = { index: 0, toolCallId: 'call-weather', toolName: 'weather', args: '{}' }
+
+    const stopped = assistantMessage({ generationTranscript })
+    expect(isStoppedToolCall(stopped, 'call-weather')).toBe(true)
+    await expect(executeToolCallRerun({ messages: [stopped], payload, resolveTools })).rejects.toThrow('The model stopped')
+    expect(execute).not.toHaveBeenCalled()
+
+    for (const message of [assistantMessage(), assistantMessage({ interrupted: true, generationTranscript })])
+      await executeToolCallRerun({ messages: [message], payload, resolveTools })
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
   it('updates portable history and invalidates native state after a local tool rerun', () => {
     // ROOT CAUSE:
     // A rerun updates UI tool results, but replaying the old native transcript

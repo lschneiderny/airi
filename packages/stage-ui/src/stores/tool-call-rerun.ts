@@ -33,6 +33,14 @@ export function canRerunToolCall(toolName: string) {
   return !isComputerUseTool(toolName) && !SEND_BUILT_TOOL_NAMES.has(toolName)
 }
 
+/**
+ * Whether the provider stopped a call that the reply shows, for example Claude with a refusal. The transcript of a
+ * finished reply has no such call. Its arguments can be cut, so a rerun must not run it.
+ */
+export function isStoppedToolCall(message: ChatAssistantMessage, toolCallId: string) {
+  return !message.interrupted && message.generationTranscript?.rounds.some(round => round.toolInvocations.some(call => call.callId === toolCallId)) === false
+}
+
 /** Identifies one tool invocation inside the selected assistant message. */
 export interface ToolCallRerunRequest {
   /** Required when the provider repeats a call id across rounds. */
@@ -184,6 +192,9 @@ export async function executeToolCallRerun<TToolset extends string = string>(
 
   if (!hasMatchingToolCall(targetMessage, payload))
     throw new Error(`Assistant message does not contain tool call "${payload.toolCallId}" for "${payload.toolName}".`)
+
+  if (isStoppedToolCall(targetMessage, payload.toolCallId))
+    throw new Error('The model stopped before it finished this call. Send a new message instead.')
 
   const invocation = findInvocation(targetMessage, payload.toolCallId, payload.invocationId)
   if (invocation && invocation.call.name !== payload.toolName)
