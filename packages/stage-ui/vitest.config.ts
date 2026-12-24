@@ -15,6 +15,8 @@ import { defineConfig } from 'vitest/config'
 import { sharedUnoConfig } from '../../uno.config.ts'
 // eslint-disable-next-line no-restricted-syntax -- Vite's native config loader, its planned default, resolves a relative import only with its extension.
 import { domStorageExecArgv } from '../../vitest.dom-storage.ts'
+// eslint-disable-next-line no-restricted-syntax -- Vite's native config loader, its planned default, resolves a relative import only with its extension.
+import { qaModelDefine, qaModelFolder } from './vitest.qa-model.ts'
 
 // Match the Playwright page to Vitest's iframe viewport for unscaled screenshots.
 const testViewport = { width: 414, height: 896 }
@@ -42,6 +44,7 @@ export default defineConfig({
     ],
   },
   plugins: [
+    qaModelFolder(),
     Info(),
     // Use the app's route-block transform when browser tests mount shared pages.
     VueRouter({ routesFolder: [], dts: false }),
@@ -89,6 +92,7 @@ export default defineConfig({
       },
       {
         extends: true,
+        define: qaModelDefine(),
         test: {
           name: 'browser',
           sequence: { groupOrder: 1 },
