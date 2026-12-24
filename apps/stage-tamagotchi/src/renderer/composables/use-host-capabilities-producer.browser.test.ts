@@ -13,9 +13,10 @@ import { useHostCapabilitiesProducer } from './use-host-capabilities-producer'
 
 const context = createContext()
 const readSnapshot = vi.fn<() => Promise<HostCapabilities>>()
-vi.mock('@proj-airi/electron-vueuse', async () => {
+vi.mock('@proj-airi/electron-vueuse', async (importOriginal) => {
   const { defineInvoke } = await import('@moeru/eventa')
   return {
+    ...await importOriginal<typeof import('@proj-airi/electron-vueuse')>(),
     useElectronEventaContext: () => shallowRef(context),
     useElectronEventaInvoke: (event: typeof electron.hostCapabilities.get) => {
       readSnapshot.mockImplementation(defineInvoke(context, event))

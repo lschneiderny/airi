@@ -1,7 +1,7 @@
 import type { PresenceHideScope, PresenceHidesState } from '../../shared/eventa'
 
 import { errorMessageFrom } from '@moeru/std'
-import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { onScopeDispose, shallowRef } from 'vue'
 
@@ -31,20 +31,14 @@ export function usePresenceHides() {
   const addHide = useElectronEventaInvoke(presenceHidesAdd)
   const removeHide = useElectronEventaInvoke(presenceHidesRemove)
   const state = shallowRef<PresenceHidesState>({ hides: [], front: null })
-  let changed = false
 
-  // Subscribe before requesting the state: a pushed change wins over an older reply.
-  const off = context.value.on(presenceHidesChanged, (event) => {
-    if (!event.body)
-      return
-    changed = true
-    state.value = { hides: event.body.hides, front: event.body.front }
+  // Subscribe before requesting the state: a pushed change wins over an older reply. The event also carries
+  // `hidesChanged`, which only the policy above reads.
+  const hides = followElectronMainState<PresenceHidesState>(context.value, presenceHidesChanged, (next) => {
+    state.value = { hides: next.hides, front: next.front }
   })
-  onScopeDispose(off)
-  void get().then((next) => {
-    if (!changed)
-      state.value = next
-  }).catch(error => console.warn('[PresenceHides] Failed to read the presence hides:', errorMessageFrom(error) ?? 'Unknown error'))
+  onScopeDispose(hides.stop)
+  void hides.read(get).catch(error => console.warn('[PresenceHides] Failed to read the presence hides:', errorMessageFrom(error) ?? 'Unknown error'))
 
   async function add(scope: PresenceHideScope, durationMs: number | null) {
     state.value = await addHide({ scope, durationMs })

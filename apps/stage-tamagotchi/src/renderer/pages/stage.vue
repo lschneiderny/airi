@@ -8,7 +8,7 @@ import type { StageRelease } from '../composables/stage-release-cursor'
 
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
-import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { defaultHomeDipX, dipToPlane, dragRangeOf, layoutStageRow, placementRectAt, rowKeepsRoot, slotHomeX, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
@@ -188,13 +188,8 @@ function acceptHostState(state: StageHostState) {
   handOff.observe(state.stageDisplayId)
   hostState.value = state
 }
-let hostStateChanged = false
-onScopeDispose(eventaContext.value.on(electronStageStateChanged, (event) => {
-  if (!event?.body)
-    return
-  hostStateChanged = true
-  acceptHostState(event.body)
-}))
+const followedHostState = followElectronMainState(eventaContext.value, electronStageStateChanged, acceptHostState)
+onScopeDispose(followedHostState.stop)
 const setHome = useElectronEventaInvoke(electronStageSetHome)
 const rehome = useElectronEventaInvoke(electronStageRehome)
 const savedHomeDipX = computed(() => homeDisplay.value ? hostState.value?.homes[homeDisplay.value.id]?.xDip ?? null : null)
@@ -230,10 +225,12 @@ async function ensureHome() {
 watch([homeDisplay, savedHomeDipX], () => void ensureHome())
 onMounted(async () => {
   try {
-    const state = await useElectronEventaInvoke(electronStageGetState)()
-    await chatTargetRead
-    if (!hostStateChanged)
-      acceptHostState(state)
+    // The answer waits for the chat target, and an event that arrives meanwhile still wins over it.
+    await followedHostState.read(async () => {
+      const state = await useElectronEventaInvoke(electronStageGetState)()
+      await chatTargetRead
+      return state
+    })
   }
   catch (error) {
     console.error('[Stage] Failed to read the stage state; the character stays hidden:', errorMessageFrom(error))

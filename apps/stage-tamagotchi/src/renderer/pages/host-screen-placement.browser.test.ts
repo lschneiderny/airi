@@ -31,6 +31,8 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
     cursorAvailable.value = true
     const view = await render(component, { global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en' }), createPageRouter()] } })
     onTestFinished(() => view.unmount())
+    // The desktop page renders the stage only after its on-mount read of the host state.
+    await expect.element(view.getByTestId('stage-placement')).toBeInTheDocument()
 
     expect(view.getByTestId('stage-placement').element().textContent).toBe('undefined')
     expect(view.getByTestId('stage-cursor').element().textContent).toBe('undefined')
@@ -58,6 +60,7 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
       boundsY.value = windowBounds.y
       return view.unmount()
     })
+    await expect.element(view.getByTestId('stage-placement')).toBeInTheDocument()
 
     expect(view.getByTestId('stage-placement').element().textContent).toBe('undefined')
     expect(view.getByTestId('stage-cursor').element().textContent).toBe('undefined')
