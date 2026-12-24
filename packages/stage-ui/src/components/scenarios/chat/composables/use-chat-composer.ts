@@ -9,13 +9,12 @@ import { tryOnScopeDispose } from '@vueuse/core'
 import { nanoid } from 'nanoid'
 import { shallowReadonly, shallowRef, watch } from 'vue'
 
-import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext } from '../../../../services/speech/bus'
+import { getSpeechBusContext } from '../../../../services/speech/bus'
+import { chatComposerActivityChangedEvent, chatComposerSentEvent, COMPOSER_ACTIVITY_RESEND_MS } from '../../../../services/speech/composer-activity'
 import { isChatReplyTargetMessage } from '../reply'
 
 /** Shortest time between two composer activity reports caused by typing. */
 const COMPOSER_ACTIVITY_THROTTLE_MS = 1_000
-/** While a draft exists, its activity report repeats this often, so the leader's 15 s expiry never drops it. */
-const COMPOSER_ACTIVITY_RESEND_MS = 5_000
 
 /** An immutable snapshot of a composer when a send starts, which the composer passes to the chat domain. */
 export interface ChatComposerSubmission<TAttachment> {
