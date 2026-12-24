@@ -35,9 +35,10 @@ async function main(): Promise<number> {
     console.error(`lab:motion3d ${command}: ${json.error}`)
     return 2
   }
-  // walk-style measures and never judges: refused before a recorder exists, so no verdict file is written.
-  if (command === 'report' && json.args[0] === 'walk-style' && json.path !== null) {
-    console.error('lab:motion3d report walk-style measures and records no verdict; read each run\'s walk-style.json instead of --json')
+  // A topic that measures and never judges is refused before a recorder exists, so no verdict file is written.
+  if (command === 'report' && json.path !== null && findCommand([command, ...json.args])?.command.noVerdict) {
+    const topic = json.args[0]
+    console.error(`lab:motion3d report ${topic} measures and records no verdict; read each run's ${topic}.json instead of --json`)
     return 2
   }
   const cwd = process.env.INIT_CWD ?? process.cwd()

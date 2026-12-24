@@ -11,6 +11,12 @@ export interface Motion3dCommand {
   /** The file under `docs/motion3d/` that explains the results. */
   readonly doc: string
   readonly load: () => Promise<LoadedCommand>
+  /** A `motion3d-matrix` file may name it as a report command. */
+  readonly matrix?: true
+  /** A `motion3d-inject-labels` case may score it: a single-run command that reads only `trace.json` and `summary.json`, so an edited copy needs no other report first. */
+  readonly inject?: true
+  /** It measures and records no verdict, so `--json` is refused before a recorder exists. */
+  readonly noVerdict?: true
 }
 
 /** The criterion reports `report <topic>` runs; each topic keeps its own report version and verdict name. */
@@ -19,61 +25,78 @@ export const reportTopics: Readonly<Record<string, Motion3dCommand>> = {
     summary: 'Whether eyes, head and chest start a gaze shift in that order',
     doc: 'gaze-order.md',
     load: async () => import('./gaze-order').then(m => ({ usage: m.usage, run: m.gazeOrderMotion3d })),
+    matrix: true,
+    inject: true,
   },
   'gesture-timing': {
     summary: 'Speech gestures against stress timing, trunk motion and the idle run',
     doc: 'gesture-timing.md',
     load: async () => import('./gesture-timing').then(m => ({ usage: m.usage, run: m.gestureTimingMotion3d })),
+    matrix: true,
   },
   'emotion-table': {
     summary: 'How far each emotion\'s posture stands from neutral and placebo',
     doc: 'emotion-reports.md',
     load: async () => import('./emotion-table').then(m => ({ usage: m.usage, run: m.emotionTableMotion3d })),
+    matrix: true,
   },
   'cue-body': {
     summary: 'Whether each cue kind moves the body',
     doc: 'emotion-reports.md',
     load: async () => import('./cue-body').then(m => ({ usage: m.usage, run: m.cueBodyMotion3d })),
+    matrix: true,
   },
   'ownership': {
     summary: 'Whether a gesture gives the arms up to a clip and takes them back',
     doc: 'ownership.md',
     load: async () => import('./ownership').then(m => ({ usage: m.usage, run: m.ownershipMotion3d })),
+    matrix: true,
   },
   'turn': {
     summary: 'One rendered chat turn: stroke in speech, posture after the cue',
     doc: 'reports.md',
     load: async () => import('./turn').then(m => ({ usage: m.usage, run: m.turnMotion3d })),
+    matrix: true,
   },
   'pops': {
     summary: 'One-frame velocity spikes and steps on the upper body',
     doc: 'pops.md',
     load: async () => import('./pops').then(m => ({ usage: m.usage, run: m.popsMotion3d })),
+    matrix: true,
+    inject: true,
   },
   'idle-acts': {
     summary: 'Idle acts against the same run with acts off',
     doc: 'idle-acts.md',
     load: async () => import('./idle-acts').then(m => ({ usage: m.usage, run: m.idleActsMotion3d })),
+    matrix: true,
   },
   'walk-form': {
     summary: 'Steps, feet, arms, head and pace of a walk',
     doc: 'walk-form.md',
     load: async () => import('./walk-form').then(m => ({ usage: m.usage, run: m.walkFormMotion3d })),
+    matrix: true,
+    inject: true,
   },
   'walk-style': {
     summary: 'Measures of a walk\'s style, without a verdict',
     doc: 'walk-style.md',
     load: async () => import('./walk-style').then(m => ({ usage: m.usage, run: m.walkStyleMotion3d })),
+    noVerdict: true,
   },
   'rest': {
     summary: 'Rest, doze and return of a sleepy run',
     doc: 'rest.md',
     load: async () => import('./rest').then(m => ({ usage: m.usage, run: m.restMotion3d })),
+    matrix: true,
+    inject: true,
   },
+  // Not a matrix report; issue #602 asks whether it should be one.
   'talk-form': {
     summary: 'A talking body against 30 speakers',
     doc: 'talk-form.md',
     load: async () => import('./talk-form').then(m => ({ usage: m.usage, run: m.talkFormMotion3d })),
+    inject: true,
   },
 }
 
@@ -82,6 +105,8 @@ export const commands: Readonly<Record<string, Motion3dCommand>> = {
     summary: 'Judge runs against the frozen human-reference bands',
     doc: 'gate.md',
     load: async () => import('./gate').then(m => ({ usage: m.usage, run: m.gateMotion3d })),
+    matrix: true,
+    inject: true,
   },
   'reference': {
     summary: 'Fit the gate\'s reference bands from capture',
@@ -229,6 +254,16 @@ export const commands: Readonly<Record<string, Motion3dCommand>> = {
     load: async () => import('./secondary-sweep').then(m => ({ usage: m.usage, run: m.secondarySweepMotion3d })),
   },
 }
+
+/** The command names whose row sets `flag`: `gate` first, then the report topics in table order. */
+function flagged(flag: 'matrix' | 'inject'): readonly string[] {
+  return [...Object.entries(commands), ...Object.entries(reportTopics)].filter(([, row]) => row[flag]).map(([name]) => name)
+}
+
+/** `gate` and the report topics a `motion3d-matrix` file may name. */
+export const matrixCommands = flagged('matrix')
+/** `gate` and the report topics a `motion3d-inject-labels` case may score. */
+export const injectCommands = flagged('inject')
 
 function list(entries: readonly (readonly [string, string])[]): string {
   const width = Math.max(...entries.map(([name]) => name.length))
