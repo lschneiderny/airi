@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { policyDocsDir, policyDocSizeLimits } from './lib/policy-docs'
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 /** `pnpm verify` runs this test when a doc here changes (`fileGuards` in `verify-plan.ts`). */
-const contextDir = join(repoRoot, 'docs/ai/context')
+const contextDir = join(repoRoot, policyDocsDir)
 
 /** A doc opts in by stating that it describes the code; the check then holds it to that. */
 const codeDocMarker = 'This file describes the code on `main`.'
@@ -98,14 +100,8 @@ describe('policy docs that describe the code', () => {
   })
 })
 
-/** Both grew past 280 KB when each change added its results. The roadmap is retired and stays a pointer. */
-const sizeLimits = {
-  'docs/ai/context/3d-character-roadmap.md': 2_000,
-  'packages/lab-tools/README.md': 8_000,
-}
-
 describe('docs that agents are routed to', () => {
-  it.each(Object.entries(sizeLimits))('%s stays under %i bytes, with results in pull requests', (file, limit) => {
+  it.each(Object.entries(policyDocSizeLimits))('%s stays under %i bytes, with results in pull requests', (file, limit) => {
     expect(statSync(join(repoRoot, file)).size).toBeLessThanOrEqual(limit)
   })
 })

@@ -3,6 +3,7 @@ import type { ChangedFile } from './lib/git'
 import type { VerifyStatsOptions } from './verify-history'
 
 import { renderLoopPaths } from '../../packages/qa-tools/src/track/paths'
+import { policyDocsGuarded } from './lib/policy-docs'
 import { recordedMotionGuarded } from './lib/recorded-motion'
 import { storageWritesScanned } from './lib/storage-writes'
 import { parseStatsArgs } from './verify-history'
@@ -240,7 +241,7 @@ const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yam
  * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads.
  */
 const fileGuards: readonly { files: RegExp, test: string }[] = [
-  { files: /^(?:docs\/ai\/context\/[^/]+|packages\/lab-tools\/README)\.md$/, test: 'scripts/dev-tools/policy-docs.test.ts' },
+  { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
