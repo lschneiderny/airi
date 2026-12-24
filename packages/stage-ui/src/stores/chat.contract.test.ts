@@ -18,7 +18,7 @@ import { createOpenAICompatibleProvider } from '@proj-airi/provider-inference'
 import { applyEvent, DEFAULT_CHARACTER_PROFILE, initialCharacterState, readCharacter, renderCharacterContext } from '@proj-airi/stage-shared/character-state'
 import { ASCII_FACES, renderRegisterSection } from '@proj-airi/stage-shared/conversation-register'
 import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
-import { composeSystemPrompt, REPLY_MAX_TOKENS } from '@proj-airi/stage-shared/stage-contract'
+import { CODE_BLOCK_SYSTEM_PROMPT, MATH_SYNTAX_SYSTEM_PROMPT, REPLY_MAX_TOKENS } from '@proj-airi/stage-shared/stage-contract'
 import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-activity'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { ATTR_GEN_AI_CONVERSATION_ID, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_TOOL_NAME } from '@proj-airi/trace-kit'
@@ -147,6 +147,10 @@ const registerPrompt = {
 }
 /** The toolset segment of an owner session: the toolset prompt, then when to draw a card, ask, and propose a recipe. */
 const TOOLSET_SEGMENT = `Plugin toolset guidance.\n\n${composeDrawCardPrompt('medium', { askQuestions: true }).trim()}\n\n${composeAskQuestionsPrompt().trim()}\n\n${composeRecipeProposalPrompt().trim()}`
+/** System prompt prefix of a chat turn: format rules, the character prompt, then the contract. */
+function systemPrefixOf(characterPrompt: string, contract: string) {
+  return `${CODE_BLOCK_SYSTEM_PROMPT}${MATH_SYNTAX_SYSTEM_PROMPT}${characterPrompt}\n\n${contract}`
+}
 const activeModelRef = ref('gpt-test')
 const chatReadyRef = computed(() => !!activeProviderRef.value && !!activeModelRef.value)
 const streamingMessageRef = ref<StreamingAssistantMessage>({ role: 'assistant', content: '', slices: [], tool_results: [] })
@@ -1517,9 +1521,9 @@ describe('chat store contract', () => {
     const store = useChatStore()
     await store.send({ sessionId: 'session-1', text: 'Use a tool' })
 
-    expect(steps[0]).toMatchObject({ model: 'alice-model', providerId: 'alice-provider', systemPrompt: `${composeSystemPrompt(['Alice prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` })
+    expect(steps[0]).toMatchObject({ model: 'alice-model', providerId: 'alice-provider', systemPrompt: `${systemPrefixOf(['Alice prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` })
     expect(steps[0]?.headers).toEqual({})
-    expect(steps[1]).toMatchObject({ model: 'chat-auto', providerId: 'another-provider', systemPrompt: `${composeSystemPrompt(['Edited Alice prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` })
+    expect(steps[1]).toMatchObject({ model: 'chat-auto', providerId: 'another-provider', systemPrompt: `${systemPrefixOf(['Edited Alice prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` })
     expect(steps[1]?.headers).toEqual({})
     expect(getChatProviderInstanceMock).toHaveBeenLastCalledWith('another-provider', { reasoning: 'disabled' })
   })
@@ -3105,7 +3109,7 @@ describe('chat store contract', () => {
 
     // The owner's run composes the card, the register, and the contract, then the toolset segment, which says when to
     // draw a card while reply cards are on, as they are by default. Memory is off here, so no index follows.
-    const promptOf = (card: string) => `${composeSystemPrompt([card, registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}`
+    const promptOf = (card: string) => `${systemPrefixOf([card, registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}`
     expect(systemTexts).toEqual([promptOf('system prompt'), promptOf('edited prompt')])
   })
 
@@ -3207,7 +3211,7 @@ describe('chat store contract', () => {
     if (composedMessages[0].type !== 'system' || composedMessages[1].type !== 'user')
       throw new Error('Expected system and user turns')
     expect(composedMessages[0].content).toEqual([
-      { type: 'text', text: `${composeSystemPrompt(['system prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` },
+      { type: 'text', text: `${systemPrefixOf(['system prompt', registerPrompt.value].filter(Boolean).join('\n\n'), stageContract.value)}\n\n${TOOLSET_SEGMENT}` },
     ])
     expect(composedMessages[1].content[0]).toMatchObject({
       type: 'text',
@@ -3548,8 +3552,8 @@ describe('chat store contract', () => {
     const discord = `base.prompt.register-texting-discord ${JSON.stringify({ faces: ASCII_FACES.join(' ') })}`
     expect(contract).toContain('base.prompt.emotion')
     expect(systemPrompts).toHaveLength(2)
-    expect(systemPrompts[0].startsWith(composeSystemPrompt('system prompt\n\nbase.prompt.register-talking', contract))).toBe(true)
-    expect(systemPrompts[1].startsWith(composeSystemPrompt(`system prompt\n\nbase.prompt.register-texting\n\n${discord}`, contract))).toBe(true)
+    expect(systemPrompts[0].startsWith(systemPrefixOf('system prompt\n\nbase.prompt.register-talking', contract))).toBe(true)
+    expect(systemPrompts[1].startsWith(systemPrefixOf(`system prompt\n\nbase.prompt.register-texting\n\n${discord}`, contract))).toBe(true)
     expect(stageContract.value).toBe(contract)
   })
 

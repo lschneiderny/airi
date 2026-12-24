@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import messages from '@proj-airi/i18n/locales'
 
 import { ASCII_FACES } from '@proj-airi/stage-shared/conversation-register'
-import { composeSystemPrompt, STAGE_CONTRACT_EN_SHA256 } from '@proj-airi/stage-shared/stage-contract'
+import { CODE_BLOCK_SYSTEM_PROMPT, MATH_SYNTAX_SYSTEM_PROMPT, STAGE_CONTRACT_EN_SHA256 } from '@proj-airi/stage-shared/stage-contract'
 import { describe, expect, it } from 'vitest'
 
 import { buildStageContract, buildSystemPrompt, extractExampleLines } from './stage-contract'
@@ -99,7 +99,7 @@ describe('buildSystemPrompt', () => {
     const cardPrompt = '<|ACT happy|>\n$(echo hi)'
     const prompt = buildSystemPrompt({ locale: 'en', cardPrompt })
 
-    expect(prompt.text).toBe(composeSystemPrompt(cardPrompt, prompt.contract.text))
+    expect(prompt.text).toBe(`${CODE_BLOCK_SYSTEM_PROMPT}${MATH_SYNTAX_SYSTEM_PROMPT}${cardPrompt}\n\n${prompt.contract.text}`)
     expect(prompt.sha256).toBe(createHash('sha256').update(prompt.text).digest('hex'))
     expect(prompt.contract.sha256).toBe(STAGE_CONTRACT_EN_SHA256)
   })
@@ -110,7 +110,7 @@ describe('buildSystemPrompt', () => {
     const texting = buildSystemPrompt({ cardPrompt, register: 'texting' })
     const discord = buildSystemPrompt({ cardPrompt, register: 'texting', textingFlavor: 'discord' })
     const sectionOf = (text: string, contract: string) => {
-      const head = composeSystemPrompt(`${cardPrompt}\n\n`, '')
+      const head = `${CODE_BLOCK_SYSTEM_PROMPT}${MATH_SYNTAX_SYSTEM_PROMPT}${cardPrompt}\n\n`
       expect(text.startsWith(head)).toBe(true)
       expect(text.endsWith(`\n\n${contract}`)).toBe(true)
       return text.slice(head.length, -contract.length - 2)

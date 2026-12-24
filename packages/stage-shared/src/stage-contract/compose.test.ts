@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
 
 import { composePrompt, PROMPT_SEGMENT_BUDGETS, PROMPT_TRUNCATION_MARKER } from './compose'
-import { CODE_BLOCK_SYSTEM_PROMPT, composeSystemPrompt, MATH_SYNTAX_SYSTEM_PROMPT, renderStageContract } from './index'
+import { CODE_BLOCK_SYSTEM_PROMPT, MATH_SYNTAX_SYSTEM_PROMPT, renderStageContract } from './index'
 
 const format = CODE_BLOCK_SYSTEM_PROMPT + MATH_SYNTAX_SYSTEM_PROMPT
 
@@ -167,7 +167,7 @@ describe('composePrompt', () => {
     const i18n = createI18n({ legacy: false, locale: 'en', messages, ...createFallbackOptions(() => {}) })
     const contract = renderStageContract(i18n.global.t)
 
-    // SHA-256 of composeSystemPrompt before it was routed through composePrompt.
+    // SHA-256 of the format, card and contract prefix from before the composer existed.
     const cases = [
       { card: 'You are AIRI, a cheerful virtual streamer.', contract, sha256: 'f87abbd2e2ae3f904aacbb6352df7df21a609e6689a6503dcba6db65bba514f5' },
       { card: 'You are AIRI, a cheerful virtual streamer.', contract: '', sha256: '6f0c62f5e551facf0378c2fa86889ce498c3ab6c64bcd3aa63348d0149f81853' },
@@ -178,7 +178,6 @@ describe('composePrompt', () => {
     ]
 
     it.each(cases)('keeps the pre-composer bytes for card $card.length chars, contract $contract.length chars', (fixture) => {
-      expect(sha256(composeSystemPrompt(fixture.card, fixture.contract))).toBe(fixture.sha256)
       expect(sha256(composePrompt([
         { id: 'format', text: format },
         { id: 'card', text: fixture.card },
@@ -194,11 +193,11 @@ describe('composePrompt', () => {
         { id: 'format', text: format },
       ])
 
-      expect(composed.prefix).toBe(composeSystemPrompt('card\n\nregister', contract))
+      expect(composed.prefix).toBe(`${format}card\n\nregister\n\n${contract}`)
     })
 
     it('keeps the prefix unchanged when tail segments are added', () => {
-      const prefix = composeSystemPrompt('card', contract)
+      const prefix = `${format}card\n\n${contract}`
       const composed = composePrompt([
         { id: 'format', text: format },
         { id: 'card', text: 'card' },
