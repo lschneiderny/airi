@@ -104,7 +104,7 @@ export function resolvePnpm(options: ResolvePnpmOptions): ResolvedPnpm {
   const env = options.env ?? processEnv
   const version = readPinnedPnpmVersion(options.repoRoot)
   const pnpmHome = env.PNPM_HOME || defaultPnpmHome(env)
-  // NOTICE: only the exact "<version>" directory is considered. Sibling "<version>_tmp_<pid>"
+  // Only the exact "<version>" directory is considered. Sibling "<version>_tmp_<pid>"
   // directories are half-installed leftovers and must never be picked up.
   const entry = join(pnpmHome, '.tools', 'pnpm', version, 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
   if (existsSync(entry))
