@@ -234,6 +234,7 @@ export class ScenarioPlanner {
     timed.sort((a, b) => a.atMs - b.atMs || a.order - b.order)
 
     const steps: PlannedStep[] = []
+    const { firstRealExchangeTurn } = CHARACTER_STATE_SETTINGS.relationship
     let userTurns = 0
     for (const { atMs, id, spec } of timed) {
       const reason = spec.reason ?? DEFAULT_REASONS[spec.kind] ?? ''
@@ -252,7 +253,7 @@ export class ScenarioPlanner {
           userTurns++
           this.lastUserTurnMs = atMs
           this.unansweredInARow = 0
-          steps.push({ atMs, event: { kind: 'user-turn', id, atMs, exchange: userTurns < 3 ? 'early' : userTurns === 3 ? 'first-real' : 'later' } })
+          steps.push({ atMs, event: { kind: 'user-turn', id, atMs, exchange: userTurns < firstRealExchangeTurn ? 'early' : userTurns === firstRealExchangeTurn ? 'first-real' : 'later' } })
           continue
         }
         case 'late-reply':
