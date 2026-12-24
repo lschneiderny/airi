@@ -14,6 +14,12 @@ export interface LibraryStyle {
 }
 
 export const DEFAULT_STYLE: LibraryStyle = { energy: 0, armCarry: 0 }
+/**
+ * How far from its stress, seconds, a speech beat may stroke, and so how long a host lists a stress after it sounded.
+ * A body hears a delivery up to a frame late, at most 1/20 s, so it cannot place a stress more finely. In 96 recorded
+ * turns, beats missed a stress that had sounded by 5 to 16 ms, and one still to come by up to 42 ms, or 69 ms once.
+ */
+export const SPEECH_SYNC_SECONDS = 0.05
 /** The range the style accepts; values outside it are clamped. */
 export const STYLE_LIMITS = { energy: 1, armCarry: 6 } as const
 

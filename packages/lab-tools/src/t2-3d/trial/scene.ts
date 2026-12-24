@@ -68,13 +68,13 @@ export function trialCues(options: TrialScene): LibraryTrialCue[] {
       ]
     }
     // The spec's three phrases from 17.4 s, with the stresses of the qa:motion3d performance scenario, then the nod.
-    const stress = (offset: number, strength: number) => ({ at: at(PHRASES_AT + offset), strength })
-    const phrases = PHRASE_STRESSES.map(([offset, strength]) => stress(offset, strength))
+    const stress = (id: string, offset: number, strength: number) => ({ id, at: at(PHRASES_AT + offset), strength })
+    const phrases = PHRASE_STRESSES.map(([offset, strength], index) => stress(`${index}`, offset, strength))
     const speech: LibraryTrialCue[] = []
     if (options.speech === 'late') {
       // She opens on a stress 0.12 s in, sooner than a beat can prepare, so her first sound waits for the rest of its
       // preparation. The third phrase's stresses become known only as it starts, the first with 0.15 s of warning.
-      const opening = [stress(0.12, 0.79), ...phrases.slice(1).filter(accent => accent.at < at(PHRASES_AT + 7.5))]
+      const opening = [stress('opening', 0.12, 0.79), ...phrases.slice(1).filter(accent => accent.at < at(PHRASES_AT + 7.5))]
       speech.push({ at: at(PHRASES_AT), kind: 'speak', accents: opening, until: at(PHRASES_AT + PHRASES_SECONDS) })
       speech.push({ at: at(PHRASES_AT + 7.83 - 0.15), kind: 'retime', accents: phrases.filter(accent => accent.at >= at(PHRASES_AT + 7.5)) })
     }
@@ -83,7 +83,7 @@ export function trialCues(options: TrialScene): LibraryTrialCue[] {
     }
     if (options.speech === 'retimed') {
       // While the second phrase's first beat prepares, the line is rephrased: its stresses move, one goes and one comes.
-      speech.push({ at: at(PHRASES_AT + 3.55), kind: 'retime', accents: [stress(3.86, 0.62), stress(4.62, 0.92), stress(5.55, 0.6), stress(6.21, 0.65), ...phrases.filter(accent => accent.at >= at(PHRASES_AT + 7.5))] })
+      speech.push({ at: at(PHRASES_AT + 3.55), kind: 'retime', accents: [stress('3', 3.86, 0.62), stress('4', 4.62, 0.92), stress('new', 5.55, 0.6), stress('6', 6.21, 0.65), ...phrases.filter(accent => accent.at >= at(PHRASES_AT + 7.5))] })
     }
     if (options.speech === 'interrupted') {
       // Stopped while the beat for the second phrase's second stress prepares.

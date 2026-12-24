@@ -6,7 +6,7 @@ import type { ActCandidate, ActKind, TouchRegion, TravelCandidate, TravelQuery }
 
 import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, sampleTrack, slerp, SMALL_TURN, solveWorld, sub, trackDuration } from '@proj-airi/motion-library'
 
-import { clampStyle, DEFAULT_STYLE } from '../acting'
+import { clampStyle, DEFAULT_STYLE, SPEECH_SYNC_SECONDS } from '../acting'
 import { createRandomStream } from '../random'
 import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
 import { actFamily, ARRIVE_TOLERANCE, BRAKE_HEADING, chooseAct, chooseTravel, isWholeBody, stepShift, styleOf, turnsInPlace, turnVector } from './matching'
@@ -54,12 +54,25 @@ export type LibraryActRequest
     | { seq: number, kind: 'bow' }
     | { seq: number, kind: 'touch', region: TouchRegion }
 
-/** Her own speech: the stresses still to come, on the playback clock as the host knows it. */
+/** A stress of her speech, on the playback clock as the host knows it. */
+export interface LibraryStress {
+  /** Names this stress in every delivery that lists it, and no other stress, so its beat follows it when it moves. */
+  id: string
+  /** Seconds after the frame that first carries the delivery; negative when the stress sounded that long before it. */
+  in: number
+  /** How strong it is, 0 to 1. */
+  strength: number
+}
+
+/** Her own speech. */
 export interface LibrarySpeech {
   /** A new `seq` replaces the stresses: some may have moved, appeared or gone. */
   seq: number
-  /** Each stress, seconds after the frame that first carries this `seq`, and how strong it is, 0 to 1. */
-  accents: readonly { in: number, strength: number }[]
+  /**
+   * The stresses still to come, and those that sounded at most `SPEECH_SYNC_SECONDS` ago: a beat a little short of its
+   * stroke then plays it. A stress not listed is withdrawn, and a beat still preparing for it is dropped.
+   */
+  accents: readonly LibraryStress[]
 }
 
 /**
@@ -68,7 +81,7 @@ export interface LibrarySpeech {
  * is new, hands this over instead, so no stress that already sounded is heard again as a coming one.
  */
 export function remainingSpeech(speech: LibrarySpeech, elapsed: number, seq: number): LibrarySpeech {
-  return { seq, accents: speech.accents.filter(accent => accent.in >= elapsed).map(accent => ({ in: accent.in - elapsed, strength: accent.strength })) }
+  return { seq, accents: speech.accents.filter(accent => accent.in >= elapsed).map(accent => ({ ...accent, in: accent.in - elapsed })) }
 }
 
 export interface LibraryIntent {
@@ -202,9 +215,7 @@ const BEAT_GAP = 0.6
 /** A stress this many seconds gone is missed; one that comes with less warning than `BEAT_MIN_WARNING` is too late. */
 const BEAT_MISSED = 0.03
 const BEAT_MIN_WARNING = 0.08
-/** A moved stress within this many seconds of a preparing beat's is the same stress, retimed. */
-const BEAT_RETIME_WINDOW = 0.3
-/** How far a preparing beat's clock may change to meet a retimed stress. */
+/** How far a preparing beat's clock may change to meet its stress. */
 const BEAT_TEMPO = [0.6, 1.8] as const
 /** Seconds over which a beat takes the body at its start. */
 const BEAT_RAMP = 0.12
@@ -331,12 +342,16 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     warp: 1,
   }
   let blend: { rotations: Partial<Record<LibraryBone, Quat>>, root: Vec3, start: number, seconds: number } | null = null
+  /** What names the stress a speech beat strokes on. */
+  type Beat = Required<Pick<Act, 'accentAt' | 'stressId'>>
+  /** A stress of her speech, performer seconds. */
+  interface Stress { id: string, at: number, strength: number }
   /** The playing layered act and one that eases out under it. `tempo` scales its clock, `amplitude` its shape. */
   /**
-   * `accentAt` is a speech beat's stress, performer seconds. `ease` eases in an act that starts partway into its
-   * preparation, because its stress came with less warning than its preparation takes.
+   * `accentAt` is a speech beat's stress, performer seconds, and `stressId` names it. `ease` eases in an act that starts
+   * partway into its preparation, because its stress came with less warning than its preparation takes.
    */
-  interface Act { track: Track, start: number, tempo: number, amplitude: number, fade: { start: number, from: number } | null, takesOver: boolean, accentAt?: number, ease?: { start: number, seconds: number }, heldAt?: number }
+  interface Act { track: Track, start: number, tempo: number, amplitude: number, fade: { start: number, from: number } | null, takesOver: boolean, accentAt?: number, stressId?: string, ease?: { start: number, seconds: number }, heldAt?: number }
   let act: Act | null = null
   /** Acts easing out, oldest first: each fades on its own, so a newer one never cuts an older one short. */
   let fading: Act[] = []
@@ -397,8 +412,13 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   const planted: Record<Foot, boolean> = { left: false, right: false }
   /** The speech seq read last, the stresses still to get a beat, and the next one's chosen track while it waits to start. */
   let speechSeq: number | null = null
-  let planned: { at: number, strength: number }[] = []
-  let pendingBeat: { at: number, strength: number, track: Track, candidates: ActCandidate[] } | null = null
+  let planned: Stress[] = []
+  let pendingBeat: Stress & { track: Track, candidates: ActCandidate[] } | null = null
+  /**
+   * The stresses that got a beat: none gets another, unless its beat is dropped before the stroke. No id is reused, so
+   * the set only grows, by one short string a beat.
+   */
+  const beaten = new Set<string>()
   let cancellingSpeech = false
   const beats = acts.filter(track => actFamily('beat', track.id))
   /** The longest preparation of a beat: a stress further off than this needs no decision yet. */
@@ -1044,8 +1064,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     }
   }
 
-  function isBeat(layer: Act | null): layer is Act & { accentAt: number } {
-    return layer !== null && layer.accentAt !== undefined
+  function isBeat(layer: Act | null): layer is Act & Beat {
+    return layer !== null && layer.stressId !== undefined
   }
 
   /** Whether another act holds the body so a beat cannot start: a whole-body act, a turn to wave, or a directed act. */
@@ -1056,8 +1076,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   }
 
   /** The stresses that get a beat: strong enough, and at least `BEAT_GAP` apart, the stronger winning a clash. */
-  function pickStresses(accents: readonly { at: number, strength: number }[]): { at: number, strength: number }[] {
-    const kept: { at: number, strength: number }[] = []
+  function pickStresses<T extends { at: number, strength: number }>(accents: readonly T[]): T[] {
+    const kept: T[] = []
     for (const accent of [...accents].sort((a, b) => a.at - b.at)) {
       if (!Number.isFinite(accent.at) || !(accent.strength >= BEAT_MIN_STRENGTH))
         continue
@@ -1074,14 +1094,43 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!isBeat(act))
       return
     events.push({ kind: 'beat-dropped', time, accent: act.accentAt, reason })
+    if ((time - act.start) * act.tempo < firstAccent(act.track))
+      beaten.delete(act.stressId)
     fading.push({ ...act, fade: { start: time, from: actWeightAt(act, time) }, heldAt: actLocalAt(act, time) })
     act = null
   }
 
   /**
-   * Reads her speech. New stresses replace the old: a beat still preparing for a stress that moved changes its clock to
-   * meet it, or eases out when the stress is gone or moved further than its clock can follow. Without speech, stresses
-   * not yet begun are dropped, and the beat that plays finishes.
+   * Turns the clock of a beat that has not struck toward its own stress, still to come or just sounded, and keeps the
+   * beat when its stroke then lands within `SPEECH_SYNC_SECONDS` of it. Otherwise, and when the host no longer lists the
+   * stress, the beat eases out.
+   */
+  function follow(events: LibraryEvent[], beat: Act & Beat, stress: Stress | undefined): void {
+    const played = (time - beat.start) * beat.tempo
+    const preparation = firstAccent(beat.track) - played
+    if (preparation <= 0)
+      return
+    if (stress) {
+      const untilStress = stress.at - time
+      const tempo = untilStress > 0 ? Math.min(BEAT_TEMPO[1], Math.max(BEAT_TEMPO[0], preparation / untilStress)) : BEAT_TEMPO[1]
+      const strokeError = time + preparation / tempo - stress.at
+      if (Math.abs(strokeError) <= SPEECH_SYNC_SECONDS) {
+        if (Math.abs(stress.at - beat.accentAt) > 1e-3) {
+          events.push({ kind: 'beat-retimed', time, id: beat.track.id, from: beat.accentAt, accent: stress.at, tempo })
+          beat.start = time - played / tempo
+          beat.tempo = tempo
+          beat.accentAt = stress.at
+        }
+        return
+      }
+    }
+    fadeBeat(events, 'changed')
+  }
+
+  /**
+   * Reads her speech. A new delivery replaces the stresses: the beat that prepares follows its own, and the next beats
+   * are chosen among the stresses still to come that have none, those at least `BEAT_GAP` past the beat that plays.
+   * Without speech, stresses not yet begun are dropped, and the beat that plays finishes.
    */
   function hear(events: LibraryEvent[], speech: LibrarySpeech | null | undefined): void {
     if (cancellingSpeech) {
@@ -1102,31 +1151,12 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       return
     speechSeq = speech.seq
     pendingBeat = null
-    planned = pickStresses(speech.accents.map(accent => ({ at: time + accent.in, strength: accent.strength })))
-    const playing = act
-    if (!isBeat(playing))
-      return
-    const local = (time - playing.start) * playing.tempo
-    const stroke = firstAccent(playing.track)
-    if (local >= stroke) {
-      // Its stroke has played: the stresses it served are no longer to come.
-      planned = planned.filter(accent => accent.at - playing.accentAt >= BEAT_GAP)
-      return
-    }
-    const index = planned.findIndex(accent => Math.abs(accent.at - playing.accentAt) <= BEAT_RETIME_WINDOW)
-    const moved = planned[index]
-    const tempo = moved && moved.at > time ? (stroke - local) / (moved.at - time) : Number.NaN
-    if (!moved || !(tempo >= BEAT_TEMPO[0]) || !(tempo <= BEAT_TEMPO[1])) {
-      fadeBeat(events, 'changed')
-      return
-    }
-    planned.splice(index, 1)
-    if (Math.abs(moved.at - playing.accentAt) > 1e-3) {
-      events.push({ kind: 'beat-retimed', time, id: playing.track.id, from: playing.accentAt, accent: moved.at, tempo })
-      playing.start = time - local / tempo
-      playing.tempo = tempo
-      playing.accentAt = moved.at
-    }
+    const listed: Stress[] = speech.accents.map(accent => ({ id: accent.id, at: time + accent.in, strength: accent.strength }))
+    const preparing = act
+    if (isBeat(preparing))
+      follow(events, preparing, listed.find(stress => stress.id === preparing.stressId))
+    const playingAt = isBeat(act) ? act.accentAt : Number.NEGATIVE_INFINITY
+    planned = pickStresses(listed.filter(stress => stress.at >= time && !beaten.has(stress.id) && stress.at - playingAt >= BEAT_GAP))
   }
 
   /**
@@ -1184,6 +1214,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       if (due > stroke + dt / 2)
         return
       pendingBeat = null
+      beaten.add(beat.id)
       // Within a frame of its stroke is on time; more than that leaves out part of the preparation.
       const skipped = stroke - due > dt ? stroke - due : 0
       lastActOf.beat = beat.track.id
@@ -1200,6 +1231,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
         fade: null,
         takesOver,
         accentAt: beat.at,
+        stressId: beat.id,
         ease: skipped > 0 ? { start: time, seconds: Math.max(due, BEAT_MIN_WARNING) } : undefined,
       }
       return

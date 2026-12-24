@@ -3,12 +3,15 @@ import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { LibraryStyle } from '../acting'
 import type { BodyActionFeedback, BodyActionRequest, BodyDirectorInput, BodyDirectorMemory } from '../director'
 import type { TouchRegion } from './matching'
-import type { LibraryActRequest, LibraryIntent, LibraryPerformerFrame } from './performer'
+import type { LibraryActRequest, LibraryIntent, LibraryPerformerFrame, LibraryStress } from './performer'
 
 import { libraryActOfClip } from '../acting'
 import { decideBody, initialBodyDirectorMemory, NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '../director'
 import { libraryActRequest } from './acts'
 import { createLibraryPerformer } from './performer'
+
+/** A stress of a trial's speech, scene seconds. Its `id` is its own in the whole trial. */
+export type LibraryTrialStress = Omit<LibraryStress, 'in'> & { at: number }
 
 /** A cue of a controlled library trial, at scene seconds, in leg lengths. */
 export type LibraryTrialCue
@@ -24,9 +27,9 @@ export type LibraryTrialCue
      * audio holds them, until `until`. The trial grants the opening lead-in her first beat asks for, up to the limit,
      * and delays the whole utterance by it, as the app's playback does.
      */
-    | { at: number, kind: 'speak', accents: readonly { at: number, strength: number }[], until: number }
-    /** Her speech changes while she speaks: the stresses still to come, scene seconds before the lead-in. */
-    | { at: number, kind: 'retime', accents: readonly { at: number, strength: number }[] }
+    | { at: number, kind: 'speak', accents: readonly LibraryTrialStress[], until: number }
+    /** Her speech changes while she speaks: the stresses still to come, scene seconds before the lead-in. One that moved keeps its id. */
+    | { at: number, kind: 'retime', accents: readonly LibraryTrialStress[] }
     /** Her speech stops early, as an interruption stops it. */
     | { at: number, kind: 'stop-speech' }
 
@@ -77,7 +80,7 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
   let rootX = options.start.x
   let walking = false
   /** Her speech: the lead-in it took, when its first sound plays, its stresses in trial seconds and when it ends. */
-  let speech: { seq: number, lead: number, onset: number, accents: { at: number, strength: number }[], until: number } | null = null
+  let speech: { seq: number, lead: number, onset: number, accents: LibraryTrialStress[], until: number } | null = null
   let speechSeq = 0
   const leadLimit = options.speechLeadLimit ?? 0.15
 
@@ -89,11 +92,11 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
         if (cue.kind === 'speak') {
           const lead = Math.min(leadLimit, performer.speechLead(cue.accents.map(accent => ({ in: accent.at - time, strength: accent.strength })), leadLimit))
           speechLead = lead
-          speech = { seq: ++speechSeq, lead, onset: time + lead, accents: cue.accents.map(accent => ({ at: accent.at + lead, strength: accent.strength })), until: cue.until + lead }
+          speech = { seq: ++speechSeq, lead, onset: time + lead, accents: cue.accents.map(accent => ({ ...accent, at: accent.at + lead })), until: cue.until + lead }
         }
         else if (cue.kind === 'retime') {
           if (speech)
-            speech = { ...speech, seq: ++speechSeq, accents: cue.accents.map(accent => ({ at: accent.at + speech!.lead, strength: accent.strength })) }
+            speech = { ...speech, seq: ++speechSeq, accents: cue.accents.map(accent => ({ ...accent, at: accent.at + speech!.lead })) }
         }
         else if (cue.kind === 'stop-speech') {
           if (speech)
@@ -161,7 +164,7 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
       goal: locomotion.goalX === null ? null : { x: locomotion.goalX, z: 0, urgency: locomotion.urgency },
       act: actRequest,
       look: look && { target: look.target },
-      speech: speech && { seq: speech.seq, accents: speech.accents.map(accent => ({ in: accent.at - time, strength: accent.strength })) },
+      speech: speech && { seq: speech.seq, accents: speech.accents.map(({ id, at, strength }) => ({ id, in: at - time, strength })) },
     }
     const frame = performer.step(dt, intent)
     if (playing) {

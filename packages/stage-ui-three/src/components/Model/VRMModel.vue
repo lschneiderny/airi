@@ -7,7 +7,7 @@
 */
 
 import type { VRM } from '@pixiv/three-vrm'
-import type { LibraryActLabel, StageTravelRequest, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActLabel, LibrarySpeech, StageTravelRequest, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageExtent, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type {
@@ -1453,7 +1453,7 @@ defineExpose({
       return null
     return {
       speechLead: (stresses: readonly { in: number, strength: number }[], allowance: number) => motion.speechLead(stresses, allowance),
-      speak: (stresses: readonly { in: number, strength: number }[] | null) => motion.speak(stresses),
+      speak: (stresses: LibrarySpeech['accents'] | null) => motion.speak(stresses),
       cancelSpeech: () => motion.cancelSpeech(),
     }
   },

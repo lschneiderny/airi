@@ -144,8 +144,8 @@ export interface MMDLibraryBody {
    * that sound, within `allowance`; 0 unless `acting` says the library acts her speech now.
    */
   speechLead: (stresses: readonly { in: number, strength: number }[], allowance: number) => number
-  /** The stresses of her speech still to come, from now; null when she has nothing more to say. */
-  speak: (stresses: readonly { in: number, strength: number }[] | null) => void
+  /** The stresses of her speech, from now, as `LibrarySpeech` lists them; null when she has nothing more to say. */
+  speak: (stresses: LibrarySpeech['accents'] | null) => void
   /** Speech stopped early: no more beats, and one that plays eases out from where it is. */
   cancelSpeech: () => void
   setStyle: (style: LibraryStyle) => void

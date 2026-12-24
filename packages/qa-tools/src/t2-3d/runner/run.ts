@@ -332,7 +332,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       if (cues.speaking !== spoken) {
         spoken = cues.speaking
         const elapsed = spoken ? naturalSeconds - spoken.start : 0
-        body.speechActing?.speak(spoken ? spoken.cue.emphasis.flatMap(peak => peak.at >= elapsed ? [{ in: peak.at - elapsed, strength: peak.strength }] : []) : null)
+        body.speechActing?.speak(spoken ? spoken.cue.emphasis.flatMap((peak, index) => peak.at >= elapsed ? [{ id: `${spoken!.start}:${index}`, in: peak.at - elapsed, strength: peak.strength }] : []) : null)
       }
       // Scripted presence must still reach stance diagnostics, through the same mind answer as the app.
       if (cues.performance.away !== stage.mind.state.presence.away)

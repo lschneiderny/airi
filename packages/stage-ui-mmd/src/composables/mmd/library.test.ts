@@ -54,7 +54,7 @@ describe('mMD library body', () => {
     input.speech = true
     step(0.2)
     // The second beat takes over from the first, still recovering, when the speech stops.
-    body.speak([{ in: 1.0, strength: 0.8 }, { in: 1.61, strength: 0.7 }])
+    body.speak([{ id: 'first', in: 1.0, strength: 0.8 }, { id: 'second', in: 1.61, strength: 0.7 }])
     step(1.05)
     let last = at()
     let jump = 0
@@ -77,7 +77,7 @@ describe('mMD library body', () => {
     step(0.2)
     // She walks off while the clip plays; its stress sounds while the library does not act her speech.
     input.speech = false
-    body.speak([{ in: 0.3, strength: 0.8 }])
+    body.speak([{ id: 'only', in: 0.3, strength: 0.8 }])
     step(0.6)
     input.speech = true
     let peak = 0
@@ -95,14 +95,14 @@ describe('mMD library body', () => {
     const arms = () => Math.max(turn('右腕'), turn('左腕'))
     // Not acting speech: no lead, and stresses get no beat.
     expect(body.speechLead([{ in: 0.1, strength: 0.8 }], 0.15)).toBe(0)
-    body.speak([{ in: 0.6, strength: 0.8 }])
+    body.speak([{ id: 'unacted', in: 0.6, strength: 0.8 }])
     step(1)
     expect(arms()).toBeLessThan(1e-6)
 
     input.speech = true
     step(DT)
     expect(body.speechLead([{ in: 0.1, strength: 0.8 }], 0.15)).toBeGreaterThan(0.1)
-    body.speak([{ in: 0.5, strength: 0.8 }, { in: 1.4, strength: 0.8 }])
+    body.speak([{ id: 'first', in: 0.5, strength: 0.8 }, { id: 'second', in: 1.4, strength: 0.8 }])
     let peak = 0
     let legs = 0
     step(1, () => {

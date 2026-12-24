@@ -55,10 +55,15 @@ deterministic motion algorithms for reusable character motion drivers.
   layered act out and blending a whole-body act back into her rest. The frame's `act` names the act
   that plays, its time, its weight and the body groups it holds; `readLibraryActs` folds frames into a
   `LibraryActReading` that also keeps the last interruption, which act cut which, for a host's diagnostics. Speech (`LibraryIntent.speech`)
-  hands it the stresses still to come, seconds from now, and it times a speech beat to each one strong enough: it
+  hands it the stresses still to come and those that sounded in the last `SPEECH_SYNC_SECONDS`, 0.05 s, as seconds from
+  now, each with an id of its own that every delivery repeats, and it times a speech beat to each one strong enough: it
   chooses the beat once the stress is within the beat's preparation and starts it so the stroke lands on the stress
-  within a frame, with the hips shifting first, the ribs next and the hand last. A stress that moves while its beat
-  prepares retimes that beat, one that goes drops it, and a stress too close for any preparation is skipped.
+  within a frame, with the hips shifting first, the ribs next and the hand last. While a beat prepares,
+  each delivery turns its clock toward its own stress, still to come or just sounded, and keeps it when the stroke then
+  lands within 0.05 s of the stress. Otherwise, or when the stress is not listed any more, the beat is dropped, and a
+  stress still to come gets another if there is time. A stress gets at most one stroke, and none when it is too close
+  for any preparation. The performer knows only what the last delivery said: when the playback stops or slips after it,
+  the stroke lands off its stress by that much.
   `speechLead(stress, allowance)` says how long her first sound should wait for the opening beat to prepare, within the
   allowance, and `cancelSpeech()` eases out a beat that has not struck. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
   seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that

@@ -48,6 +48,7 @@
         "$TURBO_ROOT$/vitest.dom-storage.ts",
         "$TURBO_ROOT$/scripts/dev-tools/vitest-isolate-host-session.ts",
         "$TURBO_ROOT$/packages/stage-pages/src/**",
+        "$TURBO_ROOT$/packages/motion-library/{src,library}/**",
         "$TURBO_ROOT$/packages/lab-tools/fixtures/model/*.json"
       ]
     },

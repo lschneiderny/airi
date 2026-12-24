@@ -122,7 +122,7 @@ describe('vrm motion', () => {
     const moved = (from: Vector3[]) => Math.max(...hands().map((hand, i) => hand.distanceTo(from[i]!)))
     let resting = hands()
     let beat = 0
-    motion.speak([{ in: 0.3, strength: 0.8 }])
+    motion.speak([{ id: 'only', in: 0.3, strength: 0.8 }])
     for (let t = 0; t < 1.6; t += 0.1) {
       play(0.1)
       beat = Math.max(beat, moved(resting))
@@ -174,7 +174,7 @@ describe('vrm motion', () => {
     const loading = motion.setMode('natural')
     await quiet.motion.setMode('natural')
     // Her speech starts while Natural loads; its stress sounds before the library is ready.
-    motion.speak([{ in: 0.3, strength: 0.8 }])
+    motion.speak([{ id: 'only', in: 0.3, strength: 0.8 }])
     play(0.6)
     quiet.play(0.6)
     load.resolve(library)

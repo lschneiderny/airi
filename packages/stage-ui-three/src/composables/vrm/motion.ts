@@ -209,8 +209,8 @@ export class VRMMotion {
     return this.travel && this.state === 'ready' ? this.travel.speechLead(stresses, allowance) : 0
   }
 
-  /** The stresses of her speech still to come, seconds from now; null when she has nothing more to say. */
-  speak(stresses: readonly { in: number, strength: number }[] | null): void {
+  /** The stresses of her speech, seconds from now, as `LibrarySpeech` lists them; null when she has nothing more to say. */
+  speak(stresses: LibrarySpeech['accents'] | null): void {
     this.speech = stresses ? { seq: ++this.speechSeq, accents: stresses } : null
     this.speechAt = this.clock
   }

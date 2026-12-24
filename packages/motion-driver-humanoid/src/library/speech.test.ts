@@ -16,27 +16,34 @@ beforeAll(async () => {
 const DT = 1 / 60
 const START = { x: 0, z: 0, yaw: 0, restPhase: 0 }
 
-/** Stresses at absolute performer seconds, sent from `from` on as one speech seq. */
-interface Delivery { from: number, seq: number, accents: { at: number, strength: number }[] }
+/** A stress at absolute performer seconds. */
+interface Stress { id: string, at: number, strength: number }
+/** Stresses sent from `from` on as one speech seq. */
+interface Delivery { from: number, seq: number, accents: Stress[] }
 
-function speechAt(time: number, deliveries: readonly Delivery[], until: number): LibrarySpeech | null {
+function stress(id: string, at: number, strength = 0.7): Stress {
+  return { id, at, strength }
+}
+
+function speechAt(time: number, deliveries: readonly Delivery[], until: number, dt: number): LibrarySpeech | null {
   if (time > until)
     return null
   const current = deliveries.filter(delivery => delivery.from <= time + 1e-9).at(-1)
   if (!current)
     return null
   // Each seq's stresses are relative to the frame that first carries it, so they are measured from its delivery frame.
-  const sent = Math.ceil(current.from / DT - 1e-9) * DT
-  return { seq: current.seq, accents: current.accents.map(accent => ({ in: accent.at - sent, strength: accent.strength })) }
+  const sent = Math.ceil(current.from / dt - 1e-9) * dt
+  return { seq: current.seq, accents: current.accents.map(({ id, at, strength }) => ({ id, in: at - sent, strength })) }
 }
 
-function run(seconds: number, deliveries: readonly Delivery[], options: { until?: number, onFrame?: (performer: LibraryPerformer, time: number) => Partial<LibraryIntent> } = {}) {
+function run(seconds: number, deliveries: readonly Delivery[], options: { until?: number, dt?: number, onFrame?: (performer: LibraryPerformer, time: number) => Partial<LibraryIntent> } = {}) {
   const performer = createLibraryPerformer({ library, seed: 1, start: START })
   const frames: LibraryPerformerFrame[] = []
-  for (let index = 1; index <= Math.round(seconds / DT); index++) {
-    const time = index * DT
+  const dt = options.dt ?? DT
+  for (let index = 1; index <= Math.round(seconds / dt); index++) {
+    const time = index * dt
     const extra = options.onFrame?.(performer, time) ?? {}
-    frames.push(performer.step(DT, { goal: null, act: null, look: null, speech: speechAt(time, deliveries, options.until ?? Infinity), ...extra }))
+    frames.push(performer.step(dt, { goal: null, act: null, look: null, speech: speechAt(time, deliveries, options.until ?? Infinity, dt), ...extra }))
   }
   return frames
 }
@@ -58,7 +65,7 @@ function strokes(frames: LibraryPerformerFrame[]): number[] {
     if (prior < stroke && act.time >= stroke) {
       // Interpolate within the frame for the moment the clock crossed the stroke.
       const fraction = Number.isFinite(prior) ? (stroke - prior) / (act.time - prior) : 1
-      out.push(frames[i - 1]!.time + fraction * DT)
+      out.push(frames[i - 1]!.time + fraction * (frames[i]!.time - frames[i - 1]!.time))
     }
   }
   return out
@@ -69,9 +76,9 @@ function angle(a: Quat, b: Quat): number {
 }
 
 const PHRASES = [
-  { at: 1.2, strength: 0.8 },
-  { at: 2.1, strength: 0.6 },
-  { at: 3.3, strength: 0.95 },
+  stress('first', 1.2, 0.8),
+  stress('second', 2.1, 0.6),
+  stress('third', 3.3, 0.95),
 ]
 
 describe('library speech beats', () => {
@@ -87,7 +94,7 @@ describe('library speech beats', () => {
   })
 
   it('moves the weight before the hand: the hips lead the ribs, and the ribs the hand', () => {
-    const frames = run(2.2, [{ from: 0.2, seq: 1, accents: [{ at: 1.2, strength: 0.7 }] }])
+    const frames = run(2.2, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }])
     const begin = frames.findIndex(frame => frame.act?.id.startsWith('beat-'))
     const side = frames[begin]!.act!.id.endsWith('left') ? 'left' : 'right'
     const at = (bone: LibraryBone) => {
@@ -106,14 +113,14 @@ describe('library speech beats', () => {
 
   it('retimes a preparing beat to a stress that moved, and drops one that went away', () => {
     const moved = run(2.5, [
-      { from: 0.2, seq: 1, accents: [{ at: 1.2, strength: 0.7 }] },
-      { from: 0.95, seq: 2, accents: [{ at: 1.32, strength: 0.7 }] },
+      { from: 0.2, seq: 1, accents: [stress('own', 1.2)] },
+      { from: 0.95, seq: 2, accents: [stress('own', 1.32)] },
     ])
     expect(events(moved, 'beat-retimed')).toHaveLength(1)
     expect(Math.abs(strokes(moved)[0]! - 1.32)).toBeLessThanOrEqual(DT)
 
     const gone = run(2.5, [
-      { from: 0.2, seq: 1, accents: [{ at: 1.2, strength: 0.7 }] },
+      { from: 0.2, seq: 1, accents: [stress('own', 1.2)] },
       { from: 0.95, seq: 2, accents: [] },
     ])
     expect(events(gone, 'beat-dropped').map(event => event.reason)).toEqual(['changed'])
@@ -123,18 +130,87 @@ describe('library speech beats', () => {
     expect(weights.every((weight, index) => index === 0 || weight <= weights[index - 1]! + 1e-9)).toBe(true)
   })
 
+  // 0.15 s before the stroke, and 0.01 s, when the stress could as well have just sounded.
+  it.each([1.05, 1.19])('gives a stress moved or withdrawn at %f s at most one stroke, where it now is', (from) => {
+    const landed = (accents: Stress[]) => strokes(run(3, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }, { from, seq: 2, accents }], { dt: 0.01 }))
+    expect(landed([stress('own', 1.46)])).toEqual([expect.closeTo(1.46, 1)])
+    expect(landed([stress('own', 1.6)])).toEqual([expect.closeTo(1.6, 1)])
+    expect(landed([stress('own', 1.9)])).toEqual([expect.closeTo(1.9, 1)])
+    expect(landed([])).toEqual([])
+    // Another stress in its place is not it.
+    expect(landed([stress('other', 1.9)])).toEqual([expect.closeTo(1.9, 1)])
+  })
+
+  it('plays a beat short of its stroke when its stress just sounded, and drops one that would strike over 0.05 s late', () => {
+    // Heard at 1.17 s, 0.03 s before the stroke; the clock then runs up to 1.8 times as fast.
+    const landed = (sounded: number) => strokes(run(2.5, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }, { from: 1.17, seq: 2, accents: [stress('own', sounded)] }], { dt: 0.01 }))
+    expect(landed(1.165)).toEqual([expect.closeTo(1.17 + 0.03 / 1.8, 3)])
+    expect(landed(1.13)).toEqual([])
+  })
+
+  it('never strikes twice for a stress that moves after its stroke', () => {
+    const frames = run(3, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }, { from: 1.22, seq: 2, accents: [stress('own', 2)] }])
+    expect(strokes(frames)).toEqual([expect.closeTo(1.2, 1)])
+  })
+
+  it.each([0.1, 0.9])('follows its own stress when another of strength %f lies nearer to where it was', (strength) => {
+    const moved = run(2.5, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }, { from: 1, seq: 2, accents: [stress('other', 1.21, strength), stress('own', 1.32)] }])
+    expect(events(moved, 'beat-choice')).toHaveLength(1)
+    expect(Math.abs(strokes(moved)[0]! - 1.32)).toBeLessThanOrEqual(DT)
+
+    // The next clip opens on a stress 0.09 s after one that just sounded.
+    const sounded = run(2.5, [{ from: 0.2, seq: 1, accents: [stress('own', 1.2)] }, { from: 1.19, seq: 2, accents: [stress('own', 1.185), stress('other', 1.275, strength)] }], { dt: 0.01 })
+    expect(events(sounded, 'beat-choice')).toHaveLength(1)
+    expect(strokes(sounded)).toEqual([expect.closeTo(1.2, 1)])
+  })
+
+  it('keeps the stress a beat prepares for over a stronger one too close after it, and gives the next beat to one far enough', () => {
+    const frames = run(3, [
+      { from: 0.2, seq: 1, accents: [stress('own', 1.2)] },
+      { from: 1.05, seq: 2, accents: [stress('own', 1.2), stress('close', 1.72, 0.9), stress('far', 1.83, 0.6)] },
+    ])
+    const landed = strokes(frames)
+    expect(landed).toHaveLength(2)
+    expect(Math.abs(landed[0]! - 1.2)).toBeLessThanOrEqual(DT)
+    expect(Math.abs(landed[1]! - 1.83)).toBeLessThanOrEqual(DT)
+  })
+
+  it('eases out a beat kept for a stress that sounded when its clip stops, and beats on for the clips that remain', () => {
+    const stopAt = 1.18
+    const frames = run(3, [
+      { from: 0.2, seq: 1, accents: [stress('stopped', 1.2), stress('stopped too', 2.1), stress('remains', 2.4)] },
+      { from: 1.17, seq: 2, accents: [stress('stopped', 1.165), stress('stopped too', 2.1), stress('remains', 2.4)] },
+      { from: stopAt, seq: 3, accents: [stress('remains', 2.4)] },
+    ], {
+      dt: 0.01,
+      onFrame: (performer, time) => {
+        if (Math.abs(time - stopAt) < 0.005)
+          performer.cancelSpeech()
+        return {}
+      },
+    })
+    // Kept at 1.17 s, cancelled on the frame that also delivers what remains: the stopped clip gets no stroke.
+    expect(events(frames, 'beat-dropped').map(event => [event.accent, event.reason])).toEqual([[expect.closeTo(2.1, 3), 'cancelled'], [expect.closeTo(1.165, 3), 'cancelled']])
+    expect(strokes(frames)).toEqual([expect.closeTo(2.4, 1)])
+    const owned = frames.filter(frame => frame.time >= stopAt - 0.005 && frame.time < 1.6).map(frame => 1 - Math.min(frame.pose.armRest!.left, frame.pose.armRest!.right))
+    owned.slice(1).forEach((weight, i) => expect(weight).toBeLessThanOrEqual(owned[i]! + 1e-9))
+    // It fades over 0.3 s from the stop.
+    expect(owned[0]).toBeGreaterThan(0)
+    expect(owned[32]).toBe(0)
+  })
+
   it('starts a beat partway for a stress with little warning, skips one with none, and skips a missed one', () => {
-    const late = run(1.5, [{ from: 0.5, seq: 1, accents: [{ at: 0.65, strength: 0.7 }] }])
+    const late = run(1.5, [{ from: 0.5, seq: 1, accents: [stress('own', 0.65)] }])
     const choice = events(late, 'beat-choice')
     expect(choice).toHaveLength(1)
     expect(choice[0]!.skipped).toBeGreaterThan(0)
     expect(Math.abs(strokes(late)[0]! - 0.65)).toBeLessThanOrEqual(DT)
 
-    const none = run(1.5, [{ from: 0.5, seq: 1, accents: [{ at: 0.53, strength: 0.7 }] }])
+    const none = run(1.5, [{ from: 0.5, seq: 1, accents: [stress('own', 0.53)] }])
     expect(events(none, 'beat-dropped').map(event => event.reason)).toEqual(['late'])
     expect(events(none, 'beat-choice')).toEqual([])
 
-    const missed = run(1.5, [{ from: 0.5, seq: 1, accents: [{ at: 0.3, strength: 0.7 }, { at: 1.2, strength: 0.7 }] }])
+    const missed = run(1.5, [{ from: 0.5, seq: 1, accents: [stress('sounded', 0.3), stress('coming', 1.2)] }])
     expect(events(missed, 'beat-choice').map(event => event.accent)).toEqual([expect.closeTo(1.2, 3)])
   })
 
@@ -182,7 +258,7 @@ describe('library speech beats', () => {
 
   it('only lowers the weight of a beat cancelled while it prepares partway', () => {
     // A stress 0.15 s after it is heard starts its beat partway, eased in; cancel before the ease is done.
-    const take = (cancelAt: number) => run(1.2, [{ from: 0.5, seq: 1, accents: [{ at: 0.65, strength: 0.7 }] }], {
+    const take = (cancelAt: number) => run(1.2, [{ from: 0.5, seq: 1, accents: [stress('own', 0.65)] }], {
       onFrame: (performer, time) => {
         if (Math.abs(time - cancelAt) < DT / 2)
           performer.cancelSpeech()
@@ -204,7 +280,7 @@ describe('library speech beats', () => {
     // The right hand's beat has just taken over from the left's, still recovering, when speech stops.
     const ARMS: LibraryBone[] = ['leftUpperArm', 'leftLowerArm', 'leftHand', 'rightUpperArm', 'rightLowerArm', 'rightHand']
     const cancelAt = 1.45
-    const frames = run(1.9, [{ from: 0.2, seq: 1, accents: [{ at: 1.2, strength: 0.8 }, { at: 1.81, strength: 0.7 }] }], {
+    const frames = run(1.9, [{ from: 0.2, seq: 1, accents: [stress('older', 1.2, 0.8), stress('newer', 1.81)] }], {
       onFrame: (performer, time) => {
         if (Math.abs(time - cancelAt) < DT / 2)
           performer.cancelSpeech()

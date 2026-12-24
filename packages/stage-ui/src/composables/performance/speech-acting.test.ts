@@ -91,6 +91,40 @@ describe('speechActing', () => {
     expect(body.spoken.at(-1)!.map(stress => stress.in)).toEqual([expect.closeTo(0.1, 1), expect.closeTo(1.1, 1)])
   })
 
+  it('names each stress the same in every delivery, and lists one that sounded for 50 ms more', () => {
+    const body = fakeBody(0)
+    let now = 0
+    const acting = new SpeechActing({ body: () => body, nowMs: () => now, allowanceMs: 150 })
+    const clip = (id: string, playableAtMs: number) => acting.ready(id, { samples: syllableAt(1, [0.1, 0.6]), sampleRate: RATE, offsetMs: 0, playableAtMs, first: true, opening: false })
+    clip('a', 0)
+    clip('b', 1000)
+    const ids = body.spoken.at(-1)!.map(stress => stress.id)
+    expect(new Set(ids).size).toBe(4)
+
+    // The second clip starts 400 ms late, 20 ms after the first clip's last stress and just after that clip ended.
+    now = 620
+    acting.ended('a', 'ended')
+    acting.started('b', 1400)
+    expect(body.spoken.at(-1)!.map(stress => stress.id)).toEqual(ids.slice(1))
+    expect(body.spoken.at(-1)!.map(stress => stress.in)).toEqual([expect.closeTo(-0.02, 2), expect.closeTo(0.87, 2), expect.closeTo(1.38, 2)])
+    now = 660
+    acting.started('b', 1400)
+    expect(body.spoken.at(-1)!.map(stress => stress.id)).toEqual(ids.slice(2))
+  })
+
+  it('withdraws a stopped clip\'s stresses, sounded or not, and still delivers the clips that remain', () => {
+    const body = fakeBody(0)
+    let now = 0
+    const acting = new SpeechActing({ body: () => body, nowMs: () => now, allowanceMs: 150 })
+    acting.ready('stopped', { samples: syllableAt(1, [0.1, 0.6]), sampleRate: RATE, offsetMs: 0, playableAtMs: 0, first: true, opening: false })
+    acting.ready('remains', { samples: syllableAt(1, [0.1]), sampleRate: RATE, offsetMs: 0, playableAtMs: 1000, first: true, opening: false })
+    const last = body.spoken.at(-1)!.at(-1)!.id
+    now = 110
+    acting.ended('stopped', 'stopped')
+    expect(body.cancelSpeech).toHaveBeenCalledOnce()
+    expect(body.spoken.at(-1)!.map(stress => stress.id)).toEqual([last])
+  })
+
   it('adds a streamed clip\'s later stresses as their buffers arrive, without a lead', () => {
     const body = fakeBody(0.3)
     const acting = new SpeechActing({ body: () => body, nowMs: () => 0, allowanceMs: 150 })
