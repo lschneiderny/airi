@@ -35,7 +35,7 @@ const BIG = 1024 * 1024
 
 describe('findClipEncoder', () => {
   it('finds no ffmpeg on an empty PATH', () => {
-    expect(findClipEncoder(join(dir, 'clip.mp4'), '', () => '')).toEqual({ kind: 'no-ffmpeg' })
+    expect(findClipEncoder(join(dir, 'clip.mp4'), '')).toEqual({ kind: 'no-ffmpeg' })
   })
 })
 
@@ -71,7 +71,8 @@ process.stdin.on('end', () => {
   })
 
   it('waits for the pipe to drain while ffmpeg reads slowly', async () => {
-    // The stand-in reads nothing until the gate file exists, so the pipe stays full until the test opens it.
+    // The stand-in reads nothing until the gate file exists, so the pipe stays full until the test opens it. It polls
+    // because the encoder hides the process, so the test cannot signal it.
     const ffmpeg = standIn('slow', `
 const gate = out + '.gate'
 let bytes = 0
