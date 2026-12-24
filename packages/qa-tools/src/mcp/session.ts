@@ -19,6 +19,7 @@ import { sendMessage } from '../app/send'
 import { TurnEvents } from '../app/turn'
 import { loadScript, ReplayScript } from '../llm/script'
 import { AppSessionCore } from '../session/app-session'
+import { addExistingArtifacts } from '../session/run-evidence'
 import { scanMainLog } from '../smoke/triage'
 import { failOnExit } from '../t3/launch'
 import { captureStagePng } from '../t3/screenshot'
@@ -309,10 +310,7 @@ export class AppSession {
       if (parts.display)
         this.displayDown(parts.display)
     }
-    for (const name of ['app.log', 'requests.jsonl']) {
-      if (existsSync(run.path(name)))
-        run.addArtifact(name, 'diagnostics')
-    }
+    addExistingArtifacts(run, ['app.log', 'requests.jsonl'])
     run.finish({ exitCode: teardown.ok ? 0 : 1, summary: teardown.ok ? 'MCP session stopped cleanly' : 'MCP session teardown left processes or files behind' })
     return teardown
   }

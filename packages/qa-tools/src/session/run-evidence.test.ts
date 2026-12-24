@@ -1,11 +1,11 @@
 import { Buffer } from 'node:buffer'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { captureFailureEvidence } from './run-evidence'
+import { addExistingArtifacts, captureFailureEvidence } from './run-evidence'
 
 let dir: string
 
@@ -65,5 +65,18 @@ describe('captureFailureEvidence', () => {
     await expect(captureFailureEvidence({ stage }, path, new AbortController().signal)).resolves.toEqual({ screenshot: null, captureError: 'Page.captureScreenshot returned no image data' })
 
     expect(existsSync(path)).toBe(false)
+  })
+})
+
+describe('addExistingArtifacts', () => {
+  it('adds only the files that exist, a .png as a screenshot and the rest as diagnostics', () => {
+    writeFileSync(join(dir, 'summary.json'), '{}\n')
+    writeFileSync(join(dir, 'stage.png'), 'png')
+    const added: [string, string][] = []
+    const run = { path: (name: string) => join(dir, name), addArtifact: (name: string, kind: string) => added.push([name, kind]) }
+
+    addExistingArtifacts(run, ['summary.json', 'errors.json', 'stage.png', 'app.log'])
+
+    expect(added).toEqual([['summary.json', 'diagnostics'], ['stage.png', 'screenshot']])
   })
 })

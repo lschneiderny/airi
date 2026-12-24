@@ -1,12 +1,13 @@
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 
 import { AppSessionCore } from '../session/app-session'
+import { addExistingArtifacts } from '../session/run-evidence'
 import { captureStagePng } from '../t3/screenshot'
 import { stageGateThresholds, stageHandOffColumns } from './gates'
 import { diagnosticsChannel } from './measure'
@@ -303,10 +304,7 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
     teardownOk = teardown.ok
   }
   writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`)
-  for (const name of ['handoff.json', 'stage.png', 'display-away.png', 'display-back.png', 'app.log']) {
-    if (existsSync(run.path(name)))
-      run.addArtifact(name, name.endsWith('.png') ? 'screenshot' : 'diagnostics')
-  }
+  addExistingArtifacts(run, ['handoff.json', 'stage.png', 'display-away.png', 'display-back.png', 'app.log'])
   const ok = record.refusal === null && !record.timedOut && teardownOk
   run.finish({ exitCode: ok ? 0 : 1, summary: record.refusal ?? (record.timedOut ? 'She did not settle after a goal in time' : 'She walked to the other display and back') })
   return { record, runDir: run.dir, teardownOk }
