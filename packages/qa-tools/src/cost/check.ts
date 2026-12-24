@@ -1,8 +1,11 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 import { millisecondsInMinute } from 'date-fns/constants'
 
+import { worktreePath } from '../../../../scripts/dev-tools/wt-plan'
 import { tryCostLock } from './lock'
 
 /** A refusal of the command line or the checkout's state; `perf:cost` exits 2 for it, and 1 for any other error. */
@@ -66,4 +69,55 @@ export async function waitForCostLock({ path, pid, pidAlive, now, sleep, note, w
     told = true
     await sleep(5000)
   }
+}
+
+const BASE_LOCK_REASON = 'perf cost check base'
+
+export interface BaseCheckoutPreparation {
+  /** Any worktree of the clone; the base goes beside its main checkout. */
+  readonly checkout: string
+  readonly sha: string
+  /** Runs git in `cwd` and returns its trimmed output; throws when git fails. */
+  readonly git: (cwd: string, args: readonly string[]) => string
+  /** Runs pnpm in `base`; throws when it fails. */
+  readonly pnpm: (base: string, args: readonly string[]) => void
+  readonly note: (text: string) => void
+}
+
+/**
+ * The base checkout, `<main checkout>-wt/perf-cost-base` (the `pnpm wt new` rule), at `sha` and built. The caller holds
+ * the cost lock. Its forced checkout discards tracked edits, so it runs only after both guards: the checkout at that
+ * path is the one this function created, and it has no uncommitted changes.
+ */
+export function prepareBaseCheckout({ checkout, sha, git, pnpm, note }: BaseCheckoutPreparation): string {
+  const main = dirname(git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
+  const base = worktreePath(main, 'perf-cost-base')
+  if (!existsSync(join(base, '.git'))) {
+    git(main, ['worktree', 'add', '--detach', base, sha])
+    // Locked, so `pnpm wt gc` leaves the persistent base checkout alone.
+    git(main, ['worktree', 'lock', '--reason', BASE_LOCK_REASON, base])
+  }
+  else {
+    // The forced checkout below overwrites files, so only the checkout this command created is reused.
+    const entry = git(main, ['worktree', 'list', '--porcelain']).split('\n\n').find(block => block.startsWith(`worktree ${base}\n`))
+    if (!entry?.split('\n').includes(`locked ${BASE_LOCK_REASON}`))
+      throw new Error(`${base} is not the locked base checkout perf:cost creates; move it away so perf:cost can create its own`)
+  }
+  // Inside the checkout's ignored .temp, so a recreated checkout is prepared again.
+  const marker = join(base, '.temp', 'perf-cost-prepared')
+  if (git(base, ['rev-parse', 'HEAD']) === sha && existsSync(marker) && readFileSync(marker, 'utf8').trim() === sha)
+    return base
+  // The forced checkout below would discard tracked edits, so a base checkout someone edited is never reused.
+  if (git(base, ['status', '--porcelain', '--untracked-files=no']) !== '')
+    throw new Error(`the base checkout ${base} has uncommitted changes to tracked files; it is managed by perf:cost, so remove or clean it`)
+  // Emptied before the checkout, so a preparation that stops partway is never taken for a finished one.
+  mkdirSync(dirname(marker), { recursive: true })
+  writeFileSync(marker, '')
+  note(`preparing the base checkout at ${sha.slice(0, 9)}`)
+  git(base, ['checkout', '--quiet', '--force', '--detach', sha])
+  pnpm(base, ['install', '--frozen-lockfile'])
+  // An install that finds node_modules current skips the postinstall build, so build explicitly (Turbo-cached).
+  pnpm(base, ['run', 'build:packages'])
+  writeFileSync(marker, `${sha}\n`)
+  return base
 }

@@ -16,10 +16,9 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { git } from '../../../scripts/dev-tools/lib/git'
 import { processAlive } from '../../../scripts/dev-tools/lib/processes'
-import { worktreePath } from '../../../scripts/dev-tools/wt-plan'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
-import { CostUsageError, parseCostCommand, waitForCostLock } from '../src/cost/check'
+import { CostUsageError, parseCostCommand, prepareBaseCheckout, waitForCostLock } from '../src/cost/check'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
 import { releaseCostLock } from '../src/cost/lock'
 import { machineLabel, renderCostProfile, renderCostReport } from '../src/cost/report'
@@ -146,40 +145,9 @@ async function profile(checkout: string): Promise<void> {
   print(renderCostProfile({ sha, machine: machine(), model, runs }))
 }
 
-const BASE_LOCK_REASON = 'perf cost check base'
-
-/** The base checkout, `<main checkout>-wt/perf-cost-base` (the `pnpm wt new` rule), at `sha` and built. */
-function prepareBase(checkout: string, sha: string): string {
-  const main = dirname(git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
-  const base = worktreePath(main, 'perf-cost-base')
-  if (!existsSync(join(base, '.git'))) {
-    git(main, ['worktree', 'add', '--detach', base, sha])
-    // Locked, so `pnpm wt gc` leaves the persistent base checkout alone.
-    git(main, ['worktree', 'lock', '--reason', BASE_LOCK_REASON, base])
-  }
-  else {
-    // The forced checkout below overwrites files, so only the checkout this command created is reused.
-    const entry = git(main, ['worktree', 'list', '--porcelain']).split('\n\n').find(block => block.startsWith(`worktree ${base}\n`))
-    if (!entry?.split('\n').includes(`locked ${BASE_LOCK_REASON}`))
-      throw new Error(`${base} is not the locked base checkout perf:cost creates; move it away so perf:cost can create its own`)
-  }
-  // Inside the checkout's ignored .temp, so a recreated checkout is prepared again.
-  const marker = join(base, '.temp', 'perf-cost-prepared')
-  if (git(base, ['rev-parse', 'HEAD']) === sha && existsSync(marker) && readFileSync(marker, 'utf8').trim() === sha)
-    return base
-  // The forced checkout below would discard tracked edits, so a base checkout someone edited is never reused.
-  if (dirty(base))
-    throw new Error(`the base checkout ${base} has uncommitted changes to tracked files; it is managed by perf:cost, so remove or clean it`)
-  mkdirSync(dirname(marker), { recursive: true })
-  writeFileSync(marker, '')
-  note(`preparing the base checkout at ${sha.slice(0, 9)}`)
-  git(base, ['checkout', '--quiet', '--force', '--detach', sha])
-  const pnpm = (args: readonly string[]) => execFileSync('pnpm', ['-C', base, ...args], { stdio: ['ignore', process.stderr, process.stderr] })
-  pnpm(['install', '--frozen-lockfile'])
-  // An install that finds node_modules current skips the postinstall build, so build explicitly (Turbo-cached).
-  pnpm(['run', 'build:packages'])
-  writeFileSync(marker, `${sha}\n`)
-  return base
+/** Runs pnpm in the base checkout with its output on stderr, so stdout carries only the report. */
+function basePnpm(base: string, args: readonly string[]): void {
+  execFileSync('pnpm', ['-C', base, ...args], { stdio: ['ignore', process.stderr, process.stderr] })
 }
 
 async function check(checkout: string, baseRef: string): Promise<void> {
@@ -193,7 +161,7 @@ async function check(checkout: string, baseRef: string): Promise<void> {
   // An interrupted check releases its lock; a lock left behind would stop the next check.
   heldLock = lock
   try {
-    const base = prepareBase(checkout, baseSha)
+    const base = prepareBaseCheckout({ checkout, sha: baseSha, git: (cwd, args) => git(cwd, [...args]), pnpm: basePnpm, note })
     const dir = attemptDir(checkout)
     const sides = { base: { checkout: base, sha: baseSha }, tip: { checkout, sha: tipSha } }
     const comparisons = []
