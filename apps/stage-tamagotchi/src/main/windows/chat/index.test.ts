@@ -10,93 +10,15 @@ import {
   electronChatWindowSetPreferences,
   electronChatWindowTakeDraft,
 } from '../../../shared/eventa'
+import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 import { setupChatWindowManager } from './index'
 
-const mocks = await vi.hoisted(async () => {
-  // vi.hoisted runs before the imports of this file.
-  const { EventEmitter } = await import('node:events')
-  const workArea = { x: 0, y: 0, width: 1920, height: 1080 }
-
-  /**
-   * A BrowserWindow with the members the chat windows call. `show`, `hide`,
-   * `minimize`, `restore`, `close`, and a `setBounds` that moves the window
-   * emit their events synchronously, as Electron does on Windows.
-   */
-  class FakeBrowserWindow extends EventEmitter {
-    static nextId = 1
-    readonly webContents = { id: FakeBrowserWindow.nextId++, isDestroyed: () => false, isCrashed: () => false }
-    bounds: Rectangle
-    visible = false
-    minimized = false
-    destroyed = false
-
-    constructor(options: { width?: number, height?: number } = {}) {
-      super()
-      this.bounds = { x: 0, y: 0, width: options.width ?? 450, height: options.height ?? 600 }
-    }
-
-    getBounds = () => ({ ...this.bounds })
-    setBounds = (bounds: Rectangle) => {
-      const moved = bounds.x !== this.bounds.x || bounds.y !== this.bounds.y
-      const resized = bounds.width !== this.bounds.width || bounds.height !== this.bounds.height
-      this.bounds = { ...bounds }
-      if (moved)
-        this.emit('move')
-      if (resized)
-        this.emit('resize')
-    }
-
-    isVisible = () => this.visible && !this.minimized
-    isMinimized = () => this.minimized
-    isDestroyed = () => this.destroyed
-    isFocused = () => false
-    isAlwaysOnTop = () => false
-    show = () => {
-      this.visible = true
-      this.emit('show')
-    }
-
-    showInactive = this.show
-    hide = () => {
-      this.visible = false
-      this.emit('hide')
-    }
-
-    minimize = () => {
-      this.minimized = true
-      this.emit('minimize')
-    }
-
-    restore = () => {
-      this.minimized = false
-      this.emit('restore')
-    }
-
-    close = () => {
-      if (this.destroyed)
-        return
-      this.destroyed = true
-      this.visible = false
-      this.emit('closed')
-    }
-
-    destroy = this.close
-    focus = () => {}
-    moveTop = () => {}
-    setAlwaysOnTop = () => {}
-    setParentWindow = () => {}
-    setIgnoreMouseEvents = () => {}
-    setFullScreenable = () => {}
-    setWindowButtonVisibility = () => {}
-  }
-
+const mocks = vi.hoisted(() => {
   /** Invoke handlers that each window registered, keyed by the window, then by the Eventa definition. */
   const handlers = new Map<object, Map<unknown, (payload?: unknown) => unknown>>()
   const contextWindows = new WeakMap<object, FakeBrowserWindow>()
 
   return {
-    FakeBrowserWindow,
-    workArea,
     handlers,
     contextWindows,
     config: undefined as unknown,
@@ -107,13 +29,9 @@ const mocks = await vi.hoisted(async () => {
   }
 })
 
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
-  BrowserWindow: mocks.FakeBrowserWindow,
-  screen: {
-    getDisplayMatching: () => ({ workArea: mocks.workArea }),
-    getAllDisplays: () => [{ bounds: mocks.workArea, workArea: mocks.workArea }],
-  },
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost({
+  switches: { 'ozone-platform': 'x11' },
+  displays: [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
 vi.mock('../../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
@@ -134,7 +52,7 @@ vi.mock('@moeru/eventa', async importOriginal => ({
 vi.mock('../../libs/electron/window-context', () => ({
   createWindowContext: (window: object) => {
     const context = { emit: () => {} }
-    mocks.contextWindows.set(context, window as InstanceType<typeof mocks.FakeBrowserWindow>)
+    mocks.contextWindows.set(context, window as FakeBrowserWindow)
     return { context }
   },
 }))
@@ -176,8 +94,6 @@ vi.mock('../shared/window', () => ({
 vi.mock('../shared/app-icon', () => ({ showWindowOnAllWorkspaces: () => {} }))
 vi.mock('./rpc/index.electron', () => ({ setupChatWindowElectronInvokes: async () => {} }))
 
-type FakeWindow = InstanceType<typeof mocks.FakeBrowserWindow>
-
 const hidden: ChatAttentionTarget = { visible: false, bounds: null, attached: false }
 
 /**
@@ -186,7 +102,7 @@ const hidden: ChatAttentionTarget = { visible: false, bounds: null, attached: fa
  */
 function setup(mode: ChatWindowMode, placement: ChatFloatingPlacement) {
   mocks.config = { mode, placement, danmaku: false, pinned: true, floating: { width: 440, height: 560, x: 1200, y: 200 } }
-  const main = new mocks.FakeBrowserWindow()
+  const main = new FakeBrowserWindow()
   main.bounds = { x: 700, y: 300, width: 450, height: 600 }
   const manager = setupChatWindowManager({
     getMainWindow: () => main as never,
@@ -204,10 +120,10 @@ function setup(mode: ChatWindowMode, placement: ChatFloatingPlacement) {
 
 /** The chat window of the current test, which the manager creates on open. */
 function chatWindows() {
-  return [...mocks.handlers.keys()] as FakeWindow[]
+  return [...mocks.handlers.keys()] as FakeBrowserWindow[]
 }
 
-function handlerOf(window: FakeWindow, definition: unknown) {
+function handlerOf(window: FakeBrowserWindow, definition: unknown) {
   return mocks.handlers.get(window)!.get(definition)!
 }
 
@@ -227,9 +143,9 @@ it.each(['legacy', 'floating'] as const)('owns the %s chat window from before it
   expect(manager.owns(chat as never)).toBe(true)
   expect(manager.owns(main as never)).toBe(false)
   // The manager opens a new window in place of a crashed one, which can stay on the screen.
-  chat.webContents.isCrashed = () => true
+  chat.webContents.isCrashed.mockReturnValue(true)
   expect(manager.owns(chat as never)).toBe(false)
-  chat.webContents.isCrashed = () => false
+  chat.webContents.isCrashed.mockReturnValue(false)
   chat.close()
   expect(manager.owns(chat as never)).toBe(false)
 })
