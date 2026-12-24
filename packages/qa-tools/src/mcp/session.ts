@@ -12,12 +12,11 @@ import process from 'node:process'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, extname } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 
 import { processAlive } from '../../../../scripts/dev-tools/lib/processes'
 import { qaDisplayPaths } from '../../../../scripts/dev-tools/qa-display-guard'
 import { sendMessage } from '../app/send'
-import { matchExpectations } from '../app/summary'
+import { TurnEvents } from '../app/turn'
 import { loadScript, ReplayScript } from '../llm/script'
 import { AppSessionCore } from '../session/app-session'
 import { scanMainLog } from '../smoke/triage'
@@ -257,19 +256,13 @@ export class AppSession {
     const sinceSeq = before.lastSeq
     const startedAt = Date.now()
     const sendPath = await failOnExit(live.app, 'send', sendMessage({ port: live.app.port, bridge: live.bridge, text, timeoutMs: options.timeoutMs }))
-    const expected = [...new Set([...options.expect, 'turn' as const])]
-    const events: MotionQaEvent[] = []
-    let lastSeq = sinceSeq
-    let pending = matchExpectations(events, expected, sinceSeq)
-    while (pending.length && Date.now() - startedAt < options.timeoutMs) {
-      const result = await failOnExit(live.app, 'turn events', live.bridge.call('events', { sinceSeq: lastSeq }, 10_000))
-      events.push(...result.events)
-      lastSeq = result.lastSeq
-      pending = matchExpectations(events, expected, sinceSeq)
-      if (pending.length)
-        await sleep(100)
-    }
-    return { ok: pending.length === 0, sendPath, missing: pending, durationMs: Date.now() - startedAt, events }
+    const turn = new TurnEvents(sinceSeq, [...new Set([...options.expect, 'turn' as const])])
+    await turn.wait({
+      poll: (since, timeoutMs) => failOnExit(live.app, 'turn events', live.bridge.call('events', { sinceSeq: since }, timeoutMs)),
+      deadline: startedAt + options.timeoutMs,
+      pauseMs: 100,
+    })
+    return { ok: turn.missing.length === 0, sendPath, missing: turn.missing, durationMs: Date.now() - startedAt, events: turn.events }
   }
 
   async screenshot(): Promise<{ path: string, png: string }> {

@@ -7,7 +7,6 @@ import type { SendPath } from './summary'
 import process from 'node:process'
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 
@@ -18,7 +17,8 @@ import { recordStage } from '../t3/screencast'
 import { captureStagePng } from '../t3/screenshot'
 import { appLaunchEnv, buildPlan } from './plan'
 import { sendMessage } from './send'
-import { buildSummary, matchExpectations, runFailed } from './summary'
+import { buildSummary, runFailed } from './summary'
+import { TurnEvents } from './turn'
 
 /** One disposable experience session. The CLI owns the interrupt signal. */
 export async function runApp(options: AppOptions, repoRoot: string, signal: AbortSignal) {
@@ -67,33 +67,23 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
       const turnStart = Date.now()
       const sendPath = await bounded(sendMessage({ port: app.port, bridge: client, text, timeoutMs: options.timeoutMs }))
       sendPaths.push(sendPath)
-      let lastSeq = sinceSeq
-      const turnEvents: MotionQaEvent[] = []
       // A completed turn is always required before another message can begin.
-      const expected = [...new Set([...options.expect, 'turn' as const])]
-      let pending = matchExpectations(turnEvents, expected, sinceSeq)
-      let dropped = 0
+      const turn = new TurnEvents(sinceSeq, [...new Set([...options.expect, 'turn' as const])])
       try {
-        while (pending.length) {
-          signal.throwIfAborted()
-          const remaining = options.timeoutMs - (Date.now() - turnStart)
-          if (remaining <= 0)
-            throw new Error(`Expected events timed out: ${pending.join(', ')}`)
-          const result = await session.whileRunning('expected events', client.call('events', { sinceSeq: lastSeq }, Math.min(remaining, 10_000)))
-          if (result.events.length && result.events[0].seq > lastSeq + 1)
-            throw new Error('Event log overflowed between polls; diagnostics are incomplete')
-          lastSeq = result.lastSeq
-          dropped = result.dropped
-          turnEvents.push(...result.events)
-          pending = matchExpectations(turnEvents, expected, sinceSeq)
-          if (pending.length)
-            await setTimeout(Math.min(100, remaining), undefined, { signal })
-        }
+        await turn.wait({
+          poll: (since, timeoutMs) => session.whileRunning('expected events', client.call('events', { sinceSeq: since }, timeoutMs)),
+          deadline: turnStart + options.timeoutMs,
+          pauseMs: 100,
+          signal,
+          refuseGap: true,
+        })
+        if (turn.missing.length)
+          throw new Error(`Expected events timed out: ${turn.missing.join(', ')}`)
       }
       finally {
-        events.push(...turnEvents)
-        missing.push(...pending)
-        turns.push({ text, sendPath, sinceSeq, lastSeq, dropped, missing: pending, durationMs: Date.now() - turnStart })
+        events.push(...turn.events)
+        missing.push(...turn.missing)
+        turns.push({ text, sendPath, sinceSeq, lastSeq: turn.lastSeq, dropped: turn.dropped, missing: turn.missing, durationMs: Date.now() - turnStart })
       }
     }
     details.state = await bounded(client.call('state', undefined, options.timeoutMs))
