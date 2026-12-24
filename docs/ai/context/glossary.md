@@ -115,7 +115,7 @@ The video a pull request carries so a maintainer can see at a glance what a moti
 
 ### Channel
 
-One part of her output with a single owner: gaze, head and posture, face and expression slots, body (stance, clips, locomotion), and voice. The gaze channel's owner under Natural is Natural's gaze layer, whose [gaze arbiter](#gaze-arbiter) decides every glance.
+One part of her output with a single owner: gaze, head and posture, face and expression slots, body (stance, clips, locomotion), and voice. Under Natural on Live2D and MMD, the gaze channel's owner is Natural's gaze layer, whose [gaze arbiter](#gaze-arbiter) decides every glance. On VRM, `VRMModel.vue` sets the look-at target, as [Body ownership](body-ownership.md#library-performer) states.
 
 **Code:** `packages/character-mind/src/types.ts` `MindIntent`; `packages/character-mind/src/capabilities.ts` `PerformerCapabilities`.
 **Not to be confused with:** a Live2D parameter or an MMD bone, several of which make up one channel.
