@@ -212,7 +212,7 @@ export type MotionQaAwaitCaptureResult = InferOutput<typeof MotionQaAwaitCapture
 type CommandInputOf<S> = S extends GenericSchema ? InferOutput<S> : undefined
 
 function command<R extends GenericSchema, I extends GenericSchema | undefined = undefined>(tag: string, result: R, input?: I) {
-  // `I` defaults to `undefined` exactly when `input` is omitted, so `input` is an `I` either way.
+  // Every call in this file lets `I` be inferred, and an inferred `I` is `undefined` exactly when `input` is omitted.
   return { input: input as I, result, eventa: defineInvokeEventa<InferOutput<R>, CommandInputOf<I>>(tag) }
 }
 
@@ -254,7 +254,7 @@ export const motionQaHoldDesktopInputInvokeEventa = motionQaCommands.holdDesktop
 
 /**
  * One JSON command as the renderer dispatcher receives it: `{ "name": "state" }` or `{ "name": "configure", "input": {...} }`.
- * Written out, not built from `motionQaCommands`, so its option order and so every validation message stay fixed; the
+ * Written out, not built from `motionQaCommands`, so its option order and its validation messages stay fixed. The
  * checks below it hold it to the table.
  */
 export const MotionQaCommandSchema = variant('name', [
