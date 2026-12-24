@@ -1,21 +1,11 @@
 import type { RandomStream } from '../random'
 
+import { gaussian } from '@proj-airi/stage-shared/random'
+
 import { createRandomStream } from '../random'
 
-/** Independent indexed stream seeds. Keep indices stable and append new ones. */
-export function deriveSeed(seed: number, index: number): number {
-  // Local copy of Natural's SplitMix32-style finalizer; no cross-package coupling.
-  let h = (seed ^ Math.imul(index + 1, 0x9E3779B9)) >>> 0
-  h = Math.imul(h ^ (h >>> 16), 0x85EBCA6B)
-  h = Math.imul(h ^ (h >>> 13), 0xC2B2AE35)
-  return (h ^ (h >>> 16)) >>> 0
-}
-
-/** Standard normal Box-Muller draw; always consumes two uniforms in [0, 1). */
-export function gaussian(random: RandomStream): number {
-  const u = 1 - random()
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random())
-}
+/** Independent indexed stream seeds (`deriveSeed`) and the Box-Muller draw (`gaussian`) of the shared random entry. */
+export { deriveSeed, gaussian } from '@proj-airi/stage-shared/random'
 
 export interface DriftNoiseOptions {
   readonly seed: number
