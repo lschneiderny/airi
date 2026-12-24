@@ -13,7 +13,9 @@ A render loop has its own clock. Code that a frame samples must read time from t
 | --- | --- | --- |
 | Live2D (`stage-ui-live2d`) | `ctx.now` of a motion manager plugin. It comes from `Live2DModel.elapsedTime`. `Model.vue` keeps the time of the last frame in `lastUpdateTime`. | Seconds. `Cubism4InternalModel.update` runs `now /= 1e3` before `motionManager.update`. |
 | VRM (`stage-ui-three`) | `onBeforeRender(({ delta, elapsed }) => ...)` of TresJS `useLoop()` | Seconds |
-| MMD (`stage-ui-mmd`) | The `Clock` of the scene, `clock.getDelta()` | Seconds |
+| MMD (`stage-ui-mmd`) | The `requestAnimationFrame` timestamp that `renderLoop` in `MMD.vue` receives. It counts on the `performance.now()` clock, so this frame clock does not fall behind the wall clock. `animation.update(delta)` takes the time since the last frame and advances fades, clips and the frame pipeline by at most 1/20 s. Natural reads the timestamp in seconds (`frameClocks`). | Milliseconds for the timestamp. Seconds for the delta and for Natural. |
+| MMD director (`stage-ui-mmd`) | `directorMs` from `frameClocks`: the frame timestamp plus the debug offset of the devtools director clock control. The stage performer, the walk preview and the body tool ports read it. The VRM travel stage host builds it the same way from `performance.now()`. A cursor sample stamped with `Date.now()` converts through `cursorSampleDirectorMs`. | Milliseconds |
+| Performance conductor (`stage-ui`) | The `clock` option of the `StagePerformanceConductor` class, by default `performance.now() / 1000`. It stamps emotions, expression clears and speech events, which arrive outside the frame loop. Live2D's `Model.vue` reads emotion holds on this clock (`holdClock`), not on `ctx.now`. | Seconds |
 
 ## Rules
 
