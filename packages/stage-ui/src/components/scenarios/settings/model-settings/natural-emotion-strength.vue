@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import type { NaturalEmotionStrengthsByModel } from '@proj-airi/motion-driver-natural/emotion-strengths'
-import type { PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
+import type { MAPPABLE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 
 import { naturalEmotionStrengthMax } from '@proj-airi/motion-driver-natural/emotion-strengths'
-import { MAPPABLE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { Button, Collapsible, FieldRange } from '@proj-airi/ui'
 import { omit } from 'es-toolkit'
 import { computed } from 'vue'
@@ -21,13 +20,24 @@ const strengths = defineModel<NaturalEmotionStrengthsByModel>({ required: true }
 
 const { t } = useI18n()
 
+type MappableEmotion = typeof MAPPABLE_EMOTIONS[number]
+
+/**
+ * Neutral is never performed as an emotion, so it has no strength. The list repeats `MAPPABLE_EMOTIONS` because the
+ * settings-search build plugin reads the values of a `v-for` only from a constant list in the same file.
+ */
+const emotions = ['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy'] as const satisfies readonly [MappableEmotion, ...MappableEmotion[]]
+
+/** This is `never` when the list lacks an emotion, so the calls in the template then fail the typecheck. */
+type ListedEmotion = MappableEmotion extends typeof emotions[number] ? MappableEmotion : never
+
 const defaultStrength = 1
 
-function strength(emotion: PerformanceEmotion) {
+function strength(emotion: ListedEmotion) {
   return strengths.value[props.modelId]?.[emotion] ?? defaultStrength
 }
 
-function setStrength(emotion: PerformanceEmotion, value: number) {
+function setStrength(emotion: ListedEmotion, value: number) {
   strengths.value = {
     ...strengths.value,
     [props.modelId]: { ...strengths.value[props.modelId], [emotion]: value },
@@ -73,9 +83,8 @@ function formatScale(value: number) {
       </button>
     </template>
     <div :class="['mt-4 flex flex-col gap-4']">
-      <!-- Neutral is never performed as an emotion, so it has no strength. -->
       <FieldRange
-        v-for="emotion in MAPPABLE_EMOTIONS"
+        v-for="emotion in emotions"
         :key="emotion"
         :model-value="strength(emotion)"
         :min="0"
