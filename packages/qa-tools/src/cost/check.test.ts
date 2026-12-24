@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { CostUsageError, parseCostCommand, prepareBaseCheckout, waitForCostLock } from './check'
+import { CostUsageError, measureAlternated, parseCostCommand, prepareBaseCheckout, waitForCostLock } from './check'
 
 let root: string
 
@@ -208,5 +208,91 @@ describe('prepareBaseCheckout', () => {
       `${repo.base}: git status --porcelain --untracked-files=no`,
     ])
     expect(existsSync(repo.marker)).toBe(false)
+  })
+})
+
+describe('measureAlternated', () => {
+  const sides = { base: { checkout: '/home/user/base', sha: 'b'.repeat(40) }, tip: { checkout: '/home/user/tip', sha: 't'.repeat(40) } }
+  const dir = '/home/user/tip/.temp/cost-check/attempt'
+
+  /**
+   * Fakes that log each call as `<cwd>: git <args>`, `note: <text>` or `measure <cwd> <scenario> <out>`. git answers
+   * from `heads` and `status`, which a test may change between runs; `measure` returns its `out`.
+   */
+  function fakeRuns(state: { heads: Record<string, string>, status: Record<string, string> }, afterMeasure: (count: number) => void = () => {}) {
+    const calls: string[] = []
+    let measures = 0
+    const git = (cwd: string, args: readonly string[]) => {
+      calls.push(`${cwd}: git ${args.join(' ')}`)
+      const command = args.join(' ')
+      if (command === 'rev-parse HEAD')
+        return state.heads[cwd]
+      if (command === 'status --porcelain --untracked-files=no')
+        return state.status[cwd] ?? ''
+      throw new Error(`unexpected git ${command}`)
+    }
+    const measure = async (checkout: string, scenario: string, out: string) => {
+      calls.push(`measure ${checkout} ${scenario} ${out}`)
+      afterMeasure(++measures)
+      return out
+    }
+    const note = (text: string) => {
+      calls.push(`note: ${text}`)
+    }
+    return { calls, git, measure, note }
+  }
+
+  const atTheirCommits = (): { heads: Record<string, string>, status: Record<string, string> } =>
+    ({ heads: { [sides.base.checkout]: sides.base.sha, [sides.tip.checkout]: sides.tip.sha }, status: {} })
+
+  it('measures the scenario base, tip, tip, base, checking the side before each run', async () => {
+    const fake = fakeRuns(atTheirCommits())
+
+    const runs = await measureAlternated({ scenario: 'idle', sides, dir, git: fake.git, measure: fake.measure, note: fake.note })
+
+    const runCalls = (n: number, side: 'base' | 'tip') => [
+      `${sides[side].checkout}: git rev-parse HEAD`,
+      `${sides[side].checkout}: git status --porcelain --untracked-files=no`,
+      `note: idle: ${side} run ${n} of 4`,
+      `measure ${sides[side].checkout} idle ${dir}/idle-${n}-${side}`,
+    ]
+    expect(fake.calls).toEqual([
+      ...runCalls(1, 'base'),
+      ...runCalls(2, 'tip'),
+      ...runCalls(3, 'tip'),
+      ...runCalls(4, 'base'),
+    ])
+    expect(runs).toEqual({ base: [`${dir}/idle-1-base`, `${dir}/idle-4-base`], tip: [`${dir}/idle-2-tip`, `${dir}/idle-3-tip`] })
+  })
+
+  it('stops before the run of a side whose checkout left its commit', async () => {
+    const state = atTheirCommits()
+    const fake = fakeRuns(state, (count) => {
+      if (count === 1)
+        state.heads[sides.tip.checkout] = 'c'.repeat(40)
+    })
+
+    await expect(measureAlternated({ scenario: 'idle', sides, dir, git: fake.git, measure: fake.measure, note: fake.note }))
+      .rejects
+      .toThrow(`the tip checkout ${sides.tip.checkout} left ${sides.tip.sha} or changed tracked files during the check`)
+
+    expect(fake.calls.slice(4)).toEqual([`${sides.tip.checkout}: git rev-parse HEAD`])
+  })
+
+  it('stops before the run of a side whose tracked files changed', async () => {
+    const state = atTheirCommits()
+    const fake = fakeRuns(state, (count) => {
+      if (count === 3)
+        state.status[sides.base.checkout] = ' M package.json'
+    })
+
+    await expect(measureAlternated({ scenario: 'idle', sides, dir, git: fake.git, measure: fake.measure, note: fake.note }))
+      .rejects
+      .toThrow(`the base checkout ${sides.base.checkout} left ${sides.base.sha} or changed tracked files during the check`)
+
+    expect(fake.calls.slice(12)).toEqual([
+      `${sides.base.checkout}: git rev-parse HEAD`,
+      `${sides.base.checkout}: git status --porcelain --untracked-files=no`,
+    ])
   })
 })
