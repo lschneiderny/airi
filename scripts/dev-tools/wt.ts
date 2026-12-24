@@ -172,7 +172,7 @@ function removeDirectory(path: string): void {
     // NOTICE:
     // `git worktree remove` can unregister a worktree yet fail on node_modules paths over MAX_PATH.
     // The \\?\ prefix makes rmdir use extended-length paths.
-    // Source: dtuber worktree cleanup, 2026-10-20.
+    // Source: worktree cleanup on Windows, 2026-10-20.
     // Removal condition: Git for Windows deletes long paths itself.
     execFileSync('cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', `\\\\?\\${path}`], { stdio: 'inherit' })
   }
