@@ -7,6 +7,7 @@ import { AnimationMixer, Bone, BufferGeometry, Float32BufferAttribute, MeshBasic
 import { createModel } from '../__fixtures__/model'
 import { MMDFramePipeline } from '../frame-pipeline'
 import { readMMDRigProfile } from '../rig'
+import { composeMMDStages } from '../stage-composition'
 import { MMDBody } from './index'
 
 /**
@@ -209,8 +210,10 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
     if (teleport)
       pipeline.requestPhysicsReset()
   }
-  pipeline.poseStages.push({ id: 'natural', run: () => {} }, ...body.poseStages)
-  pipeline.surfaceStages.push(body.surfaceStage)
+  // The scene's stage list, with every host stage inert.
+  const stages = composeMMDStages({ body, host: {} })
+  pipeline.poseStages.push(...stages.pose)
+  pipeline.surfaceStages.push(...stages.surface)
   const bone = (name: string) => {
     const found = bones.find(bone => bone.name === name)
     if (!found)
