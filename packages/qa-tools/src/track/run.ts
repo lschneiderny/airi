@@ -8,7 +8,7 @@ import type { FindingOpenEvent, TrackEvent } from './findings'
 import type { BenchStep, Candidate, MetricBaseline, SubjectPlan } from './plan'
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { TZDate } from '@date-fns/tz'
 import { errorMessageFrom } from '@moeru/std'
@@ -16,6 +16,7 @@ import { BENCH_METRICS, decideHostContended } from '@proj-airi/stage-shared/perf
 import { addDays, format, formatISO, isBefore, set } from 'date-fns'
 import { array, number, object, parse, pipe, safeInteger, string } from 'valibot'
 
+import { worktreePath } from '../../../../scripts/dev-tools/wt-plan'
 import { readBenchHistory } from '../bench/history'
 import { BENCH_V1 } from '../bench/matrix'
 import { loadQaEnv } from '../env/load'
@@ -747,8 +748,8 @@ class Tick {
   private async ensureAppWorktree(): Promise<string> {
     if (this.appWorktree)
       return this.appWorktree
-    // The same directory rule as `pnpm wt new` in scripts/dev-tools/wt.ts: `<parent>/<main checkout name>-wt/<name>`.
-    const wt = join(dirname(this.mainRoot), `${basename(this.mainRoot)}-wt`, DISPLAY_NAME)
+    // The directory rule of `pnpm wt new`.
+    const wt = worktreePath(this.mainRoot, DISPLAY_NAME)
     if (!existsSync(join(wt, '.git'))) {
       await this.git(['worktree', 'add', '--detach', wt, 'origin/main'])
       // Locked, so `pnpm wt gc` leaves the tracker's persistent worktree alone.

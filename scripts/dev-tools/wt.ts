@@ -6,14 +6,14 @@ import process from 'node:process'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 
 import { compileCacheEnv } from './lib/compile-cache'
 import { git, listWorktrees, repoRoot } from './lib/git'
 import { ancestry, attribute, normalizePath, snapshotProcesses, withoutCommands } from './lib/processes'
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName, worktreePath } from './wt-plan'
 
 const usage = `Usage: pnpm wt ls
        pnpm wt new <name> [--base <ref>] [--branch <branch>] [--no-install | --qa]
@@ -129,8 +129,7 @@ async function create(root: string, argv: string[]): Promise<number> {
     console.error(`--qa needs the install; drop --no-install.\n${usage}`)
     return 2
   }
-  const mainRoot = listWorktrees(root)[0].path
-  const path = join(dirname(mainRoot), `${basename(mainRoot)}-wt`, name)
+  const path = worktreePath(listWorktrees(root)[0].path, name)
   const refusal = tempWorktreeRefusal(path, tmpdir())
   if (refusal) {
     console.error(refusal)

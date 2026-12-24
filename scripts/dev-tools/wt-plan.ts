@@ -1,3 +1,4 @@
+import { basename, dirname, join } from 'node:path'
 import { parseEnv } from 'node:util'
 
 import { isPathInside } from './lib/paths'
@@ -76,6 +77,14 @@ export function validName(name: string): boolean {
 
 export function defaultBranch(prefix: string, name: string): string {
   return `${prefix}/feat/${name}`
+}
+
+/**
+ * Where the worktree `name` of `mainCheckout` lives: `<parent>/<main checkout name>-wt/<name>`. `wt new`, the perf:cost
+ * base and the perf tracker all use it, so `pnpm wt ls` and `gc` see their worktrees in one directory.
+ */
+export function worktreePath(mainCheckout: string, name: string): string {
+  return join(dirname(mainCheckout), `${basename(mainCheckout)}-wt`, name)
 }
 
 /** Why `wt new` must not create `path`, or `null`. A worktree install under the temporary directory fills its inodes. */

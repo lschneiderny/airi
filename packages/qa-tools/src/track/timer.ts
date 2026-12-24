@@ -1,6 +1,7 @@
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
+import { worktreePath } from '../../../../scripts/dev-tools/wt-plan'
 import { TrackUsageError } from './args'
 
 export const SERVICE_UNIT = 'airi-perf-track.service'
@@ -73,12 +74,10 @@ export interface TimerHost {
 
 function trackerPaths(host: TimerHost) {
   const main = dirname(host.git(['rev-parse', '--path-format=absolute', '--git-common-dir']).trim())
-  // Same worktree directory rule as `pnpm wt new` (scripts/dev-tools/wt.ts).
-  const worktrees = join(dirname(main), `${basename(main)}-wt`)
   return {
     main,
-    runner: join(worktrees, 'perf-track-runner'),
-    app: join(worktrees, 'perf-track'),
+    runner: worktreePath(main, 'perf-track-runner'),
+    app: worktreePath(main, 'perf-track'),
     unitDir: join(host.configHome, 'systemd', 'user'),
   }
 }
