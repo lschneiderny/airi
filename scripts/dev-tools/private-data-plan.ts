@@ -1,5 +1,7 @@
 import { isAfter, isValid, parseISO, startOfDay } from 'date-fns'
 
+import { escapeRegExp } from './lib/regexp'
+
 /**
  * Who the local machine says the operator is. The check reads these at run time, so the repository never names them.
  * Each field is optional: a machine that does not report one is not checked for it.
@@ -40,10 +42,6 @@ const mountPath = /\/(?:mnt|media|Volumes)\/[\w.-]+/g
  * the human who allowed it. The line fails again on the expiry day.
  */
 const exceptionMarker = /private-data-ok\(([^,)]*),([^)]*)\):(.*)/
-
-function escapeRegExp(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 function identityPatterns(identity: LocalIdentity): RegExp[] {
   const words = [identity.username, identity.hostname]
