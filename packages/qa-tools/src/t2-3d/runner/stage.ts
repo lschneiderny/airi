@@ -36,8 +36,11 @@ export interface Motion3dStageOptions {
  * stage declares its capabilities to the mind and seeds it; a scenario with `music` then tells the mind music plays
  * before the first frame, a stimulus that draws nothing.
  *
- * The scene differs from the app's MMD scene only where the run has no such part: no expression files, no clips the
- * mind can ask for, and no speech turns (a voice cue drives Natural's voice input, not the conductor's speech events).
+ * The scene differs from the app's MMD scene where the run has no such part: no expression files, no clips the mind
+ * can ask for, and no speech turns (a voice cue drives Natural's voice input, not the conductor's speech events). The
+ * run also feeds the stage assembly seven inputs differently from the app, each marked with its issue 649 number in
+ * `run.ts`: library travel, the look-target channel, the performance settings and library style, the idle drive,
+ * `travelGuarded`, the claim clip, and the director seed.
  * It holds the emotion the mind decides, starts from the mind's mood, and stamps its refractories. The idle wake waits
  * on the motion clock: call `wakeDue` before each frame.
  */

@@ -1,8 +1,8 @@
-import type { LibraryRig } from '@proj-airi/motion-driver-humanoid/library'
 import type { MotionTraceSource, MotionTraceV1 } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { MMDBodyPoints } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
 import type { LayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
+import type { MMDStageTraceChannels } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'
 import type { SkinnedMesh } from 'three'
 
 import type { RunGitState } from '../../evidence/run'
@@ -18,19 +18,16 @@ import { setImmediate } from 'node:timers/promises'
 
 import { PmxObject } from '@moeru/three-mmd'
 import { NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
-import { buildLibraryRig } from '@proj-airi/motion-driver-humanoid/library'
-import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
-import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
+import { idleKindsOutOfReach } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { resolveBodyTarget } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
 import { MMDBodyPose } from '@proj-airi/stage-ui-mmd/composables/mmd/body/pose'
 import { MMDFramePipeline } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 import { LAYER_FADE_SECONDS, stepLayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
-import { createMMDLibraryBody, readMMDLibraryRest } from '@proj-airi/stage-ui-mmd/composables/mmd/library'
-import { createMMDMotionTraceSampler } from '@proj-airi/stage-ui-mmd/composables/mmd/motion-trace'
 import { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { readMMDRigProfile } from '@proj-airi/stage-ui-mmd/composables/mmd/rig'
-import { composeMMDStages } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
+import { MMDStageAssembly } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'
 import { AnimationMixer, LoopOnce, Matrix4, Quaternion } from 'three'
 
 import * as v from 'valibot'
@@ -51,7 +48,16 @@ import { parseSecondaryFaults, SecondaryFaultStage } from './secondary-fault'
 import { Motion3dStage } from './stage'
 
 const motion3dStep = 1 / 60
-/** Production work this level does not run; their stages keep their slots in the shared composition and do nothing. */
+/**
+ * Production work this level does not run. The first five are stage ids: their stages keep their slots in the shared
+ * composition and do nothing. `classic-gaze` and `classic-face` belong to the Classic driver, and the run drives Natural.
+ * `lip-sync` moves the mouth from played speech audio, and the run plays none. `bone-morphs` and `morphs` apply the
+ * morph runtime's bone and surface morphs, and the run builds no morph runtime. The other six name app work outside the
+ * stage list: `natural-face` is Natural's face on the morph runtime, `touch-colliders` classify the pointer (the run's
+ * touches are cues), `overlays` are drawn over the canvas, `clip-layers` are the animation manager's layers and base
+ * fades (the claim clip plays on the run's own mixer), `images` are the textures the loader skips, and `render` is the
+ * WebGL draw.
+ */
 export const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
 
 /** A run recipe, with the model it loads and the checkout it runs at. */
@@ -86,16 +92,6 @@ function dependencyVersions() {
 }
 
 /** Each call owns a fresh model, Ammo world, clocks, controllers and recorder. */
-/** The library rig of the model, or null when it lacks a bone the library needs; the app then keeps the generated body. */
-function libraryRigOf(pose: MMDBodyPose): LibraryRig | null {
-  try {
-    return buildLibraryRig(readMMDLibraryRest(pose))
-  }
-  catch {
-    return null
-  }
-}
-
 export async function runMotion3dScenario(options: Motion3dRunOptions) {
   options.signal.throwIfAborted()
   const initializedAt = performance.now()
@@ -107,6 +103,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
   /** The largest bone stretch inside the secondary solver after any scored frame. */
   let boneStretch = 0
   let pipeline: MMDFramePipeline | undefined
+  let assembly: MMDStageAssembly | undefined
   let gaitLimited = ''
   const mixer = new AnimationMixer(mmd.mesh)
   try {
@@ -122,20 +119,18 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     const stage = new Motion3dStage({ seed: options.seed, music: options.scenario.music ?? false, natural, clock: () => naturalSeconds })
     const { performer } = stage
     const stance = performer.load()
-    const sampler = createMMDMotionTraceSampler(mmd, rig, pose)
-    sampler.rig.id = modelKey
-    sampler.rig.assetSha256 = loaded.assetSha256
     const timeline = options.scenario.timeline(options.seed, options.seconds)
     const beats = options.scenario.beats ? scriptBeats(options.seed, -options.warmupSeconds, options.seconds, options.scenario.beats).onsets : []
-    // A scenario that claims an arm gets one programmatic clip on the runner's mixer, registered like an app clip.
+    // A scenario that claims an arm gets one programmatic clip on the runner's mixer. Issue 649, difference 6: the body
+    // registers it without `forceGroups` and it plays whole, where the app plays a clip's upper partition and splits the base.
     const claim = timeline.some(cue => cue.kind === 'clip-claim') ? new Motion3dClaimClip(pose, rig, options.seconds) : null
     const claimAction = claim ? mixer.clipAction(claim.clip) : null
-    // The claim clip plays as the app's upper layer (animation-manager playLayer, stopLayer): its commands run through
-    // the pipeline after the clean pose is restored, so play() captures the clean pose as the mixer's original state,
-    // and its weight follows the app's smoothstep layer fade, not three's linear fadeIn.
+    // The claim clip fades like the app's upper layer (animation-manager playLayer, stopLayer): its commands run after
+    // the clean pose is restored, so play() captures that pose, and its weight follows the app's smoothstep layer fade.
+    // The body reads it through its weight, not as `layerClip`.
     let claimFade: LayerFade | null = null
     let claimAmount = 0
-    const cues = new Motion3dCueDriver(stage, rig.legLength ?? 0, event => sampler.recorder.event(event), claimAction && {
+    const cues = new Motion3dCueDriver(stage, rig.legLength ?? 0, event => assembly?.trace.recorder.event(event), claimAction && {
       claim: () => pipeline?.enqueue(() => {
         claimAction.reset().setLoop(LoopOnce, 1)
         claimAction.clampWhenFinished = true
@@ -163,9 +158,81 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     metrics.onPosed = recorder && (() => recorder.posed())
     let points: MMDBodyPoints | null = null
     let cursor: { x: number, y: number } | null = null
-    const body = new MMDBody(mmd, rig, {
+    let chat: NaturalChatInput | null = null
+    /** The frame the loop runs, read by the host steps of the frame. */
+    let frame = 0
+    let motionTime = 0
+    let stanceReason: string | null = null
+    let hostChannels: MMDStageTraceChannels = {}
+    // The pose's trace basis, which the host steps read; it is set from the pose once the pipeline exists.
+    const traceBasis = new Quaternion()
+    let warmupFrames = 0
+    let secondaryFault: SecondaryFaultStage | null = null
+    let faultWarmup = 0
+    const active: MMDStageAssembly = new MMDStageAssembly({
+      mmd,
+      rig,
       modelKey,
-      input: () => {
+      root: { setPose: (x, yaw, z) => {
+        mmd.mesh.position.x = x
+        mmd.mesh.position.z = z
+        mmd.mesh.rotation.y = yaw
+        mmd.mesh.updateMatrixWorld(true)
+      } },
+      performer,
+      animator: {
+        bind: (stages) => {
+          // A scenario with a `hold` cue gets the hold stage after every pose stage; the stage lists of other scenarios stay as they were.
+          if (timeline.some(cue => cue.kind === 'hold')) {
+            const hold = new Motion3dHold(mmd.mesh, new Set(physicsOwned))
+            stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding, cues.holdTurnDegrees) })
+          }
+          // A fault breaks one stage's output on purpose; without one the stage list is the one the app runs.
+          if (options.fault) {
+            const index = stages.pose.findIndex(stage => stage.id === options.fault?.stage)
+            if (index < 0)
+              throw new TypeError(`the fault ${options.fault.name} names the stage ${options.fault.stage}, which this run does not compose`)
+            stages.pose[index] = new Motion3dFaultStage(options.fault, mmd.mesh.skeleton.bones).wrap(stages.pose[index])
+          }
+          // A secondary fault writes hair or cloth faults into the run after physics; without one the surface stages are the app's.
+          const { warmupFrames: secondaryWarmup, frames: faultFrames } = runFrames(options.warmupSeconds, options.seconds)
+          faultWarmup = secondaryWarmup
+          secondaryFault = options.secondaryFault ? new SecondaryFaultStage(mmd.mesh, readMovementSource(mmd), parseSecondaryFaults(options.secondaryFault), faultFrames - faultWarmup) : null
+          if (secondaryFault)
+            stages.surface.push({ id: secondaryFault.id, run: secondaryFault.run })
+          pipeline = new MMDFramePipeline({ mmd, mixer, metrics, poseStages: stages.pose, surfaceStages: stages.surface })
+          if (claim)
+            pipeline.registerClip(CLAIM_CLIP_NAME, claim.clip)
+          return pipeline
+        },
+        // Issue 649, difference 6: the claim clip is not the body's layer clip.
+        layerClip: () => null,
+        update: delta => active.pipeline.step(delta),
+      },
+      // Issue 649, difference 7: the run's seed, where the app hashes the model key.
+      directorSeed: options.seed,
+      // The runner requests no clip and no tool, reports nothing of its own, and nobody drags her.
+      direction: () => ({
+        performance: cues.performance,
+        slots: {},
+        idleMotionName: '',
+        isRegistered: () => false,
+        baseEligible: undefined,
+        actionRequest: null,
+        actionFeedback: null,
+        dragging: false,
+        world: {
+          ...NO_WORLD_BODY_INPUT,
+          ground: rig.legLength ? { minX: -60 * rig.legLength, maxX: 60 * rig.legLength } : null,
+          rootX: mmd.mesh.position.x,
+          speaking: cues.voice.speaking,
+          cursorX: points?.cursor?.x ?? null,
+          cursorOnStage: points?.cursor != null,
+          debugGoal: cues.debugGoal,
+          legLength: rig.legLength ?? 0,
+        },
+      }),
+      body: (layerClip) => {
         // A scenario's `mood` cue replaces `--mood` from its time on.
         const mood = cues.bodyMood ?? options.mood
         const intent = natural.bodyFrame.intent
@@ -176,7 +243,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
           frame: natural.bodyFrame.frame,
           intent: mood || cues.directedLook ? { ...intent, mood: mood ?? intent.mood, gaze } : intent,
           energy: cues.energy,
-          ...options.walkStyle ? { walkStyle: options.walkStyle } : {},
+          walkStyle: options.walkStyle ?? undefined,
           stance: stance.intent?.stance,
           rest: stance.intent?.rest,
           points,
@@ -184,40 +251,18 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
           disableLookAt: false,
           stanceClips: stance.baseClips,
           dragging: false,
+          armRestHangDeg: undefined,
+          layerClip,
+          fullLayerPlaying: undefined,
+          libraryActPlaying: undefined,
+          walkBaseline: undefined,
         }
       },
-      root: { setPose: (x, yaw, z) => {
-        mmd.mesh.position.x = x
-        mmd.mesh.position.z = z
-        mmd.mesh.rotation.y = yaw
-        mmd.mesh.updateMatrixWorld(true)
-      } },
-    })
-    // Natural's standing acting from the motion library, as the app's scene hands it over once the library loads.
-    const libraryRig = libraryRigOf(pose)
-    if (libraryRig)
-      body.attachLibrary(createMMDLibraryBody(new MMDBodyPose(mmd, rig), libraryRig, await loadMotionLibrary(), { onEnd: () => {} }))
-    // Set before the first frame, as the app's scene sets it before advancing; the adapter forwards it at that advance.
-    // Like the scene, it names the whole-body kinds this rig cannot perform, so both draw the same pool.
-    if (idleDrive)
-      natural.setIdleDrive({ ...idleDrive.drive, unreachable: idleKindsOutOfReach(body.capabilities) })
-    let motionTime = 0
-    let spoken: typeof cues.speaking = null
-    body.onEvent(event => sampler.bodyEvent(event))
-    natural.onEvent((event) => {
-      if (event.kind === 'groove-lock')
-        sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: `${GROOVE_LOCK_MARKER}${event.beatsPerCycle}` })
-    })
-    if (claim)
-      body.registerClip(CLAIM_CLIP_NAME, claim.clip)
-    let chat: NaturalChatInput | null = null
-    const stages = composeMMDStages({
-      body,
-      host: {
-        'natural': ({ dt }) => {
+      natural: {
+        begin: () => {
           // Before the advance, so an act the wake decides starts in this frame.
           stage.wakeDue(naturalSeconds * 1000)
-          performer.advanceNatural(dt, {
+          return () => ({
             performance: cues.performance,
             energy: cues.energy,
             // Scenarios run the calm default unless the run names a pep.
@@ -227,48 +272,98 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
             chat,
             placement: null,
             emotionStrengths: {},
-            traveling: body.traveling,
-          }, naturalSeconds)
-          for (const report of natural.idleBehaviours)
-            sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: idleMarkerLabel(report) })
+          })
         },
-        'motion-trace': (context) => {
-          const gait = body.locomotionFrame
-          sampler.inputs.channels.locomotionMode = gait ? LOCOMOTION_MODE_CODES[gait.mode] : 0
-          sampler.inputs.channels.gaitWeight = gait?.weight ?? 0
-          sampler.stage.run(context)
-          for (const event of gait?.events ?? [])
-            sampler.recorder.event({ t: naturalSeconds, kind: 'gait', gait: event.kind, foot: event.foot })
+        // Issue 649, difference 3: Natural keeps its default performance settings.
+        performanceSettings: null,
+        // Issue 649, difference 4: the drive is set once before the first frame, below.
+        idleDrive: null,
+        // Issue 649, difference 5: Natural's input carries no `travelGuarded`.
+        travelGuarded: false,
+        advanced: (adapter) => {
+          for (const report of adapter.idleBehaviours)
+            active.trace.recorder.event({ t: naturalSeconds, kind: 'marker', label: idleMarkerLabel(report) })
+        },
+      },
+      trace: {
+        pose: () => pose,
+        begin: () => naturalSeconds,
+        // Issue 649, difference 2: the channels the before-step computes, where the app reads the look-at target after physics.
+        channels: () => hostChannels,
+        end: (seconds, gait) => {
           // The style values the rig held below the style's ask, recorded when they change: a run on an unlimited rig has none.
           const limited = gait?.limited.join(',') ?? gaitLimited
           if (limited !== gaitLimited) {
-            sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: `gait-limit ${limited || 'none'}` })
+            active.trace.recorder.event({ t: seconds, kind: 'marker', label: `gait-limit ${limited || 'none'}` })
             gaitLimited = limited
           }
         },
       },
+      stages: { 'classic-gaze': undefined, 'classic-face': undefined, 'lip-sync': undefined, 'bone-morphs': undefined, 'morphs': undefined },
+      steps: {
+        'directed': () => {},
+        'answered': () => {
+          if (options.scenario.recordStance && stance.diagnostics.stanceReason !== stanceReason) {
+            stanceReason = stance.diagnostics.stanceReason
+            active.trace.recorder.event({ t: naturalSeconds, kind: 'marker', label: `stance:${stanceReason}` })
+          }
+        },
+        'before-step': () => {
+          motionTime = frame === 0 ? 0 : motionTime + motion3dStep
+          active.trace.inputs.wall = motionTime
+          const targetPoint = resolveBodyTarget(points, natural.bodyFrame, 'mouse', stance.intent, cues.performance.attention)?.applyQuaternion(traceBasis)
+          hostChannels = {
+            voiceLevel: cues.voice.level,
+            speaking: cues.voice.speaking ? 1 : 0,
+            targetX: targetPoint?.x ?? Number.NaN,
+            targetY: targetPoint?.y ?? Number.NaN,
+            targetZ: targetPoint?.z ?? Number.NaN,
+          }
+          metrics.scored = frame >= warmupFrames
+          // The claim clip's fade, as the animation manager's update advances a layer fade and sets the action and ownership weights before it steps.
+          if (claimAction && claimFade) {
+            const { amount, done } = stepLayerFade(claimFade, Math.min(motion3dStep, 1 / 20))
+            claimAmount = amount
+            claimAction.weight = amount
+            active.pipeline.clipWeightOverrides.set(CLAIM_CLIP_NAME, amount)
+            if (done)
+              claimFade = null
+            if (done && amount === 0) {
+              active.pipeline.enqueue(() => {
+                claimAction.stop()
+                active.pipeline.clipWeightOverrides.delete(CLAIM_CLIP_NAME)
+              })
+            }
+          }
+          if (secondaryFault)
+            secondaryFault.frame = frame - faultWarmup
+        },
+      },
+      library: { style: () => undefined, onEnd: () => {} },
+      // Issue 649, difference 1: every scenario walks with the generated gait.
+      libraryTravel: null,
     })
-    // A scenario with a `hold` cue gets the hold stage after every pose stage; the stage lists of other scenarios stay as they were.
-    if (timeline.some(cue => cue.kind === 'hold')) {
-      const hold = new Motion3dHold(mmd.mesh, new Set(physicsOwned))
-      stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding, cues.holdTurnDegrees) })
-    }
-    // A fault breaks one stage's output on purpose; without one the stage list is the one the app runs.
-    if (options.fault) {
-      const index = stages.pose.findIndex(stage => stage.id === options.fault?.stage)
-      if (index < 0)
-        throw new TypeError(`the fault ${options.fault.name} names the stage ${options.fault.stage}, which this run does not compose`)
-      stages.pose[index] = new Motion3dFaultStage(options.fault, mmd.mesh.skeleton.bones).wrap(stages.pose[index])
-    }
-    // A secondary fault writes hair or cloth faults into the run after physics; without one the surface stages are the app's.
-    const { warmupFrames: faultWarmup, frames: faultFrames } = runFrames(options.warmupSeconds, options.seconds)
-    const secondaryFault = options.secondaryFault ? new SecondaryFaultStage(mmd.mesh, readMovementSource(mmd), parseSecondaryFaults(options.secondaryFault), faultFrames - faultWarmup) : null
-    if (secondaryFault)
-      stages.surface.push({ id: secondaryFault.id, run: secondaryFault.run })
-    pipeline = new MMDFramePipeline({ mmd, mixer, metrics, poseStages: stages.pose, surfaceStages: stages.surface })
+    assembly = active
+    const { body } = active
+    active.trace.rig.id = modelKey
+    active.trace.rig.assetSha256 = loaded.assetSha256
+    // Natural's standing acting from the motion library, before the first frame. Issue 649, difference 3: the acts take
+    // no library style, where the app's scene hands them the card's style once the library loads.
+    if (active.carriesLibrary)
+      active.attachLibrary(await loadMotionLibrary())
+    // Issue 649, difference 4: set once before the first frame with a fixed rate and no errands; the app's scene sets it
+    // every frame, with a rate of 0 while an action plays. Like the scene, it names the whole-body kinds this rig cannot
+    // perform.
+    if (idleDrive)
+      natural.setIdleDrive({ ...idleDrive.drive, unreachable: idleKindsOutOfReach(body.capabilities) })
+    let spoken: typeof cues.speaking = null
+    natural.onEvent((event) => {
+      if (event.kind === 'groove-lock')
+        active.trace.recorder.event({ t: naturalSeconds, kind: 'marker', label: `${GROOVE_LOCK_MARKER}${event.beatsPerCycle}` })
+    })
     if (claim)
-      pipeline.registerClip(CLAIM_CLIP_NAME, claim.clip)
-    const traceBasis = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(pose.right, pose.up, pose.forward)).invert()
+      body.registerClip(CLAIM_CLIP_NAME, claim.clip)
+    traceBasis.setFromRotationMatrix(new Matrix4().makeBasis(pose.right, pose.up, pose.forward)).invert()
     const detail = {
       ...dependencyVersions(),
       clock: 'director=n*1000/60 ms; Natural=n/60 s; trace wall=motion dt sum',
@@ -298,25 +393,26 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       scenario: { id: options.scenario.id, class: options.scenario.class, seed: options.seed },
       gitSha: options.git.gitSha,
       dirty: options.git.dirty,
-      stages: { pose: pipeline.poseStages.map(stage => stage.id), surface: pipeline.surfaceStages.map(stage => stage.id) },
+      stages: { pose: active.pipeline.poseStages.map(stage => stage.id), surface: active.pipeline.surfaceStages.map(stage => stage.id) },
       omitted,
       detail,
     }
-    const { warmupFrames, frames } = runFrames(options.warmupSeconds, options.seconds)
-    sampler.recorder.start({
+    const runLength = runFrames(options.warmupSeconds, options.seconds)
+    warmupFrames = runLength.warmupFrames
+    const { frames } = runLength
+    active.trace.recorder.start({
       kind: MOTION_TRACE_KIND,
       version: MOTION_TRACE_VERSION,
       source,
-      rig: sampler.rig,
+      rig: active.trace.rig,
       hz: 60,
       scoredFrom: warmupFrames / 60,
     })
     const initializedMs = performance.now() - initializedAt
     let nextCue = 0
     let nextBeat = 0
-    let stanceReason: string | null = null
     const started = performance.now()
-    for (let frame = 0; frame < frames; frame++) {
+    for (frame = 0; frame < frames; frame++) {
       // Yield for interrupts without advancing pose clocks.
       if (frame % 60 === 0)
         await setImmediate(undefined, { signal: options.signal })
@@ -345,69 +441,14 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       chat = cues.chat && panel ? { ...cues.chat, target: panel.cursor } : cues.chat
       points = camera ? { cursor: target?.target ?? null, chat: panel?.target ?? null, camera } : null
       cursor = target?.cursor ?? null
+      // Before the frame: inside it the director would decide once more with the cancelled goal.
       if (cues.goalCancelled) {
         stance.clearGoal()
         cues.goalCancelled = false
       }
-      // The frame step the app's scene runs: the mind's answers, the director and the body's goal, then Natural's errands.
-      // The runner requests no clip and no tool, reports nothing of its own, and nobody drags her.
-      const directorMs = frame * 1000 / 60
-      performer.direct({
-        directorMs,
-        body,
-        performance: cues.performance,
-        slots: {},
-        idleMotionName: '',
-        isRegistered: () => false,
-        actionRequest: null,
-        actionFeedback: null,
-        dragging: false,
-        world: {
-          ...NO_WORLD_BODY_INPUT,
-          ground: rig.legLength ? { minX: -60 * rig.legLength, maxX: 60 * rig.legLength } : null,
-          rootX: mmd.mesh.position.x,
-          speaking: cues.voice.speaking,
-          cursorX: points?.cursor?.x ?? null,
-          cursorOnStage: points?.cursor != null,
-          debugGoal: cues.debugGoal,
-          legLength: rig.legLength ?? 0,
-          seed: options.seed,
-        },
-      })
-      performer.answerErrands(directorMs)
-      if (options.scenario.recordStance && stance.diagnostics.stanceReason !== stanceReason) {
-        stanceReason = stance.diagnostics.stanceReason
-        sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: `stance:${stanceReason}` })
-      }
-      motionTime = frame === 0 ? 0 : motionTime + motion3dStep
-      sampler.inputs.wall = motionTime
-      const targetPoint = resolveBodyTarget(points, natural.bodyFrame, 'mouse', stance.intent, cues.performance.attention)?.applyQuaternion(traceBasis)
-      sampler.inputs.channels = {
-        voiceLevel: cues.voice.level,
-        speaking: cues.voice.speaking ? 1 : 0,
-        targetX: targetPoint?.x ?? Number.NaN,
-        targetY: targetPoint?.y ?? Number.NaN,
-        targetZ: targetPoint?.z ?? Number.NaN,
-      }
-      metrics.scored = frame >= warmupFrames
-      // The animation manager's update: advance the layer fade, set the action and ownership weights, then step.
-      if (claimAction && claimFade) {
-        const { amount, done } = stepLayerFade(claimFade, Math.min(motion3dStep, 1 / 20))
-        claimAmount = amount
-        claimAction.weight = amount
-        pipeline.clipWeightOverrides.set(CLAIM_CLIP_NAME, amount)
-        if (done)
-          claimFade = null
-        if (done && amount === 0) {
-          pipeline.enqueue(() => {
-            claimAction.stop()
-            pipeline?.clipWeightOverrides.delete(CLAIM_CLIP_NAME)
-          })
-        }
-      }
-      if (secondaryFault)
-        secondaryFault.frame = frame - faultWarmup
-      pipeline.step(motion3dStep)
+      // The stage assembly's frame: the director and the body's goal, Natural's errands, the stance marker, then this
+      // run's trace wall, channels, score flag, claim fade and fault frame, and the pipeline step.
+      active.frame({ delta: motion3dStep, naturalSeconds, directorMs: frame * 1000 / 60 })
       recorder?.stepped()
       options.onFrame?.(frame, mmd.mesh)
       // Gait is evaluated inside the pose stages; channels must describe this frame.
@@ -417,8 +458,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         metrics.sample(body.diagnostics, body.ownership(), claim && claimAction && claimAction.getEffectiveWeight() > 0 ? claim.expected(claimAction.time, traceBasis) : null)
     }
     const wallMs = performance.now() - started
-    sampler.recorder.stop()
-    const drained = sampler.recorder.drain()
+    active.trace.recorder.stop()
+    const drained = active.trace.recorder.drain()
     if (!drained.header || !drained.events)
       throw new TypeError('Full motion trace drain must include its header and events')
     const trace: MotionTraceV1 = { ...drained.header, rot: drained.rot, root: drained.root, channels: drained.channels, events: drained.events }
@@ -442,6 +483,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     return { trace, summary, boneStretch: loaded.secondary ? boneStretch : null, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null, bodyModel, pmx: mmd.pmx, geometry: mmd.mesh.geometry }
   }
   finally {
+    assembly?.dispose()
     pipeline?.dispose()
     mixer.stopAllAction()
     mixer.uncacheRoot(mmd.mesh)

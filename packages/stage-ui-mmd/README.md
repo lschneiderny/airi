@@ -319,10 +319,11 @@ bones, and duplicates the both-eyes fallback into both eye columns.
 Root positions divide out the mesh's uniform world scale each frame so they use
 the same model units as bind offsets and leg length.
 
-The headless composition also imports `MMDBody` from `./composables/mmd/body`,
-`MMDNaturalAdapter` from `./composables/mmd/natural/adapter`,
-`MMDStagePerformer` from `./composables/mmd/stage-performer`, and `composeMMDStages`
-from `./composables/mmd/stage-composition`.
+The headless composition also imports `MMDStageAssembly` from
+`./composables/mmd/stage-assembly`, which builds its body, sampler and stages,
+`idleKindsOutOfReach` from `./composables/mmd/body`, `MMDNaturalAdapter` from
+`./composables/mmd/natural/adapter`, and `MMDStagePerformer` from
+`./composables/mmd/stage-performer`.
 
 `MMDStagePerformer` is what an MMD stage performs under the Natural driver, and
 `MMD.vue` and the headless QA runner are its two hosts. It keeps the character
@@ -588,8 +589,8 @@ shares. The adapter has six parts:
 When the performer finds no clear arm pose against the supplied bodies, that
 arm keeps its previous valid pose while the torso, head, eyes and legs move on;
 `performance.collision` counts it with the latest side, depth and tick, and the
-first one is logged. Body blinks and planned gaze shifts reach `body.onEvent`, and both the
-scene recorder and the headless runner pass them to the sampler's `bodyEvent`,
+first one is logged. Body blinks and planned gaze shifts reach `body.onEvent`; the scene
+recorder and the stage assembly, which the headless runner runs on, pass them to the sampler's `bodyEvent`,
 which records them as trace `marker` events labelled `blink` and
 `gaze-shift:<amplitude>:<signed yaw>:<goal kind>` (degrees, the yaw positive toward
 the character's left), stamped with the time of the frame that raised them.
