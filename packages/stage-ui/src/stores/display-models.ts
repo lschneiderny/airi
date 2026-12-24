@@ -80,12 +80,6 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
   // references to reported IDs.
   const displayModelsDeleted = createEventHook<[deletedIds: string[]]>()
 
-  let generateLive2DPreview: (file: File) => Promise<string | undefined>
-  let generateVrmPreview: (file: File) => Promise<string | undefined>
-  let generateSpinePreview: (file: File) => Promise<string | undefined>
-  let generateTachiePreview: (file: File) => Promise<string | undefined>
-  let generateMMDPreview: (file: File) => Promise<string | undefined>
-
   const displayModelsFromIndexedDBLoading = ref(false)
   let displayModelsLoadPromise: Promise<void> | undefined
 
@@ -135,35 +129,39 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
     return displayModelsPresets.find(model => model.id === id)
   }
 
-  const loadLive2DModelPreview = (file: File) => generateLive2DPreview(file)
-  const loadVrmModelPreview = (file: File) => generateVrmPreview(file)
-  const loadSpineModelPreview = (file: File) => generateSpinePreview(file)
-  const loadTachieModelPreview = (file: File) => generateTachiePreview(file)
-  const loadMMDModelPreview = (file: File) => generateMMDPreview(file)
-
+  /** Imports only the preview module of `format`. The VRM and MMD modules load three.js, which a start without a 3D model must not. */
   async function generatePreview(format: DisplayModelFormat, file: File): Promise<string | undefined> {
     if (format === DisplayModelFormat.Live2dZip) {
+      const { loadLive2DModelPreview } = await import('@proj-airi/stage-ui-live2d/utils/live2d-preview')
       return loadLive2DModelPreview(file)
     }
     else if (format === DisplayModelFormat.VRM) {
+      const { loadVrmModelPreview } = await import('@proj-airi/stage-ui-three/utils/vrm-preview')
       return loadVrmModelPreview(file)
     }
     else if (format === DisplayModelFormat.SpineZip) {
-      return loadSpineModelPreview(file)
+      // loadSpineModelPreview logs its own failures and returns no preview. A module that does not load must end the same way.
+      try {
+        const { loadSpineModelPreview } = await import('@proj-airi/stage-ui-spine/utils/spine-preview')
+        return await loadSpineModelPreview(file)
+      }
+      catch (err) {
+        console.error('[display-models] Spine preview module failed to load; importing without a thumbnail:', err)
+      }
     }
     else if (format === DisplayModelFormat.TachieZip) {
+      const { loadTachieModelPreview } = await import('@proj-airi/stage-ui-tachie/utils/tachie-preview')
       return loadTachieModelPreview(file)
     }
     else if (format === DisplayModelFormat.PMXZip || format === DisplayModelFormat.PMXDirectory || format === DisplayModelFormat.PMD) {
       // NOTICE:
-      // Preview generation is best-effort and must not block the import.
-      // MMD preview spins up an offscreen WebGL context and the three-stdlib
-      // MMDLoader; if that throws (context limits, parse error, missing Ammo
-      // module), the model should still import — just without a thumbnail.
-      // Removal condition: preview generation is guaranteed non-throwing.
+      // The MMD preview is best effort. A failure must not block the import, so the model is stored without a thumbnail.
+      // Root cause: the import of the preview module can reject, and the render can throw when the browser
+      // gives no WebGL context or the model file does not parse.
+      // Source: loadMMDModelPreview in packages/stage-ui-mmd/src/utils/mmd-preview.ts.
+      // Removal condition: addDisplayModel stores a model of any format when its preview fails.
       try {
-        if (!generateMMDPreview)
-          throw new Error('MMD preview module not initialized')
+        const { loadMMDModelPreview } = await import('@proj-airi/stage-ui-mmd/utils/mmd-preview')
         return await loadMMDModelPreview(file)
       }
       catch (err) {
@@ -174,7 +172,7 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
   }
 
   async function addDisplayModel(format: DisplayModelFormat, file: File) {
-    // The preview generators exist only after initialize(); an import right after launch must wait for it.
+    // A Live2D preview needs the loaders that initialize() registers; an import right after launch must wait for them.
     await initialize()
     await until(displayModelsFromIndexedDBLoading).toBe(false)
     const newDisplayModel: DisplayModelFile = { id: `display-model-${nanoid()}`, format, type: 'file', file, name: file.name, importedAt: Date.now() }
@@ -253,39 +251,15 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
 
   let initialization: Promise<void> | undefined
 
-  /** Loads the preview modules once; every caller, including an early import, awaits the same load. */
+  /** Registers the Live2D loaders once; every caller, including an early import, awaits the same load. */
   function initialize() {
-    initialization ??= loadPreviewModules()
+    initialization ??= loadLive2DLoaders()
     return initialization
   }
 
-  async function loadPreviewModules() {
+  async function loadLive2DLoaders() {
     await import('@proj-airi/stage-ui-live2d/utils/live2d-zip-loader')
     await import('@proj-airi/stage-ui-live2d/utils/live2d-opfs-registration')
-
-    const { loadLive2DModelPreview } = await import('@proj-airi/stage-ui-live2d/utils/live2d-preview')
-    const { loadVrmModelPreview } = await import('@proj-airi/stage-ui-three/utils/vrm-preview')
-    const { loadSpineModelPreview } = await import('@proj-airi/stage-ui-spine/utils/spine-preview')
-    const { loadTachieModelPreview } = await import('@proj-airi/stage-ui-tachie/utils/tachie-preview')
-
-    generateLive2DPreview = loadLive2DModelPreview
-    generateVrmPreview = loadVrmModelPreview
-    generateSpinePreview = loadSpineModelPreview
-    generateTachiePreview = loadTachieModelPreview
-
-    // NOTICE:
-    // Isolate the MMD preview import. It pulls in three-stdlib's MMD modules,
-    // and a module-evaluation failure here must not prevent the Live2D/VRM/
-    // Spine preview functions (assigned above) from being wired up. A thrown
-    // import previously aborted initialize() and silently broke all previews.
-    // Removal condition: the MMD preview module is guaranteed to import.
-    try {
-      const { loadMMDModelPreview } = await import('@proj-airi/stage-ui-mmd/utils/mmd-preview')
-      generateMMDPreview = loadMMDModelPreview
-    }
-    catch (err) {
-      console.error('[display-models] failed to load MMD preview module:', err)
-    }
   }
 
   return {
