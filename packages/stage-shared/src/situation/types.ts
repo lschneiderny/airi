@@ -17,11 +17,14 @@ export type PresenceState = 'here' | 'idle' | 'away' | 'unknown'
 /** Why the presence state was chosen. `stale` pairs with `unknown` when samples stopped arriving. */
 export type PresenceReason = 'locked' | 'suspended' | 'idle' | 'stale'
 
+/** The busy states a host can report in a foreground window sample. */
+export const FOREGROUND_BUSY_STATES = ['accepts', 'busy', 'fullscreen', 'presentation', 'quiet'] as const
+
 /**
  * Whether the user accepts an unprompted remark right now, as reported by the host.
  * `unknown` means the host cannot measure it (no host sample yet, unsupported platforms).
  */
-export type BusyState = 'accepts' | 'busy' | 'fullscreen' | 'presentation' | 'quiet' | 'unknown'
+export type BusyState = typeof FOREGROUND_BUSY_STATES[number] | 'unknown'
 
 /** How soon a notify observation wants attention. */
 export type NotifyUrgency = 'immediate' | 'soon' | 'later'
