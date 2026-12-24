@@ -372,8 +372,9 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
               conductor.emotion(event.emotion, settings.intensity[event.band], event.source)
               break
             case 'act': {
-              // The stage's emotions queue (`useEmotionsMessageQueue`) runs this parser and normalizer inside
-              // `dispatchWith` and delivers the emotion after an await. The sim step is synchronous, so it calls them directly.
+              // On the stage, the streaming control store (`useLlmStreamingControlStore`) runs this parser inside its
+              // async `dispatchWith`, and the signal handler in `Stage.vue` normalizes the payload and enqueues the
+              // emotion. The sim step is synchronous, so it calls the parser and normalizer directly.
               const token = actParser.match(event.marker) ? actParser.parse(event.marker) : undefined
               const emotion = token ? normalizeActPayload(token.payload).emotion : undefined
               if (!emotion)
