@@ -730,6 +730,26 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return layer.fade ? Math.min(weight, layer.fade.from * (1 - smoothstep((at - layer.fade.start) / ACT_FADE_SECONDS))) : weight
   }
 
+  /** The share of her attention's turn the head shows under `layer`, which owns `weight` of its groups. A nod rides on it. */
+  function headFree(layer: Act | null, weight: number): number {
+    return layer && layer.track.groups.includes('head') && !layer.track.id.startsWith('nod') ? 1 - weight : 1
+  }
+
+  /**
+   * Takes the playing act off the body: it eases out from where it is, on its own clock or held at `heldAt`. With a goal
+   * to walk to, her attention goes on from the turn the act left the head showing. Standing, a look still gets the head
+   * back at once, which shows as a step when the look lies far aside.
+   */
+  function fadeAct(heldAt?: number): void {
+    if (!act)
+      return
+    const from = actWeightAt(act, time)
+    if (lead)
+      attention.resumeHead(headFree(act, from))
+    fading.push({ ...act, fade: { start: time, from }, heldAt })
+    act = null
+  }
+
   /** The act's own time at `at`; a beat dropped before its stroke holds where it was, so it eases out short of it. */
   function actLocalAt(layer: Act, at: number): number {
     return layer.heldAt ?? (at - layer.start) * layer.tempo
@@ -914,8 +934,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const takesOver = act !== null
     if (act) {
       events.push({ kind: 'act-interrupted', time, id: act.track.id, by: choice.track.id })
-      fading.push({ ...act, fade: { start: time, from: actWeightAt(act, time) } })
-      act = null
+      fadeAct()
     }
     if (isWholeBody(choice.track)) {
       wholeBody = { tempo }
@@ -1034,8 +1053,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     deferredWave = null
     if (act) {
       events.push({ kind: 'act-interrupted', time, id: act.track.id, by: 'cancel' })
-      fading.push({ ...act, fade: { start: time, from: actWeightAt(act, time) } })
-      act = null
+      fadeAct()
     }
     if (wholeBody && previous) {
       events.push({ kind: 'act-interrupted', time, id: current.track.id, by: 'cancel' })
@@ -1074,8 +1092,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!isBeat(act))
       return
     events.push({ kind: 'beat-dropped', time, accent: act.accentAt, reason })
-    fading.push({ ...act, fade: { start: time, from: actWeightAt(act, time) }, heldAt: actLocalAt(act, time) })
-    act = null
+    fadeAct(actLocalAt(act, time))
   }
 
   /**
@@ -1189,8 +1206,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       lastActOf.beat = beat.track.id
       events.push({ kind: 'beat-choice', time, accent: beat.at, strength: beat.strength, chosen: beat.track.id, skipped, candidates: beat.candidates })
       const takesOver = act !== null
-      if (act)
-        fading.push({ ...act, fade: { start: time, from: actWeightAt(act, time) } })
+      fadeAct()
       const amplitude = (0.75 + 0.4 * beat.strength) * (1 + 0.3 * style.energy)
       act = {
         track: beat.track,
@@ -1277,8 +1293,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const composed = compose(time)
     let pose: LibraryPose = { ...composed.pose, contacts: contactsAt(time) }
     attend(intent, pose, dt)
-    const headFree = act && act.track.groups.includes('head') && !act.track.id.startsWith('nod') ? 1 - composed.actWeight : 1
-    pose = { ...pose, rotations: lookWith(pose.rotations, gaze.head, wholeBody ? 0.3 : headFree) }
+    pose = { ...pose, rotations: lookWith(pose.rotations, gaze.head, wholeBody ? 0.3 : headFree(act, composed.actWeight)) }
     const armActs = [act, ...fading].filter((layer): layer is Act => layer !== null && time >= layer.start)
     const armRest = Object.fromEntries(FEET.map((foot) => {
       let owned = wholeBody ? actWeightAt({ track: current.track, start: current.start, tempo: wholeBody.tempo, amplitude: 1, fade: null, takesOver: false }, time) : 0
