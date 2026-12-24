@@ -2,6 +2,40 @@
 
 Shared core for stage
 
+## Purpose
+
+`@proj-airi/stage-ui` is the Vue and Pinia layer that the desktop app and the shared pages run on: the stores of chat, characters, providers, modules, and settings; the composables and components that use them; the tools that a chat turn offers the model; the provider adapters; and the state registry behind "Delete all data". It has no build step. Consumers import its TypeScript and Vue sources.
+
+## Usage
+
+Import an explicit subpath from the `exports` of `package.json`. For new code, prefer a subpath to the `@proj-airi/stage-ui/stores` forwarding barrel.
+
+```ts
+import { useHostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
+import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+```
+
+The entry points fall into these groups. `exports` in `package.json` holds the exact list.
+
+- Components: `.`, `./components`, `./components/*`, `./components/scenes`, and the `./components/scenarios/...` entries.
+- Stores: `./stores`, `./stores/*`, `./stores/ai/chat-llm/*`, and named entries such as `./stores/character`, `./stores/situation`, and `./stores/settings`.
+- Composables: `./composables` and `./composables/*`.
+- Chat tools that a host registers: the named `./tools/...` entries.
+- Libraries: `./libs`, `./libs/*`, and named entries for inference, providers, cards, product signals, and Pinia helpers.
+- Feature modules: the `./features/...` entries.
+- Storage: `./persistence/...` and `./database/storage`.
+- Shared values and helpers: `./constants`, `./types`, `./utils`, `./models/*`, `./services/*`, `./directives/*`, and `./workers`.
+
+## When to use
+
+Use this package for app behavior that the desktop app and the shared pages both reach: a store, a composable, a feature component, a chat tool, or a provider adapter.
+
+## When not to use
+
+- Put a primitive control in `@proj-airi/ui`, a route page in `@proj-airi/stage-pages`, and a layout in `@proj-airi/stage-layouts`.
+- Put a contract or a pure decision core that needs no Vue in `@proj-airi/stage-shared`.
+- Put model rendering in `@proj-airi/stage-ui-live2d`, `@proj-airi/stage-ui-three`, or `@proj-airi/stage-ui-mmd`, and the agent loop in `@proj-airi/core-agent`.
+
 ## Stored result notices
 
 `features/notice/owner.ts` owns durable result delivery and transient
