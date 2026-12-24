@@ -1,64 +1,16 @@
 import type { SecondaryRig, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
+import type { SolverInternals, SolverMethod } from '../solver-internals'
+
 import { COLLIDER_BOX, COLLIDER_CAPSULE } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+import { assertSolverInternals, solverInternals } from '../solver-internals'
 
 export type Vec3 = [number, number, number]
 
-/** Fields and helpers of the solver this lab tool reads although the solver keeps them private. */
-interface SolverInternals {
-  readonly position: Float64Array
-  readonly nowA: Float64Array
-  readonly nowB: Float64Array
-  readonly nowAxes: Float64Array
-  readonly wasA: Float64Array
-  readonly wasB: Float64Array
-  readonly wasAxes: Float64Array
-  readonly contactPairs: Int32Array
-  readonly contactDistance: Float64Array
-  readonly contactCount: number
-  readonly activeStart: Int32Array
-  readonly activeCount: Int32Array
-  readonly active: Int32Array
-  readonly carried: Float64Array
-  readonly at: number
-  readonly gravity: readonly [number, number, number]
-  placeCarried: (s: number, at: number) => void
-}
-
 /** The solver methods the trace wraps on one instance. */
-export const TRACED_METHODS = ['step', 'substep', 'solveCollisions', 'solveContacts', 'solveSegments'] as const
+export const TRACED_METHODS = ['step', 'substep', 'solveCollisions', 'solveContacts', 'solveSegments'] as const satisfies readonly SolverMethod[]
 export type TracedMethod = typeof TRACED_METHODS[number]
-
-// NOTICE:
-// Reads private solver state and wraps private methods by name, so the shipped solver has no trace hook.
-// Root cause: the solver exposes no per-substep view of samples, candidates or colliders.
-// Source: motion-driver-humanoid secondary-solver/solver.ts; `assertTraceShape` fails on a rename.
-// Removal condition: the solver gains a zero-cost public diagnostics view.
-function internals(solver: SecondarySolver): SolverInternals {
-  return solver as unknown as SolverInternals
-}
-
-/** Throws unless every wrapped method and read field exists on the solver, so a rename fails here and not silently. */
-export function assertTraceShape(solver: SecondarySolver): void {
-  const proto = Object.getPrototypeOf(solver) as Record<string, unknown>
-  const missing: string[] = [...TRACED_METHODS, 'placeCarried'].filter(name => typeof proto[name] !== 'function')
-  for (const field of ['position', 'nowA', 'nowB', 'nowAxes', 'wasA', 'wasB', 'wasAxes', 'carried', 'contactDistance']) {
-    if (!(Reflect.get(solver, field) instanceof Float64Array))
-      missing.push(field)
-  }
-  for (const field of ['activeStart', 'activeCount', 'active', 'contactPairs']) {
-    if (!(Reflect.get(solver, field) instanceof Int32Array))
-      missing.push(field)
-  }
-  for (const field of ['at', 'contactCount']) {
-    if (typeof Reflect.get(solver, field) !== 'number')
-      missing.push(field)
-  }
-  if (!Array.isArray(Reflect.get(solver, 'gravity')))
-    missing.push('gravity')
-  if (missing.length)
-    throw new Error(`the secondary solver no longer has ${missing.join(', ')}; update the gap trace`)
-}
 
 /**
  * Signed distance from a point to a collider's surface as the solver places it at the current substep: negative inside.
@@ -103,8 +55,8 @@ export class SolverView {
   private readonly view: SolverInternals
 
   constructor(readonly solver: SecondarySolver) {
-    assertTraceShape(solver)
-    this.view = internals(solver)
+    assertSolverInternals(solver, 'the gap trace')
+    this.view = solverInternals(solver)
   }
 
   get rig(): SecondaryRig {
