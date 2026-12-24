@@ -8,7 +8,7 @@ Hosts render the segment texts. In the app, `useChatPrompt` in `packages/stage-u
 
 ## Rules
 
-The [one prompt composer ADR](../adr/2026-11-20-one-prompt-composer.md) records why these rules hold. The numbers are those of the [Target](#target) list.
+The [one prompt composer ADR](../adr/2026-11-20-one-prompt-composer.md) records why these rules hold.
 
 1. **One composer for every character call.** Every LLM call that speaks or acts as the character, including the Spark Notify commands-only agent, builds its system prompt through `composePrompt` from the segments that `buildChatPromptSegments` assembles. Paths differ only by declared `ChatPromptInput` fields, never by their own concatenation. Calls that do not speak as the character, such as thread extraction and the artistry director, keep their own task prompts and budgets outside the composer (see [Paths](#paths)).
 2. **Same segments, same caps.** Every path receives the same segments under the same budgets. The one exception is a reply that a script reads (`forScript`), which receives only `format`, `card`, and `register`. Plugin text with system authority is the capped `plugin` segment on every path.
@@ -118,22 +118,6 @@ The situation block is never stored, but the model can copy a title from it into
 - **MOOD cue reasons.** `useCharacterStateStore` in `packages/stage-ui/src/stores/character-state.ts` applies nothing for a MOOD cue whose reason repeats a held title, and nothing for a cue outside a [stage session](glossary.md#stage-session). `parseMoodCue` in `packages/stage-shared/src/character-state/cue.ts` is unchanged.
 
 Dropped threads, events, and cues are dropped silently: the model is told only about a refused memory write.
-
-## Target
-
-This section states the design that refactors move toward. It does not describe the code. The [character mind ADR](../adr/2026-11-17-character-mind-direction.md) records the decision. When a refactor lands a rule, the rule moves into the sections above and the gaps it closes leave the list below.
-
-1. **One composer for every character call.** Landed in [Rules](#rules).
-2. **Same segments, same caps.** Landed in [Rules](#rules).
-3. **One memory source.** Landed in [Rules](#rules).
-4. **No segment without a producer.** Landed in [Rules](#rules).
-5. **Actions follow capabilities.** Landed in [Segments](#segments) and [Paths](#paths).
-6. **The mind decides when to speak; the model may decline.** Landed in [Paths](#paths), under Unprompted turns.
-
-| Known gap | Closed by |
-| --- | --- |
-| The memory ADR places `memory` first in the tail | No target rule. ADR bodies are frozen history. |
-| The situational presence ADR says unprompted turns carry no tools | No target rule. ADR bodies are frozen history. |
 
 ## Known gaps
 

@@ -1,7 +1,7 @@
 # Character mind: the target design for autonomy, body, prompt, and state
 
 Date: 2026-11-17
-Status: accepted as direction. No code implements it yet. Refactors move the code toward it, one step at a time. Target rules: the Target sections of [Autonomous behavior](../context/autonomous-behavior.md#target), [Body ownership](../context/body-ownership.md#target), [LLM prompt](../context/llm-prompt.md#target), and [State persistence](../context/state-persistence.md#target). Order and status: [Character mind roadmap](../context/character-mind-roadmap.md).
+Status: accepted; implemented under Natural by the slices of the [character mind roadmap](../context/character-mind-roadmap.md). Current rules: [Autonomous behavior](../context/autonomous-behavior.md), [Body ownership](../context/body-ownership.md), [LLM prompt](../context/llm-prompt.md), and [State persistence](../context/state-persistence.md). The open question "Renderers without Natural" is answered for VRM: on the desktop stage it is a performer that declares posture and body (2026-12-18, PR 388, issue 373) and gaze (2026-12-18, PR 412). Spine and tachie declare nothing.
 
 ## Context
 
@@ -15,7 +15,7 @@ Earlier refactors fixed overlaps one at a time. The [idle agency ADR](2026-11-12
 
 ## Decision
 
-Luke made these decisions on 2026-11-17.
+The owner made these decisions on 2026-11-17.
 
 ### One character mind
 
