@@ -1,6 +1,6 @@
 import type { PerfRecordingState, PerfTraceState } from '../../shared/eventa'
 
-import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { perfRecordingChanged, perfRecordingGet, perfRecordingSetEnabled, perfTraceCapture, perfTraceGet, perfTraceState } from '../../shared/eventa'
@@ -19,13 +19,13 @@ export function usePerfControls() {
   // While AIRI_PERF_RECORD overrides, the toggle stores the choice for the next launch but cannot change this session.
   const perfRecordingEnvControlled = computed(() => perfRecording.value?.source === 'env')
 
-  const stopPerfRecordingListener = eventaContext.value.on(perfRecordingChanged, (event) => {
-    perfRecording.value = event.body
+  const recordingState = followElectronMainState(eventaContext.value, perfRecordingChanged, (state) => {
+    perfRecording.value = state
   })
-  onUnmounted(stopPerfRecordingListener)
+  onUnmounted(recordingState.stop)
 
-  async function readPerfRecording() {
-    perfRecording.value = await getPerfRecording()
+  function readPerfRecording() {
+    return recordingState.read(getPerfRecording)
   }
 
   async function updatePerfRecording(enabled: boolean | undefined) {
@@ -42,19 +42,12 @@ export function usePerfControls() {
   const getPerfTrace = useElectronEventaInvoke(perfTraceGet)
   const perfTrace = ref<PerfTraceState>()
   const perfTraceError = ref<string | null>(null)
-  let perfTraceEventArrived = false
-  const stopPerfTraceListener = eventaContext.value.on(perfTraceState, (event) => {
-    perfTraceEventArrived = true
-    perfTrace.value = event.body
+  const traceState = followElectronMainState(eventaContext.value, perfTraceState, (state) => {
+    perfTrace.value = state
   })
   // A window that opens during or after a capture asks for the state instead of waiting for the next change.
-  // An event that arrives while the answer is in flight is newer than the answer, so the answer is dropped.
-  onMounted(async () => {
-    const state = await getPerfTrace()
-    if (!perfTraceEventArrived)
-      perfTrace.value = state
-  })
-  onUnmounted(stopPerfTraceListener)
+  onMounted(() => traceState.read(getPerfTrace))
+  onUnmounted(traceState.stop)
 
   async function captureChromiumTrace() {
     const result = await capturePerfTrace({ seconds: 10 })
