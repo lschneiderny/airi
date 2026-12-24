@@ -2,15 +2,12 @@ import type { LibraryTrialCue, LibraryTrialFrame } from '@proj-airi/motion-drive
 import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 
 import type { Motion3dCliContext } from '../../../bin/motion3d'
+import type { RawFrameEncoder } from '../frames/encoder'
 import type { ViewCamera } from '../frames/render'
 import type { TrialBody } from '../trial/bodies'
 import type { SupportFrame } from '../trial/reversal'
 
-import process from 'node:process'
-
-import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -19,7 +16,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { ARRIVE_TOLERANCE, createLibraryTrial, createRigSolver, LIBRARY_ARM_HANG } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary, MAX_ROOT_SPEED } from '@proj-airi/motion-library'
 
-import { chooseClipCodec, findOnPath, isExecutableFile } from '../frames/clip'
+import { findClipEncoder, openRawFrameEncoder } from '../frames/encoder'
 import { drawText, GLYPH_HEIGHT } from '../frames/font'
 import { cameraToward, framingFor, rasterize, VIEW_CAMERAS } from '../frames/render'
 import { loadMMDBody, loadVRMBody } from '../trial/bodies'
@@ -628,34 +625,32 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   }
   await mkdir(options.out, { recursive: true })
 
-  let encoder: ReturnType<typeof spawn> | null = null
+  // Spawned on the first drawn frame, which needs the bodies to size the video.
+  const video: { encoder: RawFrameEncoder | null } = { encoder: null }
   let render: ((frame: LibraryTrialFrame, runs: BodyRun[], index: number) => Promise<void>) | undefined
   if (options.video) {
-    const ffmpeg = findOnPath('ffmpeg', process.env.PATH, isExecutableFile)
-    if (!ffmpeg) {
+    const out = join(options.out, 'trial.mp4')
+    const setup = findClipEncoder(out)
+    if (setup.kind === 'no-ffmpeg') {
       console.error('lab:motion3d trial: --video encodes through a system ffmpeg and none is on PATH')
       return 2
     }
-    const out = join(options.out, 'trial.mp4')
-    const codec = chooseClipCodec(out, execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }))
-    if (!codec) {
-      console.error(`lab:motion3d trial: ${ffmpeg} has no H.264 encoder`)
+    if (setup.kind === 'no-encoder') {
+      console.error(`lab:motion3d trial: ${setup.ffmpeg} has no H.264 encoder`)
       return 2
     }
+    const { ffmpeg, codec } = setup
     const views: { name: string, camera: ViewCamera }[] = [
       { name: 'three-quarter', camera: cameraToward([0.75, 0, 0.661]) },
       { name: 'profile', camera: VIEW_CAMERAS.front },
     ]
     const centres = new Map<string, number | null>()
     render = async (frame, runs, index) => {
-      if (index % (HZ / VIDEO_HZ) !== 0)
+      if (index % (HZ / VIDEO_HZ) !== 0 || video.encoder?.broken)
         return
-      if (!encoder) {
-        const width = PANEL.width * views.length * runs.length
-        encoder = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${width}x${PANEL.height + HEADER}`, '-r', String(VIDEO_HZ), '-i', '-', ...codec.args, out], { stdio: ['pipe', 'inherit', 'inherit'] })
-      }
       const width = PANEL.width * views.length * runs.length
       const height = PANEL.height + HEADER
+      video.encoder ??= openRawFrameEncoder(ffmpeg, codec, out, width, height, VIDEO_HZ)
       const image = new Uint8Array(width * height * 3).fill(255)
       runs.forEach((run, bodyIndex) => {
         const { vertices, triangles } = run.body.mesh()
@@ -683,17 +678,14 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
       })
       drawText(image, width, height, 6, 4 + (GLYPH_HEIGHT + 2) * 2, `t ${frame.time.toFixed(2)}s  ${frame.travel.id}${frame.act ? `  ${frame.act.id} ${frame.act.weight.toFixed(2)}` : ''}${frame.attention.looking ? '  looking' : ''}`, 2)
       drawText(image, width, height, 6, 4 + (GLYPH_HEIGHT + 2) * 4, 'QA renderer: posed mesh only, flat grey. Ground posts every 0.5 leg lengths.', 2)
-      if (!encoder!.stdin!.write(image))
-        await once(encoder!.stdin!, 'drain')
+      await video.encoder.write(image)
     }
   }
 
   const summary = await runOnce(options, reversal, render)
-  if (encoder) {
-    const finished = once(encoder as ReturnType<typeof spawn>, 'exit')
-    ;(encoder as ReturnType<typeof spawn>).stdin!.end()
-    const [code] = await finished
-    if (code !== 0) {
+  if (video.encoder) {
+    const { code, error } = await video.encoder.close()
+    if (code !== 0 || error !== null) {
       console.error(`lab:motion3d trial: ffmpeg exited ${code}`)
       return 1
     }
