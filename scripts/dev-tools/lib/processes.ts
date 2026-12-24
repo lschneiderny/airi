@@ -128,7 +128,7 @@ export function classifyTool(info: Pick<ProcessInfo, 'name' | 'command'>): strin
 
 const devRuntime = /^(?:node|electron|godot\w*|esbuild|rolldown|chrome|chromium|msedge|bun|deno|turbo)(?:\.exe)?$/i
 
-/** Worktree paths sorted longest first, so `dtuber-wt/x` beats `dtuber`; a match must end at a path boundary. */
+/** Worktree paths sorted longest first, so `repo-wt/x` beats `repo`; a match must end at a path boundary. */
 function matchWorktree(command: string, worktrees: string[]): string | null {
   const normalized = normalizePath(command)
   for (const worktree of worktrees) {
