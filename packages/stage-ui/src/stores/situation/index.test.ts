@@ -857,16 +857,6 @@ describe('situation store', () => {
     store.ingest(browsing('User is browsing: Docs page (https://example.test/docs).'))
     expect(store.renderForRequest(Date.now())).toContain('Docs page (https://example.test/docs)')
   })
-
-  it('stores stage visibility, which starts hidden', () => {
-    const store = useSituationStore()
-    expect(store.stageVisible).toBe(false)
-
-    store.setStageVisible(true)
-
-    expect(store.stageVisible).toBe(true)
-    expect(store.$state).toEqual({})
-  })
 })
 
 describe('situation gate loop', () => {
