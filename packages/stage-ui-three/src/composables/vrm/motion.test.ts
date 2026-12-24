@@ -3,7 +3,7 @@ import type { MotionLibrary } from '@proj-airi/motion-library'
 import type { VRMMotionStatus } from '../../stores/vrm-motion'
 
 import { loadMotionLibrary, MotionLibraryError } from '@proj-airi/motion-library'
-import { AnimationMixer, Vector3 } from 'three'
+import { AnimationMixer, Quaternion, Vector3 } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { VRMMotion } from './motion'
@@ -227,6 +227,55 @@ describe('vrm motion', () => {
     motion.setTravel(null)
     play(0.1)
     expect(motion.eyeLead(lead)).toBeNull()
+  })
+
+  // Issue 647: a walk asked for from the chat led her head while the beat of her reply played, and the beat's end turned
+  // her drawn head 45 degrees in one frame.
+  it.each([
+    { side: 1, frames: [1 / 60] },
+    { side: -1, frames: [1 / 60] },
+    { side: 1, frames: [0.017, 0.033, 0.018, 0.031] },
+    { side: -1, frames: [0.017, 0.033, 0.018, 0.031] },
+  ])('turns her head no faster than into any walk when speech stops on a beat as she sets off: side $side, frames $frames', async ({ side, frames }) => {
+    /** Walks to a goal at her side, `speaking` or not: the fastest turn of her head on her hips, degrees per 1/60 s, and the end. */
+    async function walk(speaking: boolean) {
+      const { motion, vrm } = setup()
+      await motion.setMode('natural')
+      const bone = (name: 'head' | 'hips') => vrm.humanoid.getNormalizedBoneNode(name)!.getWorldQuaternion(new Quaternion())
+      const onHips = () => bone('hips').invert().multiply(bone('head'))
+      const goalX = side * 4 * motion.travelRoot.legLength
+      let [time, fastest, beats] = [0, 0, false]
+      let before: Quaternion | null = null
+      for (let index = 0; time < 8; index++) {
+        const delta = frames[index % frames.length]!
+        const next = time + delta
+        if (time < 1 && next >= 1) {
+          motion.setTravel({ goal: { x: goalX, urgency: 0.6 }, facing: 0 })
+          if (speaking)
+            motion.speak([{ in: 0.42, strength: 0.7 }])
+        }
+        if (speaking && time < 1.27 && next >= 1.27) {
+          beats = motion.library!.act?.startsWith('beat-') === true && motion.library!.actWeight! > 0.9
+          motion.cancelSpeech()
+        }
+        motion.update(delta)
+        vrm.humanoid.update()
+        time = next
+        const now = onHips()
+        if (before)
+          fastest = Math.max(fastest, now.angleTo(before) * 180 / Math.PI / (delta * 60))
+        before = now
+      }
+      return { fastest, beats, root: motion.travelRoot, head: onHips() }
+    }
+    const ordinary = await walk(false)
+    const cut = await walk(true)
+    expect(cut.beats).toBe(true)
+    expect(ordinary.fastest).toBeGreaterThan(2)
+    expect(cut.fastest).toBeLessThanOrEqual(ordinary.fastest)
+    // The walk and where her head ends are those of a walk without speech.
+    expect(cut.root).toEqual(ordinary.root)
+    expect(cut.head.angleTo(ordinary.head) * 180 / Math.PI).toBeLessThan(0.1)
   })
 
   it('holds a safe standing pose when the library is unavailable and recovers on retry', async () => {

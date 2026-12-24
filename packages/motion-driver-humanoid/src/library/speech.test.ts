@@ -225,6 +225,18 @@ describe('library speech beats', () => {
     }
   })
 
+  it('turns her head into a walk from where a beat left it when the next beat takes over', () => {
+    // A goal to her side leads her head round while the first beat holds it (issue 647).
+    const goal = { x: 4, z: 0, urgency: 0.6 }
+    const onWay = (_: LibraryPerformer, time: number) => time < 1 ? {} : { goal }
+    const steps = (frames: LibraryPerformerFrame[]) => frames.slice(1).map((frame, i) => angle(frame.pose.rotations.head ?? IDENTITY, frames[i]!.pose.rotations.head ?? IDENTITY))
+    const ordinary = Math.max(...steps(run(2.5, [], { onFrame: onWay })))
+    const frames = run(2.5, [{ from: 1, seq: 1, accents: [{ at: 1.42, strength: 0.7 }, { at: 2.05, strength: 0.7 }] }], { onFrame: onWay })
+    const next = events(frames, 'beat-choice')[1]!.time
+    expect(frames.findLast(frame => frame.time < next)!.act!.weight).toBeGreaterThan(0.1)
+    expect(Math.max(...steps(frames.filter(frame => Math.abs(frame.time - next) < 0.05)))).toBeLessThanOrEqual(ordinary)
+  })
+
   it('asks for only the preparation a beat lacks, and none it cannot use', () => {
     const performer = createLibraryPerformer({ library, seed: 1, start: START })
     performer.step(DT, { goal: null, act: null })

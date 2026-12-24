@@ -68,5 +68,16 @@ export function createAttention() {
     return { eyes: { ...eyes }, head: { ...head } }
   }
 
-  return { step }
+  /**
+   * Starts the head again from the `share` of its turn that her pose shows, as when an act that held the head lets go:
+   * the spring then carries it to the goal from there. The eyes keep where they are in the head.
+   */
+  function resumeHead(share: number): void {
+    for (const axis of ['yaw', 'pitch'] as const) {
+      head[axis] *= share
+      speed[axis] *= share
+    }
+  }
+
+  return { step, resumeHead }
 }
