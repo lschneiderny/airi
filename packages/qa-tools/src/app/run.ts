@@ -13,6 +13,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { memoryReport, SystemMemorySampler } from '../host-memory/sampler'
 import { loadScript } from '../llm/script'
 import { AppSessionCore } from '../session/app-session'
+import { captureFailureEvidence } from '../session/run-evidence'
 import { recordStage } from '../t3/screencast'
 import { captureStagePng } from '../t3/screenshot'
 import { appLaunchEnv, buildPlan } from './plan'
@@ -108,15 +109,17 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
     else
       details.ended = 'interrupted while keeping the app open'
     // Failure evidence is best effort; neither diagnostics nor screenshots may prevent teardown.
-    const stage = session.stage
-    if (stage && !signal.aborted) {
+    if (session.stage && !signal.aborted) {
       try {
         details.state = await session.bridge?.call('state', undefined, 5_000)
-        await captureStagePng(stage, run.path('stage.png'), 5_000)
-        screenshot = run.path('stage.png')
+        const evidence = await captureFailureEvidence(session, run.path('stage.png'), signal)
+        screenshot = evidence.screenshot ?? screenshot
+        if (evidence.captureError !== undefined)
+          details.captureError = evidence.captureError
       }
-      catch (captureError) {
-        details.captureError = errorMessageFrom(captureError)
+      catch (stateError) {
+        // A state read that fails skips the screenshot.
+        details.captureError = errorMessageFrom(stateError)
       }
     }
   }
