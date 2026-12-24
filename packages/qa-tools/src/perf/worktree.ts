@@ -1,12 +1,9 @@
 import type { BenchCodeState } from './bench'
 
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { promisify } from 'node:util'
 
-const run = promisify(execFile)
-/** `git diff HEAD` of a large change exceeds the 1 MiB `execFile` default. */
-const MAX_BUFFER = 64 * 1024 * 1024
+import { defaultGit } from '../track/accepted-costs'
+
 const HASH_OBJECT_BATCH = 100
 
 /**
@@ -17,7 +14,8 @@ const HASH_OBJECT_BATCH = 100
  * report no runs, never a wrong comparison. Throws when git cannot answer.
  */
 export async function readWorktreeState(cwd: string): Promise<BenchCodeState> {
-  const git = async (root: string, ...args: string[]) => (await run('git', ['--no-optional-locks', ...args], { cwd: root, maxBuffer: MAX_BUFFER, encoding: 'utf8' })).stdout
+  // Untrimmed, because the `git diff HEAD` text is hashed byte for byte.
+  const git = (root: string, ...args: string[]) => defaultGit(root)(['--no-optional-locks', ...args])
   // Untracked names and `hash-object` paths are relative to the working directory, so run at the top level.
   const root = (await git(cwd, 'rev-parse', '--show-toplevel')).trim()
   const [head, porcelain, diff, untrackedList] = await Promise.all([
