@@ -1,7 +1,7 @@
 # Character mind core: the package, the interface, and the touch slice
 
 Date: 2026-11-18
-Status: accepted. Slice CM1 of the [character mind roadmap](../context/character-mind-roadmap.md) implements it on the branch `luke/feat/character-mind-touch`. It builds on the [character mind ADR](2026-11-17-character-mind-direction.md), which stays the direction. The owner was away while the slice ran, so each decision below took the recommended option and stays open to the owner's veto.
+Status: accepted; slice CM1 of the [character mind roadmap](../context/character-mind-roadmap.md) implements it, merged in PR 64. It builds on the [character mind ADR](2026-11-17-character-mind-direction.md), which stays the direction. The owner was away while the slice ran, so each decision below took the recommended option and stays open to the owner's veto. Superseded in part on 2026-11-19: `useCharacterMind` (decision 7) is gone. Each window's `useCharacterMindStore` constructs a mind, and only the leader's connects, as the [character mind slow state ADR](2026-11-19-character-mind-slow-state.md) records. Superseded in part by the [idle](2026-11-20-character-mind-idle.md) and [gaze](2026-11-20-character-mind-gaze.md) ADRs of 2026-11-20 and the [emotion gestures](2026-11-22-character-mind-emotion-gestures.md) ADR of 2026-11-22: the package no longer depends on `@proj-airi/stage-shared` alone (decision 1). It also depends on `@proj-airi/motion-driver-natural`. The `airi/character-mind-pure` block in `eslint.config.ts` holds the allowed entry points: `idle-schedule`, `idle-errands`, `cursor-notice` and `emotions`, and types only from `idle-activities` and `cue-gestures`.
 
 ## Context
 

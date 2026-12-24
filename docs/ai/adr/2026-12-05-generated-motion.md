@@ -1,7 +1,7 @@
 # Generated motion: the app plays no recorded take
 
 Date: 2026-12-05
-Status: accepted. On 2026-12-05 the owner rejected playback of recorded takes at runtime and confirmed the rules below, which [issue 174](https://github.com/lschneiderny/airi/issues/174) specifies. The owner has not reviewed the restored motion in the running app.
+Status: accepted. On 2026-12-05 the owner rejected playback of recorded takes at runtime and confirmed the rules below, which [issue 174](https://github.com/lschneiderny/airi/issues/174) specifies. The owner has not reviewed the restored motion in the running app. Superseded in part on 2026-12-16 by the [curated motion library ADR](2026-12-16-curated-motion-library.md): its decisions 1 and 2 replace decisions 1 and 2 below for the curated library in `packages/motion-library`, so the app may ship approved motion. The rules for capture data stand, and the generated system stays as the comparison and the fallback. Current rules: [Body ownership](../context/body-ownership.md).
 
 Supersedes the [captured motion base ADR](2026-12-04-captured-motion-base.md) and the [local captured library ADR](2026-12-05-local-captured-library.md).
 

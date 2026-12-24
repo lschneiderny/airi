@@ -1,5 +1,8 @@
 # OpenCode Go desktop network service
 
+Date: 2026-10-15
+Status: accepted; implemented in the desktop app on 2026-10-16 (`73c17d366`). Superseded in part on 2026-12-22: the fullscreen workspace window also receives the service bindings, because settings pages show there (`fcc89286e`). Current reference: the [OpenCode Go main service README](../../../apps/stage-tamagotchi/src/main/services/airi/opencode-go/README.md); the key transfer at startup is in [State persistence](../context/state-persistence.md).
+
 ## Decision
 
 Electron main owns Go credentials and outbound requests. Renderers use restricted, typed Eventa operations.

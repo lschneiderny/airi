@@ -1,5 +1,8 @@
 # Linux desktop bridge
 
+Date: 2026-11-09
+Status: accepted; implemented in `apps/stage-tamagotchi/src/main/services/linux-desktop` (PR 28). Superseded in part on 2026-11-17: the saved stage mode was removed, so accepting the classic-window offer turns the Desktop stage setting off and relaunches (PR 43). Rules for changing the bridge: [its AGENTS.md](../../../apps/stage-tamagotchi/src/main/services/linux-desktop/AGENTS.md).
+
 ## Decision
 
 The Electron main process owns one Linux desktop bridge. `main/index.ts`
