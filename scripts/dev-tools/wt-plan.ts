@@ -79,6 +79,56 @@ export function defaultBranch(prefix: string, name: string): string {
   return `${prefix}/feat/${name}`
 }
 
+export type WtCommand
+  = | { kind: 'ls' }
+    /** `base` and `branch` are unset when the flag is absent or last; `wt new` then picks main and the default branch. */
+    | { kind: 'new', name: string, base?: string, branch?: string, qa: boolean, install: boolean }
+    | { kind: 'rm', name: string | undefined, force: boolean, deleteBranch: boolean }
+    | { kind: 'gc', days: number, yes: boolean }
+
+/** A refused command line. `error` is the line printed before the usage, and empty when only the usage is printed. */
+export interface WtArgsError {
+  error: string
+  usage: boolean
+}
+
+/** Days without a commit after which `wt gc` removes a clean worktree whose branch keeps its commits. */
+const defaultIdleDays = 14
+
+/**
+ * Reads `pnpm wt` arguments the way the command always has: the first token is the command, `--base`, `--branch`
+ * and `--days` take the first occurrence and the token after it, the other flags count anywhere, and unknown tokens
+ * are ignored.
+ */
+export function parseWtArgs(argv: readonly string[]): WtCommand | WtArgsError {
+  const [command, ...rest] = argv
+  const option = (flag: string) => {
+    const index = rest.indexOf(flag)
+    return index === -1 ? undefined : rest[index + 1]
+  }
+  if (command === 'ls')
+    return { kind: 'ls' }
+  if (command === 'new') {
+    const name = rest[0]
+    if (!name || !validName(name))
+      return { error: `A worktree name of letters, digits, '.', '_' or '-' is required.`, usage: true }
+    const qa = rest.includes('--qa')
+    const install = !rest.includes('--no-install')
+    if (qa && !install)
+      return { error: '--qa needs the install; drop --no-install.', usage: true }
+    return { kind: 'new', name, base: option('--base'), branch: option('--branch'), qa, install }
+  }
+  if (command === 'rm')
+    return { kind: 'rm', name: rest[0], force: rest.includes('--force'), deleteBranch: rest.includes('--delete-branch') }
+  if (command === 'gc') {
+    const days = rest.includes('--days') ? Number(option('--days')) : defaultIdleDays
+    if (!Number.isFinite(days) || days < 0)
+      return { error: '--days needs a non-negative number', usage: true }
+    return { kind: 'gc', days, yes: rest.includes('--yes') }
+  }
+  return { error: '', usage: true }
+}
+
 /**
  * Where the worktree `name` of `mainCheckout` lives: `<parent>/<main checkout name>-wt/<name>`. `wt new`, the perf:cost
  * base and the perf tracker all use it, so `pnpm wt ls` and `gc` see their worktrees in one directory.

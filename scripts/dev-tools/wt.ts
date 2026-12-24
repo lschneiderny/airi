@@ -1,5 +1,5 @@
 import type { Worktree } from './lib/git'
-import type { WorktreeState } from './wt-plan'
+import type { WorktreeState, WtCommand } from './wt-plan'
 
 import process from 'node:process'
 
@@ -13,7 +13,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { compileCacheEnv } from './lib/compile-cache'
 import { git, listWorktrees, repoRoot } from './lib/git'
 import { ancestry, attribute, normalizePath, snapshotProcesses, withoutCommands } from './lib/processes'
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName, worktreePath } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, parseWtArgs, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, worktreePath } from './wt-plan'
 
 const usage = `Usage: pnpm wt ls
        pnpm wt new <name> [--base <ref>] [--branch <branch>] [--no-install | --qa]
@@ -114,21 +114,8 @@ async function prepareQa(path: string, model: { model: string, from: string }): 
   return 0
 }
 
-async function create(root: string, argv: string[]): Promise<number> {
-  const name = argv[0]
-  if (!name || !validName(name)) {
-    console.error(`A worktree name of letters, digits, '.', '_' or '-' is required.\n${usage}`)
-    return 2
-  }
-  const option = (flag: string) => {
-    const index = argv.indexOf(flag)
-    return index === -1 ? undefined : argv[index + 1]
-  }
-  const qa = argv.includes('--qa')
-  if (qa && argv.includes('--no-install')) {
-    console.error(`--qa needs the install; drop --no-install.\n${usage}`)
-    return 2
-  }
+async function create(root: string, command: Extract<WtCommand, { kind: 'new' }>): Promise<number> {
+  const { name, qa } = command
   const path = worktreePath(listWorktrees(root)[0].path, name)
   const refusal = tempWorktreeRefusal(path, tmpdir())
   if (refusal) {
@@ -157,11 +144,11 @@ async function create(root: string, argv: string[]): Promise<number> {
   catch {
     // Unset; the OS user name is the prefix.
   }
-  const branch = option('--branch') ?? defaultBranch(prefix, name)
-  const base = option('--base') ?? mainBranch(root)
+  const branch = command.branch ?? defaultBranch(prefix, name)
+  const base = command.base ?? mainBranch(root)
   git(root, ['worktree', 'add', '-b', branch, path, base])
   console.info(`Created ${path} on ${branch} from ${base}`)
-  if (argv.includes('--no-install'))
+  if (!command.install)
     return 0
   const installed = await install(path)
   if (installed !== 0)
@@ -223,25 +210,19 @@ function removeOne(root: string, state: WorktreeState, force: boolean, deleteBra
   return true
 }
 
-function remove(root: string, argv: string[]): number {
-  const name = argv[0]
+function remove(root: string, command: Extract<WtCommand, { kind: 'rm' }>): number {
+  const { name } = command
   const { states } = collect(root)
   const state = states.find(item => item.name === name)
   if (!state) {
     console.error(`No worktree named ${JSON.stringify(name)}. Run \`pnpm wt ls\`.`)
     return 2
   }
-  return removeOne(root, state, argv.includes('--force'), argv.includes('--delete-branch')) ? 0 : 1
+  return removeOne(root, state, command.force, command.deleteBranch) ? 0 : 1
 }
 
-function gc(root: string, argv: string[]): number {
-  const daysIndex = argv.indexOf('--days')
-  const days = daysIndex === -1 ? 14 : Number(argv[daysIndex + 1])
-  if (!Number.isFinite(days) || days < 0) {
-    console.error(`--days needs a non-negative number\n${usage}`)
-    return 2
-  }
-  const confirmed = argv.includes('--yes')
+function gc(root: string, command: Extract<WtCommand, { kind: 'gc' }>): number {
+  const { days, yes: confirmed } = command
   const now = Date.now()
   let failures = 0
   for (const state of collect(root).states) {
@@ -264,17 +245,21 @@ function gc(root: string, argv: string[]): number {
 
 async function main(argv: string[]): Promise<number> {
   const root = repoRoot(process.cwd())
-  const [command, ...rest] = argv
-  if (command === 'ls')
-    return list(root)
-  if (command === 'new')
-    return await create(root, rest)
-  if (command === 'rm')
-    return remove(root, rest)
-  if (command === 'gc')
-    return gc(root, rest)
-  console.error(usage)
-  return 2
+  const command = parseWtArgs(argv)
+  if ('error' in command) {
+    console.error([command.error, command.usage ? usage : ''].filter(Boolean).join('\n'))
+    return 2
+  }
+  switch (command.kind) {
+    case 'ls':
+      return list(root)
+    case 'new':
+      return await create(root, command)
+    case 'rm':
+      return remove(root, command)
+    case 'gc':
+      return gc(root, command)
+  }
 }
 
 try {

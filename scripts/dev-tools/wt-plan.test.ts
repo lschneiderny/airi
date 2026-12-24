@@ -4,7 +4,7 @@ import { parseEnv } from 'node:util'
 
 import { describe, expect, it } from 'vitest'
 
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName, worktreePath } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, parseWtArgs, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName, worktreePath } from './wt-plan'
 
 const now = Date.UTC(2026, 9, 20)
 function daysAgo(days: number): number {
@@ -75,6 +75,51 @@ describe('naming', () => {
     expect(validName('dev-perf')).toBe(true)
     expect(validName('../escape')).toBe(false)
     expect(validName('a/b')).toBe(false)
+  })
+})
+
+describe('parseWtArgs', () => {
+  const nameError = 'A worktree name of letters, digits, \'.\', \'_\' or \'-\' is required.'
+  const newX = { kind: 'new', name: 'x', qa: false, install: true }
+
+  it.each([
+    [['ls'], { kind: 'ls' }],
+    [['ls', 'extra', '--flag'], { kind: 'ls' }],
+    [['new', 'x'], newX],
+    [['new', 'x', '--base', 'dev', '--branch', 'b'], { ...newX, base: 'dev', branch: 'b' }],
+    [['new', 'x', '--base', 'dev', '--base', 'other', '--branch', 'b', '--branch', 'c'], { ...newX, base: 'dev', branch: 'b' }],
+    [['new', 'x', '--base'], newX],
+    [['new', 'x', '--branch'], newX],
+    [['new', 'x', '--qa'], { ...newX, qa: true }],
+    [['new', 'x', '--no-install'], { ...newX, install: false }],
+    [['new', 'x', 'stray', '--unknown'], newX],
+    [['rm'], { kind: 'rm', name: undefined, force: false, deleteBranch: false }],
+    [['rm', 'x', '--delete-branch', '--force'], { kind: 'rm', name: 'x', force: true, deleteBranch: true }],
+    [['rm', 'x', '--unknown'], { kind: 'rm', name: 'x', force: false, deleteBranch: false }],
+    [['gc'], { kind: 'gc', days: 14, yes: false }],
+    [['gc', '--yes', '--days', '3'], { kind: 'gc', days: 3, yes: true }],
+    [['gc', '--days', '0'], { kind: 'gc', days: 0, yes: false }],
+    [['gc', '--days', '1e3'], { kind: 'gc', days: 1000, yes: false }],
+    [['gc', '--days', '0x10'], { kind: 'gc', days: 16, yes: false }],
+    [['gc', '--days', '2', '--days', '5'], { kind: 'gc', days: 2, yes: false }],
+    [['gc', '--unknown'], { kind: 'gc', days: 14, yes: false }],
+  ])('parses %j', (argv, expected) => {
+    expect(parseWtArgs(argv)).toEqual(expected)
+  })
+
+  it.each([
+    [[], ''],
+    [['bogus'], ''],
+    [['new'], nameError],
+    [['new', '--base', 'dev', 'x'], nameError],
+    [['new', '../escape'], nameError],
+    [['new', 'x', '--qa', '--no-install'], '--qa needs the install; drop --no-install.'],
+    [['gc', '--days'], '--days needs a non-negative number'],
+    [['gc', '--days', '-1'], '--days needs a non-negative number'],
+    [['gc', '--days', 'Infinity'], '--days needs a non-negative number'],
+    [['gc', '--days', 'ten'], '--days needs a non-negative number'],
+  ])('refuses %j with the usage', (argv, error) => {
+    expect(parseWtArgs(argv)).toEqual({ error, usage: true })
   })
 })
 
