@@ -6,82 +6,23 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { electronChatFloatingContentHidden } from '../../../shared/eventa'
+import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 import { onCompositorWindowRect, readRendererWindowBounds, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf } from './attention-target'
 import { setupFloatingChatWindow } from './floating'
 
-const mocks = await vi.hoisted(async () => {
-  const { EventEmitter } = await import('node:events')
-
-  class FakeBrowserWindow extends EventEmitter {
-    readonly webContents = { id: 1, isDestroyed: () => false, isCrashed: () => false }
-    bounds: Rectangle
-    visible = false
-    destroyed = false
-
-    constructor(options: { width?: number, height?: number } = {}) {
-      super()
-      this.bounds = { x: 0, y: 0, width: options.width ?? 450, height: options.height ?? 600 }
-    }
-
-    getBounds = () => ({ ...this.bounds })
-    setBounds = (bounds: Rectangle) => {
-      this.bounds = { ...bounds }
-      this.emit('move')
-    }
-
-    setSize = vi.fn((width: number, height: number) => {
-      Object.assign(this.bounds, { width, height })
-    })
-
-    isVisible = () => this.visible
-    isMinimized = () => false
-    isDestroyed = () => this.destroyed
-    isFocused = () => false
-    isAlwaysOnTop = () => false
-    show = () => {
-      this.visible = true
-      this.emit('show')
-    }
-
-    showInactive = this.show
-    hide = () => {
-      this.visible = false
-      this.emit('hide')
-    }
-
-    close = () => {
-      this.destroyed = true
-      this.visible = false
-      this.emit('closed')
-    }
-
-    destroy = this.close
-    focus = () => {}
-    moveTop = () => {}
-    restore = () => {}
-    setAlwaysOnTop = vi.fn()
-    setParentWindow = () => {}
-    setIgnoreMouseEvents = () => {}
-    setFullScreenable = () => {}
-    setWindowButtonVisibility = () => {}
-  }
-
+const mocks = vi.hoisted(() => {
   const handlers = new Map<unknown, (payload?: unknown) => unknown>()
   /** Glides that have started and not finished. A test ends them with `finishGlides`. */
   const glides = new Set<() => void>()
-  return { FakeBrowserWindow, handlers, glides, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
+  return { handlers, glides, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
 })
 
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
-  BrowserWindow: mocks.FakeBrowserWindow,
-  screen: {
-    getDisplayMatching: () => ({ workArea: mocks.workArea }),
-    getAllDisplays: () => [{ bounds: mocks.workArea, workArea: mocks.workArea }],
-  },
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost({
+  switches: { 'ozone-platform': 'x11' },
+  displays: [{ bounds: mocks.workArea, workArea: mocks.workArea }],
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
 vi.mock('animejs', () => ({
@@ -169,7 +110,7 @@ const opened: { close: () => void }[] = []
 function setup(anchor: () => ChatAnchor | undefined) {
   const onWindowChange = vi.fn()
   const floating = setupFloatingChatWindow({
-    getMainWindow: () => new mocks.FakeBrowserWindow() as never,
+    getMainWindow: () => new FakeBrowserWindow() as never,
     getAnchor: anchor,
     getPlacement: () => 'attached',
     getDanmaku: () => false,
@@ -200,8 +141,8 @@ describe('floating chat attached to an anchor', () => {
   })
 
   it.each(['attached', 'free'] as const)('routes %s chat pinning through the compositor while keeping the default Electron level', async (placement) => {
-    const main = new mocks.FakeBrowserWindow()
-    main.isAlwaysOnTop = () => placement !== 'free'
+    const main = new FakeBrowserWindow()
+    main.isAlwaysOnTop.mockReturnValue(placement !== 'free')
     const floating = setupFloatingChatWindow({
       getMainWindow: () => main as never,
       getAnchor: () => createManualAnchor(homeAt(800)).anchor,
@@ -233,7 +174,7 @@ describe('floating chat attached to an anchor', () => {
   })
 
   it('does not place attached chat from a hidden origin, including a runtime status flip', async () => {
-    const main = new mocks.FakeBrowserWindow()
+    const main = new FakeBrowserWindow()
     main.bounds = homeAt(800)
     const anchor = createMainWindowAnchor(main as never)
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'))

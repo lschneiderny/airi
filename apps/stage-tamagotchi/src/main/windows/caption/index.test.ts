@@ -1,46 +1,23 @@
-import type { Rectangle } from 'electron'
-
 import { createHash } from 'node:crypto'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { screen } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { setupCaptionWindowManager } from './index'
 
-const mocks = await vi.hoisted(async () => {
-  const { EventEmitter } = await import('node:events')
-  class Window extends EventEmitter {
-    bounds = { x: 0, y: 0, width: 480, height: 180 }
-    getBounds = vi.fn(() => ({ ...this.bounds }))
-    setBounds = vi.fn((bounds: Partial<Rectangle>) => Object.assign(this.bounds, bounds))
-    setSize = vi.fn((width: number, height: number) => Object.assign(this.bounds, { width, height }))
-    setPosition = vi.fn()
-    setIgnoreMouseEvents = vi.fn()
-    isDestroyed = () => false
-    isMinimized = () => false
-    isVisible = () => true
-    show = vi.fn()
-    focus = vi.fn()
-  }
-  return {
-    Window,
-    config: {
-      isFollowing: true,
-      matrices: {} as Record<string, { bounds: { x?: number, y?: number, width: number, height: number }, relativeToMain?: { dx: number, dy: number } }>,
-    },
-  }
-})
-
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
-  BrowserWindow: mocks.Window,
-  screen: {
-    getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }],
-    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 801 } })),
-    getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 801 } })),
+const mocks = vi.hoisted(() => ({
+  config: {
+    isFollowing: true,
+    matrices: {} as Record<string, { bounds: { x?: number, y?: number, width: number, height: number }, relativeToMain?: { dx: number, dy: number } }>,
   },
+}))
+
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost({
+  switches: { 'ozone-platform': 'x11' },
+  displays: [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 25, width: 1440, height: 801 }, scaleFactor: 1 }],
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
 vi.mock('../../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
@@ -75,7 +52,7 @@ vi.mock('../shared/window', () => ({
 const hash = createHash('sha256').update('0,0,1920,1080,1').digest('hex').slice(0, 16)
 
 function setup() {
-  const main = new mocks.Window()
+  const main = new FakeBrowserWindow()
   main.bounds = { x: 500, y: 200, width: 450, height: 600 }
   const manager = setupCaptionWindowManager({ mainWindow: main as never, serverChannel: {} as never, i18n: {} as never })
   return { main, manager }

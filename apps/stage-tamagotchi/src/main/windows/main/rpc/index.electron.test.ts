@@ -20,32 +20,14 @@ vi.mock('@moeru/eventa', async (importOriginal) => {
 })
 
 vi.mock('electron', async () => {
-  const { EventEmitter } = await import('node:events')
-  return {
-    app: { isReady: () => true, commandLine: { getSwitchValue: () => '' } },
-    ipcMain: new EventEmitter(),
-    BrowserWindow: class extends EventEmitter {
-      private destroyed = false
-      private contents = { isDestroyed: () => this.destroyed, send: vi.fn(), openDevTools: vi.fn() }
-      bounds = { x: 0, y: 25, width: 1440, height: 875 }
-
-      isDestroyed() {
-        return this.destroyed
-      }
-
-      get webContents() {
-        return this.contents
-      }
-
-      getBounds = vi.fn(() => ({ ...this.bounds }))
-      setBounds = vi.fn()
-
-      close() {
-        this.destroyed = true
-        this.emit('closed')
-      }
-    },
+  const host = (await import('../../../libs/electron/testing/electron-host')).createElectronHost()
+  /** Opens every window over the work area of a 1440×900 display, whatever bounds it asks for. */
+  class WorkAreaWindow extends host.BrowserWindow {
+    constructor() {
+      super({ x: 0, y: 25, width: 1440, height: 875 })
+    }
   }
+  return { ...host, BrowserWindow: WorkAreaWindow }
 })
 
 vi.mock('../../shared/window', () => ({ setupBaseWindowElectronInvokes: vi.fn() }))

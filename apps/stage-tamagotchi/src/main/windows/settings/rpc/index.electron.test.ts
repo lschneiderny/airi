@@ -21,30 +21,16 @@ vi.mock('@moeru/eventa', async (importOriginal) => {
 })
 
 vi.mock('electron', async () => {
-  const { EventEmitter } = await import('node:events')
-  return {
-    app: { isReady: () => true, commandLine: { getSwitchValue: () => '' } },
-    ipcMain: new EventEmitter(),
-    BrowserWindow: class extends EventEmitter {
-      private destroyed = false
-      private contents = { isDestroyed: () => this.destroyed, send: vi.fn() }
-
-      isDestroyed() {
-        return this.destroyed
-      }
-
-      get webContents() {
-        if (this.destroyed)
-          throw new TypeError('Object has been destroyed')
-        return this.contents
-      }
-
-      close() {
-        this.destroyed = true
-        this.emit('closed')
-      }
-    },
+  const host = (await import('../../../libs/electron/testing/electron-host')).createElectronHost()
+  /** Throws when a destroyed window's `webContents` is read, as Electron does. */
+  class DestroyableWindow extends host.BrowserWindow {
+    override get webContents() {
+      if (this.isDestroyed())
+        throw new TypeError('Object has been destroyed')
+      return super.webContents
+    }
   }
+  return { ...host, BrowserWindow: DestroyableWindow }
 })
 
 vi.mock('../../shared/window', () => ({ setupBaseWindowElectronInvokes: vi.fn() }))
