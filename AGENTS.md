@@ -28,7 +28,7 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 - Prefer classes for runtime/browser APIs and substantial stateful business modules with lifecycle or domain ownership. Prefer functions for pure transformations/local helpers.
 - Use Valibot schemas near consumers. Use `errorMessageFrom(error)` from `@moeru/std`, with `?? 'fallback'` when needed. Prefer other `@moeru/std` error patterns.
 - Use `date-fns` for date and time code, with `@date-fns/utc` for UTC values and `@date-fns/tz` for named time zones, added through the pnpm catalog. Ask before researching or adding another date library. Render-loop clocks and `performance.now()` durations are not date code.
-- Settings/devtools pages need `<route lang="yaml"> meta: layout: settings </route>`. Register routes and icons in both settings layouts: `packages/stage-layouts/src/layouts/settings.vue` and `apps/stage-tamagotchi/src/renderer/layouts/settings.vue`.
+- Settings and devtools pages need `<route lang="yaml"> meta: layout: settings </route>`.
 - Keep pure orchestration outside Vue/store integration.
 - Every state a user or the character can enter needs a way out and a way to see it: enable and disable, start and stop, show and hide. A one-way door is a bug.
 - Reuse existing animations in `apps/stage-tamagotchi/src/renderer/styles` before adding new ones.
