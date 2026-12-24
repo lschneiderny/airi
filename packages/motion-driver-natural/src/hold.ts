@@ -3,7 +3,7 @@ import type { ExpressionPerformanceSettings, PerformanceEmotion } from '@proj-ai
 import type { HeldSpec } from './emotions'
 import type { Vec3 } from './posture'
 
-import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 
 import { naturalEmotions } from './emotions'
 
@@ -94,7 +94,7 @@ export class NaturalHoldLayer {
   /** Persisted values are an input boundary: malformed entries use the default 1. */
   setStrengths(record: Partial<Record<PerformanceEmotion, number>>) {
     this.strengths = {}
-    for (const emotion of ['happy', 'sad', 'angry', 'surprised', 'think', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy', 'neutral'] as const) {
+    for (const emotion of PERFORMANCE_EMOTIONS) {
       const value = record[emotion]
       this.strengths[emotion] = Number.isFinite(value)
         ? Math.max(0, Math.min(2, value ?? 1))
