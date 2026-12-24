@@ -241,7 +241,7 @@ const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yam
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads.
  */
-const fileGuards: readonly { files: RegExp, test: string }[] = [
+export const fileGuards: readonly { files: RegExp, test: string }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
