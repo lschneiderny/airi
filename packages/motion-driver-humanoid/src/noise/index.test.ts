@@ -128,3 +128,41 @@ describe('gaussian draws and activity gate', () => {
     expect(active / 12000).toBeGreaterThan(0.05)
   })
 })
+
+// Known vectors taken from the code as it ships: a changed number changes the performer's motion for that seed.
+const DERIVED_SEEDS: Record<number, readonly number[]> = {
+  0: [2462723854, 1020716019, 454327756],
+  1: [920564995, 314344336, 697614773],
+  42: [3856264912, 3549116748, 1397300444],
+  4294967295: [996586154, 3352757786, 3834300474],
+}
+const FIRST_GAUSSIANS: Record<number, readonly number[]> = {
+  0: [0.7871846599200555, 0.43143961704601397, -1.0777012643800048],
+  1: [1.4043387784152637, 1.2157546192705377, -0.5103768768108126],
+  42: [-1.2848381576290195, -0.9453528099747296, -0.6112802846514629],
+  4294967295: [0.7904166437532407, 1.4889551557314555, -1.873642980929904],
+}
+
+const SEEDS = [0, 1, 42, 4294967295]
+
+/** Applies `read` to each pinned seed, keyed by seed like the tables. */
+function bySeed<T>(read: (seed: number) => T): Record<number, T> {
+  return Object.fromEntries(SEEDS.map(seed => [seed, read(seed)]))
+}
+
+function firstThree(draw: () => number) {
+  return [draw(), draw(), draw()]
+}
+
+describe('seed derivation and gaussian known vectors', () => {
+  it('derives the known stream seeds', () => {
+    expect(bySeed(seed => [0, 1, 2].map(index => deriveSeed(seed, index)))).toEqual(DERIVED_SEEDS)
+  })
+
+  it('draws the known gaussians', () => {
+    expect(bySeed((seed) => {
+      const random = createRandomStream(seed)
+      return firstThree(() => gaussian(random))
+    })).toEqual(FIRST_GAUSSIANS)
+  })
+})
