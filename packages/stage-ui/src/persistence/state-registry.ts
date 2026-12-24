@@ -1292,7 +1292,7 @@ export const stateRegistry = defineStateRegistry([
   },
   {
     id: 'characters',
-    owner: 'useCharacterStore',
+    owner: 'useCharacterStore (the character library, stores/characters.ts)',
     writers: ['packages/stage-ui/src/models/characters.ts'],
     tier: 4,
     locations: [
