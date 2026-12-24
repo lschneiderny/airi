@@ -58,7 +58,8 @@ import { useCharacterBehaviorSettings } from '../../features/character-behavior/
 import { localLogicalDayKey, useSituationInnerState } from '../../features/situation/inner-state'
 import { foregroundReadPolicyKey, useSituationSettings } from '../../features/situation/settings'
 import { createThreadExtractor } from '../../features/situation/thread-extraction'
-import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent } from '../../services/speech/bus'
+import { getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent } from '../../services/speech/bus'
+import { chatComposerActivityChangedEvent, COMPOSER_REPORT_EXPIRY_MS } from '../../services/speech/composer-activity'
 import { bridgeSituationToCharacter } from '../character-state/situation-bridge'
 import { useCharacterNotebookStore } from '../character/notebook'
 import { useCharacterStateObservabilityStore } from '../devtools/character-state-observability'
@@ -90,8 +91,6 @@ export const GATE_INTERVAL_MS = 2_000
 
 /** A composer that reported writing within this time counts as the user typing. */
 export const COMPOSER_INPUT_RECENT_MS = 10_000
-/** A composer report expires this long after it arrived, so a closed window cannot hold the gate forever. */
-export const COMPOSER_REPORT_EXPIRY_MS = 15_000
 
 /**
  * How many notify topics the leader remembers after they entered the situation.
