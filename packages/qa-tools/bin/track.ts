@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { sampleHost } from '../src/host-quiet/wait'
 import { formatSkipped } from '../src/perf/format'
 import { defaultGit } from '../src/track/accepted-costs'
@@ -46,16 +47,7 @@ function trackHost(signal: AbortSignal): TrackHost {
       await execFileAsync('notify-send', ['--app-name=AIRI', title, body])
     },
     now: () => Date.now(),
-    pidAlive: (pid) => {
-      try {
-        process.kill(pid, 0)
-        return true
-      }
-      catch (error) {
-        // EPERM: the pid exists under another user.
-        return error instanceof Error && 'code' in error && error.code === 'EPERM'
-      }
-    },
+    pidAlive: processAlive,
     print,
     log: line => note(line),
   }

@@ -2,6 +2,17 @@ import process from 'node:process'
 
 import { capture } from './exec'
 
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return error instanceof Error && 'code' in error && error.code === 'EPERM'
+  }
+}
+
 export interface ProcessInfo {
   pid: number
   ppid: number
