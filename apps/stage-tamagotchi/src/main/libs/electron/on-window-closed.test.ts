@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { onWindowClosed } from './on-window-closed'
+import { emitAppBeforeQuit } from '../bootkit/lifecycle'
+import { onWindowClosed, onWindowClosedOrAppQuit } from './on-window-closed'
 
 describe('onWindowClosed', () => {
   it('runs the callbacks of a window in registration order through one closed listener', () => {
@@ -69,5 +70,28 @@ describe('onWindowClosed', () => {
 
     expect(thrown).toBeInstanceOf(AggregateError)
     expect((thrown as AggregateError).errors).toEqual(failures)
+  })
+})
+
+describe('onWindowClosedOrAppQuit', () => {
+  it('runs dispose at quit and again at close, and drops the quit hook at close', async () => {
+    const quitFirst = new EventEmitter()
+    const disposeQuitFirst = vi.fn()
+    onWindowClosedOrAppQuit(quitFirst, disposeQuitFirst)
+    await emitAppBeforeQuit()
+    expect(disposeQuitFirst).toHaveBeenCalledTimes(1)
+    quitFirst.emit('closed')
+    expect(disposeQuitFirst).toHaveBeenCalledTimes(2)
+
+    const closeFirst = new EventEmitter()
+    const disposeCloseFirst = vi.fn()
+    onWindowClosedOrAppQuit(closeFirst, disposeCloseFirst)
+    closeFirst.emit('closed')
+    expect(disposeCloseFirst).toHaveBeenCalledTimes(1)
+
+    // A second quit reaches neither closed window: both hooks left the quit list at close.
+    await emitAppBeforeQuit()
+    expect(disposeQuitFirst).toHaveBeenCalledTimes(2)
+    expect(disposeCloseFirst).toHaveBeenCalledTimes(1)
   })
 })

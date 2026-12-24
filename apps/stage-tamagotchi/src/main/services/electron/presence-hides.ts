@@ -11,7 +11,7 @@ import { isBlockedApp, labelFromExe } from '@proj-airi/stage-shared/situation'
 
 import { presenceHidesAdd, presenceHidesChanged, presenceHidesGet, presenceHidesRemove, presenceInstalledAppsList } from '../../../shared/eventa'
 import { onAppBeforeQuit } from '../../libs/bootkit/lifecycle'
-import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { onWindowClosedOrAppQuit } from '../../libs/electron/on-window-closed'
 import { installedAppName, listInstalledApps } from './installed-apps'
 
 /** What a foreground read knows about the app in front. Only `sample` ever crosses IPC. */
@@ -249,9 +249,5 @@ export function createPresenceHidesService(params: { context: ReturnType<typeof 
     for (const off of offs.splice(0))
       off()
   }
-  const offBeforeQuit = onAppBeforeQuit(dispose)
-  onWindowClosed(params.window, () => {
-    dispose()
-    offBeforeQuit()
-  })
+  onWindowClosedOrAppQuit(params.window, dispose)
 }

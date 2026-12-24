@@ -10,8 +10,7 @@ import { HostReasons, idleAdvances, resolveHostCapabilities } from '@proj-airi/s
 import { app } from 'electron'
 
 import { resolveIsWayland } from '../../app/ozone'
-import { onAppBeforeQuit } from '../../libs/bootkit/lifecycle'
-import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { onWindowClosedOrAppQuit } from '../../libs/electron/on-window-closed'
 import { hasLinuxClickThroughToggle } from '../linux-desktop/detect'
 
 type EventaContext = ReturnType<typeof createContext>['context']
@@ -170,9 +169,5 @@ export function createHostCapabilitiesService(params: { context: EventaContext, 
     offAudio()
     contexts.delete(params.context)
   }
-  const offBeforeQuit = onAppBeforeQuit(dispose)
-  onWindowClosed(params.window, () => {
-    dispose()
-    offBeforeQuit()
-  })
+  onWindowClosedOrAppQuit(params.window, dispose)
 }

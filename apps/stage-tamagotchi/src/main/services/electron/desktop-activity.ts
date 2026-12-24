@@ -6,8 +6,7 @@ import { HostReasons } from '@proj-airi/stage-shared/host-capabilities'
 import { powerMonitor } from 'electron'
 
 import { electron } from '../../../shared/eventa'
-import { onAppBeforeQuit } from '../../libs/bootkit/lifecycle'
-import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { onWindowClosedOrAppQuit } from '../../libs/electron/on-window-closed'
 import { getCurrentHostCapabilities, recordWaylandIdleSample } from './host-capabilities'
 
 /**
@@ -40,9 +39,5 @@ export function createDesktopActivityService(params: { context: ReturnType<typeo
     return null
   })
 
-  const offBeforeQuit = onAppBeforeQuit(offGetSystemIdleTime)
-  onWindowClosed(params.window, () => {
-    offGetSystemIdleTime()
-    offBeforeQuit()
-  })
+  onWindowClosedOrAppQuit(params.window, offGetSystemIdleTime)
 }
