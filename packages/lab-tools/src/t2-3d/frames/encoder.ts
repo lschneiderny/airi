@@ -29,7 +29,7 @@ export function findClipEncoder(
   return codec ? { kind: 'ready', ffmpeg, codec } : { kind: 'no-encoder', ffmpeg }
 }
 
-/** How an ffmpeg encode ended: its exit code, and the first error of its spawn or its input pipe, or null. */
+/** How an ffmpeg encode ended: its exit code, and the first error of its input pipe or of the child's `error` event, or null. */
 export interface RawFrameEncoderExit {
   readonly code: number | null
   readonly error: Error | null
@@ -44,7 +44,7 @@ export interface RawFrameEncoder {
   write: (rgb: Uint8Array) => Promise<void>
   /** Ends the input and waits for ffmpeg and its input pipe to close. It never rejects for a pipe error. */
   close: () => Promise<RawFrameEncoderExit>
-  /** Whether the spawn or the input pipe has failed or ffmpeg has exited, so the caller stops drawing. */
+  /** Whether the input pipe or the child has emitted `error`, or ffmpeg has exited, so the caller stops drawing. */
   readonly broken: boolean
 }
 
@@ -55,7 +55,8 @@ export function openRawFrameEncoder(ffmpeg: string, codec: ClipCodec, out: strin
   let error: Error | null = null
   let exited = false
   const broken = () => error !== null || exited
-  // A pipe that breaks when ffmpeg exits early, or a failed spawn, is kept and reported with the exit code.
+  // The first error of a pipe that breaks when ffmpeg exits early, or of the child's `error` event for a spawn that
+  // fails after it started, such as a missing executable, is kept and reported with the exit code.
   const keepFirstError = (cause: Error) => {
     error ??= cause
   }
