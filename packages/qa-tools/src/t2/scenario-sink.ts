@@ -1,5 +1,4 @@
 import type { MindStageHandle, MindStep } from '@proj-airi/character-mind'
-import type { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
 import type { NaturalTouchGesture } from '@proj-airi/motion-driver-natural/frame-types'
 import type { IdleBehaviourKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
@@ -106,10 +105,6 @@ export interface ScenarioSinkOptions {
   simHz: number
   catalog: CatalogEntry[]
   createHost: (context: ScenarioHostContext) => ScenarioHost
-  /** Emotion table seam of the Natural controller, for scorer mutation runs. @default naturalEmotions */
-  emotionTable?: typeof naturalEmotions
-  /** Receives every touch the stage's classifier reports from `pointer` events, at the sim time it fired. */
-  onTouch?: (touch: NaturalTouchGesture, simTime: number) => void
   /** Liveliness gates only: refuse any non-idle frame from this scored-window start. */
   idleAfterSeconds?: number
   /** The character's pep, 0 to 1. @default 0, the calm default every scenario gate runs */
@@ -145,7 +140,7 @@ function createSimTimers(levelName: string) {
 }
 
 /**
- * Runs one motion scenario through the stage pipeline shared by T1 and T2: the performance conductor
+ * Runs one motion scenario through the stage pipeline: the performance conductor
  * (decider, hold lease), the hold performer, and the Natural controller behind its adapter, each fresh per call.
  * The level only supplies the model and one frame (`ScenarioHost`). Equal scenarios give byte-identical traces.
  *
@@ -256,7 +251,7 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
     let energy = 0.5
     let cursor: { x: number, y: number } | null = null
     const cursorAttention = scenario.settings?.cursorAttention ?? true
-    // No placement or chat signal until the scenario's own events supply one, as the T3 bridge pins them.
+    // Placement and chat stay null until the scenario's own events set them.
     let placement: Live2DNaturalMotionAttention['placement'] = null
     let chat: Live2DNaturalMotionAttention['chat'] = null
     const speeches = new Map<string, { start: number, end: number, level: Float64Array }>()
@@ -270,7 +265,6 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
     // Like the stage, the sink reports each touch to the conductor, and the scene performs the mind's reaction.
     const applyTouch = (events: NaturalTouchGesture[]) => {
       for (const touch of events) {
-        options.onTouch?.(touch, simTime)
         if (touch.kind === 'poke')
           conductor.touch({ gesture: 'poke', region: touch.region, point: headHand(touch) })
         else if (touch.kind === 'pet-start')
@@ -302,7 +296,7 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       placement,
       chat,
       pet,
-    }), undefined, undefined, { seed: scenario.seed, home, emotionTable: options.emotionTable })
+    }), undefined, undefined, { seed: scenario.seed, home })
     adapter.setPerformanceSettings(settings)
     performer = adapter
     if (mindHost && mindRun) {
