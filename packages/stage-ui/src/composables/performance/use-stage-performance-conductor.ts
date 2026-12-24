@@ -32,6 +32,7 @@ import { useCharacterBehaviorSettings } from '../../features/character-behavior/
 import { usePerformanceRuntimeState } from '../../features/performance/runtime-state'
 import { useExpressionPerformanceSettings } from '../../features/performance/settings'
 import { useStageExpressionCatalogStore } from '../../stores/stage-expression-catalog'
+import { localHourOf } from '../../utils/local-calendar'
 import { StageDecider } from './stage-decider'
 import { activeExpressionsOf, resolveExpressionName, toExposedActions, toExposedExpressions, useStageTools } from './stage-tools'
 
@@ -799,7 +800,7 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
     const now = new Date()
     const habits = options.idleHabits?.()
     conductor.idleDrive({
-      ...idleDriveOf(options.characterReading?.() ?? null, now.getTime(), now.getHours() + now.getMinutes() / 60),
+      ...idleDriveOf(options.characterReading?.() ?? null, now.getTime(), localHourOf(now.getTime())),
       // The scene narrows this, and the user's setting turns the drive off.
       rate: 1,
       ...habits && { habits },

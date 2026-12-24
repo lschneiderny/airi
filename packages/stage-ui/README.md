@@ -252,6 +252,12 @@ The session list displays and sorts by the latest valid user or assistant messag
 Sessions without dated conversation messages use their creation time. Loading messages updates the list from the stored history.
 Saving or synchronizing a session does not change its displayed activity time unless its messages change.
 
+## Local calendar
+
+`utils/local-calendar.ts` turns an instant into what it reads on the host's wall clock: the hour with the minutes as a fraction, the minute of the day, the day number, and the logical day, which rolls over at 04:00 local time. For the logical day it gives the key, the start, the end of the next logical day, and the `AdvanceContext` that the character-state calls take. Each function takes epoch milliseconds and reads no clock.
+
+Use it for any of these readings of an instant in this package. The rules in `@proj-airi/stage-shared` take calendar parts or wall minutes and read no time zone, so they do not use it.
+
 ## Chat bursts and wordless replies
 
 An assistant message with break slices renders one bubble per run of slices between breaks; a leading, repeated, or trailing break adds no empty bubble. While the message streams, a bubble after a break appears `seconds` after that break slice arrived. The schedule keeps running after generation ends, so later bubbles of a short reply still appear on time. A message that is already complete when the history mounts, for example after a reload or a session switch, shows every bubble at once. A window that shows another renderer's reply, such as the Chat window, receives the whole reply with its break slices after each change (`assistant-progress` on the context channel), so the bubbles of a streaming reply follow the same schedule there. That window keys the stream with the context's `assistantMessageId` and keeps it in view until the session refresh loads the stored reply, so the stored reply takes over the same history item and its pending bubbles still wait. Copy still joins the text with blank lines.

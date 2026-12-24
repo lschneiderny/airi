@@ -1,18 +1,18 @@
 import type { ChatHookRegistry } from '@proj-airi/core-agent'
-import type { AdvanceContext, CharacterEvent, CharacterProfile, CharacterReading, CharacterStateRecordV1 } from '@proj-airi/stage-shared/character-state'
+import type { CharacterEvent, CharacterProfile, CharacterReading, CharacterStateRecordV1 } from '@proj-airi/stage-shared/character-state'
 import type { CharacterPacingMemory } from '@proj-airi/stage-shared/situation'
 
 import { errorMessageFrom } from '@moeru/std'
 import { advance, applyEvent, CharacterProfileSchema, DEFAULT_CHARACTER_PROFILE, initialCharacterState, migrateCharacterState, moodCueBody, parseMoodCue, readCharacter } from '@proj-airi/stage-shared/character-state'
-import { LOGICAL_DAY_ROLLOVER_HOUR, repeatsHeldTitle } from '@proj-airi/stage-shared/situation'
+import { repeatsHeldTitle } from '@proj-airi/stage-shared/situation'
 import { isEqual } from 'es-toolkit'
 import { defineStore } from 'pinia'
 import { safeParse } from 'valibot'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { characterStateRepo } from '../database/repos/character-state.repo'
-import { localLogicalDayKey } from '../features/situation/inner-state'
 import { onPageHide } from '../libs/page-hide'
+import { characterStateContext } from '../utils/local-calendar'
 import { useAiriCardStore } from './modules/airi-card'
 
 /**
@@ -52,16 +52,7 @@ export type CharacterStateForgetTarget = string | 'everything'
 
 const EMPTY_SNAPSHOT: CharacterStateSnapshot = { cardId: null, reading: null, revision: 0, updatedAtMs: 0 }
 
-/** The start (04:00 rollover) of the logical day containing `ms`, in the host's local time zone. */
-export function localLogicalDayStart(ms: number): number {
-  const [year, month, day] = localLogicalDayKey(ms).split('-').map(Number)
-  return new Date(year, month - 1, day, LOGICAL_DAY_ROLLOVER_HOUR).getTime()
-}
-
-/** The time inputs of the pure character-state calls at `nowMs`, with the situation store's 04:00 logical day. */
-export function characterStateContext(nowMs: number): AdvanceContext {
-  return { nowMs, logicalDayKeyOf: localLogicalDayKey, logicalDayStartOf: localLogicalDayStart }
-}
+export { characterStateContext, localLogicalDayStart } from '../utils/local-calendar'
 
 /**
  * The character profile a card field `extensions.airi.modules.character` holds: the value, walking baseline and idle habits included,

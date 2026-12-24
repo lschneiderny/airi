@@ -95,6 +95,7 @@ import { useSettingsStageModel } from '../../stores/settings/stage-model'
 import { useSituationStore } from '../../stores/situation'
 import { useSpeechOutputControlStore } from '../../stores/speech-output-control'
 import { useVoiceStore } from '../../stores/voice'
+import { localDayNumber, localHourOf } from '../../utils/local-calendar'
 import { chatActivityFrom } from './chat-activity'
 
 const props = withDefaults(defineProps<{
@@ -754,12 +755,12 @@ function activeOccasions() {
   if (naturalPerformanceOverride.occasionOverride !== null)
     return naturalPerformanceOverride.occasionOverride
   const now = new Date()
-  const localHour = now.getHours() + now.getMinutes() / 60
+  const localHour = localHourOf(now.getTime())
   const drive = idleDriveOf(characterReading(), now.getTime(), localHour)
   const resolved = resolveOccasions({
     nowMs: now.getTime(),
     localHour,
-    localDay: Math.floor((now.getTime() - now.getTimezoneOffset() * 60_000) / 86_400_000),
+    localDay: localDayNumber(now.getTime()),
     present: !performance.value.away,
     sleepiness: drive.sleepiness,
     solitude: drive.solitude,

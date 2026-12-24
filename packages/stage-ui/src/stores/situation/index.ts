@@ -36,7 +36,6 @@ import {
   initialSituationState,
   initialUrgeMemory,
   isSourceInNamespace,
-  LOGICAL_DAY_ROLLOVER_HOUR,
   markShown,
   markAddressed as markSituationAddressed,
   notifyTopicKey,
@@ -55,11 +54,12 @@ import { defineStore } from 'pinia'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
-import { localLogicalDayKey, useSituationInnerState } from '../../features/situation/inner-state'
+import { useSituationInnerState } from '../../features/situation/inner-state'
 import { foregroundReadPolicySources, useSituationSettings } from '../../features/situation/settings'
 import { createThreadExtractor } from '../../features/situation/thread-extraction'
 import { getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent } from '../../services/speech/bus'
 import { chatComposerActivityChangedEvent, COMPOSER_REPORT_EXPIRY_MS } from '../../services/speech/composer-activity'
+import { localLogicalDayKey, localMinuteOfDay, nextLogicalDayEnd } from '../../utils/local-calendar'
 import { bridgeSituationToCharacter } from '../character-state/situation-bridge'
 import { useCharacterNotebookStore } from '../character/notebook'
 import { useCharacterStateObservabilityStore } from '../devtools/character-state-observability'
@@ -106,21 +106,10 @@ const MIND_GONE_ERROR = 'The character mind that held the request is gone'
 
 /** The local calendar position of `nowMs` in this host's time zone, for rituals and the logical day. */
 function localTimeFor(nowMs: number): GateLocalTime {
-  const date = new Date(nowMs)
   return {
     dayKey: localLogicalDayKey(nowMs),
-    minuteOfDay: date.getHours() * 60 + date.getMinutes(),
+    minuteOfDay: localMinuteOfDay(nowMs),
   }
-}
-
-/**
- * The end of the logical day after the one of `nowMs`, in this host's time zone: the latest a new thread may expire.
- * The current day's own end would cut off the follow-ups of a late-night chat, which ripen after its rollover.
- */
-function nextLogicalDayEndsAtMs(nowMs: number): number {
-  const [year, month, day] = localLogicalDayKey(nowMs).split('-').map(Number)
-  // Logical day `day` ends at the rollover on calendar day `day + 1`, so the next logical day ends on `day + 2`.
-  return new Date(year, month - 1, day + 2, LOGICAL_DAY_ROLLOVER_HOUR).getTime()
 }
 
 /** Thread topics are consumed only when a gate turn about them is observed speaking, never when addressed. */
@@ -885,7 +874,9 @@ export const useSituationStore = defineStore('situation', () => {
         if (!active || !isStageSession(sessionId))
           return
         const nowMs = Date.now()
-        threadLedger.add(drafts, sessionId, nowMs, nextLogicalDayEndsAtMs(nowMs))
+        // A new thread may live until the end of the next logical day. The current day's own end would cut off the
+        // follow-ups of a late-night chat, which ripen after its rollover.
+        threadLedger.add(drafts, sessionId, nowMs, nextLogicalDayEnd(nowMs))
         // Publishes the new threads to the inspector and saves them with the social memory.
         publishGateState()
       },

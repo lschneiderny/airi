@@ -1,34 +1,6 @@
-import { LOGICAL_DAY_ROLLOVER_HOUR } from '@proj-airi/stage-shared/situation'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { localLogicalDayKey } from '../features/situation/inner-state'
-import { characterStateContext, localLogicalDayStart } from '../stores/character-state'
-
-// These four readings have no export yet. Each function holds today's expression, copied exactly from its site.
-
-// `components/scenes/Stage.vue` (occasions) and `composables/performance/use-stage-performance-conductor.ts` (idle drive).
-function localHourOf(ms: number): number {
-  const now = new Date(ms)
-  return now.getHours() + now.getMinutes() / 60
-}
-
-// `stores/situation/index.ts`, `localTimeFor`.
-function localMinuteOfDay(ms: number): number {
-  const date = new Date(ms)
-  return date.getHours() * 60 + date.getMinutes()
-}
-
-// `components/scenes/Stage.vue` (occasions).
-function localDayNumber(ms: number): number {
-  const now = new Date(ms)
-  return Math.floor((now.getTime() - now.getTimezoneOffset() * 60_000) / 86_400_000)
-}
-
-// `stores/situation/index.ts`, `nextLogicalDayEndsAtMs`.
-function nextLogicalDayEnd(nowMs: number): number {
-  const [year, month, day] = localLogicalDayKey(nowMs).split('-').map(Number)
-  return new Date(year, month - 1, day + 2, LOGICAL_DAY_ROLLOVER_HOUR).getTime()
-}
+import { characterStateContext, localDayNumber, localHourOf, localLogicalDayKey, localLogicalDayStart, localMinuteOfDay, nextLogicalDayEnd } from './local-calendar'
 
 /** The readings of one instant. Times are written in the zone's local offset, so each reads as the wall clock. */
 interface Pin {
