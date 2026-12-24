@@ -399,6 +399,27 @@ registers the result, the headless runner of `@proj-airi/qa-tools` composes
 from it, and `qa:stage capture` refuses with `stage-composition-mismatch` when
 the scene reports any other list.
 
+`MMDStageAssembly` (`./composables/mmd/stage-assembly`) builds the motion parts
+of an MMD stage for one loaded model, in this order: the `MMDBody`, the library
+pose and rig, the trace sampler and its one body event listener, the composed
+stages, and last the host's pipeline through `animator.bind`. The headless
+runner constructs one; the MMD scene still builds the same parts itself in
+`MMD.vue`. It owns the
+bodies of the `natural` and `motion-trace` stages, which call the host's
+closures, the library acts (`attachLibrary`), and library travel
+(`syncLibraryTravel`, which reports each change through `walks`). A host, the
+caller that mounts the stage, keeps the stage performer with its `load()` and
+`unload()`, the Natural adapter, the mixer and its clips, physics, and the
+construction of its pipeline. Every member of the inputs object is required: a
+host without a stage, a step or library travel writes `undefined`, an empty
+closure or `null`. The members marked with an issue 649 number are inputs the
+scene and the headless runner feed differently. `frame(clock)` runs the slots
+of `MMD_STAGE_FRAME_ORDER`: `direct` (the director), the host's `directed`,
+`answer-errands` (Natural's idle errands), the host's `answered` and
+`before-step`, and `step`, which reads the host's layer clip and steps its pipeline once. The
+first four are skipped when `directorMs` is null. `MMDStageHostSteps` is
+derived from the list, so a new host slot is a required key of every host.
+
 Classic gaze is a pose stage: it composes head and eye aim with the clean
 clip rotation before solvers and physics, rather than replacing VMD rotation
 with a rest-relative gaze override.

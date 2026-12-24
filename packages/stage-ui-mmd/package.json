@@ -34,6 +34,7 @@
     "./composables/mmd/rig": "./src/composables/mmd/rig/index.ts",
     "./composables/mmd/scene-frame-meter": "./src/composables/mmd/scene-frame-meter.ts",
     "./composables/mmd/secondary": "./src/composables/mmd/secondary/index.ts",
+    "./composables/mmd/stage-assembly": "./src/composables/mmd/stage-assembly.ts",
     "./composables/mmd/stage-composition": "./src/composables/mmd/stage-composition.ts",
     "./composables/mmd/stage-performer": "./src/composables/mmd/stage-performer.ts",
     "./composables/mmd/stance": "./src/composables/mmd/stance.ts",

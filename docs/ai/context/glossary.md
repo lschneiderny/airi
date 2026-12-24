@@ -323,6 +323,13 @@ Where each foot of a standing MMD body is anchored on the ground and which way i
 **Not to be confused with:** a [stance](#stance), the body's base pose; and [support](#support), whether the foot carries weight there.
 **Avoid:** "stance" for where the feet stand.
 
+### Frame slot
+
+One named step of a host's frame around the MMD frame pipeline, owned by the [stage assembly](#stage-assembly) or by the host. `MMD_STAGE_FRAME_ORDER` lists the slots in the order `MMDStageAssembly.frame` runs them.
+
+**Code:** `packages/stage-ui-mmd/src/composables/mmd/stage-assembly.ts` `MMD_STAGE_FRAME_ORDER`, `MMDStageFrameSlot`, `MMDStageHostSteps`.
+**Not to be confused with:** a pipeline stage (`MMDFrameStage`), which runs inside the `step` slot; a frame step of the QA glossary, which is a timed step; and an expression slot or a stance slot.
+
 ### Garment
 
 One piece of simulated geometry of the [body model](#body-model) that hangs from the hips or the spine: a skirt, a coat, a cape, a bow. Simulated chains that hang from the same bone are one garment when a triangle of the mesh ties them, or when that bone is not the hips or a spine bone. The model keeps its bones, the canonical bone it hangs from, and its rest shape. The arm guard does not treat a garment as an obstacle; the resting arm keeps clear of it within bounds, and the simulator moves it. A free-swinging garment that still holds the resting arm within those bounds is pinched.
@@ -857,6 +864,13 @@ A mounted renderer that the character mind's host attaches: the Live2D, MMD, or 
 **Not to be confused with:** a [stage host](#stage-host), the Electron window mode; a [stage item](#stage-item); and the [performer](#performer), the renderer-side module a stage runs.
 **Avoid:** "scene" for a stage, because a [scene session](#scene-session) is a chat bound to an external scene. Code names such as `StagePerformanceScene` still use the word; see [Conflicting usages](#conflicting-usages).
 
+### Stage assembly
+
+The module that builds the motion parts of an MMD [stage](#stage) for one loaded model (the body, the library pose and rig, the trace sampler, the composed pipeline stages) and runs the shared section of each frame in the order of its [frame slots](#frame-slot). The headless runner constructs one and hands it its inputs; the MMD scene still builds the same parts itself in `MMD.vue`. A host builds its own frame pipeline, Natural adapter and stage performer.
+
+**Code:** `packages/stage-ui-mmd/src/composables/mmd/stage-assembly.ts` `MMDStageAssembly`, `MMDStageAssemblyInputs`, `managedAnimator`.
+**Not to be confused with:** stage composition (`composeMMDStages`), which orders the stages inside one pipeline step; and the [performer](#performer) `MMDStagePerformer`, which steps the director, Natural and the body.
+
 ### Stage contract
 
 The register-neutral part of the system prompt that tells the model how to drive the stage: the ACT cue syntax and emotion list, the MOOD cue, the emoji restriction, and the reply shape. It renders without reading locale or application state and composes after the formatting rules and the character card.
@@ -1006,7 +1020,7 @@ A generator's hand-tuned constants stay as they are until it reaches the top of 
 - **Clip.** MMD animation clips (`ClipKind`), speech clips (`SpeechClip`), audio playback clips (`PlaybackClip` in `packages/pipelines-audio/src/playback.ts`), the internal timeline of an idle activity in `NaturalIdleActivities`, and the [change clip](#change-clip) a pull request carries all use "clip".
 - **Live2D clip.** The Live2D code also says "clip" for the playback of an SDK motion group: `getClipOwnedIds` in `packages/stage-ui-live2d/src/composables/live2d/motion-manager.ts` and `clipResidual` in `packages/stage-ui-live2d/src/composables/live2d/natural-motion-adapter.ts`. That is not the glossary Clip, which is an imported MMD animation.
 - **Presence.** The ADR title "situational presence" names the whole feature, while the code's `PresenceState` is only the user's here, idle, away, or unknown reading. The presence bubble and the presence notice are separate UI features.
-- **Host.** "Host" means the platform and desktop session in `HostCapabilities` (`HostId`), the Electron window mode in `StageHostMode`, and a settings-panel injection in `packages/stage-ui/src/components/scenarios/settings/model-settings/desktop-stage.ts` (`DesktopStageHost`).
+- **Host.** "Host" means the platform and desktop session in `HostCapabilities` (`HostId`), the Electron window mode in `StageHostMode`, a settings-panel injection in `packages/stage-ui/src/components/scenarios/settings/model-settings/desktop-stage.ts` (`DesktopStageHost`), and the caller that mounts an MMD stage, the scene or the headless runner (`MMDHostWorld`, `MMDHostStageId`, the stage assembly's inputs).
 - **Classic.** "Classic" names the MMD motion driver (`MMDMotionDriver` value `'classic'`), and the Stage host entry and the [full-screen stage ADR](../adr/2026-10-31-fullscreen-stage-and-locomotion.md) also call the `window` stage host "the classic window".
 - **Gesture.** An MMD clip kind (`ClipKind` and `BodyActionKind` value `'gesture'`), Natural's emotion gestures (`GestureKind` in `packages/motion-driver-natural/src/emotions.ts`), and the gesture field of an ACT cue are three different things.
 - **Presence bubble.** The [presence bubble ADR](../adr/2026-09-24-presence-bubble-in-canvas.md) describes an unread state shown after a turn ends with the chat window hidden. In the code, only the devtools override in `useSettingsPresenceBubble` sets `unreadCount`; the real state shows thinking only.
