@@ -11,7 +11,6 @@ import { existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync 
 import { cpus, homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
@@ -20,6 +19,7 @@ import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { worktreePath } from '../../../scripts/dev-tools/wt-plan'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
+import { CostUsageError, parseCostCommand } from '../src/cost/check'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
 import { releaseCostLock, tryCostLock } from '../src/cost/lock'
 import { machineLabel, renderCostProfile, renderCostReport } from '../src/cost/report'
@@ -40,8 +40,6 @@ const RECIPE = { scenarios: ['idle-scripted', 'speak', 'walk'], seed: 1, seconds
 const ORDER = ['base', 'tip', 'tip', 'base'] as const
 const LOCK_WAIT_MS = 15 * 60_000
 
-class UsageError extends Error {}
-
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string) => process.stderr.write(`perf:cost: ${text}\n`)
 
@@ -49,7 +47,7 @@ const dirty = (checkout: string) => git(checkout, ['status', '--porcelain', '--u
 
 function requireClean(checkout: string): void {
   if (dirty(checkout))
-    throw new UsageError('the checkout has uncommitted changes to tracked files; commit or stash them first')
+    throw new CostUsageError('the checkout has uncommitted changes to tracked files; commit or stash them first')
 }
 
 /** The model from the checkout's `.env.qa` or the shell, as one absolute path both sides run. */
@@ -57,7 +55,7 @@ function costModel(checkout: string): CostModel & { readonly path: string } {
   const env: Record<string, string | undefined> = { AIRI_QA_MMD_MODEL: process.env.AIRI_QA_MMD_MODEL }
   loadQaEnv(checkout, env)
   if (!env.AIRI_QA_MMD_MODEL)
-    throw new UsageError('AIRI_QA_MMD_MODEL is not set in .env.qa or the shell')
+    throw new CostUsageError('AIRI_QA_MMD_MODEL is not set in .env.qa or the shell')
   const path = resolve(checkout, env.AIRI_QA_MMD_MODEL)
   const stat = statSync(path)
   return { path, name: basename(path), fingerprint: modelFingerprint({ path, size: stat.size, mtimeMs: stat.mtimeMs }).slice(0, 12) }
@@ -243,39 +241,25 @@ async function check(checkout: string, baseRef: string): Promise<void> {
   }
 }
 
-function parseCostArgs(args: readonly string[]) {
-  try {
-    return parseArgs({ args: [...args], options: { base: { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true })
-  }
-  catch (error) {
-    throw new UsageError(errorMessageFrom(error) ?? 'invalid arguments')
-  }
-}
-
 async function main(): Promise<number> {
   process.once('SIGINT', interrupted)
   process.once('SIGTERM', interrupted)
   const checkout = git(process.env.INIT_CWD ?? process.cwd(), ['rev-parse', '--show-toplevel'])
   try {
-    const { values, positionals } = parseCostArgs(process.argv.slice(2))
-    const [command, ...rest] = positionals
-    if (values.help || command === undefined) {
+    const command = parseCostCommand(process.argv.slice(2))
+    if (command.kind === 'help' || command.kind === 'usage') {
       print(HELP)
-      return values.help ? 0 : 2
+      return command.kind === 'help' ? 0 : 2
     }
-    if (rest.length > 0 || (command !== 'check' && values.base !== undefined))
-      throw new UsageError(`unexpected arguments: ${process.argv.slice(3).join(' ')}`)
-    if (command === 'profile')
+    if (command.kind === 'profile')
       await profile(checkout)
-    else if (command === 'check')
-      await check(checkout, values.base ?? 'origin/main')
     else
-      throw new UsageError(`unknown command ${command}`)
+      await check(checkout, command.base)
     return 0
   }
   catch (error) {
     note(errorMessageFrom(error) ?? 'unknown failure')
-    return error instanceof UsageError ? 2 : 1
+    return error instanceof CostUsageError ? 2 : 1
   }
 }
 
