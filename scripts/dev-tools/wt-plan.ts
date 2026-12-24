@@ -96,7 +96,7 @@ export interface WtArgsError {
 const defaultIdleDays = 14
 
 /**
- * Reads `pnpm wt` arguments the way the command always has: the first token is the command, `--base`, `--branch`
+ * Reads `pnpm wt` arguments: the first token is the command, `--base`, `--branch`
  * and `--days` take the first occurrence and the token after it, the other flags count anywhere, and unknown tokens
  * are ignored.
  */

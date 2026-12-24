@@ -14,7 +14,8 @@ const HASH_OBJECT_BATCH = 100
  * report no runs, never a wrong comparison. Throws when git cannot answer.
  */
 export async function readWorktreeState(cwd: string): Promise<BenchCodeState> {
-  // Untrimmed, because the `git diff HEAD` text is hashed byte for byte.
+  // Untrimmed, because the `git diff HEAD` text is hashed byte for byte. defaultGit's 64 MiB buffer holds the diff of
+  // a large change, which exceeds the 1 MiB `execFile` default.
   const git = (root: string, ...args: string[]) => defaultGit(root)(['--no-optional-locks', ...args])
   // Untracked names and `hash-object` paths are relative to the working directory, so run at the top level.
   const root = (await git(cwd, 'rev-parse', '--show-toplevel')).trim()
