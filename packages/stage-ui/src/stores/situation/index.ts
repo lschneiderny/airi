@@ -56,7 +56,7 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { localLogicalDayKey, useSituationInnerState } from '../../features/situation/inner-state'
-import { foregroundReadPolicyKey, useSituationSettings } from '../../features/situation/settings'
+import { foregroundReadPolicySources, useSituationSettings } from '../../features/situation/settings'
 import { createThreadExtractor } from '../../features/situation/thread-extraction'
 import { getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent } from '../../services/speech/bus'
 import { chatComposerActivityChangedEvent, COMPOSER_REPORT_EXPIRY_MS } from '../../services/speech/composer-activity'
@@ -319,7 +319,7 @@ export const useSituationStore = defineStore('situation', () => {
   // What the sensor reported must leave the state too, so the next prompt carries no app or title. A changed read
   // policy or host hide does the same: the host stays silent about a newly hidden app, so no reading replaces it.
   // Leader only; the situation is not replicated.
-  watch([() => settings.document.shareForegroundWindow, () => foregroundReadPolicyKey(settings.document), () => foregroundWindow.hostPolicyRevision], ([sharing, policy, revision], [, previousPolicy, previousRevision]) => {
+  watch(foregroundReadPolicySources(settings, foregroundWindow), ([sharing, policy, revision], [, previousPolicy, previousRevision]) => {
     if ((!sharing || policy !== previousPolicy || revision !== previousRevision) && leading.value)
       current.value = forgetForeground(current.value)
   }, { flush: 'sync' })
