@@ -1,7 +1,7 @@
 import type { SavedGateMemory, Thread } from '@proj-airi/stage-shared/situation'
 
 import { errorMessageFrom } from '@moeru/std'
-import { logicalDayKey, THREAD_CUE_MAX_CHARS, THREAD_SUMMARY_MAX_CHARS } from '@proj-airi/stage-shared/situation'
+import { THREAD_CUE_MAX_CHARS, THREAD_SUMMARY_MAX_CHARS } from '@proj-airi/stage-shared/situation'
 import { isPlainObject } from 'es-toolkit'
 import { defineStore } from 'pinia'
 import { array, check, custom, finite, integer, literal, maxLength, minValue, nullable, number, optional, parse, picklist, pipe, safeParse, strictObject, string, unknown } from 'valibot'
@@ -106,11 +106,7 @@ function readStoredInnerState(raw: string): SavedInnerState {
   return parse(SavedInnerStateSchema, document)
 }
 
-/** The logical day (04:00 rollover) of `nowMs` in the host's local time zone. */
-export function localLogicalDayKey(nowMs: number): string {
-  const date = new Date(nowMs)
-  return logicalDayKey({ year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(), hour: date.getHours() })
-}
+export { localLogicalDayKey } from '../../utils/local-calendar'
 
 const storageKey = 'settings/situation-inner'
 
