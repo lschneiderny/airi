@@ -5,7 +5,7 @@ import type {} from 'pinia-plugin-synced'
 
 import type { MMDStanceSlots } from '../composables/mmd/stance'
 
-import { clampStyle, DEFAULT_STYLE } from '@proj-airi/motion-driver-humanoid/acting'
+import { libraryStyleOf, nextLibraryStyles, sanitizeLibraryStyles } from '@proj-airi/motion-driver-humanoid/acting'
 import { CLIP_LABEL_PATTERN, effectiveLayer } from '@proj-airi/motion-driver-humanoid/clip-meta'
 import { modelScopedStorageKey, useSettingsDocument } from '@proj-airi/stage-shared/composables'
 import { activeDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
@@ -96,21 +96,14 @@ function sanitizeCuration(value: unknown): Record<string, Record<string, MMDClip
   }))
 }
 
-/** Each model's optional library style; a model without one plays the calibrated default. */
-function sanitizeStyles(value: unknown): Record<string, LibraryStyle> {
-  return Object.fromEntries(recordEntries(value).flatMap(([modelId, style]) =>
-    isRecord(style) && typeof style.energy === 'number' && typeof style.armCarry === 'number'
-      ? [[modelId, clampStyle({ energy: style.energy, armCarry: style.armCarry })]]
-      : []))
-}
-
 const entries = {
   motionDrivers: v.optional(v.pipe(v.unknown(), v.transform(sanitizeDrivers)), {}),
   stageCharacterHeight: v.optional(heightSchema, 560),
   roamMode: v.optional(roamSchema, 'stay'),
   stanceSlots: v.optional(v.pipe(v.unknown(), v.transform(sanitizeStances)), {}),
   clipCuration: v.optional(v.pipe(v.unknown(), v.transform(sanitizeCuration)), {}),
-  libraryStyles: v.optional(v.pipe(v.unknown(), v.transform(sanitizeStyles)), {}),
+  /** Each model's optional library style; a model without one plays the calibrated default. */
+  libraryStyles: v.optional(v.pipe(v.unknown(), v.transform(sanitizeLibraryStyles)), {}),
   // NOTICE:
   // Keep the old unscoped driver until the first eligible model has an identity.
   // Root cause: owner initialization can precede model selection.
@@ -208,10 +201,7 @@ export const useMMDPerformanceSettings = defineStore('mmd-performance-settings',
     })
   })
   /** The model's library style for its directed acts, or the calibrated default. */
-  const libraryStyleFor = computed(() => (modelId: string): LibraryStyle => {
-    const styles = settings.document.value.libraryStyles
-    return Object.hasOwn(styles, modelId) ? styles[modelId] : DEFAULT_STYLE
-  })
+  const libraryStyleFor = computed(() => (modelId: string): LibraryStyle => libraryStyleOf(settings.document.value.libraryStyles, modelId))
   const exposedActions = computed(() => (modelId: string, motions: readonly { name: string }[]) =>
     labeledClips.value(modelId, motions).filter(clip => clip.exposed))
 
@@ -284,17 +274,12 @@ export const useMMDPerformanceSettings = defineStore('mmd-performance-settings',
 
   /** Sets the model's library style; null returns it to the calibrated default. */
   async function setLibraryStyle(modelId: string, style: LibraryStyle | null) {
-    if (!modelId)
+    const next = nextLibraryStyles(settings.document.value.libraryStyles, modelId, style)
+    if (next === 'invalid')
       return false
-    const styles = settings.document.value.libraryStyles
-    if (style === null)
-      return Object.hasOwn(styles, modelId) ? (await commit({ libraryStyles: omit(styles, [modelId]) })).success : true
-    if (!isRecord(style) || typeof style.energy !== 'number' || typeof style.armCarry !== 'number')
-      return false
-    const next = clampStyle(style)
-    if (Object.hasOwn(styles, modelId) && isEqual(styles[modelId], next))
+    if (next === 'unchanged')
       return true
-    return (await commit({ libraryStyles: { ...styles, [modelId]: next } })).success
+    return (await commit({ libraryStyles: next })).success
   }
 
   /** Motion files are shared by name; removing one drops references across the same model maps as before. */
