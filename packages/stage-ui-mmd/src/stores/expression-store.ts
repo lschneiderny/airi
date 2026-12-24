@@ -1,11 +1,11 @@
-import type { CatalogEntry, ComboDocument, CuratedCatalogDocument, CuratedOverride, ExpressionRefusal, SlotCommand, SlotLeases, SlotLeaseSettings, SlotName, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry, ComboDocument, CuratedCatalogDocument, CuratedOverride, ExpressionRefusal, SlotCommand, SlotLeases, SlotLeaseSettings, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 
 import type { MorphLayer } from '../composables/mmd/morph-runtime'
 import type { PmxMorphInfo } from '../utils/expression-catalog/derive'
 
 import { errorMessageFrom } from '@moeru/std'
 import { restOfExisting, useExpressionDocuments, withoutEntries } from '@proj-airi/stage-shared/expression-documents'
-import { applySpeechEvent, createLease, defaultExpressionPerformanceSettings, emptyLeases, entrySlots, expandEntry, isAutoEligible, isLeaseExpired, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, resolveAlias, slotNames, speechEvents, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
+import { createLease, createSlotLeaseTable, defaultExpressionPerformanceSettings, emptyLeases, entrySlots, expandEntry, isAutoEligible, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, resolveAlias, slotNames, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
 
@@ -163,91 +163,36 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
     }
   }
 
-  function releaseSlot(slot: SlotName) {
-    const lease = leases.value[slot]
-    if (!lease)
-      return
-    const next = { ...leases.value }
-    for (const other of slotNames) {
-      if (next[other]?.expressionId === lease.expressionId)
-        next[other] = null
-    }
-    leases.value = next
-  }
-
-  function expireLeases(now: number) {
-    for (const slot of slotNames) {
-      const lease = leases.value[slot]
-      if (lease && isLeaseExpired(lease, now, muted.value, slotSettings.value))
-        releaseSlot(slot)
-    }
-  }
-
-  /** Executes decider output; invalid commands are dropped, never partially applied. */
-  function applySlots(commands: readonly SlotCommand[], now = performance.now() / 1000): ExpressionRefusal[] {
-    if (!Number.isFinite(now))
-      return []
-    const refusals = new Map<string, ExpressionRefusal>()
-    for (const command of commands) {
-      if (!slotNames.includes(command.slot)) {
-        console.warn('[mmd-expression-store] Unknown slot dropped:', command.slot)
-        continue
-      }
-      if (command.expressionId === null) {
-        releaseSlot(command.slot)
-        continue
-      }
-      if (!Number.isFinite(command.holdSeconds) || command.holdSeconds < 0 || (command.until !== 'speech' && command.until !== 'hold')) {
-        console.warn('[mmd-expression-store] Slot command with invalid lifetime dropped:', command.expressionId)
-        continue
-      }
+  const leaseTable = createSlotLeaseTable({
+    leases,
+    muted,
+    slotSettings,
+    catalog,
+    // Each commanded slot gets a lease and a claim of its own; MMD has no item limit and no group protection.
+    admit: (slot, command, now, _batch, release) => {
       const entry = findEntry(command.expressionId)
-      if (!entry || !entrySlots(entry, catalog.value).includes(command.slot)) {
-        const entryId = resolveAlias(command.expressionId, catalog.value)
-        refusals.set(entryId, { entryId, reason: 'missing-asset' })
-        continue
-      }
-      if (leases.value[command.slot]?.expressionId !== entry.id)
-        releaseSlot(command.slot)
-      leases.value = { ...leases.value, [command.slot]: createLease(entry.id, command, now, ++claimSeq) }
-    }
-    reconcile(now)
-    return [...refusals.values()]
+      if (!entry || !entrySlots(entry, catalog.value).includes(slot))
+        return 'missing-asset'
+      if (leases.value[slot]?.expressionId !== entry.id)
+        release(slot)
+      leases.value = { ...leases.value, [slot]: createLease(entry.id, command, now, ++claimSeq) }
+      return null
+    },
+    reconcile,
+    setFades: (fadeInSeconds, fadeOutSeconds) => {
+      fader.fadeInSeconds = fadeInSeconds
+      fader.fadeOutSeconds = fadeOutSeconds
+    },
+    label: 'mmd-expression-store',
+  })
+  const { releaseSlot, setMuted, setSlotSettings, tickLeases } = leaseTable
+
+  function applySlots(commands: readonly SlotCommand[], now = performance.now() / 1000): ExpressionRefusal[] {
+    return leaseTable.applySlots(commands, now)
   }
 
-  /** Only leases of the same turn react; leases without a turn follow their hold rule. */
   function onSpeech(event: SpeechEvent, turnId: string, now = performance.now() / 1000) {
-    if (!Number.isFinite(now) || !speechEvents.includes(event))
-      return
-    for (const slot of slotNames) {
-      const lease = leases.value[slot]
-      if (!lease || lease.turnId === null || lease.turnId !== turnId)
-        continue
-      const next = applySpeechEvent(lease, event, now, muted.value, slotSettings.value)
-      if (next === null)
-        releaseSlot(slot)
-      else
-        leases.value = { ...leases.value, [slot]: next }
-    }
-    expireLeases(now)
-    reconcile(now)
-  }
-
-  function setMuted(value: boolean) {
-    muted.value = value
-  }
-
-  function setSlotSettings(settings: SlotLeaseSettings & { fadeInSeconds: number, fadeOutSeconds: number }) {
-    slotSettings.value = { afterSpeechShare: settings.afterSpeechShare, unstartedExpiry: settings.unstartedExpiry, holdCap: settings.holdCap }
-    fader.fadeInSeconds = settings.fadeInSeconds
-    fader.fadeOutSeconds = settings.fadeOutSeconds
-  }
-
-  function tickLeases(now: number) {
-    if (!Number.isFinite(now))
-      return
-    expireLeases(now)
-    reconcile(now)
+    leaseTable.onSpeech(event, turnId, now)
   }
 
   /** Per-frame entry point: expires leases, advances fades and writes the expression layer. */
