@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { IpcRouter } from './ipc-router'
 
-vi.mock('electron', () => ({ ipcMain: {} }))
+vi.mock('electron', async () => (await import('./testing/electron-host')).createElectronHost())
 
 const channel = 'eventa-message'
 

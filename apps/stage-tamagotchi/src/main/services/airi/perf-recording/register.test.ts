@@ -5,7 +5,7 @@ import { createWindowIpc } from '../../../libs/electron/testing/window-ipc'
 import { createWindowContext } from '../../../libs/electron/window-context'
 import { registerPerfRecording } from './register'
 
-vi.mock('electron', async () => ({ ipcMain: new (await import('node:events')).EventEmitter() }))
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 
 const opened: Array<ReturnType<typeof createWindowIpc>> = []
 

@@ -8,10 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { createPowerMonitorService } from './powerMonitor'
 
 vi.mock('std-env', () => ({ isLinux: false }))
-vi.mock('electron', async () => {
-  const { EventEmitter } = await import('node:events')
-  return { powerMonitor: new EventEmitter() }
-})
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 it('retains native Electron lock forwarding on Windows and macOS', () => {
   const context = createContext()

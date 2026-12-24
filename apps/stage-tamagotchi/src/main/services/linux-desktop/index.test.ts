@@ -25,11 +25,9 @@ vi.mock('std-env', async importOriginal => ({
 }))
 vi.mock('../electron/host-capabilities', () => ({ reportLinuxDesktop: facts }))
 vi.mock('electron', async () => {
-  const { EventEmitter } = await import('node:events')
-  return {
-    app: { getAppMetrics: () => [{ pid }] },
-    powerMonitor: new EventEmitter(),
-  }
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost()
+  host.app.getAppMetrics.mockImplementation(() => [{ pid }])
+  return host
 })
 
 describe('linux desktop bridge', () => {

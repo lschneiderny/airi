@@ -24,16 +24,19 @@ const boundary = vi.hoisted(() => ({
   decrypt: vi.fn(async (value: Buffer) => ({ result: value.toString().slice(10), shouldReEncrypt: false })),
 }))
 
-vi.mock('electron', () => ({
-  app: { getPath: () => boundary.root },
-  ipcMain: {},
-  safeStorage: {
-    isAsyncEncryptionAvailable: boundary.available,
-    getSelectedStorageBackend: boundary.backend,
-    encryptStringAsync: boundary.encrypt,
-    decryptStringAsync: boundary.decrypt,
-  },
-}))
+vi.mock('electron', async () => {
+  const host = (await import('../../../libs/electron/testing/electron-host')).createElectronHost()
+  host.app.getPath.mockImplementation(() => boundary.root)
+  return {
+    ...host,
+    safeStorage: {
+      isAsyncEncryptionAvailable: boundary.available,
+      getSelectedStorageBackend: boundary.backend,
+      encryptStringAsync: boundary.encrypt,
+      decryptStringAsync: boundary.decrypt,
+    },
+  }
+})
 vi.mock('node:process', async original => ({
   ...await original<typeof import('node:process')>(),
   platform: 'linux',

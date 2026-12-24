@@ -4,20 +4,21 @@ import { createContext, defineInvoke } from '@moeru/eventa'
 import { electron, hostCapabilitiesChanged } from '@proj-airi/electron-eventa'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { electronHost } from '../../libs/electron/testing/electron-host'
+
+// Loaded before the first resetModules, so the mocked module and electronHost() share one host.
+import 'electron'
+
 const host = vi.hoisted(() => ({
   platform: 'linux',
-  switches: {} as Record<string, string>,
 }))
 
 const powerMonitorMock = vi.hoisted(() => ({
   getSystemIdleTime: vi.fn<() => number>(),
 }))
 
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => true,
-    commandLine: { getSwitchValue: (name: string) => host.switches[name] ?? '' },
-  },
+vi.mock('electron', async () => ({
+  ...(await import('../../libs/electron/testing/electron-host')).createElectronHost(),
   powerMonitor: powerMonitorMock,
 }))
 
@@ -40,7 +41,10 @@ describe('createDesktopActivityService', () => {
     vi.resetModules()
     vi.clearAllMocks()
     host.platform = 'linux'
-    host.switches = {}
+    // The mocked module outlives resetModules, so its switch record carries over from the last test.
+    const { switches } = electronHost()
+    for (const name of Object.keys(switches))
+      delete switches[name]
     nowMs = 1_000
     changes = 0
     vi.spyOn(Date, 'now').mockImplementation(() => nowMs)
@@ -72,7 +76,7 @@ describe('createDesktopActivityService', () => {
   }
 
   it('reports unknown idle time under XWayland, even when Electron reads 0', async () => {
-    host.switches = { 'ozone-platform': 'x11' }
+    electronHost().switches['ozone-platform'] = 'x11'
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     powerMonitorMock.getSystemIdleTime.mockReturnValue(0)
@@ -84,7 +88,7 @@ describe('createDesktopActivityService', () => {
   })
 
   it('stays unknown on native Wayland while Electron reads a constant 0, on every poll', async () => {
-    host.switches = { 'ozone-platform-hint': 'auto' }
+    electronHost().switches['ozone-platform-hint'] = 'auto'
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     powerMonitorMock.getSystemIdleTime.mockReturnValue(0)
@@ -97,7 +101,7 @@ describe('createDesktopActivityService', () => {
   })
 
   it('verifies native Wayland idle time once it advances, then passes readings through with a single change', async () => {
-    host.switches = { 'ozone-platform-hint': 'auto' }
+    electronHost().switches['ozone-platform-hint'] = 'auto'
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     let second = 0

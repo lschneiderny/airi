@@ -8,10 +8,13 @@ import { EventEmitter } from 'node:events'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Loaded before the first resetModules, so the mocked module and electronHost() share one host.
+import * as electron from 'electron'
+
+import { electronHost } from '../../libs/electron/testing/electron-host'
+
 const host = vi.hoisted(() => ({
-  switches: {} as Record<string, string>,
   windows: [] as unknown[],
-  created: undefined as ((event: unknown, window: unknown) => void) | undefined,
   warn: vi.fn<(message: string) => void>(),
 }))
 
@@ -26,18 +29,10 @@ vi.mock('node:process', async (importOriginal) => {
   return { default: { ...actual, platform: 'linux' } }
 })
 
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => true,
-    commandLine: { getSwitchValue: (name: string) => host.switches[name] ?? '' },
-    on: (event: string, listener: (event: unknown, window: unknown) => void) => {
-      if (event === 'browser-window-created')
-        host.created = listener
-    },
-    off: () => {
-      host.created = undefined
-    },
-  },
+// Only `app` comes from the shared host. The test owns the window inventory and attaches its windows as already open,
+// so `browser-window-created` never fires.
+vi.mock('electron', async () => ({
+  app: (await import('../../libs/electron/testing/electron-host')).createElectronHost().app,
   BrowserWindow: { getAllWindows: () => host.windows },
   screen: {
     getCursorScreenPoint: vi.fn(() => ({ x: 7, y: 8 })),
@@ -142,20 +137,20 @@ function flush() {
 describe('coordinate provider', () => {
   let coordinates: typeof import('./coordinates')
   let capabilities: typeof import('./host-capabilities')
-  let electron: typeof import('electron')
   let detach: (() => void) | undefined
 
   beforeEach(async () => {
     vi.resetModules()
     vi.clearAllMocks()
-    host.switches = {}
     host.windows = []
-    host.created = undefined
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     capabilities = await import('./host-capabilities')
     coordinates = await import('./coordinates')
-    electron = await import('electron')
+    // The mocked module outlives resetModules, so its switch record carries over from the last test.
+    const { switches } = electronHost()
+    for (const name of Object.keys(switches))
+      delete switches[name]
   })
 
   afterEach(() => {
@@ -170,7 +165,7 @@ describe('coordinate provider', () => {
       vi.stubEnv('XDG_SESSION_TYPE', 'x11')
     }
     if (name === 'linux-xwayland')
-      host.switches['ozone-platform'] = 'x11'
+      electronHost().switches['ozone-platform'] = 'x11'
   }
 
   function attach(bridge: FakeBridge, ...windows: FakeWindow[]) {
