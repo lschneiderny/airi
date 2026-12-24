@@ -1,4 +1,4 @@
-import type { InferOutput } from 'valibot'
+import type { GenericSchema, InferOutput } from 'valibot'
 
 import type { HostCapabilities, HostSignal } from '../host-capabilities'
 
@@ -209,19 +209,54 @@ export type MotionQaRunScenarioResult = InferOutput<typeof MotionQaRunScenarioRe
 export type MotionQaAwaitCaptureInput = InferOutput<typeof MotionQaAwaitCaptureInputSchema>
 export type MotionQaAwaitCaptureResult = InferOutput<typeof MotionQaAwaitCaptureResultSchema>
 
-export const motionQaStateInvokeEventa = defineInvokeEventa<MotionQaState>('eventa:invoke:motion-qa:state')
-export const motionQaChatSendInvokeEventa = defineInvokeEventa<MotionQaChatSendResult, MotionQaChatSendInput>('eventa:invoke:motion-qa:chat-send')
-export const motionQaEventsInvokeEventa = defineInvokeEventa<MotionQaEventsResult, MotionQaEventsInput>('eventa:invoke:motion-qa:events')
-export const motionQaConfigureInvokeEventa = defineInvokeEventa<MotionQaState, MotionQaConfigureInput>('eventa:invoke:motion-qa:configure')
-export const motionQaImportModelFromInputInvokeEventa = defineInvokeEventa<MotionQaImportModelResult, MotionQaImportModelInput>('eventa:invoke:motion-qa:import-model-from-input')
-export const motionQaStartCaptureInvokeEventa = defineInvokeEventa<MotionQaStartCaptureResult, MotionQaStartCaptureInput>('eventa:invoke:motion-qa:start-capture')
-export const motionQaRunScenarioInvokeEventa = defineInvokeEventa<MotionQaRunScenarioResult, MotionQaRunScenarioInput>('eventa:invoke:motion-qa:run-scenario')
-export const motionQaAwaitCaptureInvokeEventa = defineInvokeEventa<MotionQaAwaitCaptureResult, MotionQaAwaitCaptureInput>('eventa:invoke:motion-qa:await-capture')
-export const motionQaVoiceEvaluateInvokeEventa = defineInvokeEventa<MotionQaVoiceEvaluateResult>('eventa:invoke:motion-qa:voice-evaluate')
-export const motionQaDeleteAllDataInvokeEventa = defineInvokeEventa<MotionQaDeleteAllDataResult>('eventa:invoke:motion-qa:delete-all-data')
-export const motionQaHoldDesktopInputInvokeEventa = defineInvokeEventa<MotionQaHoldDesktopInputResult, MotionQaHoldDesktopInput>('eventa:invoke:motion-qa:hold-desktop-input')
+type CommandInputOf<S> = S extends GenericSchema ? InferOutput<S> : undefined
 
-/** One JSON command as the renderer dispatcher receives it: `{ "name": "state" }` or `{ "name": "configure", "input": {...} }`. */
+function command<R extends GenericSchema, I extends GenericSchema | undefined = undefined>(tag: string, result: R, input?: I) {
+  // `I` defaults to `undefined` exactly when `input` is omitted, so `input` is an `I` either way.
+  return { input: input as I, result, eventa: defineInvokeEventa<InferOutput<R>, CommandInputOf<I>>(tag) }
+}
+
+/**
+ * Every bridge command by name: its input schema (`undefined` for a command without input), its result schema, and
+ * its invoke contract. The dispatcher and the qa-tools client derive from this table. Tags are written out because
+ * they are the wire names that the shipped handler and every built app use.
+ */
+export const motionQaCommands = {
+  state: command('eventa:invoke:motion-qa:state', MotionQaStateSchema),
+  chatSend: command('eventa:invoke:motion-qa:chat-send', MotionQaChatSendResultSchema, MotionQaChatSendInputSchema),
+  events: command('eventa:invoke:motion-qa:events', MotionQaEventsResultSchema, MotionQaEventsInputSchema),
+  configure: command('eventa:invoke:motion-qa:configure', MotionQaStateSchema, MotionQaConfigureInputSchema),
+  importModelFromInput: command('eventa:invoke:motion-qa:import-model-from-input', MotionQaImportModelResultSchema, MotionQaImportModelInputSchema),
+  startCapture: command('eventa:invoke:motion-qa:start-capture', MotionQaStartCaptureResultSchema, MotionQaStartCaptureInputSchema),
+  runScenario: command('eventa:invoke:motion-qa:run-scenario', MotionQaRunScenarioResultSchema, MotionQaRunScenarioInputSchema),
+  awaitCapture: command('eventa:invoke:motion-qa:await-capture', MotionQaAwaitCaptureResultSchema, MotionQaAwaitCaptureInputSchema),
+  voiceEvaluate: command('eventa:invoke:motion-qa:voice-evaluate', MotionQaVoiceEvaluateResultSchema),
+  deleteAllData: command('eventa:invoke:motion-qa:delete-all-data', MotionQaDeleteAllDataResultSchema),
+  holdDesktopInput: command('eventa:invoke:motion-qa:hold-desktop-input', MotionQaHoldDesktopInputResultSchema, MotionQaHoldDesktopInputSchema),
+}
+type MotionQaCommandTable = typeof motionQaCommands
+export type MotionQaCommandName = keyof MotionQaCommandTable
+/** What the command sends: the output of its input schema, or `undefined` for a command without input. */
+export type MotionQaCommandInput<N extends MotionQaCommandName> = CommandInputOf<MotionQaCommandTable[N]['input']>
+export type MotionQaCommandResult<N extends MotionQaCommandName> = InferOutput<MotionQaCommandTable[N]['result']>
+
+export const motionQaStateInvokeEventa = motionQaCommands.state.eventa
+export const motionQaChatSendInvokeEventa = motionQaCommands.chatSend.eventa
+export const motionQaEventsInvokeEventa = motionQaCommands.events.eventa
+export const motionQaConfigureInvokeEventa = motionQaCommands.configure.eventa
+export const motionQaImportModelFromInputInvokeEventa = motionQaCommands.importModelFromInput.eventa
+export const motionQaStartCaptureInvokeEventa = motionQaCommands.startCapture.eventa
+export const motionQaRunScenarioInvokeEventa = motionQaCommands.runScenario.eventa
+export const motionQaAwaitCaptureInvokeEventa = motionQaCommands.awaitCapture.eventa
+export const motionQaVoiceEvaluateInvokeEventa = motionQaCommands.voiceEvaluate.eventa
+export const motionQaDeleteAllDataInvokeEventa = motionQaCommands.deleteAllData.eventa
+export const motionQaHoldDesktopInputInvokeEventa = motionQaCommands.holdDesktopInput.eventa
+
+/**
+ * One JSON command as the renderer dispatcher receives it: `{ "name": "state" }` or `{ "name": "configure", "input": {...} }`.
+ * Written out, not built from `motionQaCommands`, so its option order and so every validation message stay fixed; the
+ * checks below it hold it to the table.
+ */
 export const MotionQaCommandSchema = variant('name', [
   strictObject({ name: literal('state') }),
   strictObject({ name: literal('chatSend'), input: MotionQaChatSendInputSchema }),
@@ -235,6 +270,14 @@ export const MotionQaCommandSchema = variant('name', [
   strictObject({ name: literal('deleteAllData') }),
   strictObject({ name: literal('holdDesktopInput'), input: MotionQaHoldDesktopInputSchema }),
 ])
+type MotionQaCommand = InferOutput<typeof MotionQaCommandSchema>
+type SameType<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never
+type VariantInput<N> = Extract<MotionQaCommand, { name: N }> extends { input: infer I } ? I : undefined
+// Compile-time checks that the variant names exactly the table's commands, each with the table's input type.
+const _commandNamesMatch: SameType<MotionQaCommand['name'], MotionQaCommandName> = true
+const _commandInputsMatch: SameType<{ [N in MotionQaCommandName]: VariantInput<N> }, { [N in MotionQaCommandName]: MotionQaCommandInput<N> }> = true
+void _commandNamesMatch
+void _commandInputsMatch
 
 let motionQaContext: ReturnType<typeof createContext> | undefined
 let motionQaTarget: EventTarget | undefined
