@@ -212,7 +212,7 @@ On Fedora, electron-builder's bundled `fpm` needs `libcrypt.so.1` to build the d
 ```bash
 pnpm wt ls                                  # name, branch, idle time, uncommitted files, merged into main, live processes
 pnpm wt new my-feature                      # <repo>-wt/my-feature on <prefix>/feat/my-feature, then pnpm install
-pnpm wt new my-feature --base main --branch luke/fix/x --no-install
+pnpm wt new my-feature --base main --branch username/fix/x --no-install
 pnpm wt new my-feature --qa                 # also .env.qa, pnpm qa:setup cubism, install check, one ready line
 pnpm wt rm my-feature [--force] [--delete-branch]
 pnpm wt gc [--days 14]                      # dry run
@@ -341,7 +341,7 @@ A Dev Drive is a ReFS volume that Microsoft Defender scans in performance mode. 
    ```
 5. Move the main checkout, then repair the worktree links. Linked worktrees are disposable, so recreate them rather than moving them:
    ```powershell
-   robocopy C:\Users\Luke\projects\dtuber D:\projects\dtuber /E /MOVE /XD node_modules
+   robocopy C:\Users\user\projects\dtuber D:\projects\dtuber /E /MOVE /XD node_modules
    cd D:\projects\dtuber
    git worktree prune
    pnpm install
