@@ -1,3 +1,5 @@
+import type { ProcessMetric } from 'electron'
+
 import process from 'node:process'
 
 import { EventEmitter } from 'node:events'
@@ -16,7 +18,12 @@ import { createDarwinSampler, loadDarwinBinding } from './foreground-window-darw
 // failures visible; do not treat the default skipped run as a pass.
 
 // Match the real-binding service suite: only Electron's process inventory is mocked.
-vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
+vi.mock('electron', async () => {
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost()
+  // A plain function, not the host's spy: a spy records every call and result, which this test would measure.
+  Object.assign(host.app, { getAppMetrics: (): Pick<ProcessMetric, 'pid'>[] => [] })
+  return host
+})
 
 const path = process.env.AIRI_FOREGROUND_MEMORY_PATH
 const enabled = process.platform === 'darwin' && (path === 'native' || path === 'service')
