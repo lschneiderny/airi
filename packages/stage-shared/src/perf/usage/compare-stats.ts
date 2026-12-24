@@ -14,17 +14,8 @@ export interface Interval {
   readonly high: number
 }
 
-/** mulberry32: a small seeded generator, so the same seed gives the same intervals and floors. */
-export function mulberry32(seed: number): Random {
-  let state = seed >>> 0
-  return () => {
-    state = (state + 0x6D2B79F5) >>> 0
-    let t = state
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+// mulberry32: the random entry's seeded stream, so the same seed gives the same intervals and floors.
+export { createRandomStream as mulberry32 } from '../../random'
 
 function quantileOfSorted(sorted: ArrayLike<number>, q: number): number {
   const position = (sorted.length - 1) * q
