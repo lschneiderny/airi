@@ -1,8 +1,12 @@
 import type { ProcessInfo } from './processes'
 
+import process from 'node:process'
+
+import { spawnSync } from 'node:child_process'
+
 import { describe, expect, it } from 'vitest'
 
-import { ancestry, attribute, classifyTool, cpuPercentFromRaw, descendants, isOrphan, normalizePath, rollup, withoutCommands } from './processes'
+import { ancestry, attribute, classifyTool, cpuPercentFromRaw, descendants, isOrphan, normalizePath, processAlive, rollup, withoutCommands } from './processes'
 
 const proc = (pid: number, ppid: number, name: string, command: string, memoryMb = 100, cpuPercent = 0): ProcessInfo => ({ pid, ppid, name, command, memoryMb, cpuPercent, startedAt: null })
 
@@ -141,5 +145,14 @@ describe('withoutCommands', () => {
   it('leaves the snapshot it was given unchanged', () => {
     withoutCommands(processes, new Set([10]))
     expect(processes[1].command).toContain('pnpm wt rm')
+  })
+})
+
+describe('processAlive', () => {
+  it('is true for this process and false for a child that has exited', () => {
+    const child = spawnSync(process.execPath, ['-e', ''])
+
+    expect(processAlive(process.pid)).toBe(true)
+    expect(processAlive(child.pid!)).toBe(false)
   })
 })

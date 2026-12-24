@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
@@ -42,17 +43,6 @@ class UsageError extends Error {}
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string) => process.stderr.write(`perf:cost: ${text}\n`)
 const git = (cwd: string, args: readonly string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  }
-  catch (error) {
-    // EPERM: the pid exists under another user.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM'
-  }
-}
 
 const dirty = (checkout: string) => git(checkout, ['status', '--porcelain', '--untracked-files=no']) !== ''
 
@@ -163,7 +153,7 @@ async function takeLock(path: string): Promise<void> {
   const deadline = Date.now() + LOCK_WAIT_MS
   let told = false
   for (;;) {
-    const take = tryCostLock(path, process.pid, pidAlive)
+    const take = tryCostLock(path, process.pid, processAlive)
     if (take.taken)
       return
     if (take.holder === 'dead')

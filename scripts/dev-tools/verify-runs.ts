@@ -3,6 +3,8 @@ import process from 'node:process'
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { processAlive } from './lib/processes'
+
 /**
  * One verify run, written when it starts and again when it ends, so `pnpm verify --wait` can block on a run
  * that another process started. `report` holds the lines verify printed when its output was not a terminal:
@@ -120,17 +122,6 @@ export function pruneRuns(cacheDir: string, keep = keptRuns): void {
   for (const id of ids.slice(0, Math.max(0, ids.length - keep))) {
     rmSync(recordPath(cacheDir, id), { force: true })
     rmSync(runLogPath(cacheDir, id), { force: true })
-  }
-}
-
-export function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  }
-  catch (error) {
-    // EPERM: the process exists but belongs to another user.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM'
   }
 }
 

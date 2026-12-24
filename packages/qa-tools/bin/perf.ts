@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { benchHistoryPath, readBenchHistory } from '../src/bench/history'
 import { parsePerfArgs, PERF_HELP, PerfUsageError } from '../src/perf/args'
 import { compareBenchRefs, listBenchGroups } from '../src/perf/bench'
@@ -18,23 +19,12 @@ import { buildStatus, readStatusInputs } from '../src/perf/status'
 import { readWorktreeState } from '../src/perf/worktree'
 import { defaultGit } from '../src/track/accepted-costs'
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  }
-  catch (error) {
-    // EPERM means the process exists but belongs to another user.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM'
-  }
-}
-
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string | null) => text !== null && process.stderr.write(text.split('\n').map(line => `perf: ${line}\n`).join(''))
 
 /** Usage rollups of the directories, each cell totalled over its buckets. */
 async function compareRollups(dirs: readonly string[]) {
-  const data = await readPerfData(dirs, { isPidAlive })
+  const data = await readPerfData(dirs, { isPidAlive: processAlive })
   note(formatSkipped(data.files))
   return totalRollups(usageRollups(data))
 }
@@ -76,7 +66,7 @@ async function main(): Promise<number> {
     }
     case 'sessions': {
       const dirs = perfDirs(command.dirs)
-      const data = await readPerfData(dirs, { isPidAlive })
+      const data = await readPerfData(dirs, { isPidAlive: processAlive })
       const sessions = summarizeSessions(data, { now: Date.now(), sinceMs: command.sinceMs })
       note(formatSkipped(data.files))
       if (command.json)
