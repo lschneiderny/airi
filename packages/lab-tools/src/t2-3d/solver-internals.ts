@@ -28,9 +28,10 @@ export interface SolverInternals {
 export const SOLVER_METHODS = ['step', 'findCandidates', 'findContacts', 'keepContactSides', 'substep', 'interpolateColliders', 'solveSegments', 'solveLinks', 'solveBends', 'solveTethers', 'solveCollisions', 'solveContacts'] as const
 export type SolverMethod = typeof SOLVER_METHODS[number]
 
-const FLOAT_FIELDS = ['position', 'nowA', 'nowB', 'nowAxes', 'wasA', 'wasB', 'wasAxes', 'carried', 'contactDistance'] as const
-const INT_FIELDS = ['activeStart', 'activeCount', 'active', 'contactPairs'] as const
-const NUMBER_FIELDS = ['at', 'contactCount'] as const
+/** The fields of `SolverInternals` by the type the assertion requires of them; `gravity` is checked as an array. */
+const FLOAT_FIELDS = ['position', 'nowA', 'nowB', 'nowAxes', 'wasA', 'wasB', 'wasAxes', 'carried', 'contactDistance'] as const satisfies readonly (keyof SolverInternals)[]
+const INT_FIELDS = ['activeStart', 'activeCount', 'active', 'contactPairs'] as const satisfies readonly (keyof SolverInternals)[]
+const NUMBER_FIELDS = ['at', 'contactCount'] as const satisfies readonly (keyof SolverInternals)[]
 
 // NOTICE:
 // Reads private solver state and wraps private methods by name: the shipped solver has no diagnostics hook.
