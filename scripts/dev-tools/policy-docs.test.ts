@@ -23,11 +23,8 @@ const distinctive = /[A-Z_]/
 const externalNames = new Map([
   ['updateNaturalMovements', 'pixi-live2d-display: the Cubism 4 internal model update the Live2D per-frame order cites'],
 ])
-/**
- * Sections whose names are not current code: `Target` rules describe code that does not exist yet, and the glossary's
- * `Conflicting usages` quotes the names older ADRs used.
- */
-const skippedSection = /^(?:Target|Conflicting usages)/
+/** The one section whose names are not current code: the glossary's `Conflicting usages` quotes the names older ADRs used. */
+const skippedSection = /^Conflicting usages/
 
 /** Drops each section that {@link skippedSection} matches, with its subsections. */
 function currentSections(source: string): string {

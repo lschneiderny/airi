@@ -113,6 +113,13 @@ The video a pull request carries so a maintainer can see at a glance what a moti
 **Not to be confused with:** a [fix review](#fix-review), which hides which side is which, plays the model's real look on the motion review site, and asks the owner whether a fault is gone; and a [clip](#clip), an imported MMD animation.
 **Avoid:** "review clip", "before and after video".
 
+### Channel
+
+One part of her output with a single owner: gaze, head and posture, face and expression slots, body (stance, clips, locomotion), and voice. The gaze channel's owner under Natural is Natural's gaze layer, whose [gaze arbiter](#gaze-arbiter) decides every glance.
+
+**Code:** `packages/character-mind/src/types.ts` `MindIntent`; `packages/character-mind/src/capabilities.ts` `PerformerCapabilities`.
+**Not to be confused with:** a Live2D parameter or an MMD bone, several of which make up one channel.
+
 ### Character-behavior settings
 
 One user-wide synced settings document for idle activities, touch reactions, cursor and chat attention, emotion behavior, and speaking rules. Settings > Behavior edits it. The mind receives the idle, touch, and chat permissions as fast state; renderer realisation and sensor consent keep their own settings documents.
@@ -131,7 +138,7 @@ The short `system:character` text rendered from the character state's reading. I
 
 ### Character mind
 
-The module that turns [stimuli](#stimulus) into [intents](#intent). Its core is the pure function `step` over the plain, serializable `MindState`. The thin class `CharacterMind` owns the clock, the random source, and the state, calls the core in-process, and persists nothing itself. Its slow state (`MindState.slow`) is her pacing memory, which the host loads from the active card's [character state](#character-state) and saves back; everything else in `MindState` is fast state. `reset(slow)` starts the mind over from a loaded slow state, keeping its clock and random stream. The app constructs one mind per window, in `useCharacterMindStore`, which resets it at each promotion and card switch; it outlives stage remounts, and only the leader's mind connects to the situation store's voice port, so only the leader's mind decides lines. A mounted stage hands that mind to its conductor and lends its body to the store's `MindHost`, which routes the mind's stage intents, seeds the stage, and arms the idle wake; the headless MMD runner hosts its mind with the same class. Today it owns the emotion half of the expression decision: for an emotion, a named expression, or a clear, it decides the reaction episode, its strength, and its hold. Under Natural it also answers a touch once: the body reaction, the mood dose, the moment, and a possible spoken line come from one `step` call (see [Touch reaction](#touch-reaction)). Under every driver it answers a [return](#return) and the desktop events of the performance state (see [Desktop reaction](#desktop-reaction)); it keeps the open away span and the screen-change refractory as fast state. Under every driver its [voice policy](#voice-policy) decides every reach-out and spoken touch line on voice ticks from the situation store. Its [idle policy](#idle-policy) decides her idle acts, sleep, and errands from the idle view the newest attached stage reports, and draws her [groove](#groove) only while the leader's mind hears music. The target design gives it every stimulus and one instance per character ([Autonomous behavior](autonomous-behavior.md#target)).
+The module that turns [stimuli](#stimulus) into [intents](#intent). Its core is the pure function `step` over the plain, serializable `MindState`. The thin class `CharacterMind` owns the clock, the random source, and the state, calls the core in-process, and persists nothing itself. Its slow state (`MindState.slow`) is her pacing memory, which the host loads from the active card's [character state](#character-state) and saves back; everything else in `MindState` is fast state. `reset(slow)` starts the mind over from a loaded slow state, keeping its clock and random stream. The app constructs one mind per window, in `useCharacterMindStore`, which resets it at each promotion and card switch; it outlives stage remounts, and only the leader's mind connects to the situation store's voice port, so only the leader's mind decides lines. A mounted stage hands that mind to its conductor and lends its body to the store's `MindHost`, which routes the mind's stage intents, seeds the stage, and arms the idle wake; the headless MMD runner hosts its mind with the same class. Today it owns the emotion half of the expression decision: for an emotion, a named expression, or a clear, it decides the reaction episode, its strength, and its hold. Under Natural it also answers a touch once: the body reaction, the mood dose, the moment, and a possible spoken line come from one `step` call (see [Touch reaction](#touch-reaction)). Under every driver it answers a [return](#return) and the desktop events of the performance state (see [Desktop reaction](#desktop-reaction)); it keeps the open away span and the screen-change refractory as fast state. Under every driver its [voice policy](#voice-policy) decides every reach-out and spoken touch line on voice ticks from the situation store. Its [idle policy](#idle-policy) decides her idle acts, sleep, and errands from the idle view the newest attached stage reports, and draws her [groove](#groove) only while the leader's mind hears music.
 
 **Code:** `packages/character-mind/src/mind.ts` `CharacterMind`; `packages/character-mind/src/step.ts` `step`, `initialMindState`; `packages/character-mind/src/types.ts` `MindState`, `MindSlowState`; `packages/character-mind/src/touch.ts` `answerTouch`, `answerVoiceOutcome`; `packages/character-mind/src/presence.ts` `answerPresence`, `answerScreenChange`; `packages/character-mind/src/voice.ts` `answerVoiceTick`, `answerVoiceOutcome`; `packages/character-mind/src/idle.ts` `answerIdle`, `advanceIdle`; `packages/character-mind/src/music.ts` `answerMusic`; `packages/stage-ui/src/stores/character-mind.ts` `useCharacterMindStore`.
 **Not to be confused with:** the decider, which stays as the asset picker and chooses the entries that show what the mind decided; the conductor, which sends stimuli to the mind and dispatches for one stage; and the chat orchestrator.
@@ -962,16 +969,6 @@ A generator's hand-tuned constants stay as they are until it reaches the top of 
 
 **Code:** none yet. The rule is in the [generated motion ADR](../adr/2026-12-05-generated-motion.md) and its [spec](https://github.com/lschneiderny/airi/issues/174).
 **Avoid:** judging one aspect, such as an arm swing, while another fault is glaring.
-
-## Target terms
-
-These terms name parts of the target design in the [character mind ADR](../adr/2026-11-17-character-mind-direction.md). No code implements them yet. When code lands, each entry moves into [Terms](#terms) with its defining path.
-
-### Channel
-
-One part of her output with a single owner: gaze, head and posture, face and expression slots, body (stance, clips, locomotion), and voice. The gaze channel's owner under Natural is Natural's gaze layer, whose [gaze arbiter](#gaze-arbiter) decides every glance.
-
-**Not to be confused with:** a Live2D parameter or an MMD bone, several of which make up one channel.
 
 ## Conflicting usages
 

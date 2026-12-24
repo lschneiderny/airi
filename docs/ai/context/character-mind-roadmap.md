@@ -1,11 +1,10 @@
 # Character mind roadmap
 
-This page tracks the order and status of the work that moves the client to the target design in the [character mind ADR](../adr/2026-11-17-character-mind-direction.md). The ADR records the decisions. The Target sections of the policy docs hold the rules. This page records the order, the dependencies, and what "done" means for each step.
+This page tracks the order and status of the work that moves the client to the target design in the [character mind ADR](../adr/2026-11-17-character-mind-direction.md). The ADR records the decisions. The policy docs hold the rules. The Target rules that the slices and older ADRs cite have all landed and are in those docs' current sections. This page records the order, the dependencies, and what "done" means for each step.
 
 ## How the work lands
 
 - **Strangler slices.** Each slice routes one kind of [stimulus](glossary.md#stimulus) through the [character mind](glossary.md#character-mind) and deletes the old path it replaces in the same PR. The app works after every slice. No slice keeps the old path behind a setting.
-- **Docs move with code.** A slice moves each rule it lands from a policy doc's Target section into that doc's current sections, and removes the overlaps and gaps it closes, in the same PR. The open entries in the Target tables are the remaining work.
 - **Upstream first.** A slice starts after a sync. Its plan opens with what upstream has for that behavior today, and says what the slice adopts, builds beside, or changes. It names each upstream file it changes and why ([ADR decision 14](../adr/2026-11-17-character-mind-direction.md#scope-and-order)).
 - **One plan per slice.** A slice gets an `.omo/plans/<slug>.md` plan when it starts. The plan links back to its row here.
 - **One PR per slice**, against `lschneiderny/airi`, rebase-merged. Each commit passes `pnpm verify`. A slice that changes app runtime behavior also passes a rendered check with `qa:app` or the `airi-qa` MCP server for the behavior it moves.
@@ -69,7 +68,7 @@ Tuning a behavior that a slice is about to rewrite is wasted work. Feature and t
 | The Natural idle retune gate band; calibrating the character state over a month; cross-day callbacks and stored daily beats (reach-out cadence ADR, deferred) | Nothing; CM4a and CM4b landed in #64 |
 | The groove's beat lock, length, and rate in daily use | Nothing; CM5b landed in #71 |
 | Screen-aware attention on real rigs; windows as surfaces on the desktop stage (3D roadmap M4) | Nothing; CM6b2 landed in #74 |
-| MMD feel against Live2D; the VRM adapter (3D roadmap M5); emotion clip craft and exaggeration (the 2026-10-24 motion research run) | Nothing; CM7a landed in #76 |
+| MMD feel against Live2D; emotion clip craft and exaggeration (the 2026-10-24 motion research run) | Nothing; CM7a landed in #76 |
 | Foreground sensors (push-based sampling, the macOS sampler), packaging gates, model evaluation | Nothing |
 
 ## Upstream sync

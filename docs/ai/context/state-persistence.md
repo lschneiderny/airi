@@ -184,10 +184,6 @@ All ten stores are built on `useSettingsDocument`, and new tier 1 stores use it 
 - **Analytics SDK storage.** PostHog keeps its own localStorage entries and cookies when an analytics build loads it. The registry does not register them: its keys are not in the fork's source, and no default build loads it.
 - **Chat assets.** `chatAssetsRepo` has no reset of its own. `chatSessionsRepo` releases a session's assets when it deletes the session, and the `chat-assets` registration sweeps the store with the chat sessions. Reading a record of an older release that still holds the bytes of an image or a recording moves them there and saves the record again. That and the deletion of the session run under one Web Lock per session, so the save cannot bring back a deleted chat. The record of the session goes last, so a deletion that fails keeps a session that the next deletion finds. An index that then fails to save lists a chat without a record: it opens empty, and deleting it again works.
 
-## Target
-
-The character-mind persistence target rules are implemented in the current sections above. The remaining gaps are listed below.
-
 ## Known gaps
 
 These observations remain outside S2. Upstream exceptions keep their storage contracts; they are not claims of tier 1 safety. Other items need separate decisions.
