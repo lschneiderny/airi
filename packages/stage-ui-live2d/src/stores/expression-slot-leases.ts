@@ -1,9 +1,9 @@
-import type { CatalogEntry, ExpressionRefusal, SlotCommand, SlotLease, SlotLeases, SlotLeaseSettings, SlotName, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry, ExpressionRefusal, SlotCommand, SlotLease, SlotLeases, SlotLeaseSettings, SlotName } from '@proj-airi/stage-shared/expression-performance'
 import type { ComputedRef, Ref } from 'vue'
 
 import type { ExpressionComposer } from '../composables/live2d/expression/compose'
 
-import { applySpeechEvent, createLease, entrySlots, expandEntry, isLeaseExpired, resolveAlias, slotNames, speechEvents } from '@proj-airi/stage-shared/expression-performance'
+import { createLease, createSlotLeaseTable, entrySlots, expandEntry, resolveAlias, slotNames } from '@proj-airi/stage-shared/expression-performance'
 
 export interface SlotLeaseContext {
   catalog: ComputedRef<CatalogEntry[]>
@@ -22,7 +22,7 @@ export function createSlotLeases(context: SlotLeaseContext) {
   const { catalog, manualActive, leases, muted, slotSettings, composer, nextClaimSequence, reconcile, exceedsItemLimit } = context
 
   /** Checks every conflicting owner before replacing the previous lease. */
-  function admit(slot: SlotName, command: SlotCommand, now: number, batch: Map<string, SlotLease>): ExpressionRefusal['reason'] | null {
+  function admit(slot: SlotName, command: SlotCommand, now: number, batch: Map<string, SlotLease>, release: (slot: SlotName) => boolean): ExpressionRefusal['reason'] | null {
     const id = resolveAlias(command.expressionId!, catalog.value)
     const entry = catalog.value.find(entry => entry.id === id)
     if (!entry || !entrySlots(entry, catalog.value).includes(slot))
@@ -54,11 +54,11 @@ export function createSlotLeases(context: SlotLeaseContext) {
         return conflicts.length ? 'masked-by-manual' : 'masked-by-expression'
       }
       for (const otherSlot of conflictingSlots)
-        releaseSlot(otherSlot, now, false)
+        release(otherSlot)
     }
     const refresh = leases.value[slot]?.expressionId === id
     if (!refresh)
-      releaseSlot(slot, now, false)
+      release(slot)
     let lease = batch.get(id)
     if (!lease) {
       lease = createLease(id, command, now, nextClaimSequence())
@@ -68,96 +68,29 @@ export function createSlotLeases(context: SlotLeaseContext) {
     return null
   }
 
-  function activateFromSlot(slot: SlotName, command: SlotCommand, now = performance.now() / 1000): boolean {
-    const admitted = admit(slot, command, now, new Map())
-    reconcile(now)
-    return admitted === null
-  }
+  const table = createSlotLeaseTable({
+    leases,
+    muted,
+    slotSettings,
+    catalog,
+    admit,
+    reconcile,
+    setFades: (fadeInSeconds, fadeOutSeconds) => composer.setDefaultFades(fadeInSeconds, fadeOutSeconds),
+    label: 'expression-store',
+  })
 
-  /** A trigger owns every spanned slot until any of its leases releases. */
+  /** A trigger owns every spanned slot until any of its leases releases; a released lease reconciles unless told not to. */
   function releaseSlot(slot: SlotName, now: number, reconcileNow = true) {
-    const lease = leases.value[slot]
-    if (!lease)
-      return
-    for (const other of slotNames) {
-      if (leases.value[other]?.expressionId === lease.expressionId)
-        leases.value = { ...leases.value, [other]: null }
-    }
-    if (reconcileNow)
+    if (table.releaseSlot(slot) && reconcileNow)
       reconcile(now)
   }
 
-  /** Executes decider output; invalid commands are dropped, never partially applied. */
-  function applySlots(commands: SlotCommand[], now: number): ExpressionRefusal[] {
-    if (!Number.isFinite(now))
-      return []
-    const batch = new Map<string, SlotLease>()
-    const refusals = new Map<string, ExpressionRefusal>()
-    for (const command of commands) {
-      const slot = command.slot
-      if (!slotNames.includes(slot)) {
-        console.warn('[expression-store] Unknown slot dropped:', slot)
-        continue
-      }
-      if (command.expressionId === null) {
-        releaseSlot(slot, now, false)
-        continue
-      }
-      if (!Number.isFinite(command.holdSeconds) || command.holdSeconds < 0 || (command.until !== 'speech' && command.until !== 'hold')) {
-        console.warn('[expression-store] Slot command with invalid lifetime dropped:', command.expressionId)
-        continue
-      }
-      const reason = admit(slot, command, now, batch)
-      if (reason) {
-        const entryId = resolveAlias(command.expressionId, catalog.value)
-        refusals.set(entryId, { entryId, reason })
-      }
-    }
+  const { applySlots, tickLeases, onSpeech, setMuted, setSlotSettings } = table
+
+  function activateFromSlot(slot: SlotName, command: SlotCommand, now = performance.now() / 1000): boolean {
+    const admitted = admit(slot, command, now, new Map(), table.releaseSlot)
     reconcile(now)
-    return [...refusals.values()]
-  }
-
-  /** Releases every lease whose lifetime ended; called from the final plugin before compose. */
-  function expireLeases(now: number) {
-    for (const slot of slotNames) {
-      const lease = leases.value[slot]
-      if (lease && isLeaseExpired(lease, now, muted.value, slotSettings.value))
-        releaseSlot(slot, now, false)
-    }
-  }
-
-  function tickLeases(now: number) {
-    if (!Number.isFinite(now))
-      return
-    expireLeases(now)
-    reconcile(now)
-  }
-
-  /** Only leases of the same turn react; leases without a turn follow their hold rule. */
-  function onSpeech(event: SpeechEvent, turnId: string, now: number) {
-    if (!Number.isFinite(now) || !speechEvents.includes(event))
-      return
-    for (const slot of slotNames) {
-      const lease = leases.value[slot]
-      if (!lease || lease.turnId === null || lease.turnId !== turnId)
-        continue
-      const next = applySpeechEvent(lease, event, now, muted.value, slotSettings.value)
-      if (next === null)
-        releaseSlot(slot, now, false)
-      else
-        leases.value = { ...leases.value, [slot]: next }
-    }
-    expireLeases(now)
-    reconcile(now)
-  }
-
-  function setMuted(value: boolean) {
-    muted.value = value
-  }
-
-  function setSlotSettings(settings: SlotLeaseSettings & { fadeInSeconds: number, fadeOutSeconds: number }) {
-    slotSettings.value = { afterSpeechShare: settings.afterSpeechShare, unstartedExpiry: settings.unstartedExpiry, holdCap: settings.holdCap }
-    composer.setDefaultFades(settings.fadeInSeconds, settings.fadeOutSeconds)
+    return admitted === null
   }
 
   return { activateFromSlot, releaseSlot, applySlots, tickLeases, onSpeech, setMuted, setSlotSettings }
