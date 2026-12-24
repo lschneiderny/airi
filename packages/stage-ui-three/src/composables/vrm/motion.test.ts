@@ -354,6 +354,60 @@ describe('vrm motion', () => {
     expect(vrm.scene.position.x).toBeCloseTo(metaVersion === '0' ? 1 : -1, 6)
   })
 
+  // Issue 648: a grab in mid-stride drew her facing the viewer on the next frame, 90 degrees round.
+  it.each([
+    { side: 1, metaVersion: '1', released: 1 },
+    { side: -1, metaVersion: '0', released: 1 },
+    { side: 1, metaVersion: '1', released: 0.2 },
+  ] as const)('turns her to the viewer over several frames when a drag takes her in mid-stride: side $side, VRM $metaVersion, released after $released s', async ({ side, metaVersion, released }) => {
+    const { motion, play, vrm } = setup({ metaVersion })
+    await motion.setMode('natural')
+    motion.setTravel({ goal: { x: side * 6 * motion.travelRoot.legLength, urgency: 0.6 }, facing: 0 })
+    play(2.5)
+    expect(motion.travelRoot.mode).toBe('walking')
+    expect(Math.abs(vrm.scene.rotation.y)).toBeGreaterThan(80 * Math.PI / 180)
+    motion.setTravel({ goal: null, facing: 0 })
+    const bones = ['hips', 'spine', 'head', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg'] as const
+    const drawn = () => bones.map(name => vrm.humanoid.getNormalizedBoneNode(name)!.getWorldQuaternion(new Quaternion()))
+    const grabbedAt = motion.travelRoot.rootX
+    let before = drawn()
+    let fastest = 0
+    for (let frame = 1; frame <= 60; frame++) {
+      const x = grabbedAt + Math.min(frame, released * 60 - 1) * 0.01
+      // The pointer moves her on every frame until the release, which places her once more at its last place. Each keeps the heading
+      // she is drawn in, because a release resets her spring bones before the next frame.
+      if (frame <= released * 60) {
+        const heading = vrm.scene.rotation.y
+        motion.place(x, { eased: frame < released * 60 })
+        expect(vrm.scene.rotation.y).toBe(heading)
+      }
+      play(1 / 60)
+      // Her root stays with the pointer; standing, her hips sway a little about it.
+      expect(Math.abs(motion.travelRoot.rootX - x)).toBeLessThan(0.02)
+      const now = drawn()
+      fastest = Math.max(fastest, ...now.map((turn, i) => turn.angleTo(before[i]!) * 180 / Math.PI))
+      before = now
+    }
+    // Her own turn on the spot reaches about 9 degrees a frame.
+    expect(fastest).toBeLessThan(8)
+    expect(vrm.scene.rotation.y).toBe(0)
+  })
+
+  it('ends the turn out of a grab when a teleport takes her elsewhere', async () => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('natural')
+    motion.setTravel({ goal: { x: 6 * motion.travelRoot.legLength, urgency: 0.6 }, facing: 0 })
+    play(2.5)
+    motion.setTravel({ goal: null, facing: 0 })
+    motion.place(motion.travelRoot.rootX, { eased: true })
+    play(0.2)
+    expect(Math.abs(vrm.scene.rotation.y)).toBeGreaterThan(20 * Math.PI / 180)
+    motion.place(0)
+    expect(vrm.scene.rotation.y).toBe(0)
+    play(1 / 60)
+    expect(vrm.scene.rotation.y).toBe(0)
+  })
+
   it('ignores a load that a newer mode replaced', async () => {
     const pending = Promise.withResolvers<MotionLibrary>()
     const { motion } = setup({ loadLibrary: () => pending.promise })
