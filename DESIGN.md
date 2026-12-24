@@ -66,7 +66,7 @@ Group controls by the decision they support. Keep descriptions next to their fie
 
 The [shared settings layout](./packages/stage-layouts/src/layouts/settings.vue) owns page padding, safe areas, the header, and the settings scroll container for the pages that use it.
 
-The desktop app has its own [settings layout](./apps/stage-tamagotchi/src/renderer/layouts/settings.vue). Apply settings changes to the layout that owns the target page.
+The desktop app renders the shared settings layout too. `apps/stage-tamagotchi/src/renderer/layouts/settings.vue` shares its name and never renders.
 
 ### Existing spacing references
 
