@@ -19,16 +19,7 @@ vi.mock('@moeru/eventa', async (importOriginal) => {
   }
 })
 
-vi.mock('electron', async () => {
-  const host = (await import('../../../libs/electron/testing/electron-host')).createElectronHost()
-  /** Opens every window over the work area of a 1440×900 display, whatever bounds it asks for. */
-  class WorkAreaWindow extends host.BrowserWindow {
-    constructor() {
-      super({ x: 0, y: 25, width: 1440, height: 875 })
-    }
-  }
-  return { ...host, BrowserWindow: WorkAreaWindow }
-})
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 
 vi.mock('../../shared/window', () => ({ setupBaseWindowElectronInvokes: vi.fn() }))
 vi.mock('../../shared/display', () => ({ centerWindowOnDisplay: vi.fn() }))
@@ -91,7 +82,7 @@ describe('main window electronCenterMainWindow', () => {
   })
 
   it('returns the desktop stage bounds without moving it', async () => {
-    const stage = new BrowserWindow()
+    const stage = new BrowserWindow({ x: 0, y: 25, width: 1440, height: 875 })
     markStageWindow(stage)
     await setup(stage)
 
