@@ -86,6 +86,7 @@ export class MMDBodyIntent {
   private readonly from = new Float64Array(43)
   private readonly to = new Float64Array(43)
   private captured = false
+  private heading = 0
   /** The voice onset seq the performer last heard, kept while the library holds the voice. */
   private heldOnsetSeq = 0
   private lowX = 0
@@ -136,6 +137,19 @@ export class MMDBodyIntent {
     groovePhase: null as number | null,
   }
 
+  /**
+   * The performer's yaw zero in the stance frame, radians. The performer holds yaws of the past, such as the facing its
+   * head is steadied against, so its frame keeps its direction when her root takes over the turn her stance made.
+   */
+  get frameYaw(): number {
+    return this.heading
+  }
+
+  /** Her root took over the stance's turn by `yaw`: the stance frame turned, and the performer's stays. */
+  handOverTurn(yaw: number): void {
+    this.heading -= yaw
+  }
+
   /** Records a display frame's intent. Call once per frame before its ticks, also on frames that hold no tick. */
   capture(source: MMDBodyIntentFrame): void {
     const { intent, frame, gaze } = source
@@ -155,7 +169,8 @@ export class MMDBodyIntent {
     for (const term of terms)
       head(intent.head[term])
     // Angles that wrap are stored unwrapped against the previous frame, so a tick never blends across the seam.
-    to[i] = this.captured ? this.from[i] + wrap(gaze.yaw - this.from[i]) : gaze.yaw
+    const gazeYaw = gaze.yaw - this.heading
+    to[i] = this.captured ? this.from[i] + wrap(gazeYaw - this.from[i]) : gazeYaw
     i++
     to[i++] = gaze.pitch
     // A target that jumps is a cut, not motion: blending it would split one shift into one per tick, each with part of
@@ -187,7 +202,7 @@ export class MMDBodyIntent {
     input.posture.amplitude = intent.posture.amplitude
     input.posture.shiftRate = intent.posture.shiftRate
     input.gaze.kind = gaze.kind
-    input.viewerYaw = source.viewerYaw
+    input.viewerYaw = source.viewerYaw - this.heading
     input.gaze.saccadeSeq = intent.gaze.saccadeSeq
     input.gaze.idleAct = intent.gaze.claim === 'idle-act'
     input.gaze.blinkFactor = frame.blink.blinkFactor
@@ -244,7 +259,8 @@ export class MMDBodyIntent {
     head(input.head.slow)
     for (const term of terms)
       head(input.head.terms[term])
-    input.gaze.yaw = wrap(value(i++))
+    // Within half a turn of the stance's forward, as the facing is, so their difference needs no wrap.
+    input.gaze.yaw = wrap(value(i++) + this.heading) - this.heading
     input.gaze.pitch = value(i++)
     input.gaze.micro.yaw = value(i++)
     input.gaze.micro.pitch = value(i++)
@@ -262,7 +278,7 @@ export class MMDBodyIntent {
     input.events.pet.y = value(i++)
     const { groovePhaseFrom, groovePhaseTo } = this
     input.groovePhase = groovePhaseTo === null || groovePhaseFrom === null ? groovePhaseTo : groovePhaseFrom + (groovePhaseTo - groovePhaseFrom) * state.alpha
-    input.facingYaw = state.facingYaw
+    input.facingYaw = state.facingYaw - this.heading
     input.allowTurn = state.allowTurn
     input.feetCarried = state.feetCarried === true
     input.rootVelocity.x = state.rootVelocity.x
@@ -287,6 +303,7 @@ export class MMDBodyIntent {
   /** The performer was reset: the next capture starts a fresh blend. */
   reset(): void {
     this.captured = false
+    this.heading = 0
     this.lowX = 0
     this.lowY = 0
     this.idleRecord = null
