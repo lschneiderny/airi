@@ -23,6 +23,49 @@ export function clampStyle(style: LibraryStyle): LibraryStyle {
   return { energy: clamp(style.energy, STYLE_LIMITS.energy), armCarry: clamp(style.armCarry, STYLE_LIMITS.armCarry) }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** A non-array object whose `energy` and `armCarry` are numbers; a stored or synced value can be anything. */
+function isStyle(value: unknown): value is LibraryStyle {
+  return isRecord(value) && typeof value.energy === 'number' && typeof value.armCarry === 'number'
+}
+
+/**
+ * A stored map of styles by model id, sanitised for a settings document: a value that is not a non-array object reads
+ * as no styles, an entry that is not a style is dropped, and each kept style is clamped to its two fields.
+ */
+export function sanitizeLibraryStyles(value: unknown): Record<string, LibraryStyle> {
+  if (!isRecord(value))
+    return {}
+  return Object.fromEntries(Object.entries(value).flatMap(([modelId, style]) => isStyle(style) ? [[modelId, clampStyle(style)]] : []))
+}
+
+/** The model's style, or the calibrated default when the map has none for it. */
+export function libraryStyleOf(styles: Readonly<Record<string, LibraryStyle>>, modelId: string): LibraryStyle {
+  return Object.hasOwn(styles, modelId) ? styles[modelId] : DEFAULT_STYLE
+}
+
+/**
+ * The map after setting a model's style, clamped; null removes the model's entry, which returns it to the calibrated
+ * default. `invalid` for an empty model id or a value that is not a style, `unchanged` when the map already holds the
+ * result. The input map is never modified.
+ */
+export function nextLibraryStyles(styles: Readonly<Record<string, LibraryStyle>>, modelId: string, style: LibraryStyle | null): Record<string, LibraryStyle> | 'unchanged' | 'invalid' {
+  if (!modelId)
+    return 'invalid'
+  // A synced action can carry an id that is not a string, and the map's keys are strings, so the removal compares the id as a key.
+  if (style === null)
+    return Object.hasOwn(styles, modelId) ? Object.fromEntries(Object.entries(styles).filter(([id]) => id !== String(modelId))) : 'unchanged'
+  if (!isStyle(style))
+    return 'invalid'
+  const next = clampStyle(style)
+  if (Object.hasOwn(styles, modelId) && styles[modelId].energy === next.energy && styles[modelId].armCarry === next.armCarry)
+    return 'unchanged'
+  return { ...styles, [modelId]: next }
+}
+
 /** The directed acts a host offers by label, as an ACT `action` names a clip. A touch reaction is never asked by label. */
 export const LIBRARY_ACT_LABELS = ['wave', 'nod', 'bow'] as const
 export type LibraryActLabel = typeof LIBRARY_ACT_LABELS[number]
