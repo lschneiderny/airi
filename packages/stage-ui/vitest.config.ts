@@ -53,11 +53,9 @@ export default defineConfig({
       // Vitest loads components after the stylesheet. Scan their source before
       // the initial CSS response instead of relying on Vite's HMR updates.
       content: {
-        // NOTICE:
-        // Keep these globs root-relative. On Windows, `import.meta.dirname` has
-        // backslashes that tinyglobby reads as escapes, matching zero files.
+        // Keep these globs root-relative. On Windows, `import.meta.dirname` has backslashes that
+        // tinyglobby reads as escapes, so absolute patterns match zero files.
         // Source: @unocss/vite setupContentExtractor.
-        // Removal condition: none; absolute patterns would reintroduce it.
         filesystem: [
           'src/**/*.vue',
           '../ui/src/**/*.vue',
