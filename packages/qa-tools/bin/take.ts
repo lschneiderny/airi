@@ -6,8 +6,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { assertQaDisplaySession } from '../../../scripts/dev-tools/qa-display-guard'
-import { takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-plan'
+import { assertQaDisplaySession, takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-guard'
 import { loadQaEnv } from '../src/env/load'
 import { runTake } from '../src/take/run'
 
