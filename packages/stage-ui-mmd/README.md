@@ -262,8 +262,11 @@ model height, so the host reads it from the `stageModel` diagnostics field
 after the load. The foot baseline is a joint, so her soles draw below it; the
 host raises the floor row by `stageModel.soleReserve`. `setRootX(x, { teleport })` writes the root x (`teleport: true`
 resets physics once, `false` never does). A placement takes her feet along as
-they stand and lets a turn step under way finish; one that takes her from a
-walk re-plants both feet at their bind places. `characterPlacement`, the projected
+they stand and lets a turn step under way finish. One that takes her from
+library travel ends the walk at once: her loaded foot stays beside her while the
+swinging foot steps to its standing place, then the loaded foot steps in, and
+the pose of the walk eases out meanwhile. One that takes her from the generated
+gait re-plants both feet at their bind places. `characterPlacement`, the projected
 rect of the skeleton bounds in work-area DIP, reaching the sole reserve below the floor
 line so a click on her shoes reaches her, is exposed on the scene,
 published in the diagnostics snapshot and emitted as a `placement` event.

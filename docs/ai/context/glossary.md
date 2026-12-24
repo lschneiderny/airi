@@ -294,7 +294,7 @@ One sitting in which the owner says whether a fix removed the fault it answers. 
 
 ### Foot placement
 
-Where each foot of a standing MMD body is anchored on the ground and which way it points. The anchor stays fixed in the ground frame while she shifts her weight. A turn step, a re-plant or a walk gives a foot a new one. A drag carries it with her root when she is picked up standing, and re-plants the foot at its bind place when she is picked up from a walk. A foot that rolls keeps its placement: the ankle moves about the ball, which stays where it stands.
+Where each foot of a standing MMD body is anchored on the ground and which way it points. The anchor stays fixed in the ground frame while she shifts her weight. A turn step, a re-plant or a walk gives a foot a new one. A drag carries it with her root when she is picked up standing. Picked up from library travel, she steps each foot to its bind place, the swinging one first; picked up from the generated gait, both feet re-plant there at once. A foot that rolls keeps its placement: the ankle moves about the ball, which stays where it stands.
 
 **Code:** `packages/motion-driver-humanoid/src/foot-contact/index.ts` `FootAnchor`, `planFootPlacement`, `planFootSteps`; `packages/stage-ui-mmd/src/composables/mmd/body/feet.ts` `MMDFootContact` (`anchors`, `standingPivots`).
 **Not to be confused with:** a [stance](#stance), the body's base pose; and [support](#support), whether the foot carries weight there.

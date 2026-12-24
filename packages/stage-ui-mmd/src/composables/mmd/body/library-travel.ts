@@ -8,6 +8,7 @@ import type { MMDHeldPivot } from './feet'
 import type { MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyPose } from './pose'
 
+import { minJerk } from '@proj-airi/motion-driver-humanoid/dynamics'
 import { createContactMeter, createStageTravel, facingTurnPending, heldPivots, placeLeg } from '@proj-airi/motion-driver-humanoid/library'
 import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
@@ -27,6 +28,37 @@ function turnTo(node: Bone, from: Vector3, to: Vector3): void {
 
 /** Matched travel stops within a fraction of a step of its goal; the director counts this many leg lengths as there. */
 export const LIBRARY_ARRIVAL_LEGS = 0.25
+
+/** The share of a pickup's recovery (`MMDFootContact.recover`) that passes before the walk's hips and legs start to ease out. */
+const LEAVING_HOLD = 0.4
+/** How high both ends of a foot stand off the ground, in leg lengths, for the foot to count as in the air. */
+const LIFTED = 0.004
+
+/** A base pose the library no longer drives, easing out on her bones: a pickup's, or that of a takeover called off. */
+interface LeavingPose {
+  /** The local pose `apply` last wrote, by bone index. */
+  readonly pose: { readonly positions: readonly Vector3[], readonly quaternions: readonly Quaternion[] }
+  /** What the library held of her when it let go: the whole base pose, her pelvis and hips, her trunk, and her arm swing. */
+  readonly weight: number
+  readonly legs: number
+  readonly trunk: number
+  readonly arms: number
+  /** Whether a pickup ended a walk that still held her legs, so her feet step in while the pose leaves. */
+  readonly walked: boolean
+  readonly seconds: number
+  elapsed: number
+  /** How much of `weight`, `legs` and `arms` is left, 1 to 0. */
+  share: number
+}
+
+/** What a `LeavingPose` still held when a fresh walk cut it short; that walk's takeover starts from it. */
+interface CutPose {
+  readonly trunk: number
+  readonly arms: number
+  /** Local turns by bone index: her trunk, arms and head as shown, and the track her arms swing by. */
+  readonly turns: ReadonlyMap<number, Quaternion>
+  readonly track: ReadonlyMap<number, Quaternion>
+}
 
 /** Seconds the library takes to take her legs from Natural's stance, and to hand them back once she rests. */
 const ENGAGE_SECONDS = 0.2
@@ -97,6 +129,12 @@ export class MMDLibraryTravel {
   private readonly ballAt = new Vector3()
   private readonly jointAt = new Vector3()
   private readonly depth = new Vector3()
+  private leaving: LeavingPose | null = null
+  /** Set from the frame a fresh walk cuts `leaving` short until that walk's takeover ends. */
+  private cut: CutPose | null = null
+  /** Whether each foot was in the air where she last stood, and where its heel and ball then were, for a walk that takes her mid-step. */
+  private readonly stanceLifted = { left: false, right: false }
+  private readonly stanceAt: Partial<Record<'left' | 'right', Record<'heel' | 'ball', Vector3>>> = {}
   private readonly pivotOffset = new Vector3()
   private readonly feet: { side: 'left' | 'right', node: Bone }[] = []
   private readonly feetSides: ('left' | 'right')[] = []
@@ -177,8 +215,8 @@ export class MMDLibraryTravel {
 
   /**
    * The local turns of the bones travel writes, by bone index, as its track poses them at full weight; other entries mean
-   * nothing. Natural's arm stage reads the walk's arm swing from it. Current after `apply` in a frame where `weight` is
-   * above 0.
+   * nothing. Natural's arm stage reads the walk's arm swing from it, at `armShare`. Current after `apply` in a frame where
+   * `weight` is above 0.
    */
   get trackPose(): readonly Quaternion[] | null {
     return this.track
@@ -190,6 +228,12 @@ export class MMDLibraryTravel {
    */
   get holding(): boolean {
     return this.engaged > 0 && this.holds
+  }
+
+  /** Which feet the walk stands on this frame. */
+  get loadedFeet(): Readonly<Record<'left' | 'right', boolean>> {
+    const contacts = this.frame?.performer.pose.contacts
+    return { left: !!contacts?.left, right: !!contacts?.right }
   }
 
   /** Her root on the stage: x, her depth `z` off the ground line, and heading. The stage root carries all three. */
@@ -297,12 +341,79 @@ export class MMDLibraryTravel {
     this.stanceOnBall.right = false
   }
 
+  /**
+   * A host took her from a walk that still poses her: the walk ends at once and her root goes to `x`, `yaw` and `z`, as
+   * in `place`, but the pose it had her in leaves over `seconds`, while her feet step to a stance beside her
+   * (`MMDFootContact.recover`). `walked` is false once the library was already letting go: that release then runs out.
+   */
+  letGo(x: number, yaw: number, z: number, walked: boolean, seconds?: number): void {
+    const leaving = this.leaving ?? this.outgoing(walked, seconds)
+    this.place(x, yaw, z)
+    this.leaving = leaving
+    if (leaving)
+      this.engaged = leaving.weight * leaving.share
+  }
+
+  /**
+   * The base pose as `apply` last wrote it with the shares it holds, to ease out over `seconds`, by default a release as
+   * long as its largest share; null while it holds nothing.
+   */
+  private outgoing(walked: boolean, seconds = Math.max(this.trunkShare, this.armShare) * RELEASE_SECONDS): LeavingPose | null {
+    if (!this.base || this.engaged <= 0)
+      return null
+    return {
+      pose: { positions: this.base.positions.map(p => p.clone()), quaternions: this.base.quaternions.map(q => q.clone()) },
+      weight: this.engaged,
+      legs: walked || this.fromStance ? 1 : this.engaged,
+      trunk: this.trunkShare,
+      arms: this.armShare,
+      walked,
+      seconds,
+      elapsed: 0,
+      share: 1,
+    }
+  }
+
+  /** Whether an outgoing pose is still easing out: a pickup's, or that of a takeover called off. */
+  get parting(): boolean {
+    return this.leaving !== null
+  }
+
+  /** The share of her pelvis offset and hips the library holds: all of it while it holds her legs, then what still eases out. */
+  get legShare(): number {
+    if (this.holding)
+      return 1
+    return this.leaving ? this.leaving.legs * this.leaving.share : this.engaged
+  }
+
+  /**
+   * How far the library keeps Natural's own turn off her torso and head: by its weight, except that a takeover which cuts
+   * an outgoing pose short starts from the share that pose still held. Started from 0, Natural's turn toward the viewer
+   * came in within one frame, 70 degrees at the head (issue 544). After a pickup it comes in over the whole recovery:
+   * only her hips wait for the loaded foot, and in what is left after that wait her head turned faster than Natural
+   * turns it.
+   */
+  get trunkShare(): number {
+    if (!this.leaving)
+      return this.engaged + (this.cut?.trunk ?? 0) * (1 - this.engaged)
+    const { trunk, walked, seconds, elapsed } = this.leaving
+    const t = seconds > 0 ? Math.min(1, elapsed / seconds) : 1
+    return trunk * (1 - (walked ? minJerk(t) : t))
+  }
+
+  /** The weight of the arm swing `trackPose` holds; a takeover that cuts an outgoing pose short starts from its share. */
+  get armShare(): number {
+    return this.leaving ? this.leaving.arms * this.leaving.share : this.engaged + (this.cut?.arms ?? 0) * (1 - this.engaged)
+  }
+
   /** Puts her root at `x`, `yaw` and `z` where her feet already stand, drops the foot anchors and hands the legs back. */
   private reset(x: number, yaw: number, z: number): void {
     this.travel.place(x, yaw, z)
     this.engaged = 0
     this.holds = false
     this.fromStance = false
+    this.leaving = null
+    this.cut = null
     this.frame = null
     this.facing = null
     this.facingPending = false
@@ -348,7 +459,10 @@ export class MMDLibraryTravel {
     return [x / this.legLength, up / this.legLength, z / this.legLength]
   }
 
-  /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
+  /**
+   * A clip or a full-body layer took her body: the library lets go at once where she stands, without finishing a turn to
+   * face. Known limit: the shares a takeover or a pickup still carried drop to 0 in this frame, they do not ease out.
+   */
   yield(): void {
     if (this.engaged > 0 || this.frame)
       this.reset(this.travel.root.x, this.travel.root.yaw, this.travel.root.z)
@@ -363,6 +477,13 @@ export class MMDLibraryTravel {
     if (goal && goal.goalX !== null)
       this.facing = goal.arriveFacing
     const request = { goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null, facing: this.facing }
+    if (this.leaving) {
+      if (request.goal === null) {
+        this.stepLeaving(this.leaving, dt)
+        return
+      }
+      this.cutLeaving()
+    }
     const wanted = request.goal !== null || (this.frame !== null && this.frame.mode !== 'idle')
     if (!wanted && this.engaged === 0 && this.frame === null)
       return
@@ -378,15 +499,59 @@ export class MMDLibraryTravel {
     if (holds && !this.holds)
       this.fromStance = this.stance.kept
     this.holds = holds
+    // A takeover from a stance is called off before it had her in full. That stance already holds the pelvis and hips
+    // Natural wrote, so it leaves as a pickup's pose does, and Natural's come back only as it goes.
+    if (!holds && this.fromStance) {
+      this.leaving = this.outgoing(false)
+      return
+    }
     this.engaged = holds
       ? Math.min(1, this.engaged + dt / ENGAGE_SECONDS)
       : Math.max(0, this.engaged - dt / RELEASE_SECONDS)
-    if (this.engaged >= 1)
+    if (this.engaged >= 1) {
       this.fromStance = false
+      this.cut = null
+    }
     if (this.engaged === 0) {
       this.frame = null
       this.facing = null
       this.clearMeasure()
+    }
+  }
+
+  /** Eases the outgoing pose out by `dt` and drops it once nothing is left. */
+  private stepLeaving(leaving: LeavingPose, dt: number): void {
+    leaving.elapsed += dt
+    const t = leaving.seconds > 0 ? Math.min(1, leaving.elapsed / leaving.seconds) : 1
+    // The loaded foot still stands a stride away until it steps, so her hips stay low and let go mostly in that step.
+    leaving.share = 1 - (leaving.walked ? minJerk((t - LEAVING_HOLD) / (1 - LEAVING_HOLD)) : t)
+    this.engaged = leaving.weight * leaving.share
+    if (t < 1)
+      return
+    this.leaving = null
+    this.engaged = 0
+    this.fromStance = false
+    this.cut = null
+    this.frame = null
+    this.facing = null
+    this.clearMeasure()
+  }
+
+  /** A fresh walk takes her as she stands now, mid-step or not: her legs from the kept stance, the rest from what is left. */
+  private cutLeaving(): void {
+    const turns = new Map<number, Quaternion>()
+    const track = new Map<number, Quaternion>()
+    for (const { index, carriesLegs } of this.nodes) {
+      track.set(index, this.track![index]!.clone())
+      if (!carriesLegs)
+        turns.set(index, this.base!.quaternions[index]!.clone())
+    }
+    this.cut = { trunk: this.trunkShare, arms: this.armShare, turns, track }
+    this.leaving = null
+    this.engaged = 0
+    for (const { side } of this.feet) {
+      if (this.stanceFeet[side])
+        this.stanceFeet[side].midStep = true
     }
   }
 
@@ -396,6 +561,8 @@ export class MMDLibraryTravel {
    * pose as it is while the library holds nothing.
    */
   apply(clean: MMDCleanPose): MMDCleanPose {
+    if (this.leaving)
+      return this.applyLeaving(clean, this.leaving)
     const frame = this.frame
     const weight = this.engaged
     if (!frame || weight <= 0)
@@ -452,8 +619,12 @@ export class MMDLibraryTravel {
       else
         this.parentQuat.identity()
       const local = this.parentQuat.invert().multiply(this.meshQuat).multiply(this.value)
-      this.track![index]!.copy(local)
-      node.quaternion.copy((this.fromStance && carriesLegs && this.stance.quaternions.get(node)) || clean.quaternions[index]!).slerp(local, weight)
+      const swung = this.cut?.track.get(index)
+      if (swung)
+        this.track![index]!.copy(swung).slerp(local, weight / this.armShare)
+      else
+        this.track![index]!.copy(local)
+      node.quaternion.copy((this.fromStance && carriesLegs && this.stance.quaternions.get(node)) || this.cut?.turns.get(index) || clean.quaternions[index]!).slerp(local, weight)
       base.quaternions[index]!.copy(node.quaternion)
     }
     // Each write above reads its parent through `getWorldQuaternion`, which brings that bone's ancestors up to date, so
@@ -462,6 +633,24 @@ export class MMDLibraryTravel {
       node.updateWorldMatrix(true, true)
     if (weight < 1 && this.holds)
       this.holdPlantedLegs(frame, base)
+    return this.cleanView!
+  }
+
+  /** Writes the outgoing walk pose by its share onto the bones travel writes, as `apply` does with a playing track. */
+  private applyLeaving(clean: MMDCleanPose, { pose, share }: LeavingPose): MMDCleanPose {
+    const base = this.base!
+    for (let i = 0; i < clean.positions.length; i++) {
+      base.positions[i]!.copy(clean.positions[i]!)
+      base.quaternions[i]!.copy(clean.quaternions[i]!)
+    }
+    for (const moved of [this.translator, this.groove]) {
+      if (moved)
+        moved.node.position.copy(base.positions[moved.index]!.lerp(pose.positions[moved.index]!, share))
+    }
+    for (const { node, index } of this.nodes)
+      node.quaternion.copy(base.quaternions[index]!.slerp(pose.quaternions[index]!, share))
+    for (const node of this.writtenRoots)
+      node.updateWorldMatrix(true, true)
     return this.cleanView!
   }
 
@@ -510,7 +699,10 @@ export class MMDLibraryTravel {
       // A foot taken from a stance on its ball keeps that ball where it stood while the blend brings its heel down.
       const ball = this.fromStance && this.stanceOnBall[side] ? this.stanceFeet[side]?.ball : undefined
       const pivot = ball ? 'ball' : anchor.pivot === 'flat' ? 'heel' : anchor.pivot
-      const point = ball ?? anchor.point
+      const lifted = this.fromStance && this.stanceFeet[side]?.midStep && this.stanceLifted[side] ? this.stanceAt[side]?.[pivot] : undefined
+      const planted = ball ?? anchor.point
+      // A foot the walk took from the air comes down to its place over the takeover instead of in one frame.
+      const point: Vec3 = lifted ? [lifted.x + (planted[0] - lifted.x) * this.engaged, lifted.y + (planted[1] - lifted.y) * this.engaged, lifted.z + (planted[2] - lifted.z) * this.engaged] : planted
       const offset = this.pivots[side][pivot]
       foot.node.getWorldQuaternion(this.footQuat)
       foot.node.getWorldScale(this.depth)
@@ -520,7 +712,12 @@ export class MMDLibraryTravel {
       const knee = lower.node.getWorldPosition(new Vector3())
       const ankle = foot.node.getWorldPosition(new Vector3())
       const fallback = new Vector3(0, 0, 1).applyQuaternion(upper.node.getWorldQuaternion(this.parentQuat))
-      const placed = placeLeg(toVec(hip), toVec(knee), toVec(target), { upper: knee.distanceTo(hip), lower: ankle.distanceTo(knee) }, toVec(fallback))
+      // A leg stretched to a foot far off the track's place can blend through straight, where its knee's side of the leg
+      // flips: a takeover mid-step bends the knee where its thigh faces.
+      const bend = this.fromStance && this.stanceFeet[side]?.midStep
+        ? this.pose.forward.clone().transformDirection(upper.node.matrixWorld).add(hip)
+        : knee
+      const placed = placeLeg(toVec(hip), toVec(bend), toVec(target), { upper: knee.distanceTo(hip), lower: ankle.distanceTo(knee) }, toVec(fallback))
       turnTo(upper.node, knee.sub(hip).normalize(), new Vector3(...placed.knee).sub(hip).normalize())
       const kneeAt = lower.node.getWorldPosition(new Vector3())
       turnTo(lower.node, foot.node.getWorldPosition(ankle).sub(kneeAt).normalize(), new Vector3(...placed.ankle).sub(kneeAt).normalize())
@@ -560,6 +757,16 @@ export class MMDLibraryTravel {
       // its ball about the toe joint that ball rolls on, which the solver holds until the track sets the heel down.
       this.stanceOnBall[side] = heel.y > ball.y
       const length = heel.distanceTo(ball)
+      const ground = this.pose.mmd.mesh.getWorldPosition(this.depth).y
+      this.stanceLifted[side] = Math.min(heel.y, ball.y) - ground > LIFTED * this.legLength
+      if (this.stanceLifted[side]) {
+        const kept = this.stanceAt[side] ?? (this.stanceAt[side] = { heel: new Vector3(), ball: new Vector3() })
+        for (const pivot of ['heel', 'ball'] as const) {
+          const at = this.pivotPoint(side, node, pivot, kept[pivot])
+          // Library axes: a rig facing -Z is turned half a turn about her root; heights count from her ground.
+          at.set(this.flip ? 2 * root.x - at.x : at.x, at.y - ground, this.flip ? 2 * root.z - at.z : at.z)
+        }
+      }
       if (this.stanceOnBall[side]) {
         const joint = this.pivotPoint(side, node, 'ball', this.jointAt)
         ball.x = joint.x
@@ -576,6 +783,7 @@ export class MMDLibraryTravel {
         points[pivot] = this.flip ? [2 * root.x - at.x, height, 2 * root.z - at.z] : [at.x, height, at.z]
       }
       points.onBall = this.stanceOnBall[side]
+      points.midStep = false
     }
     this.stance.kept = true
   }

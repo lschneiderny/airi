@@ -65,6 +65,8 @@ export interface PosedLeg {
    * and none for a clip's goal beyond the leg. Omitted, the planted target alone counts.
    */
   readonly clip?: Vec3
+  /** The share of its length this leg may stand from its hip; `POSED_REACH_SHARE` when omitted. */
+  readonly reach?: number
 }
 
 interface ContactState {
@@ -162,9 +164,9 @@ class FootContact {
   }
 
   /** The pelvis drop a posed leg needs to stand within `POSED_REACH_SHARE`, below 0 when it already does. */
-  private posedShortfall(side: Foot, { hip, ankle, clip }: PosedLeg, x: number, y: number, z: number) {
+  private posedShortfall(side: Foot, { hip, ankle, clip, reach = POSED_REACH_SHARE }: PosedLeg, x: number, y: number, z: number) {
     const { c } = this.contacts[side]
-    const rMax = POSED_REACH_SHARE * this.lengths[side]
+    const rMax = reach * this.lengths[side]
     const drop = (goal: Vec3) => {
       const rhoSquared = (hip.x + x - goal.x) ** 2 + (hip.z + z - goal.z) ** 2
       return hip.y + y - goal.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared))

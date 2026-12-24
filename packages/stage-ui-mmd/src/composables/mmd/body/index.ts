@@ -231,8 +231,8 @@ export class MMDBody {
   /** Library travel's pivot skate and error after the pose stages, the largest since the last snapshot (`resetSkateContactPeak`). */
   private readonly posedPeak = { skate: 0, error: 0 }
   /**
-   * A placement took her while a walk still posed her legs, so she had no standing feet to keep: every placement of that
-   * drag re-plants both feet at bind. Her knees still jump on such a pickup (issue 544).
+   * A placement took her while the generated gait still posed her legs, so she had no standing feet to keep: every
+   * placement of that drag re-plants both feet at bind, and her knees jump. Library travel steps in instead (`takeFromWalk`).
    */
   private pickedUpWalking = false
   private facing = 0
@@ -351,7 +351,7 @@ export class MMDBody {
           return
         this.applyFacing(clean)
         if (this.performer && !this.input.disableLookAt)
-          this.headYaw = this.performer.applyHead(clean, Math.max(this.weights.head, this.libraryTravel?.weight ?? 0))
+          this.headYaw = this.performer.applyHead(clean, Math.max(this.weights.head, this.libraryTravel?.trunkShare ?? 0))
       } },
       { id: 'body-arms', run: (context) => {
         // Natural's arms are a turn from the bind pose, which already swing with travel (`armSwing`): they are written
@@ -411,14 +411,14 @@ export class MMDBody {
         else
           this.eyes.apply(clean, { point: this.input.disableLookAt ? null : this.resolveGazePoint(), weight: 1 - this.weights.head })
         // The last body pose stage: library travel's pivots as the pose stages leave them, before IK, grants and physics.
-        if (this.libraryTravel && this.libraryTravel.weight > 0) {
+        if (this.libraryTravel && this.libraryTravel.weight > 0 && !this.libraryTravel.parting) {
           const posed = this.libraryTravel.measurePosed()
           this.posedPeak.skate = Math.max(this.posedPeak.skate, posed.skate)
           this.posedPeak.error = Math.max(this.posedPeak.error, posed.errorL, posed.errorR)
         }
       } },
     ]
-    this.surfaceStage = { id: 'body-diagnostics', run: () => {
+    this.surfaceStage = { id: 'body-diagnostics', run: (context) => {
       // The frame's IK and physics have run: the IK flags go back as the animation set them, and while the library does
       // not hold her legs it keeps the stance they show for its next engagement.
       this.libraryTravel?.restoreIk()
@@ -433,10 +433,10 @@ export class MMDBody {
         const kind = gaitFeet ? gaitFeet[side].roll.pivot : this.feet.standingPivots[side]
         return kind === 'air' ? 'flat' : kind
       }
-      const { skate, skateContact, ...feet } = this.feet.measure({ left: pivot('left'), right: pivot('right') })
+      const { skate, skateContact, ...feet } = this.feet.measure({ left: pivot('left'), right: pivot('right') }, context.dt)
       // While the library holds her legs, foot contact stands down with its targets, and the library's planted ankles
       // are what may slide or drift from where they landed.
-      const library = this.libraryTravel && this.libraryTravel.weight > 0 ? this.libraryTravel.measure() : null
+      const library = this.libraryTravel && this.libraryTravel.weight > 0 && !this.libraryTravel.parting ? this.libraryTravel.measure() : null
       this.feetSnapshot = library
         ? { maxError: Math.max(library.errorL, library.errorR), errorL: library.errorL, errorR: library.errorR, contact: library.contact, pivots: library.pivots }
         : { ...feet, pivots: null }
@@ -634,15 +634,50 @@ export class MMDBody {
   /**
    * The host has put the root at `x` on the ground line (a drag or a teleport). The gait returns to idle there and the
    * goal is cleared, so the next gait frame never undoes the move. Standing, she keeps her feet as they stand beside the
-   * root; taken from a walk, both re-plant at bind. Physics is the host's call.
+   * root; taken from a library walk, she steps to her stance there; taken from the generated gait, both feet re-plant at
+   * bind. Physics is the host's call.
    */
   rebase(x: number, yaw = this.rootYaw): void {
-    this.pickedUpWalking ||= ((this.libraryTravel ?? this.gait)?.weight ?? 0) > 0
+    if (this.takeFromWalk(x, yaw))
+      return
+    this.pickedUpWalking ||= !this.libraryTravel && (this.gait?.weight ?? 0) > 0
     this.placeRoot(x, 0, yaw, !this.pickedUpWalking)
+  }
+
+  /**
+   * A placement while library travel still poses her, or while her feet still step to a stance after one. The walk and
+   * its goal end at once and the root lands where the host put it. Her loaded foot stays beside her, the swinging one
+   * steps to its standing place and the loaded one after it (`MMDFootContact.recover`), and the pose the walk had her in
+   * leaves over those same seconds (`MMDLibraryTravel.letGo`). Returns false when neither applies.
+   */
+  private takeFromWalk(x: number, yaw: number): boolean {
+    const travel = this.libraryTravel
+    if (!travel || (travel.weight <= 0 && !this.feet.recovering))
+      return false
+    const root = { x, z: 0, yaw }
+    const walked = travel.holding
+    const seconds = walked ? this.feet.recover(root, travel.loadedFeet, this.clock.time) : undefined
+    if (!walked)
+      this.feet.carry(root)
+    this.setRoot(x, 0, yaw)
+    travel.letGo(x, yaw, 0, walked, seconds)
+    this.libraryHeld = false
+    return true
   }
 
   /** Puts her root at `x`, depth `z` and `yaw`, with her feet as they stand beside it (`keepFeet`) or re-planted at bind. */
   private placeRoot(x: number, z: number, yaw: number, keepFeet = false): void {
+    this.setRoot(x, z, yaw)
+    // Her first placement comes before any frame has planted her feet, so there is no stance to carry.
+    if (keepFeet && this.feet.hasStance)
+      this.feet.carry({ x, z, yaw })
+    else
+      this.feet.rebase({ x, z, yaw })
+    this.libraryTravel?.place(x, yaw, z)
+  }
+
+  /** Drops the goal and stands the root at `x`, depth `z` and `yaw`, with the generated gait idle there. */
+  private setRoot(x: number, z: number, yaw: number): void {
     this.goal = null
     this.rootX = x
     this.rootZ = z
@@ -651,12 +686,6 @@ export class MMDBody {
     this.gait = this.locomotion?.frame ?? null
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
-    // Her first placement comes before any frame has planted her feet, so there is no stance to carry.
-    if (keepFeet && this.feet.hasStance)
-      this.feet.carry({ x, z, yaw })
-    else
-      this.feet.rebase({ x, z, yaw })
-    this.libraryTravel?.place(x, yaw, z)
   }
 
   /**
@@ -673,9 +702,9 @@ export class MMDBody {
     if (!travel || travel.weight <= 0)
       return this.weights
     Object.assign(this.heldWeights, this.weights)
-    this.heldWeights.torso = Math.max(this.weights.torso, travel.weight)
-    this.heldWeights.pelvis = travel.holding ? 1 : Math.max(this.weights.pelvis, travel.weight)
-    this.heldWeights.hips = travel.holding ? 1 : Math.max(this.weights.hips, travel.weight)
+    this.heldWeights.torso = Math.max(this.weights.torso, travel.trunkShare)
+    this.heldWeights.pelvis = Math.max(this.weights.pelvis, travel.legShare)
+    this.heldWeights.hips = Math.max(this.weights.hips, travel.legShare)
     return this.heldWeights
   }
 
@@ -762,7 +791,7 @@ export class MMDBody {
     if (track) {
       const { swingFrom: from, swingTo: to } = this
       to.channels.set(this.performer!.readTravelSwing(clean, track))
-      to.weight = library!.weight
+      to.weight = library!.armShare
       if (!this.swingWarm) {
         from.channels.set(to.channels)
         from.weight = to.weight
@@ -807,7 +836,7 @@ export class MMDBody {
         this.gait = frame
       }
       // While the gait moves it owns facing through the root, so the hip yaw hands over and no turn is planned.
-      const moving = library ? library.weight > 0 : this.gait !== null && this.gait.mode !== 'idle'
+      const moving = library ? library.weight > 0 || this.feet.recovering : this.gait !== null && this.gait.mode !== 'idle'
       if (moving)
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)

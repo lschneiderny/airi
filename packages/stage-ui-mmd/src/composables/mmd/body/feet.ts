@@ -2,12 +2,14 @@ import type { Foot, FootAnchor, LegGeometry, PosedLeg } from '@proj-airi/motion-
 import type { FootGeometry, LocomotionFoot, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
+import type { Vec3 } from '@proj-airi/motion-driver-humanoid/types'
 import type { AnimationClip, Bone, Object3D } from 'three'
 
 import type { MMDCleanPose, MMDFrameContext } from '../frame-pipeline'
 import type { MMDBodyPose } from './pose'
 
-import { createFootContact, planFootPlacement, planFootSteps, STANDING_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/foot-contact'
+import { minJerk } from '@proj-airi/motion-driver-humanoid/dynamics'
+import { createFootContact, planFootPlacement, planFootSteps, POSED_REACH_SHARE, STANDING_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/foot-contact'
 import { ballRoll, GAIT_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { Euler, Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
 
@@ -49,6 +51,40 @@ export interface MMDHeldPivot {
   readonly pivot: 'heel' | 'ball'
   readonly point: { readonly x: number, readonly y: number, readonly z: number }
   readonly seconds: number
+}
+
+/**
+ * One foot on its way from where a walk left it to its standing place beside her (`MMDFootContact.recover`), all
+ * mesh-local, so it travels with her. Until `delay` it stays as it stands; then it steps.
+ */
+interface FootRecovery {
+  /** The contact clock's time the recovery began. */
+  readonly start: number
+  readonly delay: number
+  readonly duration: number
+  readonly from: Vector3
+  readonly turn: Quaternion
+  /** The ankle's speed as the walk left it, model units a second: a foot already swinging keeps swinging. */
+  readonly velocity: Vector3
+  readonly lift: number
+  /** The leg's length share at the start, which a walk may stretch past the standing reach. */
+  reach: number | null
+}
+
+/** A recovery step's least seconds, and the ankle distance (leg lengths) and turn (radians) it covers a second. */
+const RECOVERY_SECONDS = 0.35
+const RECOVERY_SPEED = 1.1
+const RECOVERY_TURN = 2.6
+/** How high a recovery step lifts its foot at most, in leg lengths, for a step of `RECOVERY_LIFT_SPAN` leg lengths or more. */
+const RECOVERY_LIFT = 0.06
+const RECOVERY_LIFT_SPAN = 0.3
+/** The longest a recovering leg may stay, as a share of its length: what a walk stretches it to, still bent at the knee. */
+const RECOVERY_REACH = 0.995
+
+/** What an initial speed of 1 adds to a minimum-jerk move over `t` 0 to 1: 0 at both ends, slope 1 at the start. */
+function runOut(t: number): number {
+  const u = Math.min(1, Math.max(0, t))
+  return u - 6 * u ** 3 + 8 * u ** 4 - 3 * u ** 5
 }
 
 /**
@@ -153,6 +189,10 @@ export class MMDFootContact {
    * foot's mesh-local turn then. The hand-back starts on the first frame that applies it.
    */
   private readonly handBacks: Partial<Record<Foot, { point: Vector3, ground: FootAnchor, turn: Quaternion, seconds: number, start: number | null }>> = {}
+  /** Feet stepping from a walk's stride to their standing places (`recover`). */
+  private readonly recoveries: Partial<Record<Foot, FootRecovery>> = {}
+  /** Each ankle's mesh-local speed at the last measurement, model units a second. */
+  private readonly speed: Record<Foot, Vector3> = { left: new Vector3(), right: new Vector3() }
   private readonly meshQuat = new Quaternion()
   private readonly ankleQuat = new Quaternion()
   private readonly yawEuler = new Euler()
@@ -269,6 +309,7 @@ export class MMDFootContact {
       delete this.steps[side]
       delete this.carried[side]
       delete this.handBacks[side]
+      delete this.recoveries[side]
       this.planted[side] = toGroundAnchor(bind[side], root)
     }
     this.planner?.setAnchors(bind)
@@ -290,6 +331,7 @@ export class MMDFootContact {
       delete this.steps[side]
       delete this.carried[side]
       delete this.handBacks[side]
+      delete this.recoveries[side]
       const at = this.last[side]
       const yaw = this.lastYaw[side]
       // Only a rig whose leg IK turns the foot (a toe IK) can keep a pivot through the turn it hands back.
@@ -308,6 +350,105 @@ export class MMDFootContact {
     this.planner?.setAnchors(anchors)
   }
 
+  /** Whether a foot is still on its way from a stride to its standing place. */
+  get recovering(): boolean {
+    return this.recoveries.left !== undefined || this.recoveries.right !== undefined
+  }
+
+  /**
+   * The host took her from a walk that posed her legs, at `now`, and placed her root at `root`. Both feet stay as the
+   * last frame showed them beside her. The loaded one keeps its ground while the other steps to its standing place, and
+   * then steps in itself: a stride is wider than a standing pelvis reaches. With both feet or neither loaded, the one
+   * nearer its standing place waits. Returns the seconds until both stand.
+   */
+  recover(root: MMDRootPose, loaded: Readonly<Record<Foot, boolean>>, now: number): number {
+    this.root = root
+    this.plannedYaw = 0
+    const bind = this.bindAnchors()
+    const length = (side: Foot) => {
+      const leg = this.legs.find(leg => leg.side === side)
+      return leg ? leg.upperLength + leg.lowerLength : 1
+    }
+    const away = (side: Foot) => Math.hypot(this.last[side].x - bind[side].position.x, this.last[side].z - bind[side].position.z)
+    const waits: Foot = loaded.left !== loaded.right ? (loaded.left ? 'left' : 'right') : away('left') <= away('right') ? 'left' : 'right'
+    let end = 0
+    for (const side of waits === 'left' ? ['right', 'left'] as const : ['left', 'right'] as const) {
+      delete this.steps[side]
+      delete this.carried[side]
+      delete this.handBacks[side]
+      const from = this.last[side].clone()
+      const turn = this.lastTurn[side].clone()
+      const span = away(side) / length(side)
+      const duration = Math.max(RECOVERY_SECONDS, span / RECOVERY_SPEED, turn.angleTo(new Quaternion()) / RECOVERY_TURN)
+      // Only `seat` ends a step, and it seats no foot without a leg IK chain.
+      if (this.legs.some(leg => leg.side === side)) {
+        this.recoveries[side] = {
+          start: now,
+          delay: end,
+          duration,
+          from,
+          turn,
+          velocity: side === waits || loaded[side] ? new Vector3() : this.carriedSpeed(side, from, bind[side].position, duration),
+          lift: RECOVERY_LIFT * length(side) * Math.min(1, span / RECOVERY_LIFT_SPAN),
+          reach: null,
+        }
+      }
+      end += duration
+      this.planted[side] = toGroundAnchor(bind[side], root)
+    }
+    this.planner?.setAnchors(bind)
+    return end
+  }
+
+  /**
+   * The part of a swinging foot's speed that already carries it toward `to`, at most what a step of `duration` takes
+   * without passing its landing: a foot swinging away from it stops there.
+   */
+  private carriedSpeed(side: Foot, from: Vector3, to: Vec3, duration: number): Vector3 {
+    const way = new Vector3(to.x - from.x, 0, to.z - from.z)
+    const span = way.length()
+    if (span < 1e-6)
+      return way.set(0, 0, 0)
+    way.divideScalar(span)
+    return way.multiplyScalar(Math.min(1.5 * span / duration, Math.max(0, this.speed[side].dot(way))))
+  }
+
+  /** How far the lower of a foot's heel and ball stands above where a flat standing foot has them. */
+  private clearance(side: Foot, ankleY: number, turn: Quaternion): number {
+    const contacts = this.legs.find(leg => leg.side === side)?.contacts
+    if (!contacts)
+      return 0
+    const lowest = Math.min(this.scratch.copy(contacts.heel).applyQuaternion(turn).y, this.scratch.copy(contacts.ball).applyQuaternion(turn).y)
+    return ankleY + lowest - ((this.pose.rig.footBaselineY ?? 0) + contacts.ball.y)
+  }
+
+  /** Where a recovering foot is at `now`, mesh-local, and its eased share of the step; null once it stands. */
+  private recovery(side: Foot, now: number): { share: number, turn: Quaternion, anchor: FootAnchor } | null {
+    const step = this.recoveries[side]
+    if (!step)
+      return null
+    const t = (now - step.start - step.delay) / step.duration
+    if (t >= 1)
+      return null
+    const share = minJerk(t)
+    const to = this.bindAnchors()[side].position
+    const at = step.from.clone().lerp(new Vector3().copy(to), share).addScaledVector(step.velocity, step.duration * runOut(t))
+    const turn = step.turn.clone().slerp(new Quaternion(), share)
+    if (t > 0)
+      at.y += step.lift * Math.sin(Math.PI * t) ** 2
+    // The turning foot never dips its heel or ball under the floor it is stepping to.
+    at.y -= Math.min(0, this.clearance(side, at.y, turn))
+    return { share, turn, anchor: { position: { x: at.x, y: at.y, z: at.z }, yaw: 0 } }
+  }
+
+  /** The reach a recovering leg is held to: what the walk had stretched it to, eased to the standing leg's. */
+  private recoveryReach(side: Foot, hip: Vector3, ankle: Vec3, share: number): number {
+    const step = this.recoveries[side]!
+    const leg = this.legs.find(leg => leg.side === side)!
+    step.reach ??= Math.min(RECOVERY_REACH, Math.max(POSED_REACH_SHARE, hip.distanceTo(new Vector3().copy(ankle)) / (leg.upperLength + leg.lowerLength)))
+    return step.reach + (POSED_REACH_SHARE - step.reach) * share
+  }
+
   private bindAnchors(): Record<Foot, FootAnchor> {
     const anchor = (side: Foot): FootAnchor => {
       const ankle = this.legs.find(leg => leg.side === side)?.geometry.ankle ?? { x: 0, z: 0 }
@@ -323,6 +464,9 @@ export class MMDFootContact {
    * eased instead, a hand-back a frame after the walk took her legs still slid her heels 0.025.
    */
   hold(context: MMDFrameContext, input: Pick<FootContactInput, 'disabled' | 'contactDuck' | 'clips'>): void {
+    // A fresh walk took over a foot still on its way.
+    delete this.recoveries.left
+    delete this.recoveries.right
     this.planner?.settle({ feet: this.samples(context.clean, input.clips), enabled: !input.disabled, duck: input.contactDuck })
   }
 
@@ -385,7 +529,7 @@ export class MMDFootContact {
     const reach: Partial<Record<Foot, PosedLeg>> = {}
     for (const leg of this.legs) {
       const planted = this.planted[leg.side]
-      if (planted && !this.steps[leg.side] && !this.handBacks[leg.side] && !starting.has(leg.side))
+      if (planted && !this.steps[leg.side] && !this.handBacks[leg.side] && !this.recoveries[leg.side] && !starting.has(leg.side))
         reach[leg.side] = { hip: new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh).sub(applied), ankle: meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position, clip: this.clipGoal(leg, clean, toMesh) }
     }
     return reach
@@ -416,8 +560,12 @@ export class MMDFootContact {
       if (!planted || this.steps[leg.side] || this.handBacks[leg.side])
         continue
       const hip = new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh)
+      const recovery = this.recovery(leg.side, input.now)
+      const reach = recovery ? this.recoveryReach(leg.side, hip, recovery.anchor.position, recovery.share) : undefined
       hip.y -= restored + withheld
-      legs[leg.side] = { hip, ankle: meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position, clip: this.clipGoal(leg, clean, toMesh) }
+      legs[leg.side] = recovery
+        ? { hip, ankle: recovery.anchor.position, reach }
+        : { hip, ankle: meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position, clip: this.clipGoal(leg, clean, toMesh) }
     }
     const lower = restored + input.duck * this.planner.reachPosed(legs)
     if (!(lower > 0))
@@ -445,6 +593,7 @@ export class MMDFootContact {
         this.planted[side] = { position: { ...target.position }, yaw: target.yaw }
         delete this.steps[side]
         delete this.handBacks[side]
+        delete this.recoveries[side]
       }
       // The gait leaves facing on the root, so the hip yaw that turn steps track is zero again.
       this.plannedYaw = 0
@@ -524,6 +673,8 @@ export class MMDFootContact {
     const root = input.root
     if (!input.gait && !input.disabled)
       this.lowerForPosedReach(input, root, replaced, clean)
+    // Both legs keep one seed until the last foot stands: the pose the walk left has eased out by then.
+    const recovering = this.recovering
     for (const leg of this.legs) {
       const { side, chain, ik, knee } = leg
       const contact = this.result.feet[side]
@@ -531,18 +682,25 @@ export class MMDFootContact {
       if (step) {
         // A step lifts the foot off the pivot it was handed back on.
         delete this.handBacks[side]
+        delete this.recoveries[side]
         const at = step.arc.sample(input.now - step.start)
         this.planted[side] = step.from ? toGroundAnchor(toMeshAnchor(at, step.from), root) : at
         if (input.now - step.start >= step.arc.duration)
           delete this.steps[side]
       }
       const roll = input.gait ? input.gait.feet[side].roll : this.standingRoll(side, input.footPitch)
-      const handBack = input.gait ? null : this.handBack(side, input.now, roll, root)
+      const recovery = this.recovery(side, input.now)
+      if (!recovery)
+        delete this.recoveries[side]
+      // A recovering foot is placed by its ankle, so it is held about that, with the turn its step has reached.
+      const handBack = recovery
+        ? { ...recovery, pivot: new Vector3().copy(recovery.anchor.position), point: new Vector3() }
+        : input.gait ? null : this.handBack(side, input.now, roll, root)
       this.pivots[side] = !input.gait && roll?.pivot === 'ball' ? 'ball' : 'flat'
       const ground = this.planted[side] ?? toGroundAnchor(contact.anchor, root)
       let anchor = handBack?.anchor ?? meshAnkleTarget(ground, roll, root)
       this.targets[side] = anchor
-      this.carrying[side] = !input.disabled && contact.c >= 1 && (input.gait ? input.gait.feet[side].planted : !this.steps[side])
+      this.carrying[side] = !input.disabled && contact.c >= 1 && (input.gait ? input.gait.feet[side].planted : !this.steps[side] && (!recovery || !(recovery.share > 0)))
       if (input.disabled) {
         mmd.ikSolver.setEnabled(chain.ikBoneIndex, false)
         continue
@@ -555,8 +713,11 @@ export class MMDFootContact {
       const kneeWeight = samples[side].kneeTrackWeight
       if (kneeIndex !== undefined && kneeWeight < 1 && (!samples[side].kneeAnimated || contact.c >= 1)) {
         const hipIndex = this.pose.indices.get(leg.hip.name)
+        // A recovering leg starts from the pose the walk left, which is still easing out: seeded from the clip's, the thigh
+        // turned about its own length by up to 8.6 degrees in the pickup's frame.
+        const seed = recovering ? input.translationBase ?? clean : clean
         if (hipIndex !== undefined)
-          leg.hip.quaternion.copy(clean.quaternions[hipIndex])
+          leg.hip.quaternion.copy(seed.quaternions[hipIndex])
         leg.hip.updateWorldMatrix(true, true)
         // Seed CCD on the correct side of the straight-chain singularity. The
         // planner's minimum bend also needs the geometric flexion: a 4-degree
@@ -570,7 +731,10 @@ export class MMDFootContact {
         // A newly weighted knee track is still almost straight, so CCD still needs
         // the planted seed. Hand it back continuously with the track's weight;
         // a fully weighted clip keeps its original bend plane and solved pose.
-        knee.quaternion.copy(samples[side].kneeAnimated ? leg.bindKnee : clean.quaternions[kneeIndex]).multiply(new Quaternion().setFromEuler(new Euler(pitch, 0, 0)))
+        if (seed !== clean)
+          this.bendFrom(leg, seed.quaternions[kneeIndex], distance)
+        else
+          knee.quaternion.copy(samples[side].kneeAnimated ? leg.bindKnee : clean.quaternions[kneeIndex]).multiply(new Quaternion().setFromEuler(new Euler(pitch, 0, 0)))
         if (samples[side].kneeAnimated)
           knee.quaternion.slerp(clean.quaternions[kneeIndex], kneeWeight)
         knee.updateWorldMatrix(true, true)
@@ -622,6 +786,30 @@ export class MMDFootContact {
       }
       ik.quaternion.copy(clean.quaternions[chain.ikBoneIndex]).slerp(parent.invert().multiply(worldYaw), contact.c)
       ik.updateWorldMatrix(false, true)
+    }
+  }
+
+  /** Bends `leg`'s knee from the local turn `from`, about its own hinge, until the ankle stands `distance` from the hip. */
+  private bendFrom(leg: MMDFootContact['legs'][number], from: Quaternion, distance: number): void {
+    const { hip, knee, ankle } = leg
+    knee.quaternion.copy(from)
+    // The bend is close to a pure hinge turn, so a few secant steps settle it.
+    const span = (angle: number) => {
+      knee.quaternion.copy(from).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), angle))
+      knee.updateWorldMatrix(false, true)
+      return this.pose.localPosition(ankle).distanceTo(this.pose.localPosition(hip))
+    }
+    let angle = 0
+    let error = span(0) - distance
+    let step = this.pose.rig.kneeBendSign * (error > 0 ? 0.02 : -0.02)
+    for (let i = 0; i < 8 && Math.abs(error) > 1e-6; i++) {
+      const next = span(angle + step) - distance
+      const slope = (next - error) / step
+      angle += step
+      error = next
+      if (Math.abs(slope) < 1e-6)
+        break
+      step = Math.max(-0.5, Math.min(0.5, -error / slope))
     }
   }
 
@@ -709,7 +897,7 @@ export class MMDFootContact {
    * rig's heel or ball point, placed with this frame's and the previous frame's ankle matrix. A flat foot's contact point
    * is its ankle, so it reads `skate`'s own distance; so does a foot whose rig has no toe bone, whatever the kind.
    */
-  measure(pivot: Partial<Record<Foot, MMDFootPivot>> = {}) {
+  measure(pivot: Partial<Record<Foot, MMDFootPivot>> = {}, dt = 0) {
     let errorL = 0
     let errorR = 0
     let contact = 0
@@ -739,6 +927,8 @@ export class MMDFootContact {
         delete this.carried[leg.side]
       }
       const solved = this.pose.localPosition(leg.ankle)
+      if (dt > 0)
+        this.speed[leg.side].copy(solved).sub(this.last[leg.side]).divideScalar(dt)
       this.last[leg.side].copy(solved)
       // `localPosition` brought both world matrices up to date; read them without another update.
       this.pose.mmd.mesh.matrixWorld.decompose(this.scratch, this.meshQuat, this.scale)
