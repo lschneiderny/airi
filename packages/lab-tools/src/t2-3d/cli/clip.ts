@@ -6,10 +6,6 @@ import type { FramesSummary } from '../frames/frames'
 import type { LocalPose } from '../frames/pose'
 import type { FrameView } from '../frames/render'
 
-import process from 'node:process'
-
-import { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { existsSync, statSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -23,8 +19,9 @@ import { Motion3dUsageError, recordedKnobs, runRecipeLabels } from '@proj-airi/q
 
 import * as v from 'valibot'
 
-import { activeEvents, averageProgress, chooseClipCodec, CLIP_LIMITS, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
+import { activeEvents, averageProgress, CLIP_LIMITS, clipCodecs, clipTimes, composeClipFrame, heldLines, wrapHeader } from '../frames/clip'
 import { CLOSE_UP_SIZE, closeUpBone, closeUpCamera, closeUpFraming, FACING_WINDOW_SECONDS, facingSeries, focusPoint, parseCloseUp } from '../frames/close-up'
+import { findClipEncoder, openRawFrameEncoder } from '../frames/encoder'
 import { eventLabel, frameAt, framesSummarySchema, selectWindows } from '../frames/frames'
 import { frameRigFromMMD } from '../frames/model'
 import { FramePoseRefusal, neededBones, poseFrame, skin, unposedBones } from '../frames/pose'
@@ -187,12 +184,12 @@ interface PoseSource {
 export async function clipMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   try {
     const options = parseClipArguments(args, context.cwd)
-    const ffmpeg = findOnPath('ffmpeg', process.env.PATH, isExecutableFile)
-    if (!ffmpeg)
+    const setup = findClipEncoder(options.out)
+    if (setup.kind === 'no-ffmpeg')
       throw new ClipRefusal('clip encodes through a system ffmpeg and none is on PATH; install ffmpeg, or use lab:motion3d frames for stills')
-    const codec = chooseClipCodec(options.out, execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }))
-    if (!codec)
-      throw new ClipRefusal(`${ffmpeg} has none of ${clipCodecs(options.out).map(c => c.encoder).join(', ')} for ${options.out}; try another of .mp4, .webm, .webp, .gif`)
+    if (setup.kind === 'no-encoder')
+      throw new ClipRefusal(`${setup.ffmpeg} has none of ${clipCodecs(options.out).map(c => c.encoder).join(', ')} for ${options.out}; try another of .mp4, .webm, .webp, .gif`)
+    const { ffmpeg, codec } = setup
     const runs = await Promise.all([options.run, ...(options.compare ? [options.compare] : [])].map(readRun))
     const scenarios = runs.map(run => run.input.trace.source.scenario.id)
     if (new Set(scenarios).size > 1)
@@ -303,22 +300,14 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
         }
       }), panel.width, panel.height, footer, headerLines)
       const firstFrame = drawFrame(times[0])
-      const encoder = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${firstFrame.width}x${firstFrame.height}`, '-r', String(options.hz), '-i', '-', ...codec.args, options.out], { stdio: ['pipe', 'inherit', 'inherit'] })
-      const exited = once(encoder, 'close') as Promise<[number | null]>
-      // The pipe breaks when ffmpeg exits early; its error is kept and reported with ffmpeg's exit code.
-      const pipe: { error: unknown } = { error: null }
-      encoder.stdin.on('error', (error) => {
-        pipe.error = error
-      })
-      for (let i = 0; i < times.length && pipe.error === null; i++) {
+      const encoder = openRawFrameEncoder(ffmpeg, codec, options.out, firstFrame.width, firstFrame.height, options.hz)
+      for (let i = 0; i < times.length && !encoder.broken; i++) {
         context.signal.throwIfAborted()
-        if (!encoder.stdin.write(i === 0 ? firstFrame.rgb : drawFrame(times[i]).rgb))
-          await Promise.race([once(encoder.stdin, 'drain'), exited])
+        await encoder.write(i === 0 ? firstFrame.rgb : drawFrame(times[i]).rgb)
       }
-      encoder.stdin.end()
-      const [code] = await exited
-      if (code !== 0 || pipe.error !== null) {
-        console.error(`lab:motion3d clip: ffmpeg exited ${code}${pipe.error ? ` (${errorMessageFrom(pipe.error) ?? 'pipe closed'})` : ''}`)
+      const { code, error } = await encoder.close()
+      if (code !== 0 || error !== null) {
+        console.error(`lab:motion3d clip: ffmpeg exited ${code}${error ? ` (${errorMessageFrom(error) ?? 'pipe closed'})` : ''}`)
         return 1
       }
       const bytes = statSync(options.out).size
