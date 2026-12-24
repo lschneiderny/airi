@@ -1,7 +1,7 @@
 # Character mind: declared performer capabilities
 
 Date: 2026-11-22
-Status: accepted; CM7a implemented and accepted on macOS (headless and rendered results below).
+Status: accepted; CM7a implemented and accepted on macOS (headless and rendered results below). VRM on the desktop stage became a performer on 2026-12-18 (PR 388; gaze in PR 412).
 
 Current rules are in [Body ownership](../context/body-ownership.md), [Autonomous behavior](../context/autonomous-behavior.md), and [LLM prompt](../context/llm-prompt.md). The [performers plan](../../../.omo/plans/character-mind-performers.md) records the implementation departures and checks.
 

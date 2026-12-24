@@ -1,7 +1,7 @@
 # Renderer-neutral stage hosts: Live2D on the desktop stage
 
 Date: 2026-12-01
-Status: accepted. The owner prefers Live2D, sees potential in MMD and other 3D models, and asked for a reasonable way to support both; the owner chose the plan's recommended options and delegated the rest. Supersedes in part the [lazy 3D renderers ADR](2026-11-04-lazy-3d-renderers.md) (its tier list), item 9 of the [Live2D stage items ADR](2026-11-22-live2d-stage-items.md), and the "Live2D stage mode" exclusion of the [full-screen stage ADR](2026-10-31-fullscreen-stage-and-locomotion.md).
+Status: accepted. The owner prefers Live2D, sees potential in MMD and other 3D models, and asked for a reasonable way to support both; the owner chose the plan's recommended options and delegated the rest. Supersedes in part the [lazy 3D renderers ADR](2026-11-04-lazy-3d-renderers.md) (its tier list), item 9 of the [Live2D stage items ADR](2026-11-22-live2d-stage-items.md), and the "Live2D stage mode" exclusion of the [full-screen stage ADR](2026-10-31-fullscreen-stage-and-locomotion.md). Amended in effect on 2026-12-18: VRM joined the supported set (PR 388, issue 373).
 
 ## Context
 
