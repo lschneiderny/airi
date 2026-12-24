@@ -1,6 +1,8 @@
 import type { FeatureId } from './features'
 import type { FingerTrack } from './read'
 
+import { createRandomStream } from '@proj-airi/stage-shared/random'
+
 import { FEATURE_IDS, findMoves, handFeatures, handSignals, MOVE, quantile } from './features'
 import { HAND_JOINTS, HAND_SIDES } from './read'
 
@@ -46,23 +48,11 @@ export interface FingerModel {
   readonly timing: Readonly<Record<string, StyleTiming>>
 }
 
-/** Mulberry32: a seeded stream, so the fit is reproducible. */
-function stream(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6D2B79F5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 const distance2 = (a: readonly number[], b: readonly number[]) => a.reduce((sum, v, i) => sum + (v - b[i]) ** 2, 0)
 
-/** k-means with k-means++ seeding from a fixed seed; returns the centres and each point's cluster. */
+/** k-means with k-means++ seeding from a fixed seed, so the fit is reproducible; returns the centres and each point's cluster. */
 export function kMeans(points: readonly (readonly number[])[], k: number, seed = 1, iterations = 60): { centres: number[][], labels: Int32Array } {
-  const random = stream(seed)
+  const random = createRandomStream(seed)
   const centres: number[][] = [[...points[Math.floor(random() * points.length)]]]
   while (centres.length < k) {
     const weights = points.map(p => Math.min(...centres.map(c => distance2(p, c))))

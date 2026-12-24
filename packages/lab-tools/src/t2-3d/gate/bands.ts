@@ -1,6 +1,7 @@
 import type { BandRule, MetricBand, Transform } from './types'
 
 import { mean, median } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { createRandomStream } from '@proj-airi/stage-shared/random'
 
 /** Linear interpolation at rank (n - 1) * p. Callers supply finite measurements. */
 export function percentile(values: readonly number[], p: number): number {
@@ -38,13 +39,7 @@ export function passesBand(value: number, band: MetricBand): boolean {
 
 /** Each pool restarts the exact design 10.3 generator, independently of other fits. */
 export function pooledDistribution(pool: readonly number[], rate: boolean): number[] {
-  let a = 20261111
-  const random = () => {
-    a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+  const random = createRandomStream(20261111)
   return Array.from({ length: 2000 }, () => {
     const draw = Array.from({ length: 8 }, () => pool[Math.floor(random() * pool.length)])
     return (rate ? mean : median)(draw)
