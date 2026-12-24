@@ -3,6 +3,7 @@ import type { CaptionChannelEvent } from '@proj-airi/stage-shared'
 
 import { defineInvoke } from '@moeru/eventa'
 import { useElectronEventaContext, useElectronMouseAroundWindowBorder, useElectronMouseInWindow, useElectronRelativeMouse } from '@proj-airi/electron-vueuse'
+import { acceptCursorAndOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { createFadeAnimator, PoppinText } from '@proj-airi/stage-ui/components'
 import { refDebounced, useBroadcastChannel } from '@vueuse/core'
@@ -25,9 +26,7 @@ const shouldFadeOnCursorWithin = computed(() => !isOutsideWindowFor250Ms.value)
 
 const { available: cursorAvailable } = useElectronRelativeMouse()
 const hostCapabilities = useHostCapabilitiesStore()
-const canUseCursor = computed(() => cursorAvailable.value
-  && hostCapabilities.status('cursorScreenPoint')?.kind === 'live'
-  && hostCapabilities.status('windowOrigin')?.kind === 'live')
+const canUseCursor = computed(() => cursorAvailable.value && acceptCursorAndOrigin(hostCapabilities.status))
 const { isNearAnyBorder: nativeAroundWindowBorder } = useElectronMouseAroundWindowBorder({ threshold: 30 })
 const isAroundWindowBorder = computed(() => canUseCursor.value && nativeAroundWindowBorder.value)
 const debouncedAroundWindowBorder = refDebounced(isAroundWindowBorder, 250)

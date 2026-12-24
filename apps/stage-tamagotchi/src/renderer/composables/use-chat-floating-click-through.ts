@@ -2,6 +2,7 @@ import type { MaybeRefOrGetter } from 'vue'
 
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaInvoke, useElectronMouse, useElectronRelativeMouse } from '@proj-airi/electron-vueuse'
+import { acceptCursorAndOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { paintsBackground } from '@proj-airi/stage-ui/components'
 import { useEventListener, useMutationObserver } from '@vueuse/core'
@@ -117,9 +118,7 @@ export function useChatFloatingClickThrough(options: {
 
   const hostCapabilities = useHostCapabilitiesStore()
   const clickThroughAvailable = computed(() => hostCapabilities.status('clickThroughForward')?.kind === 'live')
-  const canUseCursor = computed(() => available.value
-    && hostCapabilities.status('cursorScreenPoint')?.kind === 'live'
-    && hostCapabilities.status('windowOrigin')?.kind === 'live')
+  const canUseCursor = computed(() => available.value && acceptCursorAndOrigin(hostCapabilities.status))
 
   /** Screen position of the hand when the cursor last found paint; a press clears it. */
   let paintedAt: { x: number, y: number } | undefined

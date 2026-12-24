@@ -13,6 +13,7 @@ import {
   useElectronRelativeMouse,
   useElectronWindowBounds,
 } from '@proj-airi/electron-vueuse'
+import { acceptCursorReading, acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useVoiceListening } from '@proj-airi/stage-ui/composables/voice-input-mode'
@@ -124,14 +125,14 @@ export function useStageHostWiring(page: 'index' | 'stage'): StageHostWiring {
 
   const { x: relativeMouseX, y: relativeMouseY, available: cursorAvailable } = useElectronRelativeMouse()
   const hostCapabilities = useHostCapabilitiesStore()
-  const canUseCursor = computed(() => hostCapabilities.status('cursorScreenPoint')?.kind === 'live' && cursorAvailable.value)
+  const canUseCursor = computed(() => acceptCursorReading(hostCapabilities.status('cursorScreenPoint')) && cursorAvailable.value)
   const cursorPosition = computed(() => canUseCursor.value
     ? { x: relativeMouseX.value, y: relativeMouseY.value }
     : undefined)
 
   const allDisplays = useElectronAllDisplays()
   const { x: windowX, y: windowY, width: windowWidth, height: windowHeight, available: boundsAvailable } = useElectronWindowBounds()
-  const screenPlacement = computed(() => boundsAvailable.value && hostCapabilities.status('windowOrigin')?.kind === 'live'
+  const screenPlacement = computed(() => boundsAvailable.value && acceptOrigin(hostCapabilities.status('windowOrigin'))
     ? {
         displays: allDisplays.value.map(display => display.bounds),
         windowBounds: { x: windowX.value, y: windowY.value, width: windowWidth.value, height: windowHeight.value },

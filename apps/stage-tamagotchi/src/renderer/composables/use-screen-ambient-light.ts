@@ -10,6 +10,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronScreenCapture } from '@proj-airi/electron-screen-capture/vue'
 import { getElectronEventaContext, useElectronAllDisplays, useElectronEventaInvoke, useElectronWindowBounds } from '@proj-airi/electron-vueuse'
+import { acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import {
   ambientLightSampleFromHex,
   sampleScreenAmbientLight,
@@ -103,7 +104,7 @@ export function useScreenAmbientLight(sources: {
   const windowBounds = useElectronWindowBounds()
   const hostCapabilities = useHostCapabilitiesStore()
   // Live origins count only while main still delivers this window's rectangle.
-  const windowOriginLive = computed(() => hostCapabilities.status('windowOrigin')?.kind === 'live' && windowBounds.available.value)
+  const windowOriginLive = computed(() => acceptOrigin(hostCapabilities.status('windowOrigin')) && windowBounds.available.value)
   const getPrimaryDisplay = useElectronEventaInvoke(electron.screen.getPrimaryDisplay)
   const primaryDisplay = shallowRef<(typeof displays.value)[number]>()
   const capturedDisplay = shallowRef<(typeof displays.value)[number]>()

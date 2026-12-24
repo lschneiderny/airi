@@ -19,6 +19,7 @@ import type { OverlayState } from './desktop-overlay-polling'
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
@@ -52,7 +53,7 @@ const listMcpTools = useElectronEventaInvoke(electronMcpListTools)
 const windowBounds = ref<Rect | null>(null)
 const hostCapabilities = useHostCapabilitiesStore()
 // Every marker shares this boundary, including candidates and completion ripples.
-const overlayBounds = computed(() => hostCapabilities.status('windowOrigin')?.kind === 'live' ? windowBounds.value : null)
+const overlayBounds = computed(() => acceptOrigin(hostCapabilities.status('windowOrigin')) ? windowBounds.value : null)
 const pollHeartbeatEnabled = isOverlayPollHeartbeatEnabled()
 
 // ---------------------------------------------------------------------------

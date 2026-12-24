@@ -33,9 +33,22 @@ export type SignalStatus
     | { kind: 'degraded', reason: HostReason }
     | { kind: 'unavailable', reason: HostReason }
 
-/** Only a live host guarantee makes a screen cursor reading trustworthy. */
-export function acceptCursorReading(cursor: SignalStatus): boolean {
-  return cursor.kind === 'live'
+/** Only a live host guarantee makes a screen cursor reading trustworthy. `null` (no snapshot yet) is not. */
+export function acceptCursorReading(cursor: SignalStatus | null): boolean {
+  return cursor?.kind === 'live'
+}
+
+/** Only a live host guarantee makes a global window origin trustworthy. `null` (no snapshot yet) is not. */
+export function acceptOrigin(origin: SignalStatus | null): boolean {
+  return origin?.kind === 'live'
+}
+
+/**
+ * Whether the host vouches for both readings a cursor position relative to the window needs: where the window is and
+ * where the cursor is. `status` is a status lookup such as the host capabilities store's.
+ */
+export function acceptCursorAndOrigin(status: (signal: HostSignal) => SignalStatus | null): boolean {
+  return acceptOrigin(status('windowOrigin')) && acceptCursorReading(status('cursorScreenPoint'))
 }
 
 export interface HostCapabilities {
