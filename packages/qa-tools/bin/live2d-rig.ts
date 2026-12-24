@@ -13,9 +13,9 @@ import { buildEmotionTrial } from '@proj-airi/stage-shared/motion-scenario'
 
 import { loadQaEnv } from '../src/env/load'
 import { T2SetupError } from '../src/t2/errors'
-import { runHeadControls } from '../src/t2/head-controls'
+import { measureHeadCoverage } from '../src/t2/head-controls'
 import { loadT2Runtime, runT2 } from '../src/t2/runner'
-import { measureRigScreenProfile, ScreenMotionRecorder } from '../src/t2/screen-motion'
+import { ScreenMotionRecorder } from '../src/t2/screen-motion'
 
 loadQaEnv(join(import.meta.dirname, '../../..'))
 
@@ -104,8 +104,10 @@ function parseOptions() {
 /** Runs Natural's idle on a rig and prints how its picture moved. */
 async function runIdle(options: ReturnType<typeof parseOptions> & { idle: number }): Promise<number> {
   const runtime = await loadT2Runtime(options.rig ? { rigRoot: resolve(cwd(), options.rig) } : {})
-  const profile = measureRigScreenProfile(runtime)
-  const coverage = runHeadControls(runtime, profile, options.hz)
+  const measure = measureHeadCoverage(runtime, options.hz)
+  if (measure.profile === undefined)
+    throw measure.setupError
+  const { profile, coverage } = measure
   // The product home, as the stage runs it; the sink's default is the desk fixture of the liveliness gate.
   const scenario: MotionScenario = { version: 1, id: `idle-${options.idle}s`, seed: options.seed, durationSeconds: options.idle, home: 'product', levels: ['t2'], events: [] }
   const recorder = new ScreenMotionRecorder(profile, Math.round(options.idle * options.hz) + 1)
@@ -144,9 +146,10 @@ async function runControls(options: ReturnType<typeof parseOptions>): Promise<nu
   for (const rigRoot of rigs) {
     try {
       const runtime = await loadT2Runtime(rigRoot ? { rigRoot } : {})
-      const profile = measureRigScreenProfile(runtime)
-      const coverage = runHeadControls(runtime, profile, options.hz)
-      entries.push({ rig: basename(runtime.rig.modelJsonPath), headAnchor: { drawables: profile.headAnchor.length }, ...coverage })
+      const measure = measureHeadCoverage(runtime, options.hz)
+      if (measure.profile === undefined)
+        throw measure.setupError
+      entries.push({ rig: basename(runtime.rig.modelJsonPath), headAnchor: { drawables: measure.profile.headAnchor.length }, ...measure.coverage })
     }
     catch (error) {
       // A rig that cannot be measured is a gap, and the other rigs still report.

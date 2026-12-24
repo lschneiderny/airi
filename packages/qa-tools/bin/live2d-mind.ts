@@ -1,7 +1,6 @@
 import type { IdleBehaviourKind } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 
-import type { HeadCoverage } from '../src/t2/head-controls'
 import type { PacingInputs, PacingReport, PacingSession } from '../src/t2/mind-activity'
 import type { ScenarioMindScriptEvent } from '../src/t2/scenario-sink'
 
@@ -16,11 +15,10 @@ import { IDLE_BODY_KINDS } from '@proj-airi/motion-driver-natural/idle-activitie
 
 import { loadQaEnv } from '../src/env/load'
 import { T2SetupError } from '../src/t2/errors'
-import { runHeadControls } from '../src/t2/head-controls'
+import { measureHeadCoverage } from '../src/t2/head-controls'
 import { LIVE2D_NEUTRAL_DRIVE, pacingMismatch, summarizePacing } from '../src/t2/mind-activity'
 import { mindActs, runMindSession } from '../src/t2/mind-session'
 import { loadT2Runtime } from '../src/t2/runner'
-import { measureRigScreenProfile } from '../src/t2/screen-motion'
 
 loadQaEnv(join(import.meta.dirname, '../../..'))
 
@@ -124,17 +122,7 @@ function parseOptions() {
 async function runAct(options: Extract<ReturnType<typeof parseOptions>, { command: 'act' }>): Promise<number> {
   const runtime = await loadT2Runtime(options.rig ? { rigRoot: resolve(cwd(), options.rig) } : {})
   // A rig whose head cannot be measured still reports its parameters; only the head measures are left out.
-  let profile: ReturnType<typeof measureRigScreenProfile> | undefined
-  let coverage: HeadCoverage = { measured: false, gaps: [], controls: [] }
-  try {
-    profile = measureRigScreenProfile(runtime)
-    coverage = runHeadControls(runtime, profile, options.hz)
-  }
-  catch (error) {
-    if (!(error instanceof T2SetupError))
-      throw error
-    coverage.gaps.push(`the rig has no head marker: ${error.message}`)
-  }
+  const { profile, coverage } = measureHeadCoverage(runtime, options.hz)
   if (!coverage.measured)
     stderr.write(`qa-tools live2d-mind: head measures left out: ${coverage.gaps.join('; ')}\n`)
   const common = { seed: options.seed, seconds: options.seconds, mode: options.mode, hz: options.hz, profile }
