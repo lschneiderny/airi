@@ -42,6 +42,14 @@ Inline control markers that the model writes into a reply. `<|ACT {...}|>` carri
 **Not to be confused with:** the MOOD cue (`packages/stage-shared/src/character-state/cue.ts` `parseMoodCue`), which feeds the slow mood layer of the character state rather than the stage.
 **Avoid:** "tags", "action tokens", "emotion tags".
 
+### Approval mode
+
+How the [Desktop Host](#desktop-host) treats the actions on one [lane](#lane) of a chat session: `ask`, `auto`, or `full`. The modes decide only the actions that a service holds for the Host's approval. The Computer Use MCP service holds an action under its own setting, and the modes do not apply to an action that it does not hold. Ask shows an approval card for each held action, except a narrow read-only command of the bundled Terminal without path arguments. Auto lets a policy and a model review decide in place of the owner, and only inside the scope that its grant keeps: one workspace on the terminal lane, or one app on the Computer Use lane. An Auto grant expires after 30 minutes, and the lane then returns to Ask. Full skips the approval card for each held action on the lane for the rest of the session and keeps no workspace or app. It does not change the other checks of the Host or of the service that executes the action. Only a chat window changes the mode of a lane. Before Auto or Full applies, the chat menu shows a note of what the mode allows, and the grant keeps the scope that the note showed. With Remember on for a mode, the menu skips its note on this device, and the scope is read when the mode applies. A turn that a [recipe card](#recipe-card) started uses Ask, unless the owner let that recipe keep the session's mode on the lane. A card that the work of another recipe reached uses Ask on every lane.
+
+**Code:** `apps/stage-tamagotchi/src/shared/eventa/terminal-approval.ts` `ApprovalGrantMode`; `apps/stage-tamagotchi/src/main/services/airi/computer-use/action-manager.ts` `SessionApprovalMode`, `AUTO_GRANT_TTL_MS`; `apps/stage-tamagotchi/src/main/services/airi/computer-use/approval-grants.ts` `ApprovalGrants`; `apps/stage-tamagotchi/src/main/services/airi/computer-use/auto-policy.ts` `AutoScope`; the recipe's lanes in `packages/core-agent/src/runtime/recipe.ts` (`keepsSessionMode`).
+**Not to be confused with:** the MCP service settings `actions`, `all`, and `never` (`services/computer-use-mcp/README.md`), which the modes do not change; a [host capability](#host-capability), which says what the platform can report, not what the character may do; and the [stage host](#stage-host), which says where she is drawn.
+**Avoid:** "permission level", "trust level".
+
 ### Attend window
 
 The span in which she attends to her user after an interaction, and the only time the MMD body director may chase the cursor. The [character mind](#character-mind) answers a poke, a pet start, a drag release, and a sent chat message (a `chat` `sent` stimulus) with a cursor-targeted `body` `attend` intent of `ATTEND_WINDOW_MS` (60 s), naming `attendCause` as `touch`, `drag`, or `chat-send`; a pet end opens none. A chat that unfolds yields a chat-targeted attend, without opening a cursor window. The intent carries a span, not a time: the MMD stage performer's `MMDAttendInbox` stamps `attend.untilMs` at the director time of the next frame, and the director reads the cursor's position from its world only to aim the walk. The conductor dispatches the intent only with body declared; under the classic driver it is not issued, so the director gets no attend window.
@@ -226,6 +234,14 @@ A pure, checkpointable state machine that picks the expression entries that show
 **Not to be confused with:** the character mind, which decides the emotion, its strength, and its hold; the body director, which decides body behavior, not expressions; and the turn planner (`packages/motion-driver-humanoid/src/look-at/turn-planner.ts` `createTurnPlanner`), which plans head and body turns.
 **Avoid:** "expression AI", "selector".
 
+### Desktop Host
+
+The part of the desktop app's main process that approves and dispatches the character's terminal commands and Computer Use actions for a chat. The bundled Terminal and the Computer Use MCP service prepare and execute them; main binds each action to the request and the tool call that asked for it. When an action needs the owner's decision, it sends an approval card to the chat windows and to the app's main window, takes the decision only over IPC from one of those windows, and consumes the approval once, before execution. An action that the lane's [approval mode](#approval-mode) allows gets no card. Cancelling a turn invalidates its waiting approvals. Each kind of action has its own [lane](#lane), and each lane of a chat session has its own mode.
+
+**Code:** `apps/stage-tamagotchi/src/main/services/airi/computer-use/action-manager.ts` `PendingActionManager`; `apps/stage-tamagotchi/src/main/services/airi/computer-use/chat-surfaces.ts` `ChatSurfaces`; `apps/stage-tamagotchi/src/shared/eventa/terminal-approval.ts` `TerminalApprovalView`; `apps/stage-tamagotchi/src/renderer/libs/host-approvals.ts` `HostApprovals`; `apps/stage-tamagotchi/src/renderer/components/host-approval-cards.vue`.
+**Not to be confused with:** a [host capability](#host-capability), which is what the platform and the desktop session can report for a presence signal; and the [stage host](#stage-host), the window or desktop stage that draws the character.
+**Avoid:** "Host" alone where a host capability or the stage host could be meant; "terminal approval" for the whole path, because `TerminalApprovalView` also carries the Computer Use confirmation.
+
 ### Desktop reaction
 
 A brief Natural response to a desktop event. The performance resolver reports the event (`presence` with a `wake`, or `screen-change`), and the character mind decides the reaction as a posture `desktop-reaction` intent, which Natural performs. `wake` fires when the desktop unlocks or resumes: a camera glance and nudge that also rouses her from idle sleep. `screen-change` fires when the screen content changes sharply: a glance at the screen, at most once every 10 s, and not in a call that also holds a wake.
@@ -373,7 +389,7 @@ The part ids of her Live2D model that a [stage item](#stage-item) replaces while
 What the running desktop host can actually report for each presence signal (for example foreground window, idle time, screen cursor, system audio), each resolved as `live`, `degraded`, or `unavailable` with a reason, from facts about the platform, the Wayland session, and runtime failures. Consumers read the resolved capabilities instead of assuming a platform; only a `live` cursor reading is trusted.
 
 **Code:** `packages/stage-shared/src/host-capabilities/index.ts` `HostCapabilities`, `resolveHostCapabilities`, `acceptCursorReading`, `acceptOrigin`, `acceptCursorAndOrigin`; producer `apps/stage-tamagotchi/src/main/services/electron/host-capabilities.ts` `getCurrentHostCapabilities`; store `packages/stage-shared/src/stores/host-capabilities.ts` `useHostCapabilitiesStore`.
-**Not to be confused with:** the stage host (window or desktop), which is where the character is drawn; and plugin host capabilities (`packages/stage-ui/src/stores/plugin-host-capabilities.ts`), which describe what plugins may call.
+**Not to be confused with:** the stage host (window or desktop), which is where the character is drawn; plugin host capabilities (`packages/stage-ui/src/stores/plugin-host-capabilities.ts`), which describe what plugins may call; and the [Desktop Host](#desktop-host), which approves and dispatches the character's terminal and Computer Use actions.
 **Avoid:** "platform support", "feature flags".
 
 ### Idle activity
@@ -440,6 +456,14 @@ The device-wide store of imported stage item files (images, GIFs, and Live2D zip
 
 **Code:** `packages/stage-ui/src/stores/stage-item-library.ts` `useStageItemLibraryStore`; `packages/stage-ui/src/database/repos/stage-items.repo.ts` `StageItemAsset`, `stageItemsRepo`.
 **Not to be confused with:** the stage items of one model, which are stored in that model's curated catalog; and the display models, which are imported character models.
+
+### Lane
+
+One kind of action that the [Desktop Host](#desktop-host) approves on its own: `terminal`, the commands of the bundled Terminal, or `computer_use`, the Computer Use actions. A grant names one lane. The request of a turn that a recipe card started and a recipe each list the lanes that keep the session's mode. Each lane of a chat session has its own [approval mode](#approval-mode).
+
+**Code:** `packages/stage-shared/src/terminal-approval.ts` `HOST_LANES`, `TurboLane`; `packages/core-agent/src/runtime/recipe.ts` `RecipeHostLane`.
+**Not to be confused with:** a presence signal of a [host capability](#host-capability), which the platform resolves on its own; the two [stage host](#stage-host) modes, `window` and `desktop`; and a [channel](#channel) of the character mind.
+**Avoid:** "turbo lane". `TurboLane` is the code's name for the type.
 
 ### Leader and follower windows
 
@@ -853,7 +877,7 @@ The rectangle a Live2D character draws into on the desktop stage. It is as tall 
 The Electron window that hosts the character. `window` is the classic 450x600 window. `desktop` is the full-screen, click-through desktop stage on the home display, where an MMD or VRM character can walk and a Live2D character stands in a [stage frame](#stage-frame); it is off by default behind the Desktop stage setting, which is the only switch between the two and applies at the next launch. Other renderers (Spine, tachie) get `window`. `AIRI_STAGE_HOST=window|desktop` overrides the setting and the renderer in development builds only.
 
 **Code:** `apps/stage-tamagotchi/src/shared/eventa/index.ts` `StageHostMode`, `StageHostState`; `apps/stage-tamagotchi/src/main/windows/stage/config.ts` `buildStageHostState`; `apps/stage-tamagotchi/src/renderer/composables/use-stage-host-wiring.ts` `useStageHostWiring`.
-**Not to be confused with:** the host in host capabilities (the platform and desktop session), and the Godot VRM stage sidecar (`engines/stage-tamagotchi-godot`, launched from `apps/stage-tamagotchi/src/main/services/airi/godot-stage`), which renders VRM models in a separate process.
+**Not to be confused with:** the host in host capabilities (the platform and desktop session); the [Desktop Host](#desktop-host), which approves and dispatches the character's terminal and Computer Use actions; and the Godot VRM stage sidecar (`engines/stage-tamagotchi-godot`, launched from `apps/stage-tamagotchi/src/main/services/airi/godot-stage`), which renders VRM models in a separate process.
 **Avoid:** "overlay mode", "fullscreen mode", "Kirie" (a removed Godot/CEF host app).
 
 ### Stage item
