@@ -1,8 +1,11 @@
-import type { SlotName } from './catalog'
-import type { SlotCommand } from './types'
+import type { CatalogEntry, SlotName } from './catalog'
+import type { ExpressionRefusal, SlotCommand } from './types'
+
+import { resolveAlias } from './combos'
 
 // Lease rules for every renderer: a slot lease (an expression a slot shows for a while) and an emotion hold
-// (`EmotionHoldPerformer`) end by the same speech, hold, muted, and cap rules.
+// (`EmotionHoldPerformer`) end by the same speech, hold, muted, and cap rules. `createSlotLeaseTable` runs one
+// renderer's three slots by them.
 
 export type SpeechEvent = 'clip-start' | 'clip-end' | 'clip-stopped' | 'turn-end'
 
@@ -89,4 +92,124 @@ export function applySpeechEvent(lease: SlotLease, event: SpeechEvent, now: numb
     case 'clip-end':
       return ended || !lease.sawClipStart ? lease : { ...lease, lastClipEndAt: now }
   }
+}
+
+/** A slot command with an `expressionId` shows that expression; one with `null` releases its slot instead. */
+function showsExpression(command: SlotCommand): command is SlotCommand & { expressionId: string } {
+  return command.expressionId !== null
+}
+
+/** What a renderer gives the lease table. Each state cell is read and written through `value`, so a Vue `Ref` fits. */
+export interface SlotLeaseTableContext {
+  leases: { value: SlotLeases }
+  muted: { value: boolean }
+  slotSettings: { value: SlotLeaseSettings }
+  catalog: { readonly value: readonly CatalogEntry[] }
+  /**
+   * Puts the command's expression on `slot`, or returns why it cannot. `batch` is shared by the commands of one
+   * `applySlots` call. `release` is the table's own release, for an admission that first frees conflicting slots.
+   */
+  admit: (slot: SlotName, command: SlotCommand & { expressionId: string }, now: number, batch: Map<string, SlotLease>, release: (slot: SlotName) => boolean) => ExpressionRefusal['reason'] | null
+  /** Sets the renderer's expression targets from the current claims. */
+  reconcile: (now: number) => void
+  setFades: (fadeInSeconds: number, fadeOutSeconds: number) => void
+  /** The renderer's warning prefix, without brackets. */
+  label: string
+}
+
+/**
+ * The slot leases of one renderer: commands, speech events, and expiry. The renderer keeps admission, its claims,
+ * and its fades. Applying commands, a speech event, and a tick reconcile once at the end; a release alone never does.
+ */
+export function createSlotLeaseTable(context: SlotLeaseTableContext) {
+  const { leases, muted, slotSettings, catalog, admit, reconcile, setFades, label } = context
+
+  /** A trigger owns every spanned slot until any of its leases releases. Returns whether `slot` held a lease. */
+  function releaseSlot(slot: SlotName): boolean {
+    const lease = leases.value[slot]
+    if (!lease)
+      return false
+    const next = { ...leases.value }
+    for (const other of slotNames) {
+      if (next[other]?.expressionId === lease.expressionId)
+        next[other] = null
+    }
+    leases.value = next
+    return true
+  }
+
+  function expireLeases(now: number) {
+    for (const slot of slotNames) {
+      const lease = leases.value[slot]
+      if (lease && isLeaseExpired(lease, now, muted.value, slotSettings.value))
+        releaseSlot(slot)
+    }
+  }
+
+  /** Executes decider output; invalid commands are dropped, never partially applied. */
+  function applySlots(commands: readonly SlotCommand[], now: number): ExpressionRefusal[] {
+    if (!Number.isFinite(now))
+      return []
+    const batch = new Map<string, SlotLease>()
+    const refusals = new Map<string, ExpressionRefusal>()
+    for (const command of commands) {
+      const slot = command.slot
+      if (!slotNames.includes(slot)) {
+        console.warn(`[${label}] Unknown slot dropped:`, slot)
+        continue
+      }
+      if (!showsExpression(command)) {
+        releaseSlot(slot)
+        continue
+      }
+      if (!Number.isFinite(command.holdSeconds) || command.holdSeconds < 0 || (command.until !== 'speech' && command.until !== 'hold')) {
+        console.warn(`[${label}] Slot command with invalid lifetime dropped:`, command.expressionId)
+        continue
+      }
+      const reason = admit(slot, command, now, batch, releaseSlot)
+      if (reason) {
+        const entryId = resolveAlias(command.expressionId, catalog.value)
+        refusals.set(entryId, { entryId, reason })
+      }
+    }
+    reconcile(now)
+    return [...refusals.values()]
+  }
+
+  /** Releases every lease whose lifetime ended; the renderer calls it each frame before it composes. */
+  function tickLeases(now: number) {
+    if (!Number.isFinite(now))
+      return
+    expireLeases(now)
+    reconcile(now)
+  }
+
+  /** Only leases of the same turn react; leases without a turn follow their hold rule. */
+  function onSpeech(event: SpeechEvent, turnId: string, now: number) {
+    if (!Number.isFinite(now) || !speechEvents.includes(event))
+      return
+    for (const slot of slotNames) {
+      const lease = leases.value[slot]
+      if (!lease || lease.turnId === null || lease.turnId !== turnId)
+        continue
+      const next = applySpeechEvent(lease, event, now, muted.value, slotSettings.value)
+      if (next === null)
+        releaseSlot(slot)
+      else
+        leases.value = { ...leases.value, [slot]: next }
+    }
+    expireLeases(now)
+    reconcile(now)
+  }
+
+  function setMuted(value: boolean) {
+    muted.value = value
+  }
+
+  function setSlotSettings(settings: SlotLeaseSettings & { fadeInSeconds: number, fadeOutSeconds: number }) {
+    slotSettings.value = { afterSpeechShare: settings.afterSpeechShare, unstartedExpiry: settings.unstartedExpiry, holdCap: settings.holdCap }
+    setFades(settings.fadeInSeconds, settings.fadeOutSeconds)
+  }
+
+  return { releaseSlot, applySlots, tickLeases, onSpeech, setMuted, setSlotSettings }
 }
