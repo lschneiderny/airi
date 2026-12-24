@@ -300,7 +300,7 @@ Slot names resolve to model morph names through `createMorphController` (`packag
 7. `beforePhysics` (fixed axes, then grants and IK) runs. Next come a physics reset, when a loop wrap or a request asks for one, and `physics.update`, capped at `MMD_PHYSICS_MAX_STEPS_PER_FRAME` steps of `MMD_PHYSICS_FIXED_STEP`. `afterPhysics` follows.
 8. The surface stages run in `MMD_SURFACE_STAGE_IDS` order: `body-diagnostics`, then `morphs`, then the read-only `motion-trace`.
 
-`composeMMDStages` is the only owner of this order. The scene and the headless runner both register it, and `qa:stage capture` refuses a scene that reports a different list.
+`composeMMDStages` is the only owner of this order. The scene registers it, the headless runner composes it through `MMDStageAssembly` (`packages/stage-ui-mmd/src/composables/mmd/stage-assembly.ts`), and `qa:stage capture` refuses a scene that reports a different list.
 
 ### How layers fade
 

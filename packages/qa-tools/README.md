@@ -90,9 +90,12 @@ cue's hand. The conductor performs every intent of the mind's answer through
 its one dispatch (`perform`) on the run's scene (`src/t2-3d/runner/stage.ts`),
 the app MMD scene's own `MMDStagePerformer`
 (`@proj-airi/stage-ui-mmd/composables/mmd/stage-performer`). It keeps the mind's
-away, settle and attend answers and the pet grant, and each frame the runner
-calls its `advanceNatural` and its frame step `direct`, as the scene does, with
-the run's world in place of the stage world.
+away, settle and attend answers and the pet grant. The runner builds its body,
+trace sampler and stages through the stage assembly of `stage-ui-mmd`
+(`MMDStageAssembly`, `@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly`),
+whose frame calls the performer's `direct` and `answerErrands` and, from the
+`natural` stage, `advanceNatural`, with the run's world in place of the stage
+world.
 So the mind decides each episode as in the app: an emotion's jittered
 intensity, its gesture and mood dose, or nothing for a repeat; a poke's
 surprise, dose and attend window; whether a pet is granted; a chat unfold's
@@ -1090,7 +1093,8 @@ pnpm qa:motion3d run --model "/path/to/model.pmx" --scenario walk --seed 1 --sec
 
 The Node runner loads an external PMX, initializes the shipped Ammo backend,
 and composes the production Natural adapter, stance director, body stages,
-IK, grants, physics and shared motion-trace sampler. Its stages come from
+IK, grants, physics and shared motion-trace sampler. Its body, sampler and
+stages come from `MMDStageAssembly`, which composes them with
 `composeMMDStages`, the same composition the scene registers; the stages this
 level does not run (Classic gaze and face, lip-sync, bone and surface morphs)
 keep their ids and slots and do nothing, and `omitted` names that work. Body
