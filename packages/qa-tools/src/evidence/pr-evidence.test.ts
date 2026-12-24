@@ -1,9 +1,10 @@
 import type { StatusInput } from './pr-evidence'
 
+import { is } from 'valibot'
 import { describe, expect, it } from 'vitest'
 
 import { costReportLine } from '../cost/report'
-import { changeNeeds, evidenceRows, readBody, verifyAtHead } from './pr-evidence'
+import { changeNeeds, evidenceRows, readBody, verifyAtHead, VerifyRunSchema } from './pr-evidence'
 
 const head = 'b'.repeat(40)
 const mergeBase = 'c'.repeat(40)
@@ -47,6 +48,36 @@ describe('verifyAtHead', () => {
     const at = { worktree: '/work/airi', head, tree: 't1' }
     const line = (ts: number, step: string, status: 'pass' | 'fail', tree = 't1') => ({ ts, worktree: '/work/airi', head, tree, step, status })
     expect(verifyAtHead([line(1, 'lint', 'fail'), line(2, 'lint', 'pass'), line(3, 'test', 'fail', 't0')], at)).toEqual({ lint: 'pass' })
+  })
+})
+
+describe('verifyRunSchema', () => {
+  /** A line as `appendVerifyRun` writes it. */
+  const line = { ts: 1000, worktree: '/home/user/repo', branch: 'user/feat/x', head, tree: 't', scopeBase: mergeBase, mode: 'branch', step: 'lint', status: 'pass', durationMs: 100, commands: [['pnpm', 'lint']], files: ['a.ts'] }
+  const omit = (keys: string[]) => Object.fromEntries(Object.entries(line).filter(([key]) => !keys.includes(key)))
+
+  // Wider than the guard `pnpm verify --stats` applies: a line verify counts as malformed can still answer here.
+  it.each([
+    ['a full line', line],
+    ['a negative time', { ...line, ts: -1 }],
+    ['no duration', omit(['durationMs'])],
+    ['no mode', omit(['mode'])],
+    ['an unknown mode', { ...line, mode: 'x' }],
+    ['a numeric branch', { ...line, branch: 3 }],
+    ['no scope base, files or commands', omit(['scopeBase', 'files', 'commands'])],
+    ['an unknown step', { ...line, step: 'build' }],
+  ])('accepts %s', (_, value) => {
+    expect(is(VerifyRunSchema, value)).toBe(true)
+  })
+
+  it.each([
+    ['a string time', { ...line, ts: '1' }],
+    ['an unknown status', { ...line, status: 'ok' }],
+    ['no worktree', omit(['worktree'])],
+    ['no head', omit(['head'])],
+    ['no tree', omit(['tree'])],
+  ])('refuses %s', (_, value) => {
+    expect(is(VerifyRunSchema, value)).toBe(false)
   })
 })
 
