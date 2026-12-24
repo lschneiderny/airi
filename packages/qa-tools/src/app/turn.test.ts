@@ -79,6 +79,16 @@ describe('turnEvents', () => {
     expect(ring.polls.map(poll => poll.at)).toEqual([0, 140])
   })
 
+  it('caps each pause by the time left when its poll started, so the last pause ends past the deadline', async () => {
+    const ring = fakeRing([], 40)
+    const turn = new TurnEvents(10, ['turn'])
+
+    await turn.wait({ poll: ring.poll, deadline: 250, pauseMs: 100, now: ring.now, sleep: ring.sleep })
+
+    expect(ring.pauses).toEqual([100, 100])
+    expect(ring.now()).toBe(280)
+  })
+
   it('gives each poll the time left up to 10 s and caps each pause by the time left', async () => {
     const ring = fakeRing([])
     const turn = new TurnEvents(10, ['turn'])
