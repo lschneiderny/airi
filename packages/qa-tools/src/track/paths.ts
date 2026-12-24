@@ -16,7 +16,8 @@ export const renderLoopPaths: readonly { re: RegExp, scenarios: readonly BenchSc
   { re: /^apps\/stage-tamagotchi\/src\/(?:main\/services\/airi\/perf-recording|renderer\/bridges\/perf-recording)/, scenarios: allScenarios },
 ]
 
-const testFile = /\.(?:browser\.)?test\.[cm]?[jt]sx?$/
+/** A test file changes no runtime behavior, so it alone needs no bench, follow-up check or evidence. */
+export const testFile = /\.(?:browser\.)?test\.[cm]?[jt]sx?$/
 
 /** The bench scenarios that measure the changed paths, in `BENCH_V1` order; test files count for none. */
 export function scenariosForPaths(paths: readonly string[]): BenchScenarioId[] {
