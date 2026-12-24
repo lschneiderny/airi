@@ -6,7 +6,7 @@ import type {} from 'pinia-plugin-synced'
 
 import { createContext, defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
-import { clampStyle, DEFAULT_STYLE } from '@proj-airi/motion-driver-humanoid/acting'
+import { libraryStyleOf, nextLibraryStyles, sanitizeLibraryStyles } from '@proj-airi/motion-driver-humanoid/acting'
 import { useSettingsDocument } from '@proj-airi/stage-shared/composables'
 import { isEqual, omit } from 'es-toolkit'
 import { defineStore } from 'pinia'
@@ -31,25 +31,11 @@ function sanitizeModes(value: unknown): Record<string, VRMMotionMode> {
   }))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function isStyle(value: unknown): value is LibraryStyle {
-  return isRecord(value) && typeof value.energy === 'number' && typeof value.armCarry === 'number'
-}
-
-function sanitizeStyles(value: unknown): Record<string, LibraryStyle> {
-  if (!isRecord(value))
-    return {}
-  return Object.fromEntries(Object.entries(value).flatMap(([id, style]) => isStyle(style) ? [[id, clampStyle(style)]] : []))
-}
-
 const entries = {
   /** The choice per display model. A model without one, such as a new import, plays Natural. */
   motionModes: v.optional(v.pipe(v.unknown(), v.transform(sanitizeModes)), {}),
   /** Natural's optional style per display model. A model without one plays its calibrated default. */
-  libraryStyles: v.optional(v.pipe(v.unknown(), v.transform(sanitizeStyles)), {}),
+  libraryStyles: v.optional(v.pipe(v.unknown(), v.transform(sanitizeLibraryStyles)), {}),
 }
 export type VRMMotionSettings = SettingsDocument<typeof entries>
 
@@ -71,23 +57,17 @@ export const useVRMMotionSettings = defineStore('vrm-motion-settings', () => {
   }
 
   function styleFor(modelId: string): LibraryStyle {
-    const styles = settings.document.value.libraryStyles
-    return Object.hasOwn(styles, modelId) ? styles[modelId] : DEFAULT_STYLE
+    return libraryStyleOf(settings.document.value.libraryStyles, modelId)
   }
 
   /** Sets the model's Natural style; null returns it to the calibrated default. */
   async function setStyle(modelId: string, style: LibraryStyle | null) {
-    if (!modelId)
+    const next = nextLibraryStyles(settings.document.value.libraryStyles, modelId, style)
+    if (next === 'invalid')
       return false
-    const styles = settings.document.value.libraryStyles
-    if (style === null)
-      return Object.hasOwn(styles, modelId) ? (await settings.update({ libraryStyles: omit(styles, [modelId]) })).success : true
-    if (!isStyle(style))
-      return false
-    const next = clampStyle(style)
-    if (Object.hasOwn(styles, modelId) && isEqual(styles[modelId], next))
+    if (next === 'unchanged')
       return true
-    return (await settings.update({ libraryStyles: { ...styles, [modelId]: next } })).success
+    return (await settings.update({ libraryStyles: next })).success
   }
 
   async function removeModel(modelId: string) {
