@@ -61,14 +61,14 @@ describe('parseWorktreeList', () => {
       '',
       'worktree C:/repo-wt/gone',
       'HEAD 3333333333333333333333333333333333333333',
-      'branch refs/heads/luke/feat/gone',
+      'branch refs/heads/user/feat/gone',
       'prunable gitdir file points to non-existent location',
       '',
     ].join('\r\n')
     expect(parseWorktreeList(porcelain)).toEqual([
       { path: resolve('C:/repo'), head: '1111111111111111111111111111111111111111', branch: 'main', locked: false, prunable: false },
       { path: resolve('C:/repo-wt/verify'), head: '2222222222222222222222222222222222222222', branch: null, locked: true, prunable: false },
-      { path: resolve('C:/repo-wt/gone'), head: '3333333333333333333333333333333333333333', branch: 'luke/feat/gone', locked: false, prunable: true },
+      { path: resolve('C:/repo-wt/gone'), head: '3333333333333333333333333333333333333333', branch: 'user/feat/gone', locked: false, prunable: true },
     ])
   })
 })

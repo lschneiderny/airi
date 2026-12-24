@@ -6,13 +6,13 @@ import { ancestry, attribute, classifyTool, cpuPercentFromRaw, descendants, isOr
 
 const proc = (pid: number, ppid: number, name: string, command: string, memoryMb = 100, cpuPercent = 0): ProcessInfo => ({ pid, ppid, name, command, memoryMb, cpuPercent, startedAt: null })
 
-const main = 'C:\\Users\\Luke\\projects\\dtuber'
-const t13 = 'C:\\Users\\Luke\\projects\\dtuber-wt\\qa-tooling-t13'
+const main = 'C:\\Users\\user\\projects\\repo'
+const t13 = 'C:\\Users\\user\\projects\\repo-wt\\qa-tooling-t13'
 
 describe('normalizePath', () => {
   it('makes Windows, POSIX, and file-URL spellings comparable', () => {
-    expect(normalizePath('C:\\Users\\Luke\\X\\')).toBe('c:/users/luke/x')
-    expect(normalizePath('file:///C:/Users/Luke/X')).toBe('c:/users/luke/x')
+    expect(normalizePath('C:\\Users\\user\\X\\')).toBe('c:/users/user/x')
+    expect(normalizePath('file:///C:/Users/user/X')).toBe('c:/users/user/x')
   })
 })
 
@@ -32,8 +32,8 @@ describe('classifyTool', () => {
 
 describe('attribute', () => {
   const processes = [
-    proc(1, 0, 'omo.exe', 'C:\\Users\\Luke\\.local\\bin\\omo.exe'),
-    proc(10, 1, 'powershell.exe', 'powershell -Command "Set-Location dtuber-wt/qa-tooling-t13"'),
+    proc(1, 0, 'omo.exe', 'C:\\Users\\user\\.local\\bin\\omo.exe'),
+    proc(10, 1, 'powershell.exe', 'powershell -Command "Set-Location repo-wt/qa-tooling-t13"'),
     proc(11, 10, 'node.exe', `node --import file:///${main.replaceAll('\\', '/')}/node_modules/tsx/dist/loader.mjs ${t13}\\packages\\qa-tools\\bin\\motion.ts`, 300, 50),
     proc(12, 11, 'node.exe', `node ${t13}\\node_modules\\vitest\\vitest.mjs run`, 250, 400),
     proc(13, 12, 'conhost.exe', '\\??\\C:\\WINDOWS\\system32\\conhost.exe'),
@@ -67,7 +67,7 @@ describe('attribute', () => {
 })
 
 describe('orphans on macOS and Linux', () => {
-  const repo = '/Users/luke/projects/airi'
+  const repo = '/Users/user/projects/airi'
   const processes = [
     proc(1, 0, 'launchd', '/sbin/launchd'),
     proc(30, 1, 'node', `node ${repo}/node_modules/vite/bin/vite.js`),
