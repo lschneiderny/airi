@@ -4,7 +4,7 @@ import { parseEnv } from 'node:util'
 
 import { describe, expect, it } from 'vitest'
 
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName, worktreePath } from './wt-plan'
 
 const now = Date.UTC(2026, 9, 20)
 function daysAgo(days: number): number {
@@ -75,6 +75,13 @@ describe('naming', () => {
     expect(validName('dev-perf')).toBe(true)
     expect(validName('../escape')).toBe(false)
     expect(validName('a/b')).toBe(false)
+  })
+})
+
+describe('worktreePath', () => {
+  it('puts a worktree in the -wt sibling of the main checkout', () => {
+    expect(worktreePath('/home/user/repo', 'x')).toBe('/home/user/repo-wt/x')
+    expect(worktreePath('/repo', 'x')).toBe('/repo-wt/x')
   })
 })
 

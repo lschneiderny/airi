@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util'
 import { errorMessageFrom } from '@moeru/std'
 
 import { processAlive } from '../../../scripts/dev-tools/lib/processes'
+import { worktreePath } from '../../../scripts/dev-tools/wt-plan'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
@@ -172,7 +173,7 @@ const BASE_LOCK_REASON = 'perf cost check base'
 /** The base checkout, `<main checkout>-wt/perf-cost-base` (the `pnpm wt new` rule), at `sha` and built. */
 function prepareBase(checkout: string, sha: string): string {
   const main = dirname(git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
-  const base = join(dirname(main), `${basename(main)}-wt`, 'perf-cost-base')
+  const base = worktreePath(main, 'perf-cost-base')
   if (!existsSync(join(base, '.git'))) {
     git(main, ['worktree', 'add', '--detach', base, sha])
     // Locked, so `pnpm wt gc` leaves the persistent base checkout alone.
