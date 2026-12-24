@@ -4,7 +4,6 @@ import type { BenchModel } from '../src/bench/run'
 
 import process from 'node:process'
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -12,7 +11,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { git } from '../../../scripts/dev-tools/lib/git'
+import { git, isAncestor } from '../../../scripts/dev-tools/lib/git'
 import { assertQaDisplaySession } from '../../../scripts/dev-tools/qa-display-guard'
 import { takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-plan'
 import { benchHistoryPath } from '../src/bench/history'
@@ -45,7 +44,7 @@ function checkout(path: string, require: readonly string[]): MatchedCheckout {
     throw new UsageError(`${path} is not an AIRI checkout`)
   if (git(path, ['status', '--porcelain', '--untracked-files=normal']) !== '')
     throw new UsageError(`${path} has uncommitted changes or untracked files. Bench a clean commit.`)
-  const contains = Object.fromEntries(require.map(commit => [commit, spawnSync('git', ['-C', path, 'merge-base', '--is-ancestor', commit, 'HEAD']).status === 0]))
+  const contains = Object.fromEntries(require.map(commit => [commit, isAncestor(path, commit)]))
   const missing = Object.entries(contains).filter(([, has]) => !has).map(([commit]) => commit)
   if (missing.length > 0)
     throw new UsageError(`${path} does not contain ${missing.join(', ')}`)

@@ -1,5 +1,6 @@
 import process from 'node:process'
 
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,6 +9,11 @@ import { capture } from './exec'
 
 export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return capture('git', args, { cwd, env })
+}
+
+/** Whether `ref` contains `commit`. Never throws: a missing directory, commit or ref is `false`. */
+export function isAncestor(root: string, commit: string, ref = 'HEAD'): boolean {
+  return spawnSync('git', ['merge-base', '--is-ancestor', commit, ref], { cwd: root }).status === 0
 }
 
 export function repoRoot(cwd: string): string {

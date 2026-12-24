@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import { errorMessageFrom } from '@moeru/std'
 import { array, number, object, parse, safeParse, string } from 'valibot'
 
-import { changedFiles, git, gitCommonDir, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
+import { changedFiles, git, gitCommonDir, isAncestor, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
 import { changeNeeds, changesRenderLoop, evidenceRows, formatStatusRows, readBody, verifyAtHead, VerifyRunSchema } from '../src/evidence/pr-evidence'
 import { TRACK_REPO } from '../src/track/pr-comment'
 
@@ -78,7 +78,7 @@ function status(base: string, named: number | null): number {
   const verify = verifyAtHead(readVerifyLines(), { worktree: repoRoot, head, tree: workingTreeHash(repoRoot) })
   const pr = needs.length > 1 ? pullRequest(branch, named) : null
   const tipCovers = (tip: string) => tip === head || (
-    spawnSync('git', ['merge-base', '--is-ancestor', tip, 'HEAD'], { cwd: repoRoot }).status === 0
+    isAncestor(repoRoot, tip)
     && !changesRenderLoop(git(repoRoot, ['diff', '--name-only', '--no-renames', '-z', tip, 'HEAD']).split('\0').filter(Boolean))
   )
   const rows = evidenceRows({ needs, head, verify, body: pr ? readBody(pr.body) : null, mergeBase, tipCovers })
