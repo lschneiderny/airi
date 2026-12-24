@@ -5,7 +5,6 @@ import type { SettingsConfig } from '../secondary-settings/settings'
 import os from 'node:os'
 import process from 'node:process'
 
-import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
@@ -14,19 +13,11 @@ import { errorMessageFrom } from '@moeru/std'
 import { buildSettingsReport, mergeSettingsReports } from '../secondary-settings/compare'
 import { BASELINE, DEFAULT_CONFIGS, parseConfig } from '../secondary-settings/settings'
 import { allCases } from '../secondary-stress/report'
+import { tryGit } from './try-git'
 
 export const usage = 'Usage: lab:motion3d secondary-settings [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--config <name:key=value,...> | --config baseline]... [--repeats <n>] [--out <report.json>]\n       lab:motion3d secondary-settings --merge <report.json> <report.json>... [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-settings/report.json'
 const DEFAULT_REPEATS = 2
-
-function git(cwd: string, args: string[]): string | null {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-  }
-  catch {
-    return null
-  }
-}
 
 /**
  * `lab:motion3d secondary-settings`: runs the baseline and each configuration on the same stress inputs and writes a
@@ -91,8 +82,8 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
     return 2
   }
 
-  const revision = git(context.repoRoot, ['rev-parse', 'HEAD'])
-  const dirty = git(context.repoRoot, ['status', '--porcelain', '--untracked-files=no'])
+  const revision = tryGit(context.repoRoot, ['rev-parse', 'HEAD'])
+  const dirty = tryGit(context.repoRoot, ['status', '--porcelain', '--untracked-files=no'])
   const command = ['pnpm lab:motion3d secondary-settings', ...args].join(' ')
   let report: SettingsReport
   let run: Record<string, unknown>

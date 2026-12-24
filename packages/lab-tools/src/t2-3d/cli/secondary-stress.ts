@@ -3,13 +3,13 @@ import type { Fault, StressReport } from '../secondary-stress/report'
 
 import process from 'node:process'
 
-import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 
 import { allCases, buildStressReport, DEFAULT_RATES, FAULTS } from '../secondary-stress/report'
+import { tryGit } from './try-git'
 
 export const usage = 'Usage: lab:motion3d secondary-stress [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--fault drop-collider-pairs] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-stress/report.json'
@@ -62,8 +62,8 @@ export async function secondaryStressMotion3d(args: string[], context: Motion3dC
   }
   // Run facts and timings stay outside the digest, so the same build gives the same digest on every run.
   const run = {
-    revision: git(context.repoRoot, ['rev-parse', 'HEAD']),
-    dirty: git(context.repoRoot, ['status', '--porcelain', '--untracked-files=no']) !== '',
+    revision: tryGit(context.repoRoot, ['rev-parse', 'HEAD']),
+    dirty: tryGit(context.repoRoot, ['status', '--porcelain', '--untracked-files=no']) !== '',
     node: process.version,
     command: ['pnpm lab:motion3d secondary-stress', ...args].join(' '),
     timingsMs: built.timings,
@@ -75,15 +75,6 @@ export async function secondaryStressMotion3d(args: string[], context: Motion3dC
   console.info(`digest ${built.report.digest}`)
   console.info(`report ${out}`)
   return 0
-}
-
-function git(cwd: string, args: string[]): string | null {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-  }
-  catch {
-    return null
-  }
 }
 
 /** One line per case and rate: penetration episodes, the largest swing and tip speed, and agreement with 60 Hz. */
