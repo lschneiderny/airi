@@ -19,9 +19,9 @@ import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { worktreePath } from '../../../scripts/dev-tools/wt-plan'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
-import { CostUsageError, parseCostCommand } from '../src/cost/check'
+import { CostUsageError, parseCostCommand, waitForCostLock } from '../src/cost/check'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
-import { releaseCostLock, tryCostLock } from '../src/cost/lock'
+import { releaseCostLock } from '../src/cost/lock'
 import { machineLabel, renderCostProfile, renderCostReport } from '../src/cost/report'
 import { loadQaEnv } from '../src/env/load'
 
@@ -38,7 +38,6 @@ Both refuse uncommitted changes to tracked files and read the model from AIRI_QA
 const RECIPE = { scenarios: ['idle-scripted', 'speak', 'walk'], seed: 1, seconds: 15, warmup: 5 } as const
 /** Base and tip alternate so a load change during the check falls on both sides. */
 const ORDER = ['base', 'tip', 'tip', 'base'] as const
-const LOCK_WAIT_MS = 15 * 60_000
 
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string) => process.stderr.write(`perf:cost: ${text}\n`)
@@ -147,25 +146,6 @@ async function profile(checkout: string): Promise<void> {
   print(renderCostProfile({ sha, machine: machine(), model, runs }))
 }
 
-/** Waits for the base checkout lock; throws when a dead pid holds it or the wait runs out. */
-async function takeLock(path: string): Promise<void> {
-  const deadline = Date.now() + LOCK_WAIT_MS
-  let told = false
-  for (;;) {
-    const take = tryCostLock(path, process.pid, processAlive)
-    if (take.taken)
-      return
-    if (take.holder === 'dead')
-      throw new Error(`the cost check lock is held by pid ${take.pid}, which is no longer running; remove ${path} if no check is running`)
-    if (Date.now() > deadline)
-      throw new Error(`another cost check held ${path} for 15 minutes; try again later`)
-    if (!told)
-      note(`waiting for another cost check to finish (${path})`)
-    told = true
-    await sleep(5000)
-  }
-}
-
 const BASE_LOCK_REASON = 'perf cost check base'
 
 /** The base checkout, `<main checkout>-wt/perf-cost-base` (the `pnpm wt new` rule), at `sha` and built. */
@@ -209,7 +189,7 @@ async function check(checkout: string, baseRef: string): Promise<void> {
   const tipSha = git(checkout, ['rev-parse', 'HEAD'])
   const baseSha = git(checkout, ['merge-base', 'HEAD', baseRef])
   const lock = join(stateDir(), 'base.lock')
-  await takeLock(lock)
+  await waitForCostLock({ path: lock, pid: process.pid, pidAlive: processAlive, now: Date.now, sleep: ms => sleep(ms), note })
   // An interrupted check releases its lock; a lock left behind would stop the next check.
   heldLock = lock
   try {
