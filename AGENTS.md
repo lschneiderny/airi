@@ -77,7 +77,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 | --- | --- |
 | No private data in commits | `pnpm private-data` in the pre-commit and commit-msg hooks and `pnpm verify`. Names other than the login are prose only. |
 | Every translation key used in code exists in `en` | `x18n check` in `pnpm verify`; ESLint `airi/no-dynamic-i18n-key` keeps keys readable to it |
-| "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes |
+| "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes, and `packages/stage-ui/src/persistence/state-registry.browser.test.ts`, which it runs when a changed file is in that test's import graph |
 | The shipped app holds only approved 3D motion: no lab-tools or qa-tools dependency, no `.vmd`, `.vpd`, `.bvh`, or `.vrma` file, no long numeric table in a body-motion package, and every motion library file listed in its manifest with an unchanged content identity and original or verified redistributable provenance | `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs for package code, manifest, library, and motion-file changes; `pnpm check:bundle` for the build output |
 | The retired 3D character roadmap stays a pointer, and the lab-tools README stays short | `scripts/dev-tools/policy-docs.test.ts`, which `pnpm verify` runs when either changes |
 | Pull request bodies carry evidence | `pnpm evidence status` |
