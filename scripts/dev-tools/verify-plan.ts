@@ -2,7 +2,7 @@ import type { GatedRun } from './lib/gated-tests'
 import type { ChangedFile } from './lib/git'
 import type { VerifyStatsOptions } from './verify-history'
 
-import { renderLoopPaths } from '../../packages/qa-tools/src/track/paths'
+import { renderLoopPaths, testFile } from '../../packages/qa-tools/src/track/paths'
 import { policyDocsGuarded } from './lib/policy-docs'
 import { recordedMotionGuarded } from './lib/recorded-motion'
 import { storageWritesScanned } from './lib/storage-writes'
@@ -101,8 +101,9 @@ export const naturalMotionPaths = /^packages\/(?:(?:motion-driver-natural|motion
 /** MMD body motion sources. `pnpm evidence` asks a clip and, unless they are not affected, identity verdicts for them. */
 export const mmdBodyPaths = /^packages\/(?:motion-driver-humanoid|stage-ui-mmd)\/src\//
 
-/** A test file changes no runtime behavior, so it alone needs no follow-up check. */
-export const testFile = /\.(?:browser\.)?test\.[cm]?[jt]sx?$/
+// `pr-evidence.ts` imports it here, beside the motion paths. `track/paths.ts` defines it, because that file cannot
+// import this one without an import cycle.
+export { testFile }
 
 /**
  * Checks beyond the three steps, keyed by the changed paths that need them, so an agent learns them from the verify
