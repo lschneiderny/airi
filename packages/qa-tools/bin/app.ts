@@ -5,8 +5,7 @@ import { resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { assertQaDisplaySession } from '../../../scripts/dev-tools/qa-display-guard'
-import { takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-plan'
+import { assertQaDisplaySession, takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-guard'
 import { parseAppArgs } from '../src/app/args'
 import { buildPlan } from '../src/app/plan'
 import { runApp } from '../src/app/run'

@@ -9,8 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { assertQaDisplaySession } from '../../../scripts/dev-tools/qa-display-guard'
-import { takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-plan'
+import { assertQaDisplaySession, takeAllowHostSession } from '../../../scripts/dev-tools/qa-display-guard'
 import { BENCH_USAGE, parseBenchArgs } from '../src/bench/args'
 import { benchHistoryPath } from '../src/bench/history'
 import { BenchUsageError, estimateSeconds, planLaunches } from '../src/bench/matrix'

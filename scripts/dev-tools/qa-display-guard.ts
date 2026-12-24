@@ -7,6 +7,9 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import { parseSessionEnv, parseSystemBusPid, qaDisplayGuard, qaDisplayPaths, sessionProcessRunning, takeAllowHostSession } from './qa-display-plan'
 
+// The part of the plan qa-tools uses, so qa-tools imports one qa:display module.
+export { isQaDisplayRunScope, isQaDisplaySessionName, qaDisplayPaths, qaDisplayRunScopePattern, takeAllowHostSession } from './qa-display-plan'
+
 /**
  * Exits with code 2 unless this process may open windows or read desktop sensors: on Linux only inside a live
  * `pnpm qa:display` session, or with `--allow-host-session`. Returns the arguments without that flag.

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { isQaDisplaySessionName } from '../../../../scripts/dev-tools/qa-display-guard'
 import { listLiveProcesses } from '../env/processes'
 import { AppSession, mcpDisplayName } from './session'
 
@@ -90,8 +91,8 @@ describe('appSession start on Linux', () => {
 describe('mcpDisplayName', () => {
   it('names a display per server process that qa:display accepts, up to the largest Linux pid', () => {
     expect(mcpDisplayName(1234)).not.toBe(mcpDisplayName(5678))
-    // The session name rule of scripts/dev-tools/qa-display-plan.ts; 4194304 is the Linux pid_max ceiling.
+    // 4194304 is the Linux pid_max ceiling.
     for (const pid of [1, 1234, 4_194_304])
-      expect(mcpDisplayName(pid)).toMatch(/^[a-z0-9][a-z0-9-]{0,31}$/)
+      expect(isQaDisplaySessionName(mcpDisplayName(pid))).toBe(true)
   })
 })

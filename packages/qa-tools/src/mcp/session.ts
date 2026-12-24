@@ -15,7 +15,7 @@ import { dirname, extname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { processAlive } from '../../../../scripts/dev-tools/lib/processes'
-import { qaDisplayPaths } from '../../../../scripts/dev-tools/qa-display-plan'
+import { qaDisplayPaths } from '../../../../scripts/dev-tools/qa-display-guard'
 import { sendMessage } from '../app/send'
 import { matchExpectations } from '../app/summary'
 import { loadScript, ReplayScript } from '../llm/script'

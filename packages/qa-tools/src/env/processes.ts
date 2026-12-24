@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 
-import { isQaDisplayRunScope, isQaDisplaySessionName, qaDisplayPaths, qaDisplayRunScopePattern } from '../../../../scripts/dev-tools/qa-display-plan'
+import { isQaDisplayRunScope, isQaDisplaySessionName, qaDisplayPaths, qaDisplayRunScopePattern } from '../../../../scripts/dev-tools/qa-display-guard'
 
 /** One row of the live process table. `created` identifies the process together with `pid`, since PIDs are reused. */
 export interface LiveProcess {
