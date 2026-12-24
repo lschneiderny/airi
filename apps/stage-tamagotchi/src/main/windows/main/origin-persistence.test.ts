@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', async () => {
-  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost({ switches: { 'ozone-platform': 'x11' } })
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost({ switches: { 'ozone-platform': 'x11', 'ozone-platform-hint': 'x11' } })
   /** Opens every window at 450×600 in the top-left corner, whatever bounds the code under test asks for. */
   class FixedBoundsWindow extends host.BrowserWindow {
     constructor(options: BrowserWindowConstructorOptions = {}) {

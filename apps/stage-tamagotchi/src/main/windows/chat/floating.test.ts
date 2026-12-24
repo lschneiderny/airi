@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost({
-  switches: { 'ozone-platform': 'x11' },
+  switches: { 'ozone-platform': 'x11', 'ozone-platform-hint': 'x11' },
   displays: [{ bounds: mocks.workArea, workArea: mocks.workArea }],
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
