@@ -53,9 +53,8 @@ export function cpuPercentFromRaw(first: RawCpuSample[], second: RawCpuSample[])
   return result
 }
 
-// NOTICE: raw counter deltas replace the Formatted class, whose percentage spans its own previous sample.
+// Raw counter deltas replace the Formatted class, whose percentage spans its own previous sample.
 // A query soon after another reader reported 21.49 cores for a steady ~3.5-core load.
-// Removal: none expected.
 const windowsSnapshot = `
 function Read-Raw { Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { [pscustomobject]@{ i = [int]$_.IDProcess; c = [double]$_.PercentProcessorTime; t = [double]$_.Timestamp_Sys100NS } } }
 $first = @(Read-Raw)
