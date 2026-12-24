@@ -49,13 +49,14 @@ export interface CostLockWait {
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<void>
   readonly note: (text: string) => void
-  /** How long to wait while live holders keep the lock, from the first try; 15 minutes unless a caller says otherwise. */
-  readonly waitMs?: number
 }
 
+/** How long to wait while live holders keep the lock, from the first try. */
+const COST_LOCK_WAIT_MINUTES = 15
+
 /** Takes the base checkout lock for `pid`, retrying every 5 s; throws when a dead pid holds it or the wait runs out. */
-export async function waitForCostLock({ path, pid, pidAlive, now, sleep, note, waitMs = 15 * millisecondsInMinute }: CostLockWait): Promise<void> {
-  const deadline = now() + waitMs
+export async function waitForCostLock({ path, pid, pidAlive, now, sleep, note }: CostLockWait): Promise<void> {
+  const deadline = now() + COST_LOCK_WAIT_MINUTES * millisecondsInMinute
   let told = false
   for (;;) {
     const take = tryCostLock(path, pid, pidAlive)
@@ -64,7 +65,7 @@ export async function waitForCostLock({ path, pid, pidAlive, now, sleep, note, w
     if (take.holder === 'dead')
       throw new Error(`the cost check lock is held by pid ${take.pid}, which is no longer running; remove ${path} if no check is running`)
     if (now() > deadline)
-      throw new Error(`another cost check held ${path} for ${waitMs / millisecondsInMinute} minutes; try again later`)
+      throw new Error(`another cost check held ${path} for ${COST_LOCK_WAIT_MINUTES} minutes; try again later`)
     if (!told)
       note(`waiting for another cost check to finish (${path})`)
     told = true
