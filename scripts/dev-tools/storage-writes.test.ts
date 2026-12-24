@@ -41,8 +41,9 @@ const dynamicSites: DynamicSite[] = [
   { file: 'packages/stage-ui/src/persistence/unscoped-model-settings.ts', registration: 'live2d-settings', reason: 'Adds `avatar-default.<name>` rows, and takes each name from the `perModel` locations of every registration.' },
 ]
 
+// Lists the whole repository, so `storageWritesScanned`, which `pnpm verify` also reads, alone decides what is scanned.
 function scannedFiles(): string[] {
-  const result = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'packages', 'apps/stage-tamagotchi/src/renderer'], { cwd: repoRoot, encoding: 'utf8' })
+  const result = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (result.status !== 0)
     throw new Error(`git ls-files failed: ${result.stderr || result.error?.message}`)
   return result.stdout.split('\n').filter(path => storageWritesScanned.test(path) && !notScanned.some(pattern => pattern.test(path)))
