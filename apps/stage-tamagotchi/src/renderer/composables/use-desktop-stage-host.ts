@@ -4,7 +4,7 @@ import type { Ref } from 'vue'
 import type { StageHostState } from '../../shared/eventa'
 
 import { errorMessageFrom } from '@moeru/std'
-import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { desktopStageNeedsRelaunch } from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/desktop-stage'
 import { computed, onScopeDispose, shallowRef } from 'vue'
 
@@ -48,13 +48,12 @@ export function useDesktopStageHost(): DesktopStageSettingsHost {
   const unsupportedRendererNotice = computed(() => state.value?.activeRenderer === 'other' && (state.value.experimental || state.value.running === 'desktop'))
   const needsRelaunch = computed(() => state.value !== null && desktopStageNeedsRelaunch(state.value))
 
-  onScopeDispose(context.value.on(electronStageStateChanged, (event) => {
-    if (event.body)
-      state.value = event.body
-  }))
-
-  getState()
-    .then((next) => { state.value ??= next })
+  // Main broadcasts a change to every window before an action replies, so an action's answer never beats a newer state.
+  const hostState = followElectronMainState(context.value, electronStageStateChanged, (next) => {
+    state.value = next
+  })
+  onScopeDispose(hostState.stop)
+  hostState.read(getState)
     .catch(error => console.warn('[Stage] Failed to read the stage state:', errorMessageFrom(error)))
 
   return {

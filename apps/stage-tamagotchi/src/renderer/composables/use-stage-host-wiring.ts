@@ -5,6 +5,7 @@ import type { ChatAttentionTarget } from '../../shared/eventa'
 
 import { errorMessageFrom } from '@moeru/std'
 import {
+  followElectronMainState,
   useElectronAllDisplays,
   useElectronCursorSampledAt,
   useElectronEventaContext,
@@ -141,18 +142,11 @@ export function useStageHostWiring(page: 'index' | 'stage'): StageHostWiring {
   // `null` until the first answer, which Natural reads as a hidden chat rather than a missing host feature.
   const latestChatTarget = shallowRef<ChatAttentionTarget | null>(null)
   // The main process can emit before the snapshot answers, so subscribe first and let a later event win over it.
-  let chatTargetChanged = false
-  onScopeDispose(useElectronEventaContext().value.on(electronChatAttentionTargetChanged, (event) => {
-    if (!event?.body)
-      return
-    chatTargetChanged = true
-    latestChatTarget.value = event.body
-  }))
-  const chatTargetRead = useElectronEventaInvoke(electronGetChatAttentionTarget)()
-    .then((target) => {
-      if (!chatTargetChanged)
-        latestChatTarget.value = target
-    })
+  const followedChatTarget = followElectronMainState(useElectronEventaContext().value, electronChatAttentionTargetChanged, (target) => {
+    latestChatTarget.value = target
+  })
+  onScopeDispose(followedChatTarget.stop)
+  const chatTargetRead = followedChatTarget.read(useElectronEventaInvoke(electronGetChatAttentionTarget))
     .catch(error => console.warn('[Stage Host] Failed to read the chat attention target; Natural treats the chat as hidden:', errorMessageFrom(error)))
   const chatTarget = computed(() => latestChatTarget.value ?? { visible: false, bounds: null, attached: false })
 

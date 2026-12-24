@@ -6,6 +6,7 @@ import type { PerfStageWindow } from '../window-context'
 
 import { useLogg } from '@guiiai/logg'
 import { defineInvoke, defineInvokeHandler } from '@moeru/eventa'
+import { followElectronMainState } from '@proj-airi/electron-vueuse'
 import { useNaturalMotionDiagnostics, useSettingsLive2d } from '@proj-airi/stage-ui-live2d'
 import { useMMD, useMMDMotionDiagnostics, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
@@ -90,7 +91,6 @@ export function initializePerfRecordingBridge(context: ReturnType<typeof getElec
 
   const getState = defineInvoke(context, perfRecordingGet)
   let active = false
-  let changedBeforeRead = false
 
   function apply(state: PerfRecordingState) {
     active = state.active
@@ -127,31 +127,21 @@ export function initializePerfRecordingBridge(context: ReturnType<typeof getElec
       void context.emit(perfRecordingRendererReload, undefined)
   }
 
-  const stopChanged = context.on(perfRecordingChanged, (event) => {
-    if (!event.body)
-      return
-    changedBeforeRead = true
-    apply(event.body)
-  })
+  const recordingState = followElectronMainState(context, perfRecordingChanged, apply)
   const stopPullRollup = defineInvokeHandler(context, perfRecordingPullRollup, (request) => {
     const rollup = sampler.pull()
     return rollup && events.attach(rollup, request)
   })
   const stopPullFrameRing = defineInvokeHandler(context, perfRecordingPullFrameRing, () => sampler.frameRing())
 
-  void getState().then((state) => {
-    // A change event that arrived while the read was in flight is newer than its answer.
-    if (!changedBeforeRead)
-      apply(state)
-    reportReload()
-  }).catch(error => log.withError(error).warn('Failed to read the perf recording state'))
+  void recordingState.read(getState).then(reportReload).catch(error => log.withError(error).warn('Failed to read the perf recording state'))
 
   import.meta.hot?.on('vite:afterUpdate', reportReload)
 
   return () => {
     import.meta.hot?.off('vite:afterUpdate', reportReload)
     stopModelLoad()
-    stopChanged()
+    recordingState.stop()
     stopPullRollup()
     stopPullFrameRing()
     sampler.stop()

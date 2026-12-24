@@ -53,11 +53,12 @@ vi.mock('@vueuse/core', async importOriginal => ({
 }))
 
 // Keep pages and Pinia real; isolate IPC, unrelated producers and the renderer boundary.
-vi.mock('@proj-airi/electron-vueuse', async () => {
+vi.mock('@proj-airi/electron-vueuse', async (importOriginal) => {
   // The main page hosts the fullscreen mode and registers its handlers on the window context. Nothing calls them here.
   const { createContext } = await import('@moeru/eventa')
   const windowContext = createContext()
   return {
+    ...await importOriginal<typeof import('@proj-airi/electron-vueuse')>(),
     getElectronEventaContext: () => windowContext,
     useElectronAllDisplays: () => ref([display]),
     useElectronWindowBounds: () => ({ x: boundsX, y: boundsY, width: boundsWidth, height: boundsHeight, available: boundsAvailable }),

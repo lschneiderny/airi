@@ -3,6 +3,7 @@ import type { HostCapabilities } from '@proj-airi/stage-shared/host-capabilities
 import { defineInvoke } from '@moeru/eventa'
 import { getHostCapabilities, hostCapabilitiesChanged, reportPointerSample } from '@proj-airi/electron-eventa'
 
+import { followElectronMainState } from './follow-electron-main-state'
 import { getElectronEventaContext } from './use-electron-eventa-context'
 
 export interface PointerSample {
@@ -74,14 +75,10 @@ export function startPointerSampleReports() {
   started = true
   const context = getElectronEventaContext()
   let snapshot: HostCapabilities | null = null
-  context.on(hostCapabilitiesChanged, (event) => {
-    if (event.body)
-      snapshot = event.body
-  })
-  // A change event that arrives before the first read is newer, so it wins.
-  void defineInvoke(context, getHostCapabilities)().then((value) => {
-    snapshot ??= value
-  })
+  // The subscription lives as long as the renderer, so it is never stopped.
+  void followElectronMainState(context, hostCapabilitiesChanged, (value) => {
+    snapshot = value
+  }).read(defineInvoke(context, getHostCapabilities))
   const report = defineInvoke(context, reportPointerSample)
   createPointerSampleReporter({
     target: window,
