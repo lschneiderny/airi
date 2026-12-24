@@ -31,6 +31,7 @@ import {
   activityTopicKey,
   BASE_SALIENCE,
   contextTopicKey,
+  FOREGROUND_BUSY_STATES,
   HALF_LIFE_MS,
   initialSituationState,
   longSessionSalience,
@@ -113,7 +114,7 @@ interface Draft extends Mutable<SituationState> {
 
 const PRESENCE_STATES: ReadonlySet<string> = new Set<PresenceState>(['here', 'idle', 'away', 'unknown'])
 const PRESENCE_REASONS: ReadonlySet<string> = new Set<PresenceReason>(['locked', 'suspended', 'idle', 'stale'])
-const BUSY_STATES: ReadonlySet<string> = new Set<BusyState>(['accepts', 'busy', 'fullscreen', 'presentation', 'quiet', 'unknown'])
+const BUSY_STATES: ReadonlySet<string> = new Set<BusyState>([...FOREGROUND_BUSY_STATES, 'unknown'])
 const CATEGORIES: ReadonlySet<string> = new Set<AppCategory>(['game', 'browser', 'editor', 'media', 'chat', 'call', 'work', 'other'])
 const URGENCIES: ReadonlySet<string> = new Set(['immediate', 'soon', 'later'])
 const SELF_ACTIVITIES: ReadonlySet<string> = new Set<SelfActivity>(['stretch', 'yawn', 'look-around', 'check-in', 'peer', 'zone-out', 'nod-off', 'sway', 'sleep', 'held-back', 'prop', 'sit', 'rest', 'wander', 'visit', 'go-home', 'clip'])
