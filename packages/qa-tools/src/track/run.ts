@@ -748,7 +748,6 @@ class Tick {
   private async ensureAppWorktree(): Promise<string> {
     if (this.appWorktree)
       return this.appWorktree
-    // The directory rule of `pnpm wt new`.
     const wt = worktreePath(this.mainRoot, DISPLAY_NAME)
     if (!existsSync(join(wt, '.git'))) {
       await this.git(['worktree', 'add', '--detach', wt, 'origin/main'])
