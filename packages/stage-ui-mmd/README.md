@@ -221,7 +221,8 @@ import { MMDScene, useMMD } from '@proj-airi/stage-ui-mmd'
 The component exposes `canvasElement()`, `captureFrame()`,
 `setEmotion(name, intensity)`, `listMorphs()`, `listMotions()`, the clip
 library surface `listActions()`, `action(label)` and `actionPort`, and, for
-the desktop stage host, `setRootX(x, { teleport })` and `setDragging(on)`.
+the desktop stage host, `setRootX(x, { teleport })`, `setDragging(on)` and
+`walksWithLibrary`, which reads true once the motion library carries her travel.
 
 Runtime configuration (physics/IK/grant toggles, gaze tracking, scale,
 morph overrides, emotion→motion mapping) lives in the `useMMD` Pinia store and
