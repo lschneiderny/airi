@@ -1,3 +1,5 @@
+export type { FollowedElectronMainState } from './composables/follow-electron-main-state'
+export { followElectronMainState } from './composables/follow-electron-main-state'
 export { useElectronAllDisplays } from './composables/use-electron-all-displays'
 export { useElectronAutoUpdater } from './composables/use-electron-auto-updater'
 export {
