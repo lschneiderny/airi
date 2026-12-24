@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { eventGap } from '../app/turn'
 import { AppSessionCore } from '../session/app-session'
 import { playMacPointer, warpSteps } from '../t3/pointer-macos'
 import { recordStage } from '../t3/screencast'
@@ -111,8 +112,9 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
         appendFileSync(join(options.out, 'states.jsonl'), `${JSON.stringify(row)}\n`)
         const batch = await bridge.call('events', { sinceSeq: lastSeq }, 5_000).catch(() => null)
         if (batch) {
-          if (batch.events[0] && batch.events[0].seq > lastSeq + 1)
-            log(`events lost between ${lastSeq} and ${batch.events[0].seq}`)
+          const gap = eventGap(batch, lastSeq)
+          if (gap)
+            log(`events lost between ${gap.from} and ${gap.to}`)
           for (const event of batch.events) {
             const row = { ...event, t: (event.time - t0) / 1000 }
             events.push(row)

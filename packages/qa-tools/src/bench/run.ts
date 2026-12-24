@@ -1,5 +1,5 @@
 import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-import type { MotionQaEvent, MotionQaEventsResult } from '@proj-airi/stage-shared/motion-scenario'
+import type { MotionQaEventsResult } from '@proj-airi/stage-shared/motion-scenario'
 import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
 import type { MeasuredIntervals } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
 
@@ -20,7 +20,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { appLaunchEnv } from '../app/plan'
 import { sendMessage } from '../app/send'
-import { matchExpectations } from '../app/summary'
+import { TurnEvents } from '../app/turn'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
 import { loadScript } from '../llm/script'
 import { AppSessionCore, WorktreeBusyError } from '../session/app-session'
@@ -125,22 +125,15 @@ async function withinMountDeadline<T>(work: Promise<T>): Promise<T> {
 
 /** Waits until the turn after `sinceSeq` has completed and its speech has finished playing. */
 async function waitForTurn(session: AppSessionCore<CdpClient>, bridge: MotionQaBridgeClient, sinceSeq: number, signal: AbortSignal): Promise<void> {
-  const deadline = Date.now() + TURN_TIMEOUT_MS
-  const events: MotionQaEvent[] = []
-  let lastSeq = sinceSeq
-  for (;;) {
-    const pending = matchExpectations(events, ['turn', 'tts'], sinceSeq)
-    if (pending.length === 0)
-      return
-    const remaining = deadline - Date.now()
-    if (remaining <= 0)
-      throw new Error(`the turn did not end within ${TURN_TIMEOUT_MS / 1000} s (missing ${pending.join(', ')})`)
-    const result = await session.whileRunning('the turn events', bridge.call('events', { sinceSeq: lastSeq }, Math.min(remaining, 10_000)))
-    lastSeq = result.lastSeq
-    events.push(...result.events)
-    if (matchExpectations(events, ['turn', 'tts'], sinceSeq).length > 0)
-      await setTimeout(Math.min(250, remaining), undefined, { signal })
-  }
+  const turn = new TurnEvents(sinceSeq, ['turn', 'tts'])
+  await turn.wait({
+    poll: (since, timeoutMs) => session.whileRunning('the turn events', bridge.call('events', { sinceSeq: since }, timeoutMs)),
+    deadline: Date.now() + TURN_TIMEOUT_MS,
+    pauseMs: 250,
+    signal,
+  })
+  if (turn.missing.length)
+    throw new Error(`the turn did not end within ${TURN_TIMEOUT_MS / 1000} s (missing ${turn.missing.join(', ')})`)
 }
 
 /**
