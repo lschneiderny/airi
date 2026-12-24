@@ -7,13 +7,12 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { checkStorageWrites, findStorageWrites, readStateRegistry, repositoryReader } from './lib/storage-writes'
+import { checkStorageWrites, findStorageWrites, readStateRegistry, repositoryReader, storageWritesScanned } from './lib/storage-writes'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 /** `pnpm verify` runs this test when a scanned file or the registry changes (`fileGuards` in `verify-plan.ts`). */
 const registryPath = 'packages/stage-ui/src/persistence/state-registry.ts'
-const scanned = /^(?:packages\/[^/]+\/src|apps\/stage-tamagotchi\/src\/renderer)\/.+\.(?:ts|vue)$/
 const notScanned = [
   /\.test\.ts$/,
   /\.stories\.(?:ts|vue)$/,
@@ -46,7 +45,7 @@ function scannedFiles(): string[] {
   const result = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'packages', 'apps/stage-tamagotchi/src/renderer'], { cwd: repoRoot, encoding: 'utf8' })
   if (result.status !== 0)
     throw new Error(`git ls-files failed: ${result.stderr || result.error?.message}`)
-  return result.stdout.split('\n').filter(path => scanned.test(path) && !notScanned.some(pattern => pattern.test(path)))
+  return result.stdout.split('\n').filter(path => storageWritesScanned.test(path) && !notScanned.some(pattern => pattern.test(path)))
 }
 
 describe('renderer storage writes', () => {
