@@ -45,6 +45,11 @@ export function releaseChecks(platform: NodeJS.Platform): ReleaseStep[] {
   ]
 }
 
+/** The installer packaging's temporary directory, on disk under `node_modules/.cache`. */
+export function releasePackagingTmpDir(root: string): string {
+  return join(root, 'node_modules', '.cache', 'release-tmp')
+}
+
 export interface ReleaseBuildInput {
   platform: NodeJS.Platform
   target: ReleaseTarget
@@ -57,7 +62,8 @@ export interface ReleaseBuildInput {
 /**
  * The commands that build the installers, in order: sidecar export, app build, bundle check, installer packaging.
  * `pnpm release` does the file-system work between them: it empties the sidecar output before the export, restores the
- * csproj after it, removes the old app output before the build, and empties the packaging `TMPDIR` around the packaging.
+ * csproj after it, removes the old app output before the build, empties the Linux packaging `TMPDIR` before the packaging,
+ * and removes {@link releasePackagingTmpDir} after it on every platform.
  */
 export function releaseBuildSteps({ platform, target, version, godot, root }: ReleaseBuildInput): ReleaseStep[] {
   const engineDir = join(root, 'engines/stage-tamagotchi-godot')
@@ -66,7 +72,7 @@ export function releaseBuildSteps({ platform, target, version, godot, root }: Re
   // RAM-backed tmpfs with a per-user quota, and an interrupted run leaves its copies there, so the next run fails with
   // `Disk quota exceeded`.
   if (platform === 'linux')
-    packagingEnv.TMPDIR = join(root, 'node_modules', '.cache', 'release-tmp')
+    packagingEnv.TMPDIR = releasePackagingTmpDir(root)
   return [
     { title: 'Godot sidecar export', command: godot, args: ['--headless', '--path', engineDir, '--export-release', target.godotPreset, join(engineDir, 'out', target.godotOutDir, target.godotFile)], cwd: engineDir },
     { title: 'app build', command: 'pnpm', args: ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], cwd: root },
