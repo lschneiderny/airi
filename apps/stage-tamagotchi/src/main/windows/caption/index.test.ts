@@ -4,7 +4,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { screen } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import { electronHost, FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { setupCaptionWindowManager } from './index'
 
@@ -114,7 +114,8 @@ describe('caption origin policy', () => {
     window.emit('resize')
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'))
     vi.mocked(window.setPosition).mockClear()
-    window.setSize(550, 220)
+    const fake = electronHost().lastWindow()
+    fake.bounds = { ...fake.bounds, width: 550, height: 220 }
     window.emit('resize')
     main.emit('move')
     expect(mocks.config.matrices[hash]).toEqual({
