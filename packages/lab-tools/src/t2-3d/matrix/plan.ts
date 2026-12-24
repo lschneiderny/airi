@@ -4,7 +4,7 @@ import { Motion3dUsageError, runRecipeArguments, runRecipeFrom } from '@proj-air
 
 import * as v from 'valibot'
 
-const MATRIX_REPORT_COMMANDS = ['gate', 'gaze-order', 'gesture-timing', 'emotion-table', 'cue-body', 'ownership', 'turn', 'pops', 'idle-acts', 'walk-form', 'rest'] as const
+import { matrixCommands } from '../cli/commands'
 
 const name = v.pipe(v.string(), v.regex(/^[\w.-]+$/, 'use letters, digits, ".", "_" and "-"'))
 const positive = v.pipe(v.number(), v.finite(), v.minValue(Number.MIN_VALUE))
@@ -25,7 +25,7 @@ const runSchema = v.strictObject({
 })
 const reportSchema = v.strictObject({
   id: name,
-  command: v.picklist(MATRIX_REPORT_COMMANDS),
+  command: v.picklist(matrixCommands),
   /** Run ids, or run group ids standing for every seed of the group in seed order. */
   runs: v.pipe(v.array(name), v.minLength(1)),
   /** Options that take run folders, such as `--idle` or `--pair`, with the run ids they take. */
@@ -59,7 +59,7 @@ export interface PlannedRun {
 
 export interface PlannedReport {
   readonly id: string
-  readonly command: typeof MATRIX_REPORT_COMMANDS[number]
+  readonly command: string
   readonly runs: readonly string[]
   readonly options: readonly (readonly [string, readonly string[]])[]
   readonly flags: readonly string[]

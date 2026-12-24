@@ -2,10 +2,8 @@ import type { VerdictFile } from '../verdicts'
 
 import * as v from 'valibot'
 
+import { injectCommands } from '../cli/commands'
 import { operationSchema } from './operations'
-
-/** Single-run commands that read only `trace.json` and `summary.json`, so an edited copy needs no other report first. */
-const INJECT_COMMANDS = ['gate', 'pops', 'walk-form', 'gaze-order', 'rest', 'talk-form'] as const
 
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))
 const caseId = v.pipe(v.string(), v.regex(/^[\w.-]+$/))
@@ -18,7 +16,7 @@ const caseSchema = v.strictObject({
   source: v.pipe(v.string(), v.minLength(1)),
   operations: v.array(operationSchema),
   report: v.strictObject({
-    command: v.picklist(INJECT_COMMANDS),
+    command: v.picklist(injectCommands),
     flags: v.optional(v.pipe(v.array(v.string()), v.check(flags => !flags.includes('--json'), 'the harness owns --json'))),
   }),
   expect: v.strictObject({
