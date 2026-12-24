@@ -1475,7 +1475,7 @@ defineExpose({
    * hair and clothes start at rest where she now stands; a drag leaves them simulating. Returns whether springs reset.
    */
   place: (x: number, options: { teleport: boolean }): boolean => {
-    vrmMotion.value?.place(x)
+    vrmMotion.value?.place(x, { eased: !options.teleport })
     const activeVrm = vrm.value
     const springs = activeVrm?.springBoneManager
     if (!options.teleport || !activeVrm || !springs)
