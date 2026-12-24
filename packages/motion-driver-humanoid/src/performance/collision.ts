@@ -431,7 +431,6 @@ export class BodyCollision {
         weights += weight
         flex += weight * clearing * gx / norm
         abduct += weight * clearing * gz / norm
-        // NOTICE:
         // In the skin the elbow takes 0.3 of the turn's flexion part, continuous through zero; the signed whole turn
         // stepped a walking forearm's push 33 deg/s in a tick (Ellen walk-mood-arc, 2026-12-04). The margin keeps the
         // sign for still bodies until a measured change drops it there.

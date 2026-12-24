@@ -134,7 +134,7 @@ const canvasPointerHit = useStagePointerHit({
   cursorY: relativeMouseY,
   active: () => canUseCursor.value && !stagePaused.value && componentStateStage.value === 'mounted',
   readPixel: () => stageModelRenderer.value !== 'vrm',
-  // NOTICE: In real-world use cases of Fade on Hover feature, the cursor may move around the edge of the
+  // In real-world use cases of Fade on Hover feature, the cursor may move around the edge of the
   // model rapidly, causing flickering effects when checking pixel transparency strictly, so Auto Hide reads a region.
   readRegion: () => fadeOnHoverEnabled.value && stageModelRenderer.value !== 'vrm',
   regionRadius: 25,

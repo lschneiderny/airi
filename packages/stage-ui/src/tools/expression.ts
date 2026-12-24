@@ -112,7 +112,7 @@ export const expressionToolIds = ['expression:set_expression', 'expression:clear
  * removes them for good. A build that a newer set overtook is discarded.
  */
 export function createExpressionToolRegistration(host: ToolSetHost, port: ExpressionToolPort) {
-  // NOTICE: these tools carry no `defaultActive: false` and no `requiresExplicitSelection`;
+  // These tools carry no `defaultActive: false` and no `requiresExplicitSelection`;
   // the shared `activeTools` filter drops both, as noted beside the Home Assistant tools in
   // apps/stage-tamagotchi/src/renderer/stores/tools/home-assistant.ts.
   const registration = createToolSetRegistration(host, { prefix: 'expression', ids: expressionToolIds, build: () => createExpressionTools(port) })

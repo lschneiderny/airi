@@ -36,7 +36,7 @@ function manifestEntries(): ManifestEntry[] {
   return parsed.output.entries
 }
 
-// NOTICE: Each file is its own dynamic import, so a build emits one lazy chunk per track and only the 3D renderer that
+// Each file is its own dynamic import, so a build emits one lazy chunk per track and only the 3D renderer that
 // asks for a track loads it. Vite turns the template into a glob over `library/v1/tracks/*.json`.
 async function importTrack(id: string): Promise<unknown> {
   return (await import(`../library/v1/tracks/${id}.json`) as { default: unknown }).default
