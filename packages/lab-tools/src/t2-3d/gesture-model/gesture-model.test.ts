@@ -70,6 +70,19 @@ describe('gesture model runtime', () => {
     expect(run(7)).toEqual(run(7))
     expect(run(7)).not.toEqual(run(8))
   })
+
+  it('pins the poses a seed draws at temperature 1', () => {
+    const generator = new GestureGenerator(tinyWeights(), 7)
+    const poses = Array.from({ length: 3 }, () => Array.from(generator.step([0.5, 0.4, 0.3, 0.1])))
+    // Math.log, cos and exp may differ in the last bit between runtimes, so this pin alone allows a tolerance far below a changed draw.
+    const pinned = [
+      [0.1268863604613153, 0.10044557153163818, 0.09062775033269083],
+      [0.13253761581867318, 0.08901978055292405, 0.10373219956463144],
+      [0.14227785106688806, 0.08779575693198248, 0.11036614784295035],
+    ]
+    pinned.forEach((values, step) => values.forEach((value, c) => expect(Math.abs(poses[step][c] - value)).toBeLessThan(1e-13)))
+    expect(Math.abs(poses.flat().reduce((total, value) => total + value, 0) - 5.682323622419613)).toBeLessThan(1e-12)
+  })
 })
 
 describe('gesture pose', () => {

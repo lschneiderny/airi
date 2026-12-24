@@ -31,6 +31,18 @@ describe('mechanical reference band rules', () => {
     expect(new Set(pooledDistribution([0, 1], true))).toContain(0.5)
   })
 
+  it('pins the bootstrap draws of a fixed pool', () => {
+    const pool = Array.from({ length: 40 }, (_, i) => i + 1)
+    const sum = (draws: readonly number[]) => draws.reduce((total, draw) => total + draw, 0)
+    // Medians of 8 whole numbers are multiples of 0.5 and their means multiples of 0.125, so the sums are exact.
+    const medians = pooledDistribution(pool, false)
+    expect(medians.slice(0, 4)).toEqual([23, 16, 29.5, 26])
+    expect(sum(medians)).toBe(40732.5)
+    const means = pooledDistribution(pool, true)
+    expect(means.slice(0, 4)).toEqual([20.5, 19.125, 28.375, 24.5])
+    expect(sum(means)).toBe(40892.875)
+  })
+
   it('keeps an undersized clip sample report only', () => {
     expect(fitBand([1, 2, 3], { side: 'lower', domain: [0, null], transform: 'none', unit: 'clip' })).toMatchObject({ status: 'REPORT', n: 3 })
   })
