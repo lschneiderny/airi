@@ -1,4 +1,5 @@
 import type { IdleHabits } from '@proj-airi/stage-shared/character-state'
+import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 
 import type { BeatClockState } from './beat-clock'
 import type { GazePoint, GlanceSource, NaturalGazeLayer } from './gaze'
@@ -122,7 +123,7 @@ export interface IdleBehaviourRecord {
 /** The per-step facts the controller already knows; this layer reads no other state. */
 export interface IdleStepInput {
   /** `idle` and `watching` let activities start; any other mode ends them. */
-  mode: 'idle' | 'watching' | 'listening' | 'thinking' | 'talking'
+  mode: PerformanceMode
   /** The user has left the desktop. */
   away: boolean
   /** The mind has settled her in (resting, or sitting on a clip). */

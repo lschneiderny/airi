@@ -1,4 +1,5 @@
 import type { IdleHabitFamily } from '@proj-airi/stage-shared/character-state'
+import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 
 import type { DrawnIdleActivityKind, IdleActivityKind, IdleBehaviourKind, NaturalIdleDrive } from './idle-activities'
 import type { IdleErrandKind, IdleErrandOutcome } from './idle-errands'
@@ -217,7 +218,7 @@ export interface IdleView {
   drive: NaturalIdleDrive | null
   /** False while the adapter suspends Natural (paused, hidden, another driver): idle time stops. */
   active: boolean
-  mode: 'idle' | 'watching' | 'listening' | 'thinking' | 'talking'
+  mode: PerformanceMode
   away: boolean
   blocked: boolean
   /** The behavior that has not been released, or null. */

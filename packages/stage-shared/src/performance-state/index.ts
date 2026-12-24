@@ -11,7 +11,8 @@ import type { AppCategory, WakeCause } from '../situation/types'
  * - `watching`: the user is active at the desktop, so the character follows it.
  * - `idle`: none of the above.
  */
-export type PerformanceMode = 'idle' | 'watching' | 'listening' | 'thinking' | 'talking'
+export const PERFORMANCE_MODES = ['idle', 'watching', 'listening', 'thinking', 'talking'] as const
+export type PerformanceMode = typeof PERFORMANCE_MODES[number]
 
 /**
  * Where the character directs attention. The gaze layer maps each value to a fixation target.

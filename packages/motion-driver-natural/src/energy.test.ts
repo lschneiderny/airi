@@ -1,3 +1,5 @@
+import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
+
 import { describe, expect, it } from 'vitest'
 
 import { NaturalPerformanceEnergy } from './energy'
@@ -9,7 +11,7 @@ function settle(energy: NaturalPerformanceEnergy, seconds: number) {
     energy.step(step)
 }
 
-function state(mode: 'idle' | 'watching' | 'listening' | 'thinking' | 'talking', extra: { attention?: 'camera' | 'screen' | 'cursor' | 'aside', away?: boolean } = {}) {
+function state(mode: PerformanceMode, extra: { attention?: 'camera' | 'screen' | 'cursor' | 'aside', away?: boolean } = {}) {
   return { mode, attention: extra.attention ?? 'camera', away: extra.away ?? false } as const
 }
 
