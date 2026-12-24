@@ -1,39 +1,7 @@
-import type {
-  MotionQaAwaitCaptureInput,
-  MotionQaAwaitCaptureResult,
-  MotionQaChatSendInput,
-  MotionQaChatSendResult,
-  MotionQaConfigureInput,
-  MotionQaDeleteAllDataResult,
-  MotionQaEventsInput,
-  MotionQaEventsResult,
-  MotionQaHoldDesktopInput,
-  MotionQaHoldDesktopInputResult,
-  MotionQaImportModelInput,
-  MotionQaImportModelResult,
-  MotionQaRunScenarioInput,
-  MotionQaRunScenarioResult,
-  MotionQaStartCaptureInput,
-  MotionQaStartCaptureResult,
-  MotionQaState,
-  MotionQaVoiceEvaluateResult,
-} from '@proj-airi/stage-shared/motion-scenario'
-import type { GenericSchema } from 'valibot'
+import type { MotionQaCommandInput, MotionQaCommandName, MotionQaCommandResult, MotionQaState } from '@proj-airi/stage-shared/motion-scenario'
 
 import { errorMessageFrom } from '@moeru/std'
-import {
-  MotionQaAwaitCaptureResultSchema,
-  MotionQaChatSendResultSchema,
-  MotionQaCommandSchema,
-  MotionQaDeleteAllDataResultSchema,
-  MotionQaEventsResultSchema,
-  MotionQaHoldDesktopInputResultSchema,
-  MotionQaImportModelResultSchema,
-  MotionQaRunScenarioResultSchema,
-  MotionQaStartCaptureResultSchema,
-  MotionQaStateSchema,
-  MotionQaVoiceEvaluateResultSchema,
-} from '@proj-airi/stage-shared/motion-scenario'
+import { motionQaCommands, MotionQaCommandSchema } from '@proj-airi/stage-shared/motion-scenario'
 import { safeParse } from 'valibot'
 
 /** The part of `CdpClient` the bridge client needs; tests pass a fake. */
@@ -41,34 +9,8 @@ export interface RendererEvaluator {
   evaluate: <T>(expression: string, timeoutMs?: number) => Promise<T>
 }
 
-interface MotionQaCommands {
-  chatSend: { input: MotionQaChatSendInput, result: MotionQaChatSendResult }
-  events: { input: MotionQaEventsInput, result: MotionQaEventsResult }
-  state: { input: undefined, result: MotionQaState }
-  configure: { input: MotionQaConfigureInput, result: MotionQaState }
-  importModelFromInput: { input: MotionQaImportModelInput, result: MotionQaImportModelResult }
-  startCapture: { input: MotionQaStartCaptureInput, result: MotionQaStartCaptureResult }
-  runScenario: { input: MotionQaRunScenarioInput, result: MotionQaRunScenarioResult }
-  awaitCapture: { input: MotionQaAwaitCaptureInput, result: MotionQaAwaitCaptureResult }
-  voiceEvaluate: { input: undefined, result: MotionQaVoiceEvaluateResult }
-  deleteAllData: { input: undefined, result: MotionQaDeleteAllDataResult }
-  holdDesktopInput: { input: MotionQaHoldDesktopInput, result: MotionQaHoldDesktopInputResult }
-}
-export type MotionQaCommandName = keyof MotionQaCommands
-
-const resultSchemas: Record<MotionQaCommandName, GenericSchema> = {
-  chatSend: MotionQaChatSendResultSchema,
-  events: MotionQaEventsResultSchema,
-  state: MotionQaStateSchema,
-  configure: MotionQaStateSchema,
-  importModelFromInput: MotionQaImportModelResultSchema,
-  startCapture: MotionQaStartCaptureResultSchema,
-  runScenario: MotionQaRunScenarioResultSchema,
-  awaitCapture: MotionQaAwaitCaptureResultSchema,
-  voiceEvaluate: MotionQaVoiceEvaluateResultSchema,
-  deleteAllData: MotionQaDeleteAllDataResultSchema,
-  holdDesktopInput: MotionQaHoldDesktopInputResultSchema,
-}
+type MotionQaCommands = { [N in MotionQaCommandName]: { input: MotionQaCommandInput<N>, result: MotionQaCommandResult<N> } }
+export type { MotionQaCommandName }
 
 /** The bridge answered `ok: false`, or its answer broke the contract. */
 export class MotionQaBridgeError extends Error {}
@@ -121,10 +63,10 @@ export class MotionQaBridgeClient {
   }
 
   private static readReply<N extends MotionQaCommandName>(name: N, reply: unknown): MotionQaCommands[N]['result'] {
-    const checked = safeParse(resultSchemas[name], MotionQaBridgeClient.readAnswer(name, reply))
+    const checked = safeParse(motionQaCommands[name].result, MotionQaBridgeClient.readAnswer(name, reply))
     if (!checked.success)
       throw new MotionQaBridgeError(`The ${name} result breaks the contract: ${checked.issues.map(issue => issue.message).join('; ')}`)
-    return checked.output as MotionQaCommands[N]['result']
+    return checked.output
   }
 
   /** Sends one command and resolves its validated result; rejects with `MotionQaBridgeError` on `ok: false`. */
