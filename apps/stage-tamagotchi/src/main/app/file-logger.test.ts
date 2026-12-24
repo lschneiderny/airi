@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LOG_RETENTION_MS, pruneExpiredLogs } from './file-logger'
 
-vi.mock('electron', () => ({ app: { getPath: () => '' } }))
+vi.mock('electron', async () => (await import('../libs/electron/testing/electron-host')).createElectronHost())
 
 describe('pruneExpiredLogs', () => {
   const nowMs = Date.UTC(2026, 10, 15)

@@ -11,7 +11,7 @@ const boundary = vi.hoisted(() => ({
   config: { authToken: 'old-token', hostname: '127.0.0.1', tlsConfig: null } as ElectronServerChannelConfig,
 }))
 
-vi.mock('electron', () => ({ app: {}, session: {} }))
+vi.mock('electron', async () => ({ ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(), session: {} }))
 vi.mock('../../../libs/electron/window-context', () => ({ createAppContext: () => ({ context: boundary.context }) }))
 vi.mock('../../../libs/electron/persistence', () => ({
   createConfig: () => ({

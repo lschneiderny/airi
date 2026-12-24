@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { buildStageHostState, defaultStageConfig, resolveHome, resolveHomeDisplay, stageConfigSchema, withStageHome, withStageHomeDisplay } from './config'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/airi-test' } }))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 function display(id: string, workArea: StageDisplayInfo['workArea'], options: { primary?: boolean, scaleFactor?: number } = {}): StageDisplayInfo {
   return {

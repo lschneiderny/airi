@@ -4,25 +4,21 @@ import { EventEmitter } from 'node:events'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { getHostCapabilities, hostCapabilitiesChanged, reportPointerSample, reportSystemAudioHeard } from '@proj-airi/electron-eventa'
+// Loaded before the first resetModules, so the mocked module and electronHost() share one host.
+import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import nativeWaylandIdle from '../../../../../../packages/stage-shared/src/host-capabilities/__fixtures__/native-wayland-idle.json'
+
+import { electronHost } from '../../libs/electron/testing/electron-host'
 
 const host = vi.hoisted(() => ({
   platform: 'linux',
   version: '14.2.0',
   electronVersion: '43.8.7',
-  ready: true,
-  switches: {} as Record<string, string>,
-  getSwitchValue: vi.fn<(name: string) => string>(),
 }))
 
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => host.ready,
-    commandLine: { getSwitchValue: host.getSwitchValue },
-  },
-}))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 vi.mock('node:process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:process')>()
@@ -50,8 +46,12 @@ describe('host capability service', () => {
     vi.resetModules()
     vi.clearAllMocks()
     vi.spyOn(Date, 'now').mockReturnValue(1000)
-    Object.assign(host, { platform: 'linux', version: '14.2.0', electronVersion: '43.8.7', ready: true, switches: {} })
-    host.getSwitchValue.mockImplementation(name => host.switches[name] ?? '')
+    Object.assign(host, { platform: 'linux', version: '14.2.0', electronVersion: '43.8.7' })
+    vi.mocked(app.isReady).mockReturnValue(true)
+    // The mocked module outlives resetModules, so its switch record carries over from the last test.
+    const { switches } = electronHost()
+    for (const name of Object.keys(switches))
+      delete switches[name]
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     service = await import('./host-capabilities')
@@ -78,10 +78,10 @@ describe('host capability service', () => {
   }
 
   it('publishes Linux bridge facts once and retains reports before readiness', async () => {
-    host.ready = false
+    vi.mocked(app.isReady).mockReturnValue(false)
     service.reportLinuxDesktop({ backend: 'kwin', bridge: 'starting' })
-    expect(host.getSwitchValue).not.toHaveBeenCalled()
-    host.ready = true
+    expect(app.commandLine.getSwitchValue).not.toHaveBeenCalled()
+    vi.mocked(app.isReady).mockReturnValue(true)
     const reader = registerWindow()
     await expect(reader.read()).resolves.toMatchObject({
       linuxDesktopBackend: 'kwin',
@@ -99,7 +99,7 @@ describe('host capability service', () => {
   })
 
   it('emits a backend change even when every signal stays equal', () => {
-    host.switches['ozone-platform'] = 'x11'
+    electronHost().switches['ozone-platform'] = 'x11'
     service.reportLinuxDesktop({ backend: 'kwin', bridge: 'failed', bridgeFailure: 'other' })
     const reader = registerWindow()
     const before = service.getCurrentHostCapabilities().signals
@@ -117,7 +117,7 @@ describe('host capability service', () => {
     ['42.99.99', 'unavailable'],
   ])('uses Electron %s for the Linux click-through toggle', (version, kind) => {
     host.electronVersion = version
-    host.switches['ozone-platform'] = 'x11'
+    electronHost().switches['ozone-platform'] = 'x11'
     service.reportLinuxDesktop({ backend: 'kwin', bridge: 'ready', cursorVerified: true })
     expect(service.getCurrentHostCapabilities().signals.clickThroughForward.kind).toBe(kind)
   })
@@ -181,7 +181,7 @@ describe('host capability service', () => {
   })
 
   it('notifies main-process listeners of every published change, and stops on unsubscribe', () => {
-    host.switches['ozone-platform'] = 'x11'
+    electronHost().switches['ozone-platform'] = 'x11'
     service.getCurrentHostCapabilities()
     const listener = vi.fn()
     const off = service.onHostCapabilitiesChange(listener)
@@ -206,7 +206,7 @@ describe('host capability service', () => {
   })
 
   it.each(['ozone-platform', 'ozone-platform-hint'])('keeps XWayland idle unavailable with the %s switch', async (name) => {
-    host.switches[name] = 'x11'
+    electronHost().switches[name] = 'x11'
     const reader = registerWindow()
     for (let second = 0; second <= 30; second++)
       service.recordWaylandIdleSample(second, second * 1000)
@@ -338,12 +338,12 @@ describe('host capability service', () => {
 
   it('retains early failure reports without reading host APIs before app readiness', async () => {
     host.platform = 'win32'
-    host.ready = false
+    vi.mocked(app.isReady).mockReturnValue(false)
     service.reportForegroundBindingFailed()
     service.reportGlobalInputHookFailure('load')
-    expect(host.getSwitchValue).not.toHaveBeenCalled()
+    expect(app.commandLine.getSwitchValue).not.toHaveBeenCalled()
     expect(() => service.getCurrentHostCapabilities()).toThrow('Host capabilities require app readiness')
-    host.ready = true
+    vi.mocked(app.isReady).mockReturnValue(true)
     await expect(registerWindow().read()).resolves.toMatchObject({
       signals: {
         foregroundWindow: { kind: 'unavailable', reason: 'foreground-binding-load-failed' },

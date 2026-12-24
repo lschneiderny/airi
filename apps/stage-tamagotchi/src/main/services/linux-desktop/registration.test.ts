@@ -22,7 +22,11 @@ import { PrivateBus } from './session/private-bus.test-helper'
 const facts = vi.hoisted(() => vi.fn())
 const x11 = vi.hoisted(() => ({ options: [] as unknown[], start: vi.fn(), active: vi.fn(), pointer: vi.fn() }))
 vi.mock('../electron/host-capabilities', () => ({ reportLinuxDesktop: facts }))
-vi.mock('electron', () => ({ app: { getAppMetrics: () => [{ pid }] } }))
+vi.mock('electron', async () => {
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost()
+  host.app.getAppMetrics.mockImplementation(() => [{ pid }])
+  return host
+})
 // The fake keeps the bridge test off libX11; the real binding has its own suite.
 vi.mock('./backends/x11', () => ({
   X11EwmhBackend: class {

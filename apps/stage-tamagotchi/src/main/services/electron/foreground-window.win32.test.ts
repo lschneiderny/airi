@@ -7,11 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createForegroundWindowService } from './foreground-window'
 
 // Electron itself is not running under Vitest; koffi and the Win32 calls are real.
-vi.mock('electron', () => ({
-  app: {
-    getAppMetrics: () => [],
-  },
-}))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 const busyStates = ['accepts', 'busy', 'fullscreen', 'presentation', 'quiet', null]
 

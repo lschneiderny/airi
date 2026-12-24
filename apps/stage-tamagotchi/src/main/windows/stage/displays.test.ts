@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultStageConfig } from './config'
 import { bindStageWindowToDisplay, stageMoveTimeoutMs } from './displays'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/airi-test' } }))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 function electronDisplay(id: number, workArea: Rectangle): Display {
   return { id, bounds: workArea, workArea, scaleFactor: 2 } as Display

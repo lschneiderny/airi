@@ -16,9 +16,7 @@ import { createDarwinSampler, loadDarwinBinding } from './foreground-window-darw
 // failures visible; do not treat the default skipped run as a pass.
 
 // Match the real-binding service suite: only Electron's process inventory is mocked.
-vi.mock('electron', () => ({
-  app: { getAppMetrics: () => [] },
-}))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 const path = process.env.AIRI_FOREGROUND_MEMORY_PATH
 const enabled = process.platform === 'darwin' && (path === 'native' || path === 'service')
