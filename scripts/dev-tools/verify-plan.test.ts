@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
-import { followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
+import { fileGuards, followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
 
 const packages = ['packages/stage-ui', 'apps/stage-tamagotchi']
 const file = (path: string, deleted = false) => ({ path, deleted })
@@ -113,6 +116,15 @@ describe('planVerify', () => {
 
   it('does not match a package that only shares a name prefix', () => {
     expect(planVerify([file('packages/stage-ui-three/src/a.ts')], packages).typecheck).toEqual({ kind: 'none' })
+  })
+})
+
+describe('fileGuards', () => {
+  // The root run passes `--passWithNoTests` to `vitest related`, which exits 0 for a path that does not exist, so a
+  // renamed guard test would stop running without a message.
+  it('names test files that exist', () => {
+    const repoRoot = resolve(import.meta.dirname, '../..')
+    expect(fileGuards.map(guard => guard.test).filter(test => !existsSync(join(repoRoot, test)))).toEqual([])
   })
 })
 
