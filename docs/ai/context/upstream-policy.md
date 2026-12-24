@@ -23,6 +23,7 @@ At a sync these files keep the fork's version. Review upstream's diff of each on
 | `enforce-rules-for-unocss/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed, and for upstream's own `Form` path, which is dead upstream too. Return to upstream's bytes when upstream's text stops naming them and corrects that path |
 | `stage-tamagotchi-godot-csharp/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
 | `use-vishot/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
+| `enforce-rules-for-render-loops/SKILL.md` | Upstream's text, with the MMD row of the clock table rewritten and rows added for the MMD director clock and the performance conductor clock. Upstream's MMD scene runs on a three.js `Clock`; the fork's runs on the `requestAnimationFrame` timestamp. Return to upstream's bytes if the fork's MMD scene takes upstream's clock again |
 | Fork-only skill references: `use-agent-browser-for-airi/references/{input-file,attached-input,detached-input,native-file-chooser,verify-upload}.md`, `use-vishot/references/{airi,electron,input-file,web}.md` | Merged copies of upstream skills the fork deleted |
 | `docs/ai/context/` policy docs that upstream does not have | This ledger, `testing.md`, `upstream-watch.md`, the roadmaps, the glossary, and the domain policy docs |
 | Root `package.json` scripts, the root `vitest.config.ts`, `scripts/dev-tools/**` | The fork's check tooling |
@@ -141,7 +142,7 @@ Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3
 | Run the branch tests before a PR; confirm CI tested the PR head | Leave out | No CI; `pnpm verify`, and `pnpm release` before a release |
 | A UI change reviews its browser tests and is verified with stories, Vishot, and `agent-browser` | Adopt | Routing line for `enforce-rules-for-ui-tests`; pointer in the Vitest skill |
 | Do not delete an assertion only to pass; run the related tests on the final commit | Leave out | `testing.md` already forbids weakening tests, and `pnpm verify` runs per commit |
-| Routing: `enforce-rules-for-ui-tests`, `enforce-rules-for-visual-design` (replaced `enforce-rules-for-fonts`), `enforce-rules-for-ui-components`, `enforce-rules-for-render-loops`, `design-audio-visualizations` | Adopt | Root TASK ROUTING; the five skills are upstream's bytes |
+| Routing: `enforce-rules-for-ui-tests`, `enforce-rules-for-visual-design` (replaced `enforce-rules-for-fonts`), `enforce-rules-for-ui-components`, `enforce-rules-for-render-loops`, `design-audio-visualizations` | Adopt | Root TASK ROUTING; four of the five skills are upstream's bytes; the fork owns the clock table of `enforce-rules-for-render-loops` |
 | Routing: `release-note-writer`; the wider `create-pr` line | Leave out | The skills are deleted |
 | Install-script ban for workspace packages (`62d2f1cf5`) | Nothing to decide | Upstream reverted it in `e677264de` |
 | i18n: run `pnpm i18n:check` after a key change; search the parent key before deleting an unused key; do not edit the baseline | Adopt | `packages/i18n/AGENTS.md` |

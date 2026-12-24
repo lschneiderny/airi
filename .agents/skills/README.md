@@ -46,7 +46,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 
 ## Upstream skill text
 
-The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, the fork-only references of `use-agent-browser-for-airi` and `use-vishot`, and these upstream files: `use-agent-browser-for-airi/SKILL.md`, `use-vishot/SKILL.md`, `enforce-rules-for-ai-tone/SKILL.md`, `enforce-rules-for-unocss/SKILL.md`, `stage-tamagotchi-godot-csharp/SKILL.md`, and the `frame-checks.md` and `keyframe-strips.md` references of `enforce-rules-for-ui-motion`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
+The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, the fork-only references of `use-agent-browser-for-airi` and `use-vishot`, and these upstream files: `use-agent-browser-for-airi/SKILL.md`, `use-vishot/SKILL.md`, `enforce-rules-for-ai-tone/SKILL.md`, `enforce-rules-for-unocss/SKILL.md`, `stage-tamagotchi-godot-csharp/SKILL.md`, `enforce-rules-for-render-loops/SKILL.md`, and the `frame-checks.md` and `keyframe-strips.md` references of `enforce-rules-for-ui-motion`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
 
 Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It can also name upstream skills that the fork merged into references or deleted:
 
