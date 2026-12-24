@@ -121,8 +121,11 @@ export interface MMDLibraryBodyInput {
   look: Vector3 | null
   /** Natural's latest poke, answered with a touch reaction while the library owns her. */
   poke: { seq: number, region: string, x: number } | null
-  /** The travel library holds her legs and pelvis: the standing library leaves the hips to it while it eases out. */
-  legsHeld: boolean
+  /**
+   * The share of her hips the travel library holds, 0 to 1: all of them while it holds her legs, then what still eases
+   * out. The standing library poses the rest, since travel's pose already carries the hips she stood with.
+   */
+  hipsHeld: number
   /** Whether the library acts her speech now: it owns her standing. Otherwise her speech gets no library beats. */
   speech: boolean
 }
@@ -375,7 +378,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       // The resting arms stay with the body's arm guard, which hangs them clear of the model's own clothes; the
       // library turns an arm only while an act plays on it.
       const owned = group === 'leftArm' || group === 'rightArm' ? 0 : input.own
-      weights.set(group, group === 'legs' || (group === 'hips' && input.legsHeld) ? 0 : Math.max(owned, acting, releasing))
+      weights.set(group, group === 'legs' ? 0 : Math.max(owned, acting, releasing) * (group === 'hips' ? 1 - input.hipsHeld : 1))
     }
     armWeights.left = weights.get('leftArm') ?? 0
     armWeights.right = weights.get('rightArm') ?? 0
