@@ -37,7 +37,7 @@ The talk floors moved for the upper arm (0.9216 to 0.4967) and the thigh (0.2261
 
 ## Version 9: an upper side on the walk's arm swing lag, 2026-12-04
 
-Frozen bands SHA-256: `32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da32b1ca3` (`bands-v9.json`). Version 9 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit as built, `38de0ae572`, which a later amend replaced; the freeze commit's parent differs from it only in test pins. The side change itself is in the freeze commit.
+Frozen bands SHA-256: `32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da32b1ca3` (`bands-v9.json`, which was removed in the pull request work for issue #584 and can be restored from Git history). Version 9 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit as built, `38de0ae572`, which a later amend replaced; the freeze commit's parent differs from it only in test pins. The side change itself is in the freeze commit.
 
 `gait.armSwingLagMs` is two-sided. Version 8 bounded it below only, so a product walk whose forearm trailed the upper arm by 290 to 309 ms passed against a human P95 of 93.4 ms. The upper bound is `2 * P95 - P50`, as on every two-sided band: 147.06 ms. One of the four held-out walks reads 151.9 ms and now fails it; one failure leaves the band gated. Nothing else moved: compared with version 8 to a relative 1e-9, only `gate.version`, `builtAt`, `tool.gitSha`, that band's side and upper bound, and that held-out clip's verdict and failed list differ.
 
@@ -47,7 +47,7 @@ Frozen bands SHA-256: `32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da
 
 ## Version 8: walk windows by horizontal speed and a signed arm swing lag, 2026-12-03
 
-Frozen bands SHA-256: `6b677e8c95f1496aaa25ad16903c246e2d769d14de149d44678cf47d6a28e560` (`bands-v8.json`). Version 8 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit; the formula change itself is in the freeze commit.
+Frozen bands SHA-256: `6b677e8c95f1496aaa25ad16903c246e2d769d14de149d44678cf47d6a28e560` (`bands-v8.json`, which was removed in the pull request work for issue #584 and can be restored from Git history). Version 8 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit; the formula change itself is in the freeze commit.
 
 The formula changes, both in the walk class:
 
@@ -62,7 +62,7 @@ Only walk values moved: 50 walk band values, 13 floors, the body move speed and 
 
 ## Version 7: gait steps along the path, 2026-12-01
 
-Frozen bands SHA-256: `8fa4f4c157f3aed7a9849b5f4bd5785e2b78262819baf593e0baf25ab701fafc` (`bands-v7.json`). Versions 4 to 6 kept version 3's bands byte for byte apart from `gate.version`. Version 7 refits them with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and all 53 clip hashes the bands record match. `tool.gitSha` names the base commit; the gait change itself is in the freeze commit.
+Frozen bands SHA-256: `8fa4f4c157f3aed7a9849b5f4bd5785e2b78262819baf593e0baf25ab701fafc` (`bands-v7.json`, which was removed in the pull request work for issue #584 and can be restored from Git history). Versions 4 to 6 kept version 3's bands byte for byte apart from `gate.version`. Version 7 refits them with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and all 53 clip hashes the bands record match. `tool.gitSha` names the base commit; the gait change itself is in the freeze commit.
 
 The formula change: `gaitMetrics` reads its walking frames and steps from `gaitSteps` (`metrics/gait.ts`), as the `walk-form` report does. Each foot's reach runs along the path she travels instead of her facing, gait walking is horizontal root speed above 0.2 L/s instead of 3D speed (the bob of each stride is not travel), and a peak of a foot that travelled less than 0.05 L within 30 frames each way is a planted foot, not a step. Walk windows are still eligible by 3D root speed. Along her facing, a foot's reach is a scaled or reversed copy of the true one when her facing turns away from her travel, so heel strikes and toe-offs could swap.
 
@@ -78,7 +78,7 @@ Only the walk `gait.*` bands and the walk held-out values of those metrics moved
 
 `gait.headLeadMs` reads turns, not steps, and is unchanged.
 
-Version 7 was fitted on an arm64 Mac, so outside the walk `gait.*` metrics `bands-v7.json` differs from version 6 only by the float noise the rebuild check accepts (see above).
+Version 7 was fitted on an arm64 Mac, so outside the walk `gait.*` metrics the removed `bands-v7.json` differed from version 6 only by the float noise the rebuild check accepts (see above).
 
 ## Version 3: standing-speaker talk reports and emotion separation from neutral, 2026-11-11
 
