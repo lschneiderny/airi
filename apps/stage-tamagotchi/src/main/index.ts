@@ -1,3 +1,5 @@
+import type { BrowserWindow } from 'electron'
+
 import type { FullscreenMode, FullscreenSurfaceId } from '../shared/eventa'
 import type { FileLoggerHandle } from './app/file-logger'
 import type { ComputerUseApprovalRequest } from './services/airi/computer-use/requests'
@@ -22,7 +24,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { hasSelectedScreenCaptureSource, initScreenCaptureForMain } from '@proj-airi/electron-screen-capture/main'
 import { ExtensionHost } from '@proj-airi/plugin-sdk/plugin-host'
 import { isEnvTruthy } from '@proj-airi/stage-shared'
-import { app, BrowserWindow, protocol, screen, session } from 'electron'
+import { app, protocol, session } from 'electron'
 import { createLoggLogger, injeca } from 'injeca'
 import { isLinux } from 'std-env'
 
@@ -77,7 +79,6 @@ import { attachLinuxCoordinates } from './services/electron/coordinates'
 import { setupGlobalShortcutService } from './services/electron/global-shortcut'
 import { setupPermissionHandlers } from './services/electron/media-permissions'
 import { setupSherpawModelAssets } from './services/electron/sherpaw-model-assets'
-import { isWindowRectsSpikeEnabled, setupWindowRectsSpike } from './services/electron/window-rects-spike'
 import { createLinuxDesktopBridge } from './services/linux-desktop'
 import { setupTray } from './tray'
 import { setupAboutWindowReusable } from './windows/about'
@@ -763,10 +764,6 @@ app.whenReady().then(async () => {
       build: async ({ dependsOn }) => setupDesktopOverlayWindow(dependsOn),
     })
   }
-
-  // Window-rect sensor spike (Windows only), gated by AIRI_WINDOW_SENSOR_SPIKE=1
-  if (platform === 'win32' && isWindowRectsSpikeEnabled())
-    onAppBeforeQuit(setupWindowRectsSpike({ app, screen, BrowserWindow }))
 
   injeca.invoke({
     dependsOn: { mainWindow, tray, serverChannel, airiHttpServer, godotStageManager, pluginHost, mcpManager, approvalGrantHandlers, onboardingWindow: onboardingWindowManager, widgetsWindow: widgetsManager, spotlightWindow, artistryConfig, computerUse },

@@ -1,6 +1,6 @@
 # Window-rect sensor spike: measurements
 
-`window-rects-spike.ts` is an env-gated measurement spike, not the product sensor. It runs only on Windows with `AIRI_WINDOW_SENSOR_SPIKE=1`. This file records what the 2026-11-04 measurement found, so the M4 sensor design starts from data.
+`window-rects-spike.ts` was a measurement spike that ran on Windows. Its code was removed; the files can be restored from Git history, where commit `7b35e3492` added them. This file records what the 2026-11-04 measurement found, so the M4 sensor design starts from data.
 
 ## Setup
 
