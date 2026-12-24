@@ -1,5 +1,8 @@
 import type { MotionLibrary } from '@proj-airi/motion-library'
 
+import type { MMDFramePipeline } from '../frame-pipeline'
+import type { MMDBody } from './index'
+
 import { buildLibraryRig, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
@@ -17,6 +20,39 @@ let library: MotionLibrary
 beforeAll(async () => {
   library = await loadMotionLibrary()
 })
+
+/** A rig that walks with the library, her feet read in the model's space and her knees in degrees, after half a second's stand. */
+function strideFixture() {
+  const fixture = bodyFixture(0, Math.PI, { toes: true, toeIk: true })
+  const { pipeline, body, mesh, bone, setInput } = fixture
+  setInput({ rootMotion: true })
+  body.setLibraryTravel(library)
+  for (let frame = 0; frame < 30; frame++)
+    pipeline.step(1 / 60)
+  const name = (side: 'left' | 'right') => side === 'left' ? '左' : '右'
+  const at = (bones: string) => mesh.worldToLocal(bone(bones).getWorldPosition(new Vector3()))
+  return {
+    ...fixture,
+    foot: (side: 'left' | 'right') => at(`${name(side)}足首`),
+    knee: (side: 'left' | 'right') => {
+      const [hip, knee, ankle] = ['足', 'ひざ', '足首'].map(part => at(name(side) + part)) as [Vector3, Vector3, Vector3]
+      return knee.clone().sub(hip).angleTo(ankle.sub(knee)) * 180 / Math.PI
+    },
+  }
+}
+
+/** Walks her toward `goalX` until she is in a stride whose feet stand as `stands` asks. */
+function walkUntil(pipeline: MMDFramePipeline, body: MMDBody, goalX: number, stands: (pivots: Record<'left' | 'right', 'heel' | 'ball' | null>) => boolean) {
+  body.setLocomotionGoal({ goalX, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+  for (let frame = 0; frame < 400; frame++) {
+    pipeline.step(1 / 60)
+    const { pivots } = body.diagnostics.feet
+    // Past the start turn, a few strides into the walk.
+    if (frame > 120 && body.directorWorld.locomotionMode === 'walking' && pivots && stands(pivots))
+      return
+  }
+  throw new Error('she never walked in the stride asked for')
+}
 
 describe('mmd library travel', () => {
   it('walks the root to the goal with the leg IK off, then hands the legs back to the stance', () => {
@@ -736,6 +772,127 @@ describe('mmd library travel', () => {
     }
     expect(body.diagnostics.locomotion!.weight).toBe(0)
     expect(moved).toBeLessThan(0.02)
+  })
+
+  it.each(['left', 'right'] as const)('takes her from mid-stride with her loaded foot still, steps the swinging %s foot in first and the loaded one after it (issue 544)', (swinging) => {
+    const { pipeline, body, mesh, setInput, setRootX, foot, knee } = strideFixture()
+    const loaded = swinging === 'left' ? 'right' : 'left'
+    walkUntil(pipeline, body, 40, pivots => pivots[swinging] === null && pivots[loaded] !== null)
+    const kept = foot(loaded)
+    const bends = { left: knee('left'), right: knee('right') }
+    const bind = { left: new Vector3(1, 1, 0), right: new Vector3(-1, 1, 0) }
+    expect(kept.distanceTo(bind[loaded])).toBeGreaterThan(1)
+    setInput({ dragging: true })
+    const landed: Partial<Record<'left' | 'right', number>> = {}
+    let loadedMoved = 0
+    let bend = 0
+    for (let frame = 0; frame < 120; frame++) {
+      setRootX(mesh.position.x + 0.3, { teleport: false })
+      pipeline.step(1 / 60)
+      for (const side of ['left', 'right'] as const) {
+        bend = Math.max(bend, Math.abs(knee(side) - bends[side]))
+        bends[side] = knee(side)
+        if (foot(side).distanceTo(bind[side]) < 0.02)
+          landed[side] ??= frame
+      }
+      if (landed[swinging] === undefined)
+        loadedMoved = Math.max(loadedMoved, foot(loaded).distanceTo(kept))
+    }
+    expect(loadedMoved).toBeLessThan(0.02)
+    expect(landed[swinging]).toBeGreaterThan(10)
+    expect(landed[loaded]).toBeGreaterThan(landed[swinging]! + 10)
+    expect(bend).toBeLessThan(10)
+    expect(body.directorWorld.locomotionMode).toBe('idle')
+  })
+
+  it.each(['finished', 'withdrawn', 'replaced', 'placed'] as const)('eases what a pickup left of her trunk and arms out to nothing when the next walk is %s in its takeover', (exit) => {
+    const { pipeline, body, mesh, setInput, setRootX } = strideFixture()
+    const travel = (body as unknown as { libraryTravel: { weight: number, trunkShare: number, armShare: number } }).libraryTravel
+    const goal = (x: number) => body.setLocomotionGoal({ goalX: mesh.position.x + x, urgency: WALK_URGENCY, arriveFacing: mesh.rotation.y, reason: 'debug' })
+    walkUntil(pipeline, body, 40, pivots => pivots.left === null)
+    let before = [travel.trunkShare, travel.armShare]
+    let fell = 0
+    const step = (frames: number) => {
+      for (let frame = 0; frame < frames; frame++) {
+        pipeline.step(1 / 60)
+        const now = [travel.trunkShare, travel.armShare]
+        fell = Math.max(fell, ...now.map((share, i) => before[i]! - share))
+        before = now
+      }
+    }
+    setRootX(mesh.position.x + 1, { teleport: false })
+    step(8)
+    goal(exit === 'withdrawn' ? 0 : 30)
+    step(1)
+    // The takeover carries more of her than its own weight.
+    expect(travel.weight).toBeLessThan(0.1)
+    expect(travel.trunkShare).toBeGreaterThan(0.5)
+    expect(travel.armShare).toBeGreaterThan(0.5)
+    if (exit === 'withdrawn')
+      body.setLocomotionGoal(null)
+    if (exit === 'replaced') {
+      step(3)
+      goal(-30)
+    }
+    if (exit === 'placed') {
+      step(3)
+      setInput({ dragging: true })
+      setRootX(mesh.position.x + 1, { teleport: false })
+    }
+    if (exit === 'finished' || exit === 'replaced') {
+      step(12)
+      // The library holds all of her, so nothing is carried any more; the walk then ends as any other.
+      expect(travel.weight).toBe(1)
+      goal(0)
+      step(1)
+      body.setLocomotionGoal(null)
+    }
+    step(400)
+    expect(travel.trunkShare).toBe(0)
+    expect(travel.armShare).toBe(0)
+    // Cut in one frame, more than 0.5 was gone at once; the shortest ease takes 0.35 s and more.
+    expect(fell).toBeLessThan(0.1)
+  })
+
+  it.each([
+    { from: 'her stance', picked: false },
+    { from: 'a pickup', picked: true },
+  ])('releases a takeover from $from that is called off without a step of her knees or hips', ({ picked }) => {
+    const { pipeline, body, mesh, bone, setRootX, knee } = strideFixture()
+    if (picked) {
+      walkUntil(pipeline, body, 40, pivots => pivots.left === null)
+      setRootX(mesh.position.x + 1, { teleport: false })
+      for (let frame = 0; frame < 8; frame++)
+        pipeline.step(1 / 60)
+    }
+    else {
+      for (let frame = 0; frame < 300; frame++)
+        pipeline.step(1 / 60)
+    }
+    const height = () => mesh.worldToLocal(bone('下半身').getWorldPosition(new Vector3())).y
+    let bends = [knee('left'), knee('right')]
+    let hips = height()
+    const worst = { knee: 0, hips: 0 }
+    // A goal where she stands, gone on the next frame, as the director ends one she has already reached.
+    body.setLocomotionGoal({ goalX: mesh.position.x, urgency: WALK_URGENCY, arriveFacing: mesh.rotation.y, reason: 'debug' })
+    let peak = 0
+    for (let frame = 0; frame < 60; frame++) {
+      pipeline.step(1 / 60)
+      body.setLocomotionGoal(null)
+      peak = Math.max(peak, body.diagnostics.locomotion!.weight)
+      const now = [knee('left'), knee('right')]
+      worst.knee = Math.max(worst.knee, ...now.map((bend, i) => Math.abs(bend - bends[i]!)))
+      worst.hips = Math.max(worst.hips, Math.abs(height() - hips))
+      bends = now
+      hips = height()
+    }
+    expect(peak).toBeGreaterThan(0)
+    expect(peak).toBeLessThan(1)
+    expect(body.diagnostics.locomotion!.weight).toBe(0)
+    // Before, her hips sank with Natural's pelvis offset counted twice and jumped back: 9.1 degrees and 0.31 units from
+    // a stance, 8.8 and 0.15 after a pickup.
+    expect(worst.knee).toBeLessThan(4)
+    expect(worst.hips).toBeLessThan(0.08)
   })
 
   it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {

@@ -464,3 +464,25 @@ describe.each([
     expect(released(60)).toBeCloseTo(released(0), 6)
   })
 })
+
+it.each([
+  { chains: 'only the right leg IK chain', missing: ['left'] },
+  { chains: 'no leg IK chain', missing: ['left', 'right'] },
+] as const)('ends the steps after a pickup on a rig with $chains', ({ missing }) => {
+  const fixture = bodyFixture(0, Math.PI, { toes: true })
+  for (const side of missing)
+    fixture.rig.legIk[side] = null
+  const feet = new MMDFootContact(new MMDBodyPose(fixture.mmd, fixture.rig))
+  let now = 0
+  fixture.pipeline.poseStages.length = 0
+  fixture.pipeline.surfaceStages.length = 0
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null })
+    feet.seat(context)
+  } })
+  const seconds = feet.recover({ x: 0, z: 0, yaw: 0 }, { left: true, right: false }, now)
+  expect(feet.recovering).toBe(missing.length === 1)
+  for (; now < seconds + 0.1; now += 1 / 60)
+    fixture.pipeline.step(1 / 60)
+  expect(feet.recovering).toBe(false)
+})

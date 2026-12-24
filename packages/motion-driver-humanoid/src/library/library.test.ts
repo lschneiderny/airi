@@ -467,6 +467,34 @@ describe('rig solver', () => {
     expect(worst).toBeLessThan(0.005)
   })
 
+  it.each([-0.3, 0.3])('stands a foot planted mid-step %f legs along from the track at the track\'s own pitch, on its place', (along) => {
+    // A walk that takes her while a foot still steps in plants it far from where the track stands it. Its pitch was fitted
+    // to the track's ankle, a stride away, so the takeover's first frame turned the foot by up to 12 degrees.
+    const rig = buildLibraryRig(referenceRest())
+    const pivots = heldPivots(rig)
+    const frame = run({ seconds: DT, cues: [] })[0]!
+    const track = createRigSolver(rig).solve(frame.pose, DT).pose
+    // The track rolls the foot 10 degrees back on its heel.
+    frame.pose.rotations.leftFoot = multiply(frame.pose.rotations.leftFoot!, fromEulerDegrees([-10, 0, 0]))
+    frame.pose.contacts.left = { ...frame.pose.contacts.left!, pivot: 'heel' }
+    const at = (pivot: 'heel' | 'ball'): Vec3 => {
+      const ankle = positions(rig, track).leftFoot!
+      const offset = rotate(track.rotations.leftFoot!, pivots.left[pivot].offset)
+      return [ankle[0] + offset[0], 0, ankle[2] + offset[2] + along * rig.legLength]
+    }
+    const stand = () => {
+      const solver = createRigSolver(rig)
+      solver.plant({ left: { heel: at('heel'), ball: at('ball'), midStep: true } })
+      const { pose } = solver.solve(frame.pose, DT)
+      const heel = rotate(pose.rotations.leftFoot!, pivots.left.heel.offset)
+      const place = positions(rig, pose).leftFoot![2] + heel[2]
+      return { pitch: Math.asin(rotate(pose.rotations.leftFoot!, [0, 0, 1])[1]) * 180 / Math.PI, off: (place - at('heel')[2]) / rig.legLength }
+    }
+    const { pitch, off } = stand()
+    expect(pitch).toBeCloseTo(10, 2)
+    expect(off).toBeCloseTo(0, 6)
+  })
+
   it.each([[[3]], [[-3]], [[-3, 3]]])('holds a foot planted where it stands on its ball by that ball until the track sets its heel down, the track pitching it %j°', (tilts) => {
     // Taken from a stance on the balls of her feet, a foot the track stands flat but rocks toe-up was held by its heel, so
     // its toe joint rose and slid on the first frames the library held it (0.055 and 0.023 units on the stage fixture).

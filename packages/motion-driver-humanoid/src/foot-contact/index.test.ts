@@ -152,6 +152,9 @@ describe('foot contact', () => {
     expect(planner.reachPosed({ left: { hip: { ...raised.left.hip, y: raised.left.hip.y - added }, ankle: legs.left.ankle } })).toBe(0)
     const next = planner.step(standing, 1 / 60).drop
     expect(next).toBeCloseTo(Math.max(before, (before + added) * Math.exp(-1 / 60 / 0.3)), 9)
+    // A leg a walk left stretched may stand at the reach it has, so the pelvis drops for it only past that.
+    const stretched = distance(raised.left.hip, raised.left.ankle) / length
+    expect(createFootContact({ legs, traits }).reachPosed({ left: { ...raised.left, reach: stretched } })).toBeCloseTo(0, 9)
     // However far the hip, the drop stays within 6% of the leg.
     planner.reachPosed({ left: { hip: { ...legs.left.hip, y: legs.left.hip.y + 5 }, ankle: legs.left.ankle } })
     expect(planner.step(standing, 0).drop).toBeCloseTo(0.06 * Math.min(length, distance(legs.right.hip, legs.right.knee) + distance(legs.right.knee, legs.right.ankle)), 9)
