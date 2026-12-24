@@ -1,3 +1,5 @@
+import type { FOREGROUND_BUSY_STATES } from '../situation/types'
+
 import { defineStore } from 'pinia'
 import { shallowRef } from 'vue'
 
@@ -21,7 +23,7 @@ export interface ForegroundWindowSample {
    * What the host can say about whether a remark fits now.
    * Each host maps its own OS states before they cross IPC; `null` means this host could not tell.
    */
-  busy: 'accepts' | 'busy' | 'fullscreen' | 'presentation' | 'quiet' | null
+  busy: typeof FOREGROUND_BUSY_STATES[number] | null
   /** Host `Date.now()` at the time of the reading. */
   sampledAtMs: number
 }
