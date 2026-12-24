@@ -775,11 +775,19 @@ export class MMDBody {
         // From rest, the hip yaw her stance turned to becomes the root's heading, so the library starts from the heading
         // she shows: the hip yaw turns the legs too, and with the leg IK off a planted foot would swing with it.
         const shown = this.facing * (1 - this.facingWeight)
-        if (this.goal?.goalX != null && library.weight === 0 && shown !== 0) {
+        const handsOver = this.goal?.goalX != null && library.weight === 0 && shown !== 0
+        if (handsOver) {
           library.turnInPlace(shown)
+          this.intent.handOverTurn(this.facing)
           this.facing = 0
         }
         library.step(dt, this.goal, this.travelLook(), !input.disableLookAt)
+        // The root turns below, after this frame's gaze was resolved: the goal keeps its direction in the world, and so
+        // does the viewer's, which is not resolved again while she looks at the cursor or the chat.
+        if (handsOver) {
+          this.gazeGoal.yaw -= shown
+          this.viewerYaw -= shown
+        }
       }
       else {
         library.yield()
@@ -851,7 +859,7 @@ export class MMDBody {
       this.startle.seq = frame.startle.seq
       this.startle.strength = frame.startle.strength
       if (!moving)
-        this.facing = frame.facingYaw
+        this.facing = frame.facingYaw + this.intent.frameYaw
       this.turning = frame.turning
       if (frame.turnStarted)
         this.turns++
@@ -1095,7 +1103,8 @@ export class MMDBody {
   private resolveGazePoint(): Vector3 | null {
     if (!this.performer)
       return this.gazeTarget
-    const { yaw, pitch } = this.performer.gazeLine
+    const { pitch } = this.performer.gazeLine
+    const yaw = this.performer.gazeLine.yaw + this.intent.frameYaw
     const { right, up, forward } = this.pose
     this.gazePoint.copy(this.gazeOrigin)
       .addScaledVector(right, Math.sin(yaw) * Math.cos(pitch) * this.gazeDistance)

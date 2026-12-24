@@ -411,6 +411,24 @@ describe('mmd library travel', () => {
     expect(worst * 180 / Math.PI).toBeLessThan(5)
   })
 
+  it('keeps her head where it points when a new walk takes the turn her stance made onto the root', () => {
+    // The performer read the hand-over as a body turn and turned her head and neck back by it in one frame (#561).
+    for (const side of [1, -1]) {
+      const { pipeline, body, mesh, bone, setInput } = bodyFixture()
+      const camera = new Vector3(side * 28, 21, 40)
+      setInput({ rootMotion: true, points: { cursor: null, chat: null, camera } })
+      body.setLibraryTravel(library)
+      for (let frame = 0; frame < 180; frame++)
+        pipeline.step(1 / 60)
+      const before = bone('頭').getWorldQuaternion(new Quaternion())
+      expect(mesh.rotation.y).toBe(0)
+      body.setLocomotionGoal({ goalX: side * 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+      pipeline.step(1 / 60)
+      expect(Math.abs(mesh.rotation.y) * 180 / Math.PI).toBeGreaterThan(20)
+      expect(before.angleTo(bone('頭').getWorldQuaternion(new Quaternion())) * 180 / Math.PI).toBeLessThan(3)
+    }
+  })
+
   it('keeps the roll the library left a planted foot in while Natural takes her legs back', () => {
     // The toe IK cannot set a foot's roll about its toe line; the leg's twist does. On real rigs the library's legs
     // and Natural's seeds differ by a few degrees of twist, so a held heel swung up to 0.06 units. Here the library

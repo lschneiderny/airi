@@ -490,7 +490,7 @@ export class MMDBodyPerformer {
     this.lid.value = this.lid.previous + (this.lid.current - this.lid.previous) * fraction
   }
 
-  /** The displayed gaze line in the stance frame, radians; positive pitch looks down. */
+  /** The displayed gaze line in the performer's frame (`MMDBodyIntent.frameYaw`), radians; positive pitch looks down. */
   get gazeLine(): { readonly yaw: number, readonly pitch: number } {
     return this.gaze
   }
