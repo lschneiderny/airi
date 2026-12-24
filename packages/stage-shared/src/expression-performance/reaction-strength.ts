@@ -1,6 +1,7 @@
 import type { EmotionBehaviorSettings } from './settings'
 import type { Band, PerformanceEmotion, ReactionEpisode } from './types'
 
+import { nextRandom } from '../random'
 import { PERFORMANCE_EMOTIONS } from './types'
 
 /** Checkpointable history for the uninterrupted current emotion, with seconds supplied by callers. It holds no random source. */
@@ -17,10 +18,8 @@ export function createReactionState(): ReactionState {
 
 /** Advances Mulberry32 once, returning the complete uint32 checkpoint and a unit ticket. */
 export function drawRandom(state: number): { random: number, value: number } {
-  const random = (state + 0x6D2B79F5) >>> 0
-  let bits = Math.imul(random ^ (random >>> 15), random | 1)
-  bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61)
-  return { random, value: ((bits ^ (bits >>> 14)) >>> 0) / 4294967296 }
+  const [value, random] = nextRandom(state)
+  return { random, value }
 }
 
 /** Zero and non-finite doses have no band. Thresholds come from validated settings. */
