@@ -11,7 +11,7 @@ import {
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { effectScope, watch } from 'vue'
 
-import { foregroundReadPolicyKey, useSituationSettings } from '../../../features/situation/settings'
+import { foregroundReadPolicySources, useSituationSettings } from '../../../features/situation/settings'
 
 /**
  * While the stage window is visible, a foreground sample further than this from now is too old to describe the
@@ -170,7 +170,7 @@ export function startForegroundSensor(ingest: (observation: Observation) => void
 
   const scope = effectScope(true)
   scope.run(() => {
-    watch([() => foreground.sample, () => settings.document.shareForegroundWindow, () => foregroundReadPolicyKey(settings.document), () => foreground.hostPolicyRevision], ([, sharing, policy, revision], previous) => {
+    watch([() => foreground.sample, ...foregroundReadPolicySources(settings, foreground)], ([, sharing, policy, revision], previous) => {
       // The immediate first run has no previous values.
       const policyChanged = previous[2] !== undefined && (previous[2] !== policy || previous[3] !== revision)
       if (!sharing || policyChanged)

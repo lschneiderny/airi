@@ -17,7 +17,7 @@ import { acceptCursorReading, acceptOrigin } from '@proj-airi/stage-shared/host-
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useVoiceListening } from '@proj-airi/stage-ui/composables/voice-input-mode'
-import { foregroundReadPolicyKey, useSituationSettings } from '@proj-airi/stage-ui/features/situation/settings'
+import { foregroundReadPolicySources, useSituationSettings } from '@proj-airi/stage-ui/features/situation/settings'
 import { useOnboardingStore } from '@proj-airi/stage-ui/stores/onboarding'
 import { useVoiceStore } from '@proj-airi/stage-ui/stores/voice'
 import { computed, onMounted, onScopeDispose, shallowRef, watch } from 'vue'
@@ -81,7 +81,7 @@ export function useStageHostWiring(page: 'index' | 'stage'): StageHostWiring {
   const foregroundWindowProducer = useForegroundWindowProducerStore()
   const situationSettings = useSituationSettings()
   const foregroundWindow = useForegroundWindowStore()
-  watch([() => situationSettings.document.shareForegroundWindow, () => foregroundReadPolicyKey(situationSettings.document), () => foregroundWindow.hostPolicyRevision], ([sharing]) => {
+  watch(foregroundReadPolicySources(situationSettings, foregroundWindow), ([sharing]) => {
     foregroundWindowProducer.stop()
     if (sharing)
       foregroundWindowProducer.start()

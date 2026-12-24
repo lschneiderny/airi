@@ -86,6 +86,22 @@ export function foregroundReadPolicyKey(settings: Pick<SituationSettings, 'block
   return JSON.stringify(foregroundReadPolicy(settings))
 }
 
+/**
+ * The watch sources of every holder of a foreground reading, in this order: whether the user shares the foreground
+ * app, {@link foregroundReadPolicyKey}, and the host's policy revision. A watcher spreads them into its source list,
+ * so a new source reaches every holder.
+ */
+export function foregroundReadPolicySources(
+  settings: { readonly document: Pick<SituationSettings, 'shareForegroundWindow' | 'blockedApps' | 'shareWindowTitles'> },
+  foregroundWindow: { readonly hostPolicyRevision: number },
+) {
+  return [
+    () => settings.document.shareForegroundWindow,
+    () => foregroundReadPolicyKey(settings.document),
+    () => foregroundWindow.hostPolicyRevision,
+  ] as const
+}
+
 /** Replicates one presence settings document; only leader-routed commands persist changes. */
 export const useSituationSettings = defineStore('situation-settings', () => {
   const behavior = useCharacterBehaviorSettings()
