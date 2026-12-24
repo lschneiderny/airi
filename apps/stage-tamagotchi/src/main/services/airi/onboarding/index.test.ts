@@ -22,7 +22,7 @@ vi.mock('@moeru/eventa', async importOriginal => ({
   },
 }))
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost({
-  switches: { 'ozone-platform': 'x11' },
+  switches: { 'ozone-platform': 'x11', 'ozone-platform-hint': 'x11' },
   displays: [{ workArea: { x: 0, y: 25, width: 1440, height: 801 } }],
 }))
 vi.mock('../../../windows/shared/animator', () => ({

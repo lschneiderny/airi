@@ -19,7 +19,7 @@ const mocks = await vi.hoisted(async () => {
 })
 vi.mock('electron', async () => ({
   ...(await import('../libs/electron/testing/electron-host')).createElectronHost({
-    switches: { 'ozone-platform': 'x11' },
+    switches: { 'ozone-platform': 'x11', 'ozone-platform-hint': 'x11' },
     displays: [{ bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 801 } }],
   }),
   Menu: {
