@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { releaseRepository } from '../../apps/stage-tamagotchi/src/shared/release-repository'
 import { capture, run } from './lib/exec'
 import { git, repoRoot } from './lib/git'
-import { checkExistingRelease, checkGitState, isReleaseArtifact, parseReleaseArgs, releaseBuildSteps, releaseChecks, releaseTag, releaseTarget, releaseUploadStep } from './release-plan'
+import { checkExistingRelease, checkGitState, isReleaseArtifact, parseReleaseArgs, releaseBuildSteps, releaseChecks, releasePackagingTmpDir, releaseTag, releaseTarget, releaseUploadStep } from './release-plan'
 
 const repo = `${releaseRepository.owner}/${releaseRepository.repo}`
 
@@ -104,15 +104,14 @@ async function main() {
   rmSync(distDir, { recursive: true, force: true })
   await step(appBuild, root)
   await step(bundleCheck, root)
-  // On Linux the packaging gets its own TMPDIR on disk (see releaseBuildSteps), emptied before and after.
-  const packagingTmpDir = packaging.env?.TMPDIR
-  if (packagingTmpDir) {
+  // On Linux the packaging gets its own TMPDIR on disk (see releaseBuildSteps), emptied before. Every platform removes it after.
+  const packagingTmpDir = releasePackagingTmpDir(root)
+  if (packaging.env?.TMPDIR) {
     rmSync(packagingTmpDir, { recursive: true, force: true })
     mkdirSync(packagingTmpDir, { recursive: true })
   }
   await step(packaging, root)
-  if (packagingTmpDir)
-    rmSync(packagingTmpDir, { recursive: true, force: true })
+  rmSync(packagingTmpDir, { recursive: true, force: true })
 
   const artifacts = readdirSync(distDir).filter(isReleaseArtifact).map(file => join(distDir, file))
   if (!artifacts.length)
