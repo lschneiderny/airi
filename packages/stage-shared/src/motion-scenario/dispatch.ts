@@ -1,35 +1,17 @@
 import type { GenericSchema } from 'valibot'
 
-import { defineInvoke } from '@moeru/eventa'
+import type { MotionQaCommandInput, MotionQaCommandName, MotionQaCommandResult } from './bridge'
+
+import { defineInvokes } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
 import { safeParse } from 'valibot'
 
-import {
-  createMotionQaContext,
-  hasMotionQaHandlers,
-  motionQaAwaitCaptureInvokeEventa,
-  MotionQaAwaitCaptureResultSchema,
-  motionQaChatSendInvokeEventa,
-  MotionQaChatSendResultSchema,
-  MotionQaCommandSchema,
-  motionQaConfigureInvokeEventa,
-  motionQaDeleteAllDataInvokeEventa,
-  MotionQaDeleteAllDataResultSchema,
-  motionQaEventsInvokeEventa,
-  MotionQaEventsResultSchema,
-  motionQaHoldDesktopInputInvokeEventa,
-  MotionQaHoldDesktopInputResultSchema,
-  motionQaImportModelFromInputInvokeEventa,
-  MotionQaImportModelResultSchema,
-  motionQaRunScenarioInvokeEventa,
-  MotionQaRunScenarioResultSchema,
-  motionQaStartCaptureInvokeEventa,
-  MotionQaStartCaptureResultSchema,
-  motionQaStateInvokeEventa,
-  MotionQaStateSchema,
-  motionQaVoiceEvaluateInvokeEventa,
-  MotionQaVoiceEvaluateResultSchema,
-} from './bridge'
+import { createMotionQaContext, hasMotionQaHandlers, motionQaCommands, MotionQaCommandSchema } from './bridge'
+
+type MotionQaContracts = { [N in MotionQaCommandName]: (typeof motionQaCommands)[N]['eventa'] }
+type MotionQaInvokers = { [N in MotionQaCommandName]: (input: MotionQaCommandInput<N>) => Promise<MotionQaCommandResult<N>> }
+/** A parsed command of one name. A union over names, it ties each name to its own input (the correlated-union pattern). */
+type MotionQaCommandOf<N extends MotionQaCommandName> = { [K in N]: { name: K, input: MotionQaCommandInput<K> } }[N]
 
 /** One schema problem, with its dotted path from the command root (for example `input.scenario.events.0.kind`). */
 export interface MotionQaIssue {
@@ -65,18 +47,13 @@ function invalid(error: string, issues: MotionQaIssue[]): MotionQaResponse {
  *   stage, or a handler error. The promise never rejects.
  */
 export function createMotionQaDispatcher(context = createMotionQaContext()) {
-  const invokes = {
-    state: defineInvoke(context, motionQaStateInvokeEventa),
-    chatSend: defineInvoke(context, motionQaChatSendInvokeEventa),
-    events: defineInvoke(context, motionQaEventsInvokeEventa),
-    configure: defineInvoke(context, motionQaConfigureInvokeEventa),
-    importModelFromInput: defineInvoke(context, motionQaImportModelFromInputInvokeEventa),
-    startCapture: defineInvoke(context, motionQaStartCaptureInvokeEventa),
-    runScenario: defineInvoke(context, motionQaRunScenarioInvokeEventa),
-    awaitCapture: defineInvoke(context, motionQaAwaitCaptureInvokeEventa),
-    voiceEvaluate: defineInvoke(context, motionQaVoiceEvaluateInvokeEventa),
-    deleteAllData: defineInvoke(context, motionQaDeleteAllDataInvokeEventa),
-    holdDesktopInput: defineInvoke(context, motionQaHoldDesktopInputInvokeEventa),
+  // `Object.fromEntries` drops the pairing of each key with its value type. The map holds every entry's own contract
+  // under its own name, which is the mapped type exactly.
+  const contracts = Object.fromEntries(Object.entries(motionQaCommands).map(([name, entry]) => [name, entry.eventa])) as MotionQaContracts
+  const invokers: MotionQaInvokers = defineInvokes(context, contracts)
+
+  async function invoke<N extends MotionQaCommandName>(command: MotionQaCommandOf<N>) {
+    return { name: command.name, schema: motionQaCommands[command.name].result, result: await invokers[command.name](command.input) }
   }
 
   async function run(text: string): Promise<{ name: string, schema: GenericSchema, result: unknown } | MotionQaResponse> {
@@ -94,31 +71,8 @@ export function createMotionQaDispatcher(context = createMotionQaContext()) {
     if (!hasMotionQaHandlers())
       return { ok: false, error: 'No stage in this window has registered the motion QA handlers yet' }
 
-    const command = parsed.output
-    switch (command.name) {
-      case 'state':
-        return { name: command.name, schema: MotionQaStateSchema, result: await invokes.state() }
-      case 'chatSend':
-        return { name: command.name, schema: MotionQaChatSendResultSchema, result: await invokes.chatSend(command.input) }
-      case 'events':
-        return { name: command.name, schema: MotionQaEventsResultSchema, result: await invokes.events(command.input) }
-      case 'configure':
-        return { name: command.name, schema: MotionQaStateSchema, result: await invokes.configure(command.input) }
-      case 'importModelFromInput':
-        return { name: command.name, schema: MotionQaImportModelResultSchema, result: await invokes.importModelFromInput(command.input) }
-      case 'startCapture':
-        return { name: command.name, schema: MotionQaStartCaptureResultSchema, result: await invokes.startCapture(command.input) }
-      case 'runScenario':
-        return { name: command.name, schema: MotionQaRunScenarioResultSchema, result: await invokes.runScenario(command.input) }
-      case 'awaitCapture':
-        return { name: command.name, schema: MotionQaAwaitCaptureResultSchema, result: await invokes.awaitCapture(command.input) }
-      case 'voiceEvaluate':
-        return { name: command.name, schema: MotionQaVoiceEvaluateResultSchema, result: await invokes.voiceEvaluate() }
-      case 'deleteAllData':
-        return { name: command.name, schema: MotionQaDeleteAllDataResultSchema, result: await invokes.deleteAllData() }
-      case 'holdDesktopInput':
-        return { name: command.name, schema: MotionQaHoldDesktopInputResultSchema, result: await invokes.holdDesktopInput(command.input) }
-    }
+    // A command without input parses without the key; its invoke takes `undefined`, as a call with no argument does.
+    return await invoke({ input: undefined, ...parsed.output })
   }
 
   async function respond(text: string): Promise<MotionQaResponse> {
