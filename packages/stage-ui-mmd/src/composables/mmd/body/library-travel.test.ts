@@ -855,10 +855,13 @@ describe('mmd library travel', () => {
   })
 
   it.each([
-    { from: 'her stance', picked: false },
-    { from: 'a pickup', picked: true },
-  ])('releases a takeover from $from that is called off without a step of her knees or hips', ({ picked }) => {
-    const { pipeline, body, mesh, bone, setRootX, knee } = strideFixture()
+    { from: 'her stance', picked: false, standing: false, held: 1 },
+    { from: 'a stance the standing library owns', picked: false, standing: true, held: 8 },
+    { from: 'a pickup', picked: true, standing: false, held: 1 },
+  ])('releases a takeover from $from that is called off without a step of her knees or hips', ({ picked, standing, held }) => {
+    const { pipeline, body, mmd, rig, mesh, bone, setRootX, knee } = strideFixture()
+    if (standing)
+      body.attachLibrary(createMMDLibraryBody(new MMDBodyPose(mmd, rig), buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))), library, { onEnd: () => {} }))
     if (picked) {
       walkUntil(pipeline, body, 40, pivots => pivots.left === null)
       setRootX(mesh.position.x + 1, { teleport: false })
@@ -869,16 +872,18 @@ describe('mmd library travel', () => {
       for (let frame = 0; frame < 300; frame++)
         pipeline.step(1 / 60)
     }
+    expect(body.libraryShare).toBe(standing ? 1 : 0)
     const height = () => mesh.worldToLocal(bone('下半身').getWorldPosition(new Vector3())).y
     let bends = [knee('left'), knee('right')]
     let hips = height()
     const worst = { knee: 0, hips: 0 }
-    // A goal where she stands, gone on the next frame, as the director ends one she has already reached.
+    // A goal where she stands, gone a few frames later, as the director ends one she has already reached.
     body.setLocomotionGoal({ goalX: mesh.position.x, urgency: WALK_URGENCY, arriveFacing: mesh.rotation.y, reason: 'debug' })
     let peak = 0
     for (let frame = 0; frame < 60; frame++) {
       pipeline.step(1 / 60)
-      body.setLocomotionGoal(null)
+      if (frame + 1 >= held)
+        body.setLocomotionGoal(null)
       peak = Math.max(peak, body.diagnostics.locomotion!.weight)
       const now = [knee('left'), knee('right')]
       worst.knee = Math.max(worst.knee, ...now.map((bend, i) => Math.abs(bend - bends[i]!)))
@@ -890,7 +895,7 @@ describe('mmd library travel', () => {
     expect(peak).toBeLessThan(1)
     expect(body.diagnostics.locomotion!.weight).toBe(0)
     // Before, her hips sank with Natural's pelvis offset counted twice and jumped back: 9.1 degrees and 0.31 units from
-    // a stance, 8.8 and 0.15 after a pickup.
+    // a stance, 8.8 and 0.15 after a pickup. The standing library then posed its hips over travel's at once, 6.1 degrees.
     expect(worst.knee).toBeLessThan(4)
     expect(worst.hips).toBeLessThan(0.08)
   })

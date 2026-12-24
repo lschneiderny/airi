@@ -365,7 +365,7 @@ export class MMDBody {
         const clean = this.frameClean ?? context.clean
         const own = this.library ? this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn) : 0
         // While the travel library carries her, the standing library eases out from the pose travel set this frame.
-        this.library?.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding, speech: this.libraryActsSpeech })
+        this.library?.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, hipsHeld: this.libraryTravel?.legShare ?? 0, speech: this.libraryActsSpeech })
         // The performer clears the arms against the trunk she shows, from the next tick: the standing library's, read
         // against the clip pose its channels turn from, or travel's, which replaces the clip's trunk (issue 495).
         const travelling = (this.libraryTravel?.weight ?? 0) > 0

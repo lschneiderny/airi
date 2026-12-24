@@ -16,7 +16,7 @@ async function libraryFixture() {
   const pose = new MMDBodyPose(fixture.mmd, fixture.rig)
   const ends: Array<{ seq: number, state: string }> = []
   const body = createMMDLibraryBody(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: (seq, state) => ends.push({ seq, state }) })
-  const input: MMDLibraryBodyInput = { own: 0, look: null, poke: null, legsHeld: false, speech: false }
+  const input: MMDLibraryBodyInput = { own: 0, look: null, poke: null, hipsHeld: 0, speech: false }
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
   fixture.pipeline.poseStages.push({ id: 'library', run: context => body.run(context, input) })
