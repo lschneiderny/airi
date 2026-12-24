@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises'
 import { errorMessageFrom } from '@moeru/std'
 
 import { AppSessionCore } from '../session/app-session'
-import { captureFailureEvidence } from '../session/run-evidence'
+import { addExistingArtifacts, captureFailureEvidence } from '../session/run-evidence'
 import { desktopStageTargetPattern, stageTargetPattern } from '../t3/launch'
 import { captureStagePng } from '../t3/screenshot'
 import { checkHostMode } from './host-mode'
@@ -99,10 +99,7 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
   json('errors.json', { ...triage, attachErrors })
   json('diagnostics.json', details)
   json('summary.json', summary)
-  for (const name of ['summary.json', 'errors.json', 'diagnostics.json', 'stage.png', 'app.log']) {
-    if (existsSync(run.path(name)))
-      run.addArtifact(name, name.endsWith('.png') ? 'screenshot' : 'diagnostics')
-  }
+  addExistingArtifacts(run, ['summary.json', 'errors.json', 'diagnostics.json', 'stage.png', 'app.log'])
   const exitCode = interruptedRun ? 130 : summary.ok ? 0 : 1
   run.finish({ exitCode, summary: summary.ok ? 'Clean start: no unexpected errors' : failure ?? `${summary.errors + summary.mainErrors} unexpected errors; see errors.json` })
   return { exitCode, summary }

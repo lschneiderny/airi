@@ -13,7 +13,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { memoryReport, SystemMemorySampler } from '../host-memory/sampler'
 import { loadScript } from '../llm/script'
 import { AppSessionCore } from '../session/app-session'
-import { captureFailureEvidence } from '../session/run-evidence'
+import { addExistingArtifacts, captureFailureEvidence } from '../session/run-evidence'
 import { recordStage } from '../t3/screencast'
 import { captureStagePng } from '../t3/screenshot'
 import { appLaunchEnv, buildPlan } from './plan'
@@ -158,10 +158,7 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
   json('diagnostics.json', details)
   const summary = buildSummary({ runDir: run.dir, model: options.model, sendPaths, events, missing, screenshot, diagnostics: run.path('diagnostics.json'), durationMs: Date.now() - startedAt, failed, pageErrors: collector?.errors.length ?? 0, memory: memorySummary ? memoryReport(memorySummary) : null })
   json('summary.json', summary)
-  for (const name of ['diagnostics.json', 'summary.json', 'requests.jsonl', 'stage.png', 'app.log', 'memory.jsonl']) {
-    if (existsSync(run.path(name)))
-      run.addArtifact(name, name.endsWith('.png') ? 'screenshot' : 'diagnostics')
-  }
+  addExistingArtifacts(run, ['diagnostics.json', 'summary.json', 'requests.jsonl', 'stage.png', 'app.log', 'memory.jsonl'])
   run.finish({ exitCode, summary: summary.ok ? 'Experience expectations passed' : 'Experience run failed; see diagnostics.json' })
   return { exitCode, summary }
 }
