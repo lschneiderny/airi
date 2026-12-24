@@ -18,12 +18,12 @@ describe('summarizeAttention', () => {
   type AttentionFrame = Parameters<typeof summarizeAttention>[1][number]
   // A look from scene second 1 to 2. The eyes turn 30 degrees to her left at 1.2 s, the head 10 degrees at 1.5 s.
   const look: LibraryTrialCue = { at: 2, kind: 'look', target: [1, 1.5, -3], until: 3 }
-  const degrees = (value: number) => value * Math.PI / 180
+  const radians = (degrees: number) => degrees * Math.PI / 180
   const frames: AttentionFrame[] = TIMES.map(time => ({
     time,
     attention: {
-      eyes: { yaw: time >= 1.2 && time <= 2 ? degrees(-30) : 0, pitch: 0 },
-      head: { yaw: time >= 1.5 && time <= 2 ? degrees(-10) : 0, pitch: 0 },
+      eyes: { yaw: time >= 1.2 && time <= 2 ? radians(-30) : 0, pitch: 0 },
+      head: { yaw: time >= 1.5 && time <= 2 ? radians(-10) : 0, pitch: 0 },
       looking: true,
       returning: within(time, [1.7, 1.7]),
       leading: false,
