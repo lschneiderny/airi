@@ -46,19 +46,13 @@ This personal fork keeps local development workflows, not upstream publishing or
 
 ## Upstream skill text
 
-The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, the reference files named below, the two state steps of `use-agent-browser-for-airi`, and the profile step in `enforce-rules-for-ui-motion/references/keyframe-strips.md`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
+The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, the fork-only references of `use-agent-browser-for-airi` and `use-vishot`, and these upstream files: `use-agent-browser-for-airi/SKILL.md`, `use-vishot/SKILL.md`, `enforce-rules-for-ai-tone/SKILL.md`, `enforce-rules-for-unocss/SKILL.md`, `stage-tamagotchi-godot-csharp/SKILL.md`, and the `frame-checks.md` and `keyframe-strips.md` references of `enforce-rules-for-ui-motion`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
 
-Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It also invokes upstream skills that the fork merged into references or deleted:
+Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It can also name upstream skills that the fork merged into references or deleted:
 
 | Upstream skill | Read in the fork |
 | --- | --- |
-| `use-agent-browser-with-input-file` | `use-agent-browser-for-airi/references/input-file.md` and the references beside it |
 | `use-vishot-for-airi` | `use-vishot/references/airi.md` |
-| `use-vishot-with-electron` | `use-vishot/references/electron.md` |
-| `use-vishot-with-web` | `use-vishot/references/web.md` |
-| `use-vishot-with-input-file` | `use-vishot/references/input-file.md` |
-| `upload-github-attachment` | The root guide's evidence rule: `gh pr create --attach` or `gh pr edit --attach` |
-| `use-vishot-with-capacitor`, and the `web.md` and `mobile.md` references of `use-agent-browser-for-airi` | Nothing. They serve retired hosts. |
 
 When upstream's text and a fork `AGENTS.md` disagree, the `AGENTS.md` wins.
 

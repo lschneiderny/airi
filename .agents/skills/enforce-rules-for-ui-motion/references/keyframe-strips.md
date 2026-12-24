@@ -367,7 +367,7 @@ Before you record, check the screen:
 
 ### Run and make the strips
 
-1. Run the scenario once for each build, with a separate `KEYFRAMES_OUT`. The other arguments follow [`use-vishot-with-electron`](../../use-vishot-with-electron/SKILL.md).
+1. Run the scenario once for each build, with a separate `KEYFRAMES_OUT`. The other arguments follow the [Vishot Electron reference](../../use-vishot/references/electron.md).
 
    ```sh
    mkdir -p .temp && APP_USER_DATA_PATH="$(mktemp -d "$PWD/.temp/vishot-XXXXXX")" \
@@ -427,7 +427,7 @@ Before you record, check the screen:
 ## 10. Put the strips in the pull request
 
 1. Push the commit that the strips show.
-2. Upload each strip with [`upload-github-attachment`](../../upload-github-attachment/SKILL.md).
+2. Upload each strip with `gh pr edit --attach`.
 3. Put the strips under `## Visual changes`, one pair of rows for each scenario:
 
    ```markdown

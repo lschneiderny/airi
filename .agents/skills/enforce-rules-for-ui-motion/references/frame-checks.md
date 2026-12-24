@@ -132,7 +132,7 @@ Freeze the frame loop right after the event, then capture the screen. State that
 ## Electron windows
 
 - Connect to a window over its remote debugging port, as [`agent-browser-electron`](../../agent-browser-electron/SKILL.md) describes.
-- Alternatively, run a Vishot Electron scenario, as [`use-vishot-with-electron`](../../use-vishot-with-electron/SKILL.md) describes.
+- Alternatively, run a Vishot Electron scenario, as the [Vishot Electron reference](../../use-vishot/references/electron.md) describes.
 
 ## Tests
 

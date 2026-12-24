@@ -5,7 +5,7 @@ description: Run AIRI-owned Vishot scenarios for stage-web or stage-tamagotchi, 
 
 # Use Vishot for AIRI
 
-Invoke `$use-vishot`, `$use-vishot-with-electron`, and `$use-vishot-with-input-file`. Reuse the product helper at `packages/scenarios-stage-tamagotchi-electron/src/scenarios/display-model-from-file.ts`.
+Invoke `$use-vishot` and read [electron.md](electron.md) and [input-file.md](input-file.md). Reuse the product helper at `packages/scenarios-stage-tamagotchi-electron/src/scenarios/display-model-from-file.ts`.
 
 ## Local model capture
 
@@ -16,7 +16,7 @@ pnpm build:tamagotchi
 
 APP_IGNORE_FOCUS=1 \
 AIRI_DISPLAY_MODEL_FORMAT=live2d \
-AIRI_DISPLAY_MODEL_PATH='/Users/neko/Pictures/Project AIRI 静态资产/形象 - Iru/Live2D/Iru v2.0 @ Project AIRI 运行文件.zip' \
+AIRI_DISPLAY_MODEL_PATH='/home/user/models/live2d-model.zip' \
 pnpm exec vishot capture \
   ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/display-model-from-file.ts \
   --target electron \
@@ -33,7 +33,7 @@ The scenarios of `packages/scenarios-stage-tamagotchi-electron` start the app on
 Use `AIRI_DISPLAY_MODEL_FORMAT=vrm` with a local file such as:
 
 ```text
-/Users/neko/Pictures/Project AIRI 静态资产/形象 - Iru/VRM/ReLU @ Project AIRI.vrm
+/home/user/models/model.vrm
 ```
 
 Use `AIRI_DISPLAY_MODEL_FORMAT=mmd` with `.zip`, `.pmx`, or `.pmd`. A license-readable public candidate is [CG-CA Gene](https://github.com/mmdagent-ex/gene), whose repository provides PMX/PMD models and textures under CC BY 4.0. Prefer a ZIP containing the model and its texture directories.
