@@ -73,7 +73,13 @@ describe('addExistingArtifacts', () => {
     writeFileSync(join(dir, 'summary.json'), '{}\n')
     writeFileSync(join(dir, 'stage.png'), 'png')
     const added: [string, string][] = []
-    const run = { path: (name: string) => join(dir, name), addArtifact: (name: string, kind: string) => added.push([name, kind]) }
+    const run = {
+      path: (name: string) => join(dir, name),
+      addArtifact: (name: string, kind: string) => {
+        added.push([name, kind])
+        return { path: name, kind, sha256: '' }
+      },
+    }
 
     addExistingArtifacts(run, ['summary.json', 'errors.json', 'stage.png', 'app.log'])
 

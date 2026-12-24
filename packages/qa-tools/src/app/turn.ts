@@ -4,8 +4,6 @@ import { setTimeout } from 'node:timers/promises'
 
 import { matchExpectations } from './summary'
 
-type EventKind = MotionQaEvent['kind']
-
 /** The longest one poll waits for the bridge, so a hung call fails well before a long turn budget runs out. */
 const pollTimeoutMs = 10_000
 
@@ -48,9 +46,9 @@ export class TurnEvents {
   lastSeq: number
   /** The ring's total evictions at the last recorded poll. */
   dropped = 0
-  missing: EventKind[]
+  missing: MotionQaEvent['kind'][]
 
-  constructor(readonly sinceSeq: number, readonly expected: readonly EventKind[]) {
+  constructor(readonly sinceSeq: number, readonly expected: readonly MotionQaEvent['kind'][]) {
     this.lastSeq = sinceSeq
     this.missing = matchExpectations(this.events, expected, sinceSeq)
   }

@@ -29,7 +29,7 @@ export async function captureFailureEvidence(session: { readonly stage?: Pick<Cd
 }
 
 /** Adds each named file of the run directory that exists to the run's manifest: a `.png` as a screenshot, any other as diagnostics. */
-export function addExistingArtifacts(run: Pick<RunHandle, 'path'> & { addArtifact: (relPath: string, kind: string) => unknown }, names: readonly string[]): void {
+export function addExistingArtifacts(run: Pick<RunHandle, 'path' | 'addArtifact'>, names: readonly string[]): void {
   for (const name of names) {
     if (existsSync(run.path(name)))
       run.addArtifact(name, name.endsWith('.png') ? 'screenshot' : 'diagnostics')
