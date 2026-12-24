@@ -1,4 +1,4 @@
-import type { ExistingRelease } from './release-plan'
+import type { ExistingRelease, ReleaseStep } from './release-plan'
 
 import process from 'node:process'
 
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { releaseRepository } from '../../apps/stage-tamagotchi/src/shared/release-repository'
 import { capture, run } from './lib/exec'
 import { git, repoRoot } from './lib/git'
-import { bundleCheck, checkExistingRelease, checkGitState, isReleaseArtifact, parseReleaseArgs, releaseChecks, releaseTag, releaseTarget } from './release-plan'
+import { checkExistingRelease, checkGitState, isReleaseArtifact, parseReleaseArgs, releaseBuildSteps, releaseChecks, releaseTag, releaseTarget, releaseUploadStep } from './release-plan'
 
 const repo = `${releaseRepository.owner}/${releaseRepository.repo}`
 
@@ -26,9 +26,9 @@ function findExistingRelease(root: string, tag: string): ExistingRelease | undef
   }
 }
 
-async function step(title: string, command: string, args: string[], options: { cwd: string, env?: NodeJS.ProcessEnv }) {
+async function step({ title, command, args, cwd, env }: ReleaseStep, root: string) {
   console.info(`\nrelease: ${title}\n  $ ${[command, ...args].join(' ')}`)
-  const code = await run(command, args, options)
+  const code = await run(command, args, { cwd: cwd ?? root, env: env && { ...process.env, ...env } })
   if (code !== 0)
     fail(`${title} failed with exit code ${code}`)
 }
@@ -86,11 +86,12 @@ async function main() {
     return
 
   for (const check of releaseChecks(process.platform))
-    await step(check.title, check.command, check.args, { cwd: root })
+    await step(check, root)
 
+  const [sidecarExport, appBuild, bundleCheck, packaging] = releaseBuildSteps({ platform: process.platform, target, version: args.version, godot, root })
   rmSync(godotOutDir, { recursive: true, force: true })
   mkdirSync(godotOutDir, { recursive: true })
-  await step('Godot sidecar export', godot, ['--headless', '--path', engineDir, '--export-release', target.godotPreset, join(godotOutDir, target.godotFile)], { cwd: engineDir })
+  await step(sidecarExport, root)
   // NOTICE:
   // The export rewrites the csproj to `Sdk="Godot.NET.Sdk/<version>"` and leaves a `.csproj.old` backup.
   // The repository pins the SDK version in global.json instead, so the rewrite would leave main dirty.
@@ -101,32 +102,23 @@ async function main() {
   rmSync(`${csproj}.old`, { force: true })
 
   rmSync(distDir, { recursive: true, force: true })
-  await step('app build', 'pnpm', ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], { cwd: root })
-  await step(bundleCheck.title, bundleCheck.command, bundleCheck.args, { cwd: root })
-  // The rpm step stages the unpacked app twice, about 4 GB, under the temporary directory. On Linux that is usually a
-  // RAM-backed tmpfs with a per-user quota, and an interrupted run leaves its copies there, so the next run fails with
-  // `Disk quota exceeded`. Packaging gets a directory on disk instead, emptied before and after.
-  const packagingTmpDir = join(root, 'node_modules', '.cache', 'release-tmp')
-  const packagingEnv: NodeJS.ProcessEnv = { ...process.env, AIRI_REQUIRE_GODOT_STAGE: 'true' }
-  if (process.platform === 'linux') {
+  await step(appBuild, root)
+  await step(bundleCheck, root)
+  // On Linux the packaging gets its own TMPDIR on disk (see releaseBuildSteps), emptied before and after.
+  const packagingTmpDir = packaging.env?.TMPDIR
+  if (packagingTmpDir) {
     rmSync(packagingTmpDir, { recursive: true, force: true })
     mkdirSync(packagingTmpDir, { recursive: true })
-    packagingEnv.TMPDIR = packagingTmpDir
   }
-  await step('installer packaging', 'pnpm', ['-F', '@proj-airi/stage-tamagotchi', 'exec', 'electron-builder', target.builderFlag, '--publish', 'never', `-c.extraMetadata.version=${args.version}`], {
-    cwd: root,
-    env: packagingEnv,
-  })
-  rmSync(packagingTmpDir, { recursive: true, force: true })
+  await step(packaging, root)
+  if (packagingTmpDir)
+    rmSync(packagingTmpDir, { recursive: true, force: true })
 
   const artifacts = readdirSync(distDir).filter(isReleaseArtifact).map(file => join(distDir, file))
   if (!artifacts.length)
     fail(`electron-builder wrote no installers to ${distDir}`)
 
-  if (existing)
-    await step('draft upload', 'gh', ['release', 'upload', tag, '--repo', repo, '--clobber', ...artifacts], { cwd: root })
-  else
-    await step('draft release', 'gh', ['release', 'create', tag, '--repo', repo, '--draft', '--target', head, '--title', tag, '--notes', '', ...artifacts], { cwd: root })
+  await step(releaseUploadStep({ existing: existing !== undefined, tag, repo, head, artifacts }), root)
 
   console.info(`\nrelease: ${tag} is a draft. Install it on a real display, then publish it with \`gh release edit ${tag} --repo ${repo} --draft=false\`.`)
 }

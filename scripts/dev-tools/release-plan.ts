@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 /** One desktop platform the fork releases from: the machine that runs `pnpm release` builds for itself. */
 export interface ReleaseTarget {
   /** Godot export preset name in `engines/stage-tamagotchi-godot/export_presets.cfg`. */
@@ -21,6 +23,10 @@ export interface ReleaseStep {
   title: string
   command: string
   args: string[]
+  /** The repository root when unset. */
+  cwd?: string
+  /** Variables added to the environment `pnpm release` runs in. */
+  env?: Record<string, string>
 }
 
 /**
@@ -39,8 +45,49 @@ export function releaseChecks(platform: NodeJS.Platform): ReleaseStep[] {
   ]
 }
 
-/** Runs after the app build, because it reads the renderer output in `apps/stage-tamagotchi/out`. */
-export const bundleCheck: ReleaseStep = { title: 'bundle check', command: 'pnpm', args: ['exec', 'tsx', 'scripts/dev-tools/bundle-check.ts'] }
+export interface ReleaseBuildInput {
+  platform: NodeJS.Platform
+  target: ReleaseTarget
+  version: string
+  /** The Godot .NET editor executable, from `GODOT4`. */
+  godot: string
+  root: string
+}
+
+/**
+ * The commands that build the installers, in order: sidecar export, app build, bundle check, installer packaging.
+ * `pnpm release` does the file-system work between them: it empties the sidecar output before the export, restores the
+ * csproj after it, removes the old app output before the build, and empties the packaging `TMPDIR` around the packaging.
+ */
+export function releaseBuildSteps({ platform, target, version, godot, root }: ReleaseBuildInput): ReleaseStep[] {
+  const engineDir = join(root, 'engines/stage-tamagotchi-godot')
+  const packagingEnv: Record<string, string> = { AIRI_REQUIRE_GODOT_STAGE: 'true' }
+  // The rpm step stages the unpacked app twice, about 4 GB, under the temporary directory. On Linux that is usually a
+  // RAM-backed tmpfs with a per-user quota, and an interrupted run leaves its copies there, so the next run fails with
+  // `Disk quota exceeded`.
+  if (platform === 'linux')
+    packagingEnv.TMPDIR = join(root, 'node_modules', '.cache', 'release-tmp')
+  return [
+    { title: 'Godot sidecar export', command: godot, args: ['--headless', '--path', engineDir, '--export-release', target.godotPreset, join(engineDir, 'out', target.godotOutDir, target.godotFile)], cwd: engineDir },
+    { title: 'app build', command: 'pnpm', args: ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], cwd: root },
+    // After the app build, because it reads the renderer output in `apps/stage-tamagotchi/out`.
+    { title: 'bundle check', command: 'pnpm', args: ['exec', 'tsx', 'scripts/dev-tools/bundle-check.ts'], cwd: root },
+    {
+      title: 'installer packaging',
+      command: 'pnpm',
+      args: ['-F', '@proj-airi/stage-tamagotchi', 'exec', 'electron-builder', target.builderFlag, '--publish', 'never', `-c.extraMetadata.version=${version}`],
+      cwd: root,
+      env: packagingEnv,
+    },
+  ]
+}
+
+/** Adds the installers to the draft another platform created, or creates the draft at `head`. */
+export function releaseUploadStep({ existing, tag, repo, head, artifacts }: { existing: boolean, tag: string, repo: string, head: string, artifacts: string[] }): ReleaseStep {
+  if (existing)
+    return { title: 'draft upload', command: 'gh', args: ['release', 'upload', tag, '--repo', repo, '--clobber', ...artifacts] }
+  return { title: 'draft release', command: 'gh', args: ['release', 'create', tag, '--repo', repo, '--draft', '--target', head, '--title', tag, '--notes', '', ...artifacts] }
+}
 
 export interface ReleaseArgs {
   version: string
