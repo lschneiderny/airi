@@ -18,7 +18,7 @@ import { git } from '../../../scripts/dev-tools/lib/git'
 import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { benchHistoryPath } from '../src/bench/history'
 import { modelFingerprint } from '../src/bench/summarize'
-import { CostUsageError, parseCostCommand, prepareBaseCheckout, waitForCostLock } from '../src/cost/check'
+import { CostUsageError, measureAlternated, parseCostCommand, prepareBaseCheckout, waitForCostLock } from '../src/cost/check'
 import { compareScenario, costVerdict, readCostSummary } from '../src/cost/compare'
 import { releaseCostLock } from '../src/cost/lock'
 import { machineLabel, renderCostProfile, renderCostReport } from '../src/cost/report'
@@ -35,8 +35,6 @@ Both refuse uncommitted changes to tracked files and read the model from AIRI_QA
 
 /** The cost scenarios and the recipe every run uses; a change here changes the profile cache key. */
 const RECIPE = { scenarios: ['idle-scripted', 'speak', 'walk'], seed: 1, seconds: 15, warmup: 5 } as const
-/** Base and tip alternate so a load change during the check falls on both sides. */
-const ORDER = ['base', 'tip', 'tip', 'base'] as const
 
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string) => process.stderr.write(`perf:cost: ${text}\n`)
@@ -161,19 +159,13 @@ async function check(checkout: string, baseRef: string): Promise<void> {
   // An interrupted check releases its lock; a lock left behind would stop the next check.
   heldLock = lock
   try {
-    const base = prepareBaseCheckout({ checkout, sha: baseSha, git: (cwd, args) => git(cwd, [...args]), pnpm: basePnpm, note })
+    const gitIn = (cwd: string, args: readonly string[]) => git(cwd, [...args])
+    const base = prepareBaseCheckout({ checkout, sha: baseSha, git: gitIn, pnpm: basePnpm, note })
     const dir = attemptDir(checkout)
     const sides = { base: { checkout: base, sha: baseSha }, tip: { checkout, sha: tipSha } }
     const comparisons = []
     for (const scenario of RECIPE.scenarios) {
-      const runs: Record<'base' | 'tip', CostRun[]> = { base: [], tip: [] }
-      for (const [index, side] of ORDER.entries()) {
-        const { checkout: cwd, sha } = sides[side]
-        if (git(cwd, ['rev-parse', 'HEAD']) !== sha || dirty(cwd))
-          throw new Error(`the ${side} checkout ${cwd} left ${sha} or changed tracked files during the check`)
-        note(`${scenario}: ${side} run ${index + 1} of ${ORDER.length}`)
-        runs[side].push(await measure(cwd, scenario, model.path, join(dir, `${scenario}-${index + 1}-${side}`)))
-      }
+      const runs = await measureAlternated({ scenario, sides, dir, git: gitIn, measure: (cwd, name, out) => measure(cwd, name, model.path, out), note })
       comparisons.push(compareScenario(runs.base, runs.tip))
     }
     if (!comparisons.some(comparison => comparison.status === 'compared'))

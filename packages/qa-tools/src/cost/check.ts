@@ -124,3 +124,37 @@ export function prepareBaseCheckout({ checkout, sha, git, pnpm, note }: BaseChec
   writeFileSync(marker, `${sha}\n`)
   return base
 }
+
+export type CostSide = 'base' | 'tip'
+
+/** Base and tip alternate so a load change during the check falls on both sides. */
+const COST_RUN_ORDER = ['base', 'tip', 'tip', 'base'] as const satisfies readonly CostSide[]
+
+export interface AlternatedRunsInput<Run> {
+  readonly scenario: string
+  /** Each side's checkout and the commit it must stay at for the whole check. */
+  readonly sides: Readonly<Record<CostSide, { readonly checkout: string, readonly sha: string }>>
+  /** The attempt directory; run `n` of the scenario writes to `<dir>/<scenario>-<n>-<side>`. */
+  readonly dir: string
+  /** Runs git in `cwd` and returns its trimmed output; throws when git fails. */
+  readonly git: (cwd: string, args: readonly string[]) => string
+  /** Measures `scenario` in `checkout`, its output in `out`. */
+  readonly measure: (checkout: string, scenario: string, out: string) => Promise<Run>
+  readonly note: (text: string) => void
+}
+
+/**
+ * Measures one scenario on both sides in the order base, tip, tip, base, and returns the runs of each side. Before each
+ * run it refuses a side whose checkout left its commit or changed tracked files.
+ */
+export async function measureAlternated<Run>({ scenario, sides, dir, git, measure, note }: AlternatedRunsInput<Run>): Promise<Record<CostSide, Run[]>> {
+  const runs: Record<CostSide, Run[]> = { base: [], tip: [] }
+  for (const [index, side] of COST_RUN_ORDER.entries()) {
+    const { checkout, sha } = sides[side]
+    if (git(checkout, ['rev-parse', 'HEAD']) !== sha || git(checkout, ['status', '--porcelain', '--untracked-files=no']) !== '')
+      throw new Error(`the ${side} checkout ${checkout} left ${sha} or changed tracked files during the check`)
+    note(`${scenario}: ${side} run ${index + 1} of ${COST_RUN_ORDER.length}`)
+    runs[side].push(await measure(checkout, scenario, join(dir, `${scenario}-${index + 1}-${side}`)))
+  }
+  return runs
+}
