@@ -37,6 +37,7 @@
     "./motion-scenario/flag": "./src/motion-scenario/flag.ts",
     "./perf/usage": "./src/perf/usage/index.ts",
     "./performance-state": "./src/performance-state/index.ts",
+    "./random": "./src/random.ts",
     "./host-capabilities": "./src/host-capabilities/index.ts",
     "./plugin-host": "./src/plugin-host.ts",
     "./request-timeout": "./src/request-timeout.ts",

@@ -335,6 +335,26 @@ World units are model units, right-handed with +Y up: x = `originX` is the work 
 
 `layoutStageRow` puts every display on one world x axis, left to right by the centre of its work area, with a wing between neighbours that no display shows. Each slot carries its own calibration, ground line, and `visible` range (the root x range in which that display draws some of her). A row of one is the single-display calibration. `stageDisplayFor(row, currentId, rootX, heading)` names the display the stage window should cover; pass the sign of her last movement as `heading`, because inside a wing the root alone cannot tell which neighbour she is walking to. `screenToRowX` maps a screen point to the world x of the display whose work area holds it and returns `null` for dead space; `nearestRowSlot` gives such a point the closest display. `placementRectAt` moves a character rectangle to another root x, on the same camera or on another display's, for the chat anchor at her home. `slotHomeX(slot, xDip)` is where she rests for a saved home: the saved column while her slot's ground line reaches it, otherwise the nearer end of that ground line. A taller character has a shorter ground line, so the desktop stage passes this point, not the raw saved column, as the scene's `homeX`; her return, her arrival and the chat's clearance then agree, and the saved column comes back once she is small enough. `rowKeepsRoot(previous, next, rootX)` tells whether a new row leaves her place alone: every display keeps its id, order, origin and scale, no ground line shrinks, and `rootX` is within reach. The desktop stage keeps her walk, goal and physics when it holds, for example when a Dock or panel height change only moves the floor row or the last display widens, and places her at home again otherwise.
 
+### Random
+
+The `random` entrypoint owns the seeded Mulberry32 stream that the motion drivers, the character mind, the situation rules, and the usage statistics draw from:
+
+- `createRandomStream(seed)`, a `RandomStream` (`() => number` in [0, 1)) that keeps its state in a closure;
+- `seedRng(seed)`, which normalizes a seed to a uint32 checkpoint, and `nextRandom(checkpoint)`, which returns the draw and the next checkpoint, the Mulberry32 state after the draw. A stored checkpoint resumes the same stream, so `MindState` keeps one;
+- `randomSource(seed)`, the closure over `nextRandom`, which gives the same numbers as `createRandomStream` for the same seed;
+- `deriveSeed(seed, index)`, a SplitMix32-style finalizer that gives each indexed stream its own seed;
+- `gaussian(random)`, a standard normal draw that takes two uniforms.
+
+```ts
+import { createRandomStream, deriveSeed, gaussian } from '@proj-airi/stage-shared/random'
+
+const random = createRandomStream(deriveSeed(seed, 0))
+const offset = 0.1 * gaussian(random)
+```
+
+Use this entrypoint for a seeded draw that a test or a replay must reproduce.
+Do not change the numbers a seed gives: stored traces, fitted constants, tuned settings, and saved mind checkpoints depend on them, and the tests pin the first draws of four seeds.
+
 ## Character state
 
 The `character-state` module holds the character's inner state on three clocks: mood (hours), temperament (days), and relationship (weeks to months). The moment layer stays in the Natural motion driver. The pure reducer takes explicit time and returns its memory, so the same events at the same times give the same state. `applyEvent` applies one event, `advance` moves the state to a time, `readCharacter` returns the reading the app uses, and `renderCharacterContext` returns the `system:character` text. The stage-ui character-state store is the app's entry point. Rendered text has no digits, and a resting state renders nothing.
