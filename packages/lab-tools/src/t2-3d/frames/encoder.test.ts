@@ -12,15 +12,17 @@ const dir = mkdtempSync(join(tmpdir(), 'lab-encoder-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 /**
- * A Node script given as `ffmpeg`. Each one exits 3 after five seconds if nothing ended it, so a failing case ends
- * instead of leaving the encoder waiting on a process that never exits.
+ * A Node script given as `ffmpeg`. Each one kills itself after five seconds if nothing ended it, so a failing case ends
+ * instead of leaving the encoder waiting on a process that never exits. A reader reads fd 0 directly, because
+ * `process.stdin` can report the end of input without reading it. `process.exit` waits for a read of fd 0 that is in
+ * progress, so the timeout sends SIGKILL.
  */
 function standIn(name: string, body: string): string {
   const path = join(dir, name, 'ffmpeg')
   const script = `#!/usr/bin/env node
 const fs = require('node:fs')
 const out = process.argv.at(-1)
-setTimeout(() => process.exit(3), 5000)
+setTimeout(() => process.kill(process.pid, 'SIGKILL'), 5000)
 ${body}
 `
   mkdirSync(join(dir, name))
@@ -42,9 +44,10 @@ describe('findClipEncoder', () => {
 describe('openRawFrameEncoder', () => {
   it('passes every byte to an ffmpeg that reads all its input and exits 0', async () => {
     const ffmpeg = standIn('reads', `
+const input = fs.createReadStream(null, { fd: 0, autoClose: false })
 let bytes = 0
-process.stdin.on('data', chunk => { bytes += chunk.length })
-process.stdin.on('end', () => {
+input.on('data', chunk => { bytes += chunk.length })
+input.on('end', () => {
   fs.writeFileSync(out, JSON.stringify({ bytes, args: process.argv.slice(2) }))
   process.exit(0)
 })
@@ -79,8 +82,9 @@ let bytes = 0
 const start = () => {
   if (!fs.existsSync(gate))
     return setTimeout(start, 5)
-  process.stdin.on('data', chunk => { bytes += chunk.length })
-  process.stdin.on('end', () => process.exit(bytes === ${BIG} ? 0 : 2))
+  const input = fs.createReadStream(null, { fd: 0, autoClose: false })
+  input.on('data', chunk => { bytes += chunk.length })
+  input.on('end', () => process.exit(bytes === ${BIG} ? 0 : 2))
 }
 start()
 `)
