@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import type { IOTraceHubState, IOTraceRecordingState } from '@proj-airi/stage-shared/types/io-trace'
 
-import type { PerfRecordingState, PerfTraceState } from '../../../../shared/eventa'
-
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { ButtonBar, CheckBar, IconItem, RippleGrid } from '@proj-airi/stage-ui/components'
 import { useRippleGridState } from '@proj-airi/stage-ui/composables/use-ripple-grid-state'
@@ -12,7 +10,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { electronOpenDevtoolsWindow, electronOpenEditor, electronOpenMainDevtools, ioTraceHubGet, ioTraceHubSetCollecting, ioTraceRecordingChanged, ioTraceRecordingGet, ioTraceRecordingSetEnabled, perfRecordingChanged, perfRecordingGet, perfRecordingSetEnabled, perfTraceCapture, perfTraceGet, perfTraceState } from '../../../../shared/eventa'
+import { electronOpenDevtoolsWindow, electronOpenEditor, electronOpenMainDevtools, ioTraceHubGet, ioTraceHubSetCollecting, ioTraceRecordingChanged, ioTraceRecordingGet, ioTraceRecordingSetEnabled } from '../../../../shared/eventa'
+import { usePerfControls } from '../../../composables/use-perf-controls'
 
 const { t } = useI18n()
 const { lastClickedIndex, setLastClickedIndex } = useRippleGridState()
@@ -28,28 +27,26 @@ const getIOTraceHub = useElectronEventaInvoke(ioTraceHubGet)
 const setIOTraceHubCollecting = useElectronEventaInvoke(ioTraceHubSetCollecting)
 const ioTraceHub = ref<IOTraceHubState>()
 const ioTraceHubBusy = ref(false)
-const getPerfRecording = useElectronEventaInvoke(perfRecordingGet)
-const setPerfRecordingEnabled = useElectronEventaInvoke(perfRecordingSetEnabled)
-const perfRecording = ref<PerfRecordingState>()
-const perfRecordingBusy = ref(false)
-// While AIRI_PERF_RECORD overrides, the toggle stores the choice for the next launch but cannot change this session.
-const perfRecordingEnvControlled = computed(() => perfRecording.value?.source === 'env')
 
 const stopIOTraceRecordingListener = eventaContext.value.on(ioTraceRecordingChanged, (event) => {
   ioTraceRecording.value = event.body
 })
-const stopPerfRecordingListener = eventaContext.value.on(perfRecordingChanged, (event) => {
-  perfRecording.value = event.body
-})
+const {
+  perfRecording,
+  perfRecordingBusy,
+  perfRecordingEnvControlled,
+  readPerfRecording,
+  updatePerfRecording,
+  perfTrace,
+  perfTraceError,
+  captureChromiumTrace,
+} = usePerfControls()
 onMounted(async () => {
   ioTraceRecording.value = await getIOTraceRecording()
   ioTraceHub.value = await getIOTraceHub()
-  perfRecording.value = await getPerfRecording()
+  await readPerfRecording()
 })
-onUnmounted(() => {
-  stopIOTraceRecordingListener()
-  stopPerfRecordingListener()
-})
+onUnmounted(stopIOTraceRecordingListener)
 
 async function updateIOTraceHubCollecting(collecting: boolean | undefined) {
   ioTraceHubBusy.value = true
@@ -69,39 +66,6 @@ async function updateIOTraceRecording(enabled: boolean | undefined) {
   finally {
     ioTraceRecordingBusy.value = false
   }
-}
-
-async function updatePerfRecording(enabled: boolean | undefined) {
-  perfRecordingBusy.value = true
-  try {
-    perfRecording.value = await setPerfRecordingEnabled({ enabled: enabled === true })
-  }
-  finally {
-    perfRecordingBusy.value = false
-  }
-}
-
-const capturePerfTrace = useElectronEventaInvoke(perfTraceCapture)
-const getPerfTrace = useElectronEventaInvoke(perfTraceGet)
-const perfTrace = ref<PerfTraceState>()
-const perfTraceError = ref<string | null>(null)
-let perfTraceEventArrived = false
-const stopPerfTraceListener = eventaContext.value.on(perfTraceState, (event) => {
-  perfTraceEventArrived = true
-  perfTrace.value = event.body
-})
-// A window that opens during or after a capture asks for the state instead of waiting for the next change.
-// An event that arrives while the answer is in flight is newer than the answer, so the answer is dropped.
-onMounted(async () => {
-  const state = await getPerfTrace()
-  if (!perfTraceEventArrived)
-    perfTrace.value = state
-})
-onUnmounted(stopPerfTraceListener)
-
-async function captureChromiumTrace() {
-  const result = await capturePerfTrace({ seconds: 10 })
-  perfTraceError.value = 'error' in result ? result.error : null
 }
 
 const menu = computed(() => [
