@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
 
 import { PERFORMANCE_EMOTIONS } from '../expression-performance/types'
-import { composeSystemPrompt, renderStageContract, STAGE_CONTRACT_EN_SHA256, stageContractEmotions } from './index'
+import { renderStageContract, STAGE_CONTRACT_EN_SHA256, stageContractEmotions } from './index'
 
 describe('stage contract', () => {
   it('renders every emotion after the cue rules, then the MOOD, emoji, and response rules, in performance order', () => {
@@ -45,12 +45,6 @@ describe('stage contract', () => {
     expect(text).toContain('<|ACT happy|>')
     expect(text).toContain('<|MOOD brighter: you came back|>')
     expect(createHash('sha256').update(text).digest('hex')).toBe(STAGE_CONTRACT_EN_SHA256)
-  })
-
-  it('appends only non-empty contracts with two newlines', () => {
-    expect(composeSystemPrompt('card', '')).toMatch(/card$/)
-    expect(composeSystemPrompt('card', '')).not.toMatch(/\n\n$/)
-    expect(composeSystemPrompt('card', 'c')).toBe(`${composeSystemPrompt('card', '')}\n\nc`)
   })
 
   it('uses exactly the performance emotions in their defined order', () => {

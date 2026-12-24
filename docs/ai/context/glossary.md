@@ -830,7 +830,7 @@ A mounted renderer that the character mind's host attaches: the Live2D or MMD st
 
 The register-neutral part of the system prompt that tells the model how to drive the stage: the ACT cue syntax and emotion list, the MOOD cue, the emoji restriction, and the reply shape. It renders without reading locale or application state and composes after the formatting rules and the character card.
 
-**Code:** `packages/stage-shared/src/stage-contract/index.ts` `renderStageContract`, `stageContractEmotions`, `composeSystemPrompt`; segment order `packages/stage-shared/src/stage-contract/compose.ts` `PROMPT_SEGMENT_ORDER`; wired by `packages/stage-ui/src/composables/use-airi-runtime-prompt.ts` `useStageContractPrompt`.
+**Code:** `packages/stage-shared/src/stage-contract/index.ts` `renderStageContract`, `stageContractEmotions`; segment order `packages/stage-shared/src/stage-contract/compose.ts` `PROMPT_SEGMENT_ORDER`; wired by `packages/stage-ui/src/composables/use-airi-runtime-prompt.ts` `useStageContractPrompt`.
 **Not to be confused with:** the host capability contract, which is about desktop signals; and the cue contract fixtures in `packages/core-agent` (`CUE_CONTRACT_FIXTURES`), which test the parser.
 **Avoid:** "system prompt" for the contract alone.
 

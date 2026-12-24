@@ -1,7 +1,5 @@
 import type { PerformanceEmotion } from '../expression-performance/types'
 
-import { composePrompt } from './compose'
-
 export * from './compose'
 
 export const stageContractEmotions: readonly { value: PerformanceEmotion, promptName: string }[] = [
@@ -57,15 +55,6 @@ export const MATH_SYNTAX_SYSTEM_PROMPT = `${[
   '- Use a math fence for one multiline equation or LaTeX environment.',
   '- Do not use single dollar signs as math delimiters.',
 ].join('\n')}\n`
-
-/** Keeps formatting rules before the character prompt and a non-empty contract at the end. */
-export function composeSystemPrompt(characterPrompt: string, contract: string): string {
-  return composePrompt([
-    { id: 'format', text: CODE_BLOCK_SYSTEM_PROMPT + MATH_SYNTAX_SYSTEM_PROMPT },
-    { id: 'card', text: characterPrompt },
-    { id: 'contract', text: contract },
-  ]).prefix
-}
 
 /** Update in the same contract-version commit whenever the English rendering changes. */
 export const STAGE_CONTRACT_EN_SHA256 = '0922aabf01ac0e51c1acfaa28e3a378af7bbb6d88049dc31bdeef8fa13dc23a7'

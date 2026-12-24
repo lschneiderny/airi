@@ -7,7 +7,7 @@ import { safeParse } from 'valibot'
 import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 
-import { composeSystemPrompt, renderStageContract, STAGE_CONTRACT_EN_SHA256 } from '../stage-contract'
+import { composePrompt, renderStageContract, STAGE_CONTRACT_EN_SHA256 } from '../stage-contract'
 import { ASCII_FACES, ConversationRegisterSchema, parseConversationRegister, renderRegisterSection } from './index'
 
 describe('conversation register', () => {
@@ -64,9 +64,8 @@ describe('conversation register', () => {
     expect(sections[2]).toContain('<|BREAK|>')
     expect(sections[3]).toContain(ASCII_FACES.join(' '))
     for (const section of sections) {
-      const characterPrompt = `card\n\n${section}`
-      const prompt = composeSystemPrompt(characterPrompt, renderStageContract(t))
-      const contract = prompt.slice(composeSystemPrompt(characterPrompt, '').length + 2)
+      const prompt = composePrompt([{ id: 'card', text: 'card' }, { id: 'register', text: section }, { id: 'contract', text: renderStageContract(t) }]).prefix
+      const contract = prompt.slice(`card\n\n${section}\n\n`.length)
 
       expect(createHash('sha256').update(contract).digest('hex')).toBe(STAGE_CONTRACT_EN_SHA256)
     }

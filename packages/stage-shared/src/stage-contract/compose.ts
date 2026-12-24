@@ -130,7 +130,7 @@ function join(parts: readonly { id: PromptSegmentId, text: string }[]) {
   let previous: PromptSegmentId | undefined
   for (const part of parts) {
     // The format rules end with their own newline and the card follows them directly; this keeps the bytes of the
-    // prefix that `composeSystemPrompt` produced before the composer existed.
+    // system prompt prefix from before the composer existed.
     const separator = previous === undefined ? '' : previous === 'format' && part.id === 'card' ? '' : '\n\n'
     joined += separator + part.text
     previous = part.id
