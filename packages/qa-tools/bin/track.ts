@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { git } from '../../../scripts/dev-tools/lib/git'
 import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { sampleHost } from '../src/host-quiet/wait'
 import { formatSkipped } from '../src/perf/format'
@@ -54,10 +55,9 @@ function trackHost(signal: AbortSignal): TrackHost {
 }
 
 function timerHost(): TimerHost {
-  const run = (command: string) => (args: readonly string[]) => execFileSync(command, [...args], { cwd: toolRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   return {
-    git: run('git'),
-    systemctl: run('systemctl'),
+    git: args => git(toolRoot, [...args]),
+    systemctl: args => execFileSync('systemctl', [...args], { cwd: toolRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
     configHome: process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
     pathEnv: process.env.PATH ?? '',
     print,
