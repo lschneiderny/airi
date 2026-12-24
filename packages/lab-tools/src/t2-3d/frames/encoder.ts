@@ -14,18 +14,14 @@ export type ClipEncoderSetup
     | { readonly kind: 'no-encoder', readonly ffmpeg: string }
 
 /**
- * Finds ffmpeg on `path` and the first of its encoders that can write `out`. `listEncoders` returns what
- * `ffmpeg -encoders` prints; its failure is thrown, not taken as a missing encoder.
+ * Finds ffmpeg on `path` and the first of its encoders that can write `out`. A failing `ffmpeg -encoders` is thrown,
+ * not taken as a missing encoder.
  */
-export function findClipEncoder(
-  out: string,
-  path = process.env.PATH,
-  listEncoders = (ffmpeg: string) => execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }),
-): ClipEncoderSetup {
+export function findClipEncoder(out: string, path = process.env.PATH): ClipEncoderSetup {
   const ffmpeg = findOnPath('ffmpeg', path, isExecutableFile)
   if (!ffmpeg)
     return { kind: 'no-ffmpeg' }
-  const codec = chooseClipCodec(out, listEncoders(ffmpeg))
+  const codec = chooseClipCodec(out, execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }))
   return codec ? { kind: 'ready', ffmpeg, codec } : { kind: 'no-encoder', ffmpeg }
 }
 
