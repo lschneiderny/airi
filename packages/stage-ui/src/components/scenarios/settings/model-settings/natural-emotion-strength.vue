@@ -3,6 +3,7 @@ import type { NaturalEmotionStrengthsByModel } from '@proj-airi/motion-driver-na
 import type { PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
 
 import { naturalEmotionStrengthMax } from '@proj-airi/motion-driver-natural/emotion-strengths'
+import { MAPPABLE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { Button, Collapsible, FieldRange } from '@proj-airi/ui'
 import { omit } from 'es-toolkit'
 import { computed } from 'vue'
@@ -20,8 +21,6 @@ const strengths = defineModel<NaturalEmotionStrengthsByModel>({ required: true }
 
 const { t } = useI18n()
 
-/** Neutral is never performed as an emotion, so it has no strength. */
-const emotions: Exclude<PerformanceEmotion, 'neutral'>[] = ['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy']
 const defaultStrength = 1
 
 function strength(emotion: PerformanceEmotion) {
@@ -74,8 +73,9 @@ function formatScale(value: number) {
       </button>
     </template>
     <div :class="['mt-4 flex flex-col gap-4']">
+      <!-- Neutral is never performed as an emotion, so it has no strength. -->
       <FieldRange
-        v-for="emotion in emotions"
+        v-for="emotion in MAPPABLE_EMOTIONS"
         :key="emotion"
         :model-value="strength(emotion)"
         :min="0"

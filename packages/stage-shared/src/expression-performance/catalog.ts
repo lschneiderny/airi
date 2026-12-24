@@ -8,6 +8,7 @@ import { entrySlots, usableMembers } from './combos'
 import { StageItemPlacementSchema } from './items'
 import { MomentSchema } from './moments'
 import { OccasionSchema } from './occasions'
+import { MAPPABLE_EMOTIONS } from './types'
 
 export const ExpressionKindSchema = picklist(['face', 'effect', 'outfit', 'prop', 'system', 'unsorted', 'combo'])
 export type ExpressionKind = InferOutput<typeof ExpressionKindSchema>
@@ -40,7 +41,7 @@ export const mappingWeightRange: NumberRange = [Number.MIN_VALUE, Number.MAX_VAL
 const bandSchema = picklist(['slight', 'clear', 'strong'])
 function mappingFields([min, max]: NumberRange) {
   return {
-    emotion: picklist(['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy']),
+    emotion: picklist(MAPPABLE_EMOTIONS),
     weight: optional(pipe(number(), finite(), minValue(min), maxValue(max)), 1),
   }
 }
