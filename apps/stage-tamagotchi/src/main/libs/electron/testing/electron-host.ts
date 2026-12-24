@@ -1,4 +1,4 @@
-import type { BrowserWindowConstructorOptions, Display, Point, Rectangle } from 'electron'
+import type { BrowserWindowConstructorOptions, Display, Point, ProcessMetric, Rectangle } from 'electron'
 
 import { EventEmitter } from 'node:events'
 
@@ -76,9 +76,7 @@ export class FakeBrowserWindow extends EventEmitter {
 
   getBounds = vi.fn(() => ({ ...this.bounds }))
   setBounds = vi.fn((bounds: Partial<Rectangle>) => this.moveTo({ ...this.bounds, ...bounds }))
-  getSize = vi.fn(() => [this.bounds.width, this.bounds.height])
   setSize = vi.fn((width: number, height: number) => this.moveTo({ ...this.bounds, width, height }))
-  getPosition = vi.fn(() => [this.bounds.x, this.bounds.y])
   setPosition = vi.fn((x: number, y: number) => this.moveTo({ ...this.bounds, x, y }))
 
   isVisible = vi.fn(() => this.visible && !this.minimized)
@@ -130,8 +128,6 @@ export class FakeBrowserWindow extends EventEmitter {
   setParentWindow = vi.fn()
   setIgnoreMouseEvents = vi.fn()
   setFullScreenable = vi.fn()
-  setResizable = vi.fn()
-  setSkipTaskbar = vi.fn()
   setVisibleOnAllWorkspaces = vi.fn()
   setWindowButtonVisibility = vi.fn()
 
@@ -227,7 +223,7 @@ export function createElectronHost(options: ElectronHostOptions = {}) {
     isPackaged: false as boolean,
     isReady: vi.fn(() => true),
     getPath: vi.fn((name: string) => paths[name] ?? `/home/user/${name}`),
-    getAppMetrics: vi.fn(() => []),
+    getAppMetrics: vi.fn((): Pick<ProcessMetric, 'pid'>[] => []),
     commandLine: { getSwitchValue: vi.fn((name: string) => host.switches[name] ?? '') },
   })
 
