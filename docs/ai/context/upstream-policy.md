@@ -16,13 +16,18 @@ At a sync these files keep the fork's version. Review upstream's diff of each on
 | `.agents/skills/README.md` | Holds the fork's notes on upstream skills |
 | Skills `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, `xsai` | Fork rewrites |
 | Fork-only skills: `motion-qa`, `idea`, `vault-triage`, `vault-sync` | No upstream counterpart |
-| `use-agent-browser-for-airi/SKILL.md` | Upstream's text, except for the steps that write and read the app's state. Upstream's still use `localStorage`, which the app no longer reads. Return to upstream's bytes when it corrects them |
-| `enforce-rules-for-ui-motion/references/keyframe-strips.md` | Upstream's text, plus a new `APP_USER_DATA_PATH` for each recording. Without it, the built app opens the user's real profile. Return to upstream's bytes when it sets one |
+| `use-agent-browser-for-airi/SKILL.md` | Upstream's text, except for the steps that write and read the app's state and for references to skills, references and hosts the fork removed. Upstream's steps still use `localStorage`, which the app no longer reads. Return to upstream's bytes when it corrects them and stops naming the removed ones |
+| `enforce-rules-for-ui-motion/references/keyframe-strips.md` | Upstream's text, except for references to skills, references and hosts the fork removed, plus a new `APP_USER_DATA_PATH` for each recording. Without it, the built app opens the user's real profile. Return to upstream's bytes when it sets one and stops naming the removed ones |
+| `enforce-rules-for-ai-tone/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
+| `enforce-rules-for-ui-motion/references/frame-checks.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
+| `enforce-rules-for-unocss/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed, and for upstream's own `Form` path, which is dead upstream too. Return to upstream's bytes when upstream's text stops naming them and corrects that path |
+| `stage-tamagotchi-godot-csharp/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
+| `use-vishot/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
 | Fork-only skill references: `use-agent-browser-for-airi/references/{input-file,attached-input,detached-input,native-file-chooser,verify-upload}.md`, `use-vishot/references/{airi,electron,input-file,web}.md` | Merged copies of upstream skills the fork deleted |
 | `docs/ai/context/` policy docs that upstream does not have | This ledger, `testing.md`, `upstream-watch.md`, the roadmaps, the glossary, and the domain policy docs |
 | Root `package.json` scripts, the root `vitest.config.ts`, `scripts/dev-tools/**` | The fork's check tooling |
 
-Every other policy file that exists upstream takes upstream's bytes, including every other file under `.agents/skills`. Upstream skills can therefore name retired hosts (stage-web, stage-pocket, Kirie) and upstream skills the fork merged or deleted. `.agents/skills/README.md` maps those names to fork files.
+Every other policy file that exists upstream takes upstream's bytes, including every other file under `.agents/skills`. An upstream skill outside the table can therefore still name a retired host (stage-web, stage-pocket, Kirie) in prose. `.agents/skills/README.md` maps the upstream skills the fork merged or deleted to fork files.
 
 Three upstream policy files still carry fork edits and are not yet at upstream's bytes: `DESIGN.md` (scope retargeted to the desktop app), `docs/ai/context/ui-components.md` (the `AnimatedHeight` section, the props that the fork documents for `Dialog`, `BottomDrawer`, `Avatar`, and `Collapsible`, and the last three sections), and `docs/ai/context/design-implementation.md` (rows for deleted skills removed). Revisit: move the fork content to fork files, then restore upstream's bytes.
 
@@ -149,7 +154,7 @@ Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3
 | ESLint: `ts/no-explicit-any` as an error; bans on `@better-fetch/fetch`, `awilix`, `colorjs.io`, `debug`, `localforage` | Adopt in config only | `eslint.config.ts`; lint reports them, so guidance does not repeat them. Four fork tests that prove old `localforage` records still read are exempt |
 | TypeScript skill description and routing text name date, time, and unit helpers | Adopt | Root TASK ROUTING |
 | ESLint: the root Oxlint plugin's `flat/recommended` config, with the preset's Oxlint detection off | Adopt in config only | `eslint.config.ts` |
-| Routing: `enforce-rules-for-ai-tone` for user-visible strings, and for documentation, comments, commit messages, and PR and issue text | Adopt | Root TASK ROUTING; the skill is upstream's bytes |
+| Routing: `enforce-rules-for-ai-tone` for user-visible strings, and for documentation, comments, commit messages, and PR and issue text | Adopt | Root TASK ROUTING; the fork owns the skill file for one link |
 | Routing: the Agent loop and Compact read the core-agent README; Desktop Host approval reads the stage-tamagotchi README (replaces the agent execution memory row, whose docs upstream deleted) | Adopt | Root TASK ROUTING |
 | Routing: tool exposure reads the stage-ui README; Computer Use execution reads the computer-use-mcp README; formal decisions are in `docs/ai/adr/` | Leave out | Where-to-look pointers; the root policy keeps only required reading |
 | i18n: examine each unused key that a change adds | Adopt | `packages/i18n/AGENTS.md` |
@@ -157,7 +162,7 @@ Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3
 | API: internal calls go only from API to Auth, signed through `backend-shared/internal-auth` | Adopt, condensed | `server/apps/api/AGENTS.md` |
 | computer-use-mcp: the agent collaboration policy and the terminal lane handoff are removed; update `README.md` when execution behavior changes | Adopt | `services/computer-use-mcp/AGENTS.md` |
 | i18n: pass a key to a component in a field whose name ends with `Key` | Adopt | `packages/i18n/AGENTS.md`, since the fork took the x18n key resolver |
-| Routing: `enforce-rules-for-ui-motion` for a transition, an animation, a gesture, a drag, or a resize, and for the keyframes of a pull request about motion | Adopt | Root TASK ROUTING; the skill is upstream's bytes. It uploads strips with the deleted skill `upload-github-attachment`; `.agents/skills/README.md` maps that to `gh pr edit --attach` |
+| Routing: `enforce-rules-for-ui-motion` for a transition, an animation, a gesture, a drag, or a resize, and for the keyframes of a pull request about motion | Adopt | Root TASK ROUTING; the fork owns two of its references, `frame-checks.md` and `keyframe-strips.md` |
 | DESIGN: every UI motion obeys the UI motion skill; the table of arrow icons | Adopt | `DESIGN.md` took upstream's text in the merge |
 | Rollout Feature Flags; Product Analytics, with its routing line and skill | Leave out | See Upstream rules the fork leaves out |
 | API: the body limit in the middleware summary | Leave out | `server/apps/api/AGENTS.md` has no middleware summary; the code shows the limit |
@@ -313,7 +318,7 @@ Open question, not one of the two: fork source still names upstream's PostHog pr
 4. Resolve the remaining conflicts by hand. Client stage code follows the character mind ADR's decision 14: take upstream's version, and keep fork behavior beside it.
 5. Run `pnpm install`, then `pnpm lint:prune-suppressions`. Add no suppression for fork code. Give each new package with tests a `test:run` script, and add a file that a package test reads outside its package to that package's `test:run` inputs in `turbo.json`.
 6. Review upstream's policy diff: `git diff <previous upstream commit> <new upstream commit> -- AGENTS.md '*/AGENTS.md' DESIGN.md .github/CONTRIBUTING.md .agents/skills eslint.config.ts`. Decide each new rule, add the accepted ones to the fork's guidance in agent-configuration commits, and record every decision in "Upstream rules added since the fork point".
-7. Compare the fork-owned skills with upstream's changes, and compare every other skill with upstream's bytes: `git diff <new upstream commit> HEAD -- .agents/skills`. Only fork-owned and fork-only files may differ.
+7. Compare the fork-owned skills with upstream's changes, and compare every other skill with upstream's bytes: `git diff <new upstream commit> HEAD -- .agents/skills`. Only fork-owned and fork-only files may differ. An upstream skill outside "Files the fork owns" keeps upstream's bytes even where its prose names a retired host.
 8. Add a row here for every new departure, remove the rows the sync closed, and update `upstream-watch.md`, the README's Support scope tables, and the nested guides the sync made false.
 9. After each step, run `pnpm verify --gate`, `pnpm test:run`, and `pnpm test:root`. `pnpm verify` runs only related tests, and a merge changes more than they reach. Record notable resolutions in each merge commit message.
 10. Land with `git switch main && git merge --ff-only <branch> && git push`, never through a GitHub pull request.

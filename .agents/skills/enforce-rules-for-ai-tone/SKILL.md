@@ -7,7 +7,7 @@ description: Enforce AIRI's rules against AI boilerplate in English and Chinese 
 
 Readers recognize text that a model wrote on autopilot. They skip it, and they trust the product or the change less. Each rule below names a pattern that readers take as AI-generated text.
 
-This skill covers AI boilerplate only. For grammar, word choice, sentence length, and terminology, obey [`simple-english`](../simple-english/SKILL.md). These rules describe patterns in text. Do not use them to claim that a person used AI.
+This skill covers AI boilerplate only. For grammar, word choice, sentence length, and terminology, obey the root [`AGENTS.md`](../../../AGENTS.md#unique-styles). These rules describe patterns in text. Do not use them to claim that a person used AI.
 
 ## Content
 
