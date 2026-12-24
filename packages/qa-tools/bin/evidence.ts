@@ -9,7 +9,8 @@ import { parseArgs } from 'node:util'
 import { errorMessageFrom } from '@moeru/std'
 import { array, number, object, parse, safeParse, string } from 'valibot'
 
-import { changedFiles, git, gitCommonDir, isAncestor, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
+import { changedFiles, git, isAncestor, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
+import { verifyHistoryDir } from '../../../scripts/dev-tools/verify-history'
 import { changeNeeds, changesRenderLoop, evidenceRows, formatStatusRows, readBody, verifyAtHead, VerifyRunSchema } from '../src/evidence/pr-evidence'
 import { TRACK_REPO } from '../src/track/pr-comment'
 
@@ -26,7 +27,7 @@ class UsageError extends Error {}
 const repoRoot = resolve(import.meta.dirname, '..', '..', '..')
 
 function readVerifyLines(): VerifyRunLine[] {
-  const dir = env.AIRI_VERIFY_HISTORY_DIR ?? join(gitCommonDir(repoRoot), 'airi-verify')
+  const dir = verifyHistoryDir(repoRoot, env)
   return ['runs.1.jsonl', 'runs.jsonl'].flatMap((name) => {
     const path = join(dir, name)
     if (!existsSync(path))
