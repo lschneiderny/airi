@@ -119,7 +119,8 @@ deterministic motion algorithms for reusable character motion drivers.
   `arrivalTolerance` input lets a stop that lands within a fraction of a step count as arrived.
 - `./acting`: the acting contract that settings stores and stage routing read without loading the motion library: the
   act labels a host offers (`LIBRARY_ACT_LABELS`), the director clip ids that name them, and the per-model
-  `LibraryStyle` with `clampStyle`.
+  `LibraryStyle` with `clampStyle`. Settings stores keep a map of styles by model id through
+  `sanitizeLibraryStyles`, read it with `libraryStyleOf` and change it with `nextLibraryStyles`.
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
   motion, planted world foot anchors, body channels, and arm swing.
