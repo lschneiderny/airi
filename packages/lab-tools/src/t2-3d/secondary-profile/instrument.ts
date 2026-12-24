@@ -1,6 +1,10 @@
 import type { SecondaryRig } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
+import type { SolverMethod } from '../solver-internals'
+
 import { SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+import { assertSolverInternals, SOLVER_METHODS, solverInternals } from '../solver-internals'
 
 /** What the solver spends an update on, by the method that does it. */
 export type StageCategory = 'collision search' | 'collision resolution' | 'integration' | 'constraints' | 'inputs' | 'output' | 'remaining'
@@ -14,13 +18,6 @@ export interface StageSpec {
   readonly pass?: 'joints' | 'lengths' | 'record'
   readonly description: string
 }
-
-/**
- * The solver methods the profiler times. Each is a method of the shipped `SecondarySolver` that the solver calls through
- * `this`, so a wrapper set on one instance shadows it there and nowhere else.
- */
-export const SOLVER_METHODS = ['step', 'findCandidates', 'findContacts', 'keepContactSides', 'substep', 'interpolateColliders', 'solveSegments', 'solveLinks', 'solveBends', 'solveTethers', 'solveCollisions', 'solveContacts'] as const
-export type SolverMethod = typeof SOLVER_METHODS[number]
 
 /**
  * Exclusive stages: each one's time leaves out the stages it calls, so the stages of an update sum to its whole `step`.
@@ -42,40 +39,6 @@ export const STAGES: readonly StageSpec[] = [
   { id: 'output.record', category: 'output', method: 'solveSegments', pass: 'record', description: 'Once per update: each bone\'s swing.' },
   { id: 'remaining', category: 'remaining', method: 'step', description: 'The rest of `step`: carry arithmetic, the first update\'s reset, remembering the inputs, and the substep loop.' },
 ]
-
-/** Fields of the solver this lab tool reads although the solver keeps them private. */
-interface SolverInternals {
-  gravity: [number, number, number]
-  contactCount: number
-  contactPairs: Int32Array
-  activeCount: Int32Array
-}
-
-// NOTICE:
-// Reads private solver state and times private methods by name, so the shipped solver carries no hook.
-// Root cause: the solver exposes no stage timings or work counts.
-// Source: motion-driver-humanoid secondary-solver/solver.ts; `assertSolverShape` fails on a rename.
-// Removal condition: the solver gains a zero-cost public diagnostics view.
-export function internals(solver: SecondarySolver): SolverInternals {
-  return solver as unknown as SolverInternals
-}
-
-/** Throws unless every timed method and read field exists on the solver, so a rename fails here and not silently. */
-export function assertSolverShape(solver: SecondarySolver): void {
-  const proto = Object.getPrototypeOf(solver) as Record<string, unknown>
-  const missing = SOLVER_METHODS.filter(name => typeof proto[name] !== 'function')
-  const view = internals(solver)
-  if (!Array.isArray(view.gravity))
-    missing.push('gravity' as SolverMethod)
-  if (typeof view.contactCount !== 'number')
-    missing.push('contactCount' as SolverMethod)
-  if (!(view.contactPairs instanceof Int32Array))
-    missing.push('contactPairs' as SolverMethod)
-  if (!(view.activeCount instanceof Int32Array))
-    missing.push('activeCount' as SolverMethod)
-  if (missing.length)
-    throw new Error(`the secondary solver no longer has ${missing.join(', ')}; update the profiler's stage table`)
-}
 
 export type Clock = () => number
 
@@ -103,7 +66,7 @@ const STAGE_OF_PASS = new Map(STAGES.flatMap((stage, index) => stage.pass ? [[st
  * stages it calls and nothing is counted twice. The wrappers pass arguments and results through unchanged.
  */
 export function instrumentSolver(solver: SecondarySolver, clock: Clock = () => performance.now()): SolverProfile {
-  assertSolverShape(solver)
+  assertSolverInternals(solver, 'the profiler\'s stage table')
   const proto = Object.getPrototypeOf(solver) as Record<SolverMethod, (...args: unknown[]) => unknown>
   const updates: StageUpdate[] = []
   const clockReads: number[] = []
@@ -228,8 +191,8 @@ export async function captureSolver<T>(run: () => Promise<T>, digest: (solver: S
     if (solver)
       throw new Error('a second secondary solver stepped during the capture; the profiler follows one')
     solver = instance
-    assertSolverShape(instance)
-    gravity = [...internals(instance).gravity]
+    assertSolverInternals(instance, 'the profiler\'s stage table')
+    gravity = [...solverInternals(instance).gravity]
     compliance = Float64Array.from(instance.rig.segments.restoreCompliance)
     if (options.instrument)
       profile = instrumentSolver(instance)

@@ -17,9 +17,10 @@ import { Motion3dUsageError, RUN_RECIPE_OPTIONS, runRecipeArguments, runRecipeFr
 import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
 import { readMMDSecondaryRig } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
 
-import { captureSolver, SOLVER_METHODS } from '../secondary-profile/instrument'
+import { captureSolver } from '../secondary-profile/instrument'
 import { countWork, inputDigest, outputDigest, replayCapture } from '../secondary-profile/replay'
 import { buildProfileReport, particleGroups, rawTimings } from '../secondary-profile/report'
+import { SOLVER_METHODS } from '../solver-internals'
 
 export const usage = 'Usage: lab:motion3d secondary-profile --model <pmx> --scenario <id> [--seed <n>] [--seconds <s>] [--warmup <s>] [<recipe knobs>] [--repeats <n>] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-profile/report.json'

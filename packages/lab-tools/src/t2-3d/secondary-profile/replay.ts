@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 
 import { SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
-import { instrumentSolver, internals, writeInputs } from './instrument'
+import { solverInternals } from '../solver-internals'
+import { instrumentSolver, writeInputs } from './instrument'
 
 function bytes(values: Float64Array | Int32Array): Uint8Array {
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength)
@@ -114,7 +115,7 @@ export interface WorkCounts {
 /** Replays the capture untimed and reads each update's work counts. Also returns its output digests, to check them. */
 export function countWork(capture: SolverCapture): { counts: WorkCounts[], outputs: string[] } {
   const solver = new SecondarySolver(capture.rig, { gravity: [...capture.gravity] })
-  const view = internals(solver)
+  const view = solverInternals(solver)
   const { samples, inverseMass } = capture.rig
   const counts: WorkCounts[] = []
   const outputs: string[] = []
