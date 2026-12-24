@@ -12,14 +12,16 @@ const window = vi.hoisted(() => ({
   webContents: { focus: vi.fn() },
 }))
 
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => '' } },
-  screen: {
-    getCursorScreenPoint: vi.fn(() => ({ x: 2200, y: 100 })),
-    getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 1920, y: 0, width: 1600, height: 1000 } })),
-    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1920, height: 1055 } })),
-  },
-}))
+vi.mock('electron', async () => {
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost({
+    displays: [
+      { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 25, width: 1920, height: 1055 } },
+      { bounds: { x: 1920, y: 0, width: 1600, height: 1000 }, workArea: { x: 1920, y: 0, width: 1600, height: 1000 } },
+    ],
+  })
+  host.screen.getCursorScreenPoint.mockReturnValue({ x: 2200, y: 100 })
+  return host
+})
 
 // Window creation and its services are outside this display-selection test.
 vi.mock('../../libs/electron/window-manager', () => ({

@@ -17,9 +17,11 @@ const mocks = await vi.hoisted(async () => {
   }
   return { image, Tray, menus: [] as MenuItemConstructorOptions[][], EventEmitter }
 })
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
-  ipcMain: {},
+vi.mock('electron', async () => ({
+  ...(await import('../libs/electron/testing/electron-host')).createElectronHost({
+    switches: { 'ozone-platform': 'x11' },
+    displays: [{ bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 801 } }],
+  }),
   Menu: {
     buildFromTemplate: (menu: MenuItemConstructorOptions[]) => {
       mocks.menus.push(menu)
@@ -28,10 +30,6 @@ vi.mock('electron', () => ({
   },
   Tray: mocks.Tray,
   nativeImage: { createFromPath: () => mocks.image },
-  screen: {
-    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 801 } }),
-    getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 801 } }],
-  },
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
 vi.mock('../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
