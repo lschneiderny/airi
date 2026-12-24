@@ -2,7 +2,7 @@ import type { RegistrySource } from './storage-writes'
 
 import { describe, expect, it } from 'vitest'
 
-import { checkStorageWrites, findStorageWrites, readStateRegistry } from './storage-writes'
+import { checkStorageWrites, findStorageWrites, readStateRegistry, storageWritesScanned } from './storage-writes'
 
 const file = 'packages/stage-ui/src/stores/example.ts'
 
@@ -367,5 +367,12 @@ describe('client databases', () => {
 
     expect(problems(`const settingKey = defineProfileSettingFamily('example', {})\nsetProfileSettingValue(settingKey(name), 1)`)).toEqual([])
     expect(problems(`localStorage.setItem(\`settings/example/\${name}\`, '1')`)[0]).toContain('which has no localStorage location')
+  })
+})
+
+describe('storageWritesScanned', () => {
+  it('takes renderer sources and leaves main-process files out', () => {
+    expect(storageWritesScanned.test('apps/stage-tamagotchi/src/renderer/pages/chat.vue')).toBe(true)
+    expect(storageWritesScanned.test('apps/stage-tamagotchi/src/main/index.ts')).toBe(false)
   })
 })

@@ -40,6 +40,12 @@ export interface StorageWriteSite {
 /** Reads a repository file by its repository path, or returns `undefined` when it does not exist. */
 export type ReadRepositoryFile = (path: string) => string | undefined
 
+/**
+ * The renderer sources the storage write scan reads. `pnpm verify` runs the scan when one of them changes
+ * (`fileGuards` in `verify-plan.ts`), also for the files the scan then leaves out, such as tests and stories.
+ */
+export const storageWritesScanned = /^(?:packages\/[^/]+\/src|apps\/stage-tamagotchi\/src\/renderer)\/.+\.(?:ts|vue)$/
+
 /** Composables that store under their first argument, with the area they store in. */
 const keyedHooks = new Map<string, StorageArea>([
   ['useLocalStorage', 'localStorage'],
