@@ -625,7 +625,8 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   }
   await mkdir(options.out, { recursive: true })
 
-  // Spawned on the first drawn frame, which needs the bodies to size the video.
+  // Spawned on the first drawn frame, which needs the bodies to size the video. An object, because TypeScript keeps a
+  // `let` that only the closure assigns narrowed to null after `runOnce`.
   const video: { encoder: RawFrameEncoder | null } = { encoder: null }
   let render: ((frame: LibraryTrialFrame, runs: BodyRun[], index: number) => Promise<void>) | undefined
   if (options.video) {
