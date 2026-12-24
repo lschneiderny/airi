@@ -1,4 +1,4 @@
-import type { MotionQaCommandInput, MotionQaCommandName } from '@proj-airi/stage-shared/motion-scenario'
+import type { MotionQaCommandInput, MotionQaCommandName, MotionQaResponse } from '@proj-airi/stage-shared/motion-scenario'
 
 import { buildEmotionTrial, claimMotionQaHandlers, createMotionQaContext, createMotionQaDispatcher, motionQaCommands, MotionQaCommandSchema } from '@proj-airi/stage-shared/motion-scenario'
 import { safeParse } from 'valibot'
@@ -44,6 +44,11 @@ interface InvokeBody { invokeId: string, content: unknown }
  * Answers every command on its own contract, as the stage's handlers do: listens on the contract's send event and
  * replies on its receive event for that invoke. Returns the inputs each command received.
  */
+// NOTICE:
+// The reply mirrors eventa's invoke protocol: the caller listens on `<receive id>-<invokeId>` for `{ invokeId, content }`.
+// qa-tools does not depend on eventa, so this test cannot register a handler with `defineInvokeHandler`.
+// Source: `defineInvokeHandler` and `defineInvoke` in node_modules/@moeru/eventa/dist (version 1.0.3).
+// Remove when qa-tools depends on eventa or the motion-scenario entry offers a way to register a handler.
 function answerAll(resultOf: (name: MotionQaCommandName) => unknown) {
   const release = claimMotionQaHandlers()
   if (!release)
@@ -68,14 +73,17 @@ function commandOf(name: MotionQaCommandName) {
   return input === undefined ? { name } : { name, input }
 }
 
-async function dispatch(command: unknown) {
+async function dispatch(command: unknown): Promise<MotionQaResponse> {
   return JSON.parse(await createMotionQaDispatcher()(JSON.stringify(command)))
 }
 
 describe('motionQaCommands', () => {
-  it('keeps each command on its wire tag', () => {
-    const sendIds = Object.fromEntries(Object.entries(motionQaCommands).map(([name, entry]) => [name, entry.eventa.sendEvent.id]))
-    expect(sendIds).toEqual(Object.fromEntries(Object.entries(tags).map(([name, tag]) => [name, `${tag}-send`])))
+  it('names exactly the 11 commands', () => {
+    expect(Object.keys(motionQaCommands)).toEqual(names)
+  })
+
+  it.each(names)('keeps %s on its wire tag', (name) => {
+    expect(motionQaCommands[name].eventa.sendEvent.id).toBe(`${tags[name]}-send`)
   })
 
   it.each(names)('routes a valid %s command to its contract and returns the result its schema accepts', async (name) => {
@@ -93,6 +101,6 @@ describe('motionQaCommands', () => {
     answerAll(() => outside)
     const reply = await dispatch(commandOf(name))
     expect(reply).toMatchObject({ ok: false, error: expect.stringContaining(`The ${name} handler returned a result outside the contract`) })
-    expect(reply.issues.map((issue: { message: string }) => issue.message)).toEqual(expected.issues?.map(issue => issue.message))
+    expect(reply.ok ? [] : reply.issues?.map(issue => issue.message)).toEqual(expected.issues?.map(issue => issue.message))
   })
 })
