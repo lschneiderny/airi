@@ -130,7 +130,10 @@ describe('the release pnpm steps', () => {
   const workspaceDirs = ['apps', 'packages'].flatMap(group => readdirSync(join(repoRoot, group)).map(entry => `${group}/${entry}`)).filter(dir => existsSync(join(repoRoot, dir, 'package.json')))
   const workspaceDir = (name: string) => workspaceDirs.find(dir => manifest(dir).name === name) ?? `(no package ${name})`
 
-  /** What `pnpm <args>` names that its package lacks: a script, or the binary `exec` runs. Follows `-- pnpm ...`. */
+  /**
+   * What `pnpm <args>` names that its package lacks: a script, the binary `exec` runs, or the script file of a `tsx`
+   * exec (its first operand), relative to the directory pnpm runs the step in. Follows `-- pnpm ...`.
+   */
   function missing(args: readonly string[]): string[] {
     const dir = args[0] === '-F' ? workspaceDir(args[1]) : '.'
     const rest = args[0] === '-F' ? args.slice(2) : args
@@ -140,13 +143,19 @@ describe('the release pnpm steps', () => {
     const [verb, name] = rest
     const separator = rest.indexOf('--')
     const nested = separator !== -1 && rest[separator + 1] === 'pnpm' ? missing(rest.slice(separator + 2)) : []
-    if (verb === 'exec')
-      return [...(name in dependencies || name in devDependencies ? [] : [`${dir}: exec ${name}`]), ...nested]
+    if (verb === 'exec') {
+      const file = name === 'tsx' ? rest.slice(2, separator === -1 ? undefined : separator).find(arg => !arg.startsWith('-')) : undefined
+      return [
+        ...(name in dependencies || name in devDependencies ? [] : [`${dir}: exec ${name}`]),
+        ...(file === undefined || existsSync(join(repoRoot, dir, file)) ? [] : [`${dir}: file ${file}`]),
+        ...nested,
+      ]
+    }
     const script = verb === 'run' ? name : verb
     return [...(script in scripts ? [] : [`${dir}: script ${script}`]), ...nested]
   }
 
-  it('name scripts and binaries that exist in the package they run in', () => {
+  it('name scripts, binaries and files that exist in the package they run in', () => {
     const steps: ReleaseStep[] = (['linux', 'darwin'] as const).flatMap(platform => [
       ...releaseChecks(platform),
       ...releaseBuildSteps({ platform, target: releaseTarget(platform, 'x64')!, version: '2026.12.0', godot: 'godot', root: repoRoot }),
@@ -160,5 +169,9 @@ describe('the release pnpm steps', () => {
   it('reports a script that does not exist', () => {
     expect(missing(['slots'])).toEqual(['.: script slots'])
     expect(missing(['-F', '@proj-airi/stage-tamagotchi', 'exec', 'no-such-binary'])).toEqual(['apps/stage-tamagotchi: exec no-such-binary'])
+  })
+
+  it('reports a script that a tsx exec step runs and that does not exist', () => {
+    expect(missing(['exec', 'tsx', 'scripts/dev-tools/no-such-check.ts'])).toEqual(['.: file scripts/dev-tools/no-such-check.ts'])
   })
 })
