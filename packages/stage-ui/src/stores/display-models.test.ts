@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DisplayModelFormat, useDisplayModelsStore } from './display-models'
 
 const records = vi.hoisted(() => new Map<string, unknown>())
+// Each mocked module adds its name when it is imported. A module is imported once for the whole file, so only one test
+// reads this log.
+const importedModules = vi.hoisted(() => [] as string[])
 const listDeviceKeys = vi.hoisted(() => vi.fn(() => [...records.keys()]))
 
 // Node has no IndexedDB. The `device` mount reads and writes `records` instead.
@@ -31,13 +34,33 @@ vi.mock('../database/storage', async (importOriginal) => {
   })
   return { ...await importOriginal<typeof import('../database/storage')>(), storage }
 })
-vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-zip-loader', () => ({}))
-vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-opfs-registration', () => ({}))
-vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-preview', () => ({ loadLive2DModelPreview: async () => 'live2d-preview' }))
-vi.mock('@proj-airi/stage-ui-three/utils/vrm-preview', () => ({ loadVrmModelPreview: async () => 'vrm-preview' }))
-vi.mock('@proj-airi/stage-ui-spine/utils/spine-preview', () => ({ loadSpineModelPreview: async () => 'spine-preview' }))
-vi.mock('@proj-airi/stage-ui-tachie/utils/tachie-preview', () => ({ loadTachieModelPreview: async () => 'tachie-preview' }))
-vi.mock('@proj-airi/stage-ui-mmd/utils/mmd-preview', () => ({ loadMMDModelPreview: async () => 'mmd-preview' }))
+vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-zip-loader', () => {
+  importedModules.push('live2d-zip-loader')
+  return {}
+})
+vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-opfs-registration', () => {
+  importedModules.push('live2d-opfs-registration')
+  return {}
+})
+vi.mock('@proj-airi/stage-ui-live2d/utils/live2d-preview', () => {
+  importedModules.push('live2d-preview')
+  return { loadLive2DModelPreview: async () => 'live2d-preview' }
+})
+vi.mock('@proj-airi/stage-ui-three/utils/vrm-preview', () => {
+  importedModules.push('vrm-preview')
+  return { loadVrmModelPreview: async () => 'vrm-preview' }
+})
+vi.mock('@proj-airi/stage-ui-spine/utils/spine-preview', () => {
+  throw new Error('Spine preview chunk is missing')
+})
+vi.mock('@proj-airi/stage-ui-tachie/utils/tachie-preview', () => {
+  importedModules.push('tachie-preview')
+  return { loadTachieModelPreview: async () => 'tachie-preview' }
+})
+vi.mock('@proj-airi/stage-ui-mmd/utils/mmd-preview', () => {
+  importedModules.push('mmd-preview')
+  return { loadMMDModelPreview: async () => 'mmd-preview' }
+})
 
 describe('display models store', () => {
   // Model removal deletes the model's expression documents, which these tests keep in memory.
@@ -77,12 +100,35 @@ describe('display models store', () => {
     expect(resolved).toEqual(model)
   })
 
-  it('waits for the preview modules when a model is imported before startup finished initializing them', async () => {
+  // https://github.com/lschneiderny/airi/issues/619
+  it('registers the Live2D loaders before the first preview and imports each preview module on first use', async () => {
     const store = useDisplayModelsStore()
 
-    const model = await store.addDisplayModel(DisplayModelFormat.Live2dZip, new File(['model'], 'model.zip'))
+    // Startup has not called initialize() yet, so the import itself must register the loaders.
+    const live2d = await store.addDisplayModel(DisplayModelFormat.Live2dZip, new File(['model'], 'model.zip'))
+    expect(live2d.previewImage).toBe('live2d-preview')
+    expect(importedModules).toEqual(['live2d-zip-loader', 'live2d-opfs-registration', 'live2d-preview'])
 
-    expect(model.previewImage).toBe('live2d-preview')
+    const vrm = await store.addDisplayModel(DisplayModelFormat.VRM, new File(['model'], 'model.vrm'))
+    expect(vrm.previewImage).toBe('vrm-preview')
+    expect(importedModules.slice(3)).toEqual(['vrm-preview'])
+
+    const mmd = await store.addDisplayModel(DisplayModelFormat.PMXZip, new File(['model'], 'model.zip'))
+    expect(mmd.previewImage).toBe('mmd-preview')
+    expect(importedModules.slice(3)).toEqual(['vrm-preview', 'mmd-preview'])
+  })
+
+  it('stores a Spine model without a thumbnail when its preview module does not load', async () => {
+    const store = useDisplayModelsStore()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const model = await store.addDisplayModel(DisplayModelFormat.SpineZip, new File(['model'], 'model.zip'))
+
+    expect(logged).toHaveBeenCalledOnce()
+    logged.mockRestore()
+    expect(model.previewImage).toBeUndefined()
+    expect(store.displayModels).toContainEqual(model)
+    expect(records.size).toBe(1)
   })
 
   it('reports a model that is removed from this device as deleted', async () => {
