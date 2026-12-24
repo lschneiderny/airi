@@ -19,13 +19,14 @@ export type CostCommand
 
 /** Reads the arguments after `perf:cost`. `help` asks for the usage text and `usage` is a bare call; both print it. */
 export function parseCostCommand(argv: readonly string[]): CostCommand {
-  let parsed
-  try {
-    parsed = parseArgs({ args: [...argv], options: { base: { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true })
-  }
-  catch (error) {
-    throw new CostUsageError(errorMessageFrom(error) ?? 'invalid arguments')
-  }
+  const parsed = (() => {
+    try {
+      return parseArgs({ args: [...argv], options: { base: { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true })
+    }
+    catch (error) {
+      throw new CostUsageError(errorMessageFrom(error) ?? 'invalid arguments')
+    }
+  })()
   const { values, positionals: [command, ...rest] } = parsed
   if (values.help)
     return { kind: 'help' }
@@ -48,7 +49,7 @@ export interface CostLockWait {
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<void>
   readonly note: (text: string) => void
-  /** How long a live holder may keep the lock before the wait gives up; 15 minutes unless a caller says otherwise. */
+  /** How long to wait while live holders keep the lock, from the first try; 15 minutes unless a caller says otherwise. */
   readonly waitMs?: number
 }
 
@@ -71,6 +72,7 @@ export async function waitForCostLock({ path, pid, pidAlive, now, sleep, note, w
   }
 }
 
+/** The reason on the worktree lock, which marks the base checkout as the one perf:cost created and may force-check-out. */
 const BASE_LOCK_REASON = 'perf cost check base'
 
 export interface BaseCheckoutPreparation {
