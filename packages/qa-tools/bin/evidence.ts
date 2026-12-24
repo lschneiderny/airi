@@ -2,7 +2,7 @@ import type { MotionAffected, VerifyRunLine } from '../src/evidence/pr-evidence'
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { argv, env, exit, stderr, stdout } from 'node:process'
 import { parseArgs } from 'node:util'
 
@@ -10,7 +10,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { array, number, object, parse, safeParse, string } from 'valibot'
 
 import { changedFiles, git, isAncestor, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
-import { verifyHistoryDir } from '../../../scripts/dev-tools/verify-history'
+import { readVerifyHistory, verifyHistoryDir } from '../../../scripts/dev-tools/verify-history'
 import { changeNeeds, changesRenderLoop, evidenceRows, formatStatusRows, readBody, verifyAtHead, VerifyRunSchema } from '../src/evidence/pr-evidence'
 import { TRACK_REPO } from '../src/track/pr-comment'
 
@@ -26,24 +26,15 @@ class UsageError extends Error {}
 
 const repoRoot = resolve(import.meta.dirname, '..', '..', '..')
 
+/**
+ * Verify's history lines that `VerifyRunSchema` accepts, a wider set than the guard of `pnpm verify --stats`; the rest
+ * are dropped. A history file that `existsSync` does not see is skipped, also when its folder cannot be reached.
+ */
 function readVerifyLines(): VerifyRunLine[] {
-  const dir = verifyHistoryDir(repoRoot, env)
-  return ['runs.1.jsonl', 'runs.jsonl'].flatMap((name) => {
-    const path = join(dir, name)
-    if (!existsSync(path))
-      return []
-    return readFileSync(path, 'utf8').split('\n').flatMap((line) => {
-      if (!line.trim())
-        return []
-      try {
-        const result = safeParse(VerifyRunSchema, JSON.parse(line))
-        return result.success ? [result.output] : []
-      }
-      catch {
-        // A torn last line from a run that was killed mid-write; the history keeps going.
-        return []
-      }
-    })
+  const read = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : undefined
+  return readVerifyHistory(verifyHistoryDir(repoRoot, env), read).values.flatMap((value) => {
+    const result = safeParse(VerifyRunSchema, value)
+    return result.success ? [result.output] : []
   })
 }
 

@@ -130,33 +130,54 @@ export interface VerifyStats {
   slowest: VerifyRun[]
 }
 
-export function readVerifyStats(dir: string, since = 0): VerifyStats {
-  const runs: VerifyRun[] = []
-  let malformed = 0
+/** Verify's rule for a history file: a missing one has no lines, and any other read error stops the reader. */
+function readUnlessMissing(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  }
+  catch (error) {
+    if (missing(error))
+      return undefined
+    throw error
+  }
+}
+
+/**
+ * Every line of the history, oldest generation first, parsed but not checked: each caller holds the lines to its own
+ * guard. `read` returns a file's text, or `undefined` to skip the file; callers keep their own rule for which files to
+ * skip. Blank lines are skipped. `torn` counts lines that are not JSON, such as the last line of a run that was killed
+ * mid-write; the history keeps going after them.
+ */
+export function readVerifyHistory(dir: string, read: (path: string) => string | undefined = readUnlessMissing): { values: unknown[], torn: number } {
+  const values: unknown[] = []
+  let torn = 0
   for (const name of ['runs.1.jsonl', 'runs.jsonl']) {
-    let text: string
-    try {
-      text = readFileSync(join(dir, name), 'utf8')
-    }
-    catch (error) {
-      if (missing(error))
-        continue
-      throw error
-    }
+    const text = read(join(dir, name))
+    if (text === undefined)
+      continue
     for (const line of text.split('\n').filter(line => line.trim())) {
-      let value: unknown
       try {
-        value = JSON.parse(line)
+        values.push(JSON.parse(line))
       }
       catch (error) {
         if (!(error instanceof SyntaxError))
           throw error
+        torn++
       }
-      if (!isRun(value))
-        malformed++
-      else if (value.ts >= since)
-        runs.push(value)
     }
+  }
+  return { values, torn }
+}
+
+export function readVerifyStats(dir: string, since = 0): VerifyStats {
+  const { values, torn } = readVerifyHistory(dir)
+  const runs: VerifyRun[] = []
+  let malformed = torn
+  for (const value of values) {
+    if (!isRun(value))
+      malformed++
+    else if (value.ts >= since)
+      runs.push(value)
   }
   const stats: VerifyStats = { malformed, steps: {}, modes: {}, slowest: [] }
   for (const step of ['typecheck', 'lint', 'test'] as const) {

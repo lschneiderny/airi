@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { git } from './lib/git'
-import { appendVerifyRun, readVerifyStats, verifyHistoryDir } from './verify-history'
+import { appendVerifyRun, readVerifyHistory, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { parseVerifyArgs } from './verify-plan'
 
 const run: VerifyRun = {
@@ -110,6 +110,42 @@ describe('verify history', () => {
     writeFileSync(path, '')
     expect(() => appendVerifyRun(path, run)).not.toThrow()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('verify: history write failed'))
+  })
+})
+
+describe('readVerifyHistory', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'verify-history-'))
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reads the rotated generation before the current one and skips blank lines', () => {
+    writeFileSync(join(dir, 'runs.1.jsonl'), '{"line":1}\n\n{"line":2}\n')
+    writeFileSync(join(dir, 'runs.jsonl'), '  \n{"line":3}\nnull\n')
+    expect(readVerifyHistory(dir)).toEqual({ values: [{ line: 1 }, { line: 2 }, { line: 3 }, null], torn: 0 })
+  })
+
+  it('counts a line that is not JSON as torn and keeps reading', () => {
+    writeFileSync(join(dir, 'runs.jsonl'), '{"line":1}\n{"ts":12,"worktree"\n{"line":2}\n')
+    expect(readVerifyHistory(dir)).toEqual({ values: [{ line: 1 }, { line: 2 }], torn: 1 })
+  })
+
+  it('reads a missing directory as an empty history', () => {
+    expect(readVerifyHistory(join(dir, 'missing'))).toEqual({ values: [], torn: 0 })
+  })
+
+  it('skips a file that the caller\'s read returns no text for', () => {
+    const files = new Map([[join('/home/user/history', 'runs.jsonl'), '{"line":2}\n']])
+    expect(readVerifyHistory('/home/user/history', path => files.get(path))).toEqual({ values: [{ line: 2 }], torn: 0 })
+  })
+
+  it('throws a read error other than a missing file by default', () => {
+    const file = join(dir, 'file')
+    writeFileSync(file, '')
+    expect(() => readVerifyHistory(file)).toThrow(/ENOTDIR/)
   })
 })
 
