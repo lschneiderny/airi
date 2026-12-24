@@ -12,6 +12,14 @@ VueUse-like composables and helpers shared across AIRI Electron apps.
 
 For IPC contract definitions, use `@proj-airi/electron-eventa`.
 
+`followElectronMainState(context, changed, apply)` follows state that the main process holds. It subscribes to
+`changed` when called and applies each event that has a body. `read(get)` asks main once: its answer applies only when
+no `changed` event with a body arrived and `stop` was not called, because Eventa can deliver a change event before an
+answer that main computed earlier. Main must emit `changed` for every change of the state that `get` answers with,
+because such an event also drops an answer that main computed after it. The caller stops it: a component site
+registers `stop` with its scope, and a site that lives as long as the renderer never calls it. A failed read rejects
+the promise that `read` returns, and the caller handles it; the helper catches nothing.
+
 `useElectronAllDisplays` starts empty, refreshes every 5 seconds, and refreshes at once when the host capabilities change. It keeps the last completed display snapshot while
 the next IPC response is pending, so a refresh never appears to consumers as a temporary display removal.
 
