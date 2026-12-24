@@ -7,6 +7,7 @@ import { setTimeout } from 'node:timers/promises'
 import { errorMessageFrom } from '@moeru/std'
 
 import { AppSessionCore } from '../session/app-session'
+import { captureFailureEvidence } from '../session/run-evidence'
 import { desktopStageTargetPattern, stageTargetPattern } from '../t3/launch'
 import { captureStagePng } from '../t3/screenshot'
 import { checkHostMode } from './host-mode'
@@ -52,16 +53,10 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
   catch (error) {
     interruptedRun = signal.aborted
     failure = errorMessageFrom(error) ?? 'unknown smoke failure'
-    const stage = session.stage
-    if (stage && !signal.aborted) {
-      try {
-        await captureStagePng(stage, run.path('stage.png'), 5_000)
-        screenshot = run.path('stage.png')
-      }
-      catch (captureError) {
-        details.captureError = errorMessageFrom(captureError)
-      }
-    }
+    const evidence = await captureFailureEvidence(session, run.path('stage.png'), signal)
+    screenshot = evidence.screenshot ?? screenshot
+    if (evidence.captureError !== undefined)
+      details.captureError = evidence.captureError
   }
   finally {
     try {

@@ -25,7 +25,7 @@ export function planScreenshots(screenshotsAt: readonly number[]): PlannedScreen
 }
 
 /** Captures the stage page as PNG into `file`. Bounded by `timeoutMs`. */
-export async function captureStagePng(stage: CdpClient, file: string, timeoutMs = 30_000): Promise<void> {
+export async function captureStagePng(stage: Pick<CdpClient, 'send'>, file: string, timeoutMs = 30_000): Promise<void> {
   const response = await stage.send('Page.captureScreenshot', { format: 'png' }, timeoutMs)
   const data = response.result && typeof response.result === 'object' ? (response.result as { data?: unknown }).data : undefined
   if (typeof data !== 'string' || data.length === 0)
