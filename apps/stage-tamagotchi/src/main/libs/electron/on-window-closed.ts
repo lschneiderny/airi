@@ -1,3 +1,5 @@
+import { onAppBeforeQuit } from '../bootkit/lifecycle'
+
 /** The one member of a `BrowserWindow` that the close scope uses, so a test double can stay small. */
 interface ClosableWindow {
   once: (event: 'closed', listener: () => void) => unknown
@@ -39,6 +41,21 @@ export function onWindowClosed(window: ClosableWindow, callback: () => void): ()
     if (index !== -1)
       registered.splice(index, 1)
   }
+}
+
+/**
+ * Runs `dispose` when the app starts to quit while `window` is open, and again when `window` closes. The close also
+ * removes the quit hook, so a closed window holds nothing in the quit list.
+ *
+ * `dispose` must tolerate a second call: a normal quit runs it at `before-quit` and again when Electron closes the
+ * window.
+ */
+export function onWindowClosedOrAppQuit(window: ClosableWindow, dispose: () => void): void {
+  const offBeforeQuit = onAppBeforeQuit(dispose)
+  onWindowClosed(window, () => {
+    dispose()
+    offBeforeQuit()
+  })
 }
 
 function runAll(callbacks: Array<() => void>): void {

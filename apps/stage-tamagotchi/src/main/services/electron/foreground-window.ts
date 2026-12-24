@@ -16,7 +16,7 @@ import { isLinux, isMacOS, isWindows } from 'std-env'
 
 import { electron } from '../../../shared/eventa'
 import { onAppBeforeQuit } from '../../libs/bootkit/lifecycle'
-import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { onWindowClosed, onWindowClosedOrAppQuit } from '../../libs/electron/on-window-closed'
 import { createDarwinSampler, TITLE_MAX_UNITS as DARWIN_TITLE_MAX_UNITS, loadDarwinBinding } from './foreground-window-darwin'
 import { createLinuxForegroundVerifier, createLinuxSampler } from './foreground-window-linux'
 import { createWin32Sampler, loadWin32Binding, TITLE_MAX_UNITS as WIN32_TITLE_MAX_UNITS } from './foreground-window-win32'
@@ -147,10 +147,9 @@ export function createForegroundWindowService(params: {
   if (onFocus)
     params.window.on('focus', onFocus)
 
-  const offBeforeQuit = onAppBeforeQuit(offSample)
+  onWindowClosedOrAppQuit(params.window, offSample)
+  // The focus listener lives on the window and holds nothing a quit must release, so only the close removes it.
   onWindowClosed(params.window, () => {
-    offSample()
-    offBeforeQuit()
     if (onFocus)
       params.window.off('focus', onFocus)
   })
