@@ -5,8 +5,9 @@ import type { HeadExcursions, RigScreenProfile } from './screen-motion'
 
 import { readLive2DRigProfile } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion/rig-profile'
 
+import { T2SetupError } from './errors'
 import { startCubismFramework } from './runner'
-import { headExcursions } from './screen-motion'
+import { headExcursions, measureRigScreenProfile } from './screen-motion'
 
 /** Seconds of physics at rest before a control records. */
 const settleSeconds = 3
@@ -158,6 +159,29 @@ export function runHeadControls(runtime: T2Runtime, profile: RigScreenProfile, h
     }
   })
   return headCoverage(profile.headAnchor, controls)
+}
+
+/** A rig's screen profile and its head coverage; without a profile, the setup error that refused the rig. */
+export type HeadMeasure
+  = | { profile: RigScreenProfile, coverage: HeadCoverage }
+    | { profile: undefined, coverage: HeadCoverage, setupError: T2SetupError }
+
+/**
+ * Measures the rig's screen profile and runs the head controls on it. A profile that throws `T2SetupError` becomes a
+ * coverage gap with no controls, and the error comes back with it: each caller decides whether the run goes on without
+ * head measures. Any other error is thrown.
+ */
+export function measureHeadCoverage(runtime: T2Runtime, hz: number): HeadMeasure {
+  let profile: RigScreenProfile
+  try {
+    profile = measureRigScreenProfile(runtime)
+  }
+  catch (error) {
+    if (!(error instanceof T2SetupError))
+      throw error
+    return { profile: undefined, coverage: { measured: false, gaps: [`the rig has no head marker: ${error.message}`], controls: [] }, setupError: error }
+  }
+  return { profile, coverage: runHeadControls(runtime, profile, hz) }
 }
 
 /** The mean of a drawable's vertex positions, in canvas units. */
