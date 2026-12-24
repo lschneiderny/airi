@@ -3,6 +3,7 @@ import type { EmotionMapping } from '@proj-airi/stage-shared/expression-performa
 
 import type { AnyExpressionPanelCommand, ExpressionPanelEntry } from './source'
 
+import { MAPPABLE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { Button, Checkbox, FieldCombobox } from '@proj-airi/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,7 +24,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const emotions: Emotion[] = ['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'love', 'flustered', 'sleepy']
 const halfWeightAreas = new Set<NonNullable<Entry['area']>>(['eyes', 'mouth', 'cheeks'])
 const noChoice = ''
 
@@ -147,7 +147,7 @@ function closeComposer(emotion: Emotion) {
 
     <div :class="['flex flex-col gap-2']">
       <section
-        v-for="emotion in emotions"
+        v-for="emotion in MAPPABLE_EMOTIONS"
         :key="emotion"
         :aria-label="emotionLabel(emotion)"
         :class="[

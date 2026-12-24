@@ -3,6 +3,8 @@ import type { EmotionBehaviorSettings, ExpressionRealisationSettings } from './s
 
 export const PERFORMANCE_EMOTIONS = ['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'neutral', 'love', 'flustered', 'sleepy'] as const
 export type PerformanceEmotion = typeof PERFORMANCE_EMOTIONS[number]
+/** The emotions an expression mapping may name: every performance emotion except `neutral`, in the same order. */
+export const MAPPABLE_EMOTIONS: readonly Exclude<PerformanceEmotion, 'neutral'>[] = PERFORMANCE_EMOTIONS.filter((emotion): emotion is Exclude<PerformanceEmotion, 'neutral'> => emotion !== 'neutral')
 export type Band = 'slight' | 'clear' | 'strong'
 export const bandRank = { slight: 1, clear: 2, strong: 3 } as const
 
