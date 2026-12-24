@@ -19,7 +19,7 @@ import { setupStageWindowInvokes } from './index.electron'
 const createMemoryContext = () => createContext()
 const contexts = new Map<object, ReturnType<typeof createMemoryContext>>()
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/airi-test' }, ipcMain: {} }))
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 // Each window gets its own in-memory eventa context, as the Electron adapter gives each window its own IPC context.
 vi.mock('../../../libs/electron/window-context', () => ({
   createWindowContext: (window: object) => {
