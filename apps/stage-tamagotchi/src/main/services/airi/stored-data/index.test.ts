@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { deleteActivityFiles } from './index'
 
-vi.mock('electron', () => ({ app: { getPath: () => '' } }))
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 
 describe('deleteActivityFiles', () => {
   let userData: string

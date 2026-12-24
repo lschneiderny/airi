@@ -8,13 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const trust = vi.hoisted(() => ({ value: 0 }))
 
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => true,
-    getAppMetrics: () => [],
-    commandLine: { getSwitchValue: () => '' },
-  },
-}))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 vi.mock('node:process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:process')>()

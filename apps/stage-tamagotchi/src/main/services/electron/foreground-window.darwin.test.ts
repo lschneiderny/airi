@@ -10,13 +10,7 @@ import { createForegroundWindowService } from './foreground-window'
 import { loadDarwinBinding } from './foreground-window-darwin'
 
 // Electron is ready with no command-line overrides; the service, invoke, and native binding are real.
-vi.mock('electron', () => ({
-  app: {
-    isReady: () => true,
-    commandLine: { getSwitchValue: () => '' },
-    getAppMetrics: () => [],
-  },
-}))
+vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
 
 const busyStates = ['accepts', 'busy', 'fullscreen', 'presentation', 'quiet', null] as const
 

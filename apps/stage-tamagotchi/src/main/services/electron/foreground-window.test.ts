@@ -48,10 +48,6 @@ vi.mock('./installed-apps', () => ({
   listInstalledApps: async () => [],
 }))
 
-const appMock = vi.hoisted(() => ({
-  getAppMetrics: vi.fn<() => { pid: number }[]>(),
-}))
-
 /** The desktop the fake Win32 functions read. */
 const desktop = vi.hoisted(() => ({
   hwnd: 1n as bigint | null,
@@ -115,9 +111,11 @@ vi.mock('koffi', () => ({
   load: koffiMock.load,
 }))
 
-vi.mock('electron', () => ({
-  app: appMock,
-}))
+vi.mock('electron', async () => {
+  const host = (await import('../../libs/electron/testing/electron-host')).createElectronHost()
+  host.app.getAppMetrics.mockReturnValue([{ pid: 1111 }, { pid: 2222 }])
+  return host
+})
 
 vi.mock('std-env', () => ({
   get isWindows() {
@@ -172,7 +170,6 @@ describe('createForegroundWindowService', () => {
         },
       }
     })
-    appMock.getAppMetrics.mockReturnValue([{ pid: 1111 }, { pid: 2222 }])
     Object.assign(desktop, {
       hwnd: 1n,
       title: 'notes.txt - Notepad',

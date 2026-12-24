@@ -9,9 +9,7 @@ import { windowLayoutMenuItems } from './window-layout'
 
 vi.mock('../windows/shared/window', () => ({ toggleWindowShow: vi.fn() }))
 vi.mock('../windows/shared/display', () => ({ centerWindowOnDisplay: vi.fn() }))
-vi.mock('electron', () => ({
-  app: { isReady: () => true, commandLine: { getSwitchValue: () => 'x11' } },
-}))
+vi.mock('electron', async () => (await import('../libs/electron/testing/electron-host')).createElectronHost({ switches: { 'ozone-platform': 'x11' } }))
 
 const workArea: Rectangle = { x: 0, y: 25, width: 1440, height: 801 }
 
