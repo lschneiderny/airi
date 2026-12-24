@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { git } from '../../../scripts/dev-tools/lib/git'
 import { processAlive } from '../../../scripts/dev-tools/lib/processes'
 import { worktreePath } from '../../../scripts/dev-tools/wt-plan'
 import { benchHistoryPath } from '../src/bench/history'
@@ -43,7 +44,6 @@ class UsageError extends Error {}
 
 const print = (text: string) => process.stdout.write(`${text}\n`)
 const note = (text: string) => process.stderr.write(`perf:cost: ${text}\n`)
-const git = (cwd: string, args: readonly string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
 const dirty = (checkout: string) => git(checkout, ['status', '--porcelain', '--untracked-files=no']) !== ''
 
