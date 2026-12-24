@@ -257,6 +257,8 @@ let layerClip: string | null = null
  */
 let libraryActs: { acts: MMDLibraryBody, library: MotionLibrary } | undefined
 const libraryActsReady = shallowRef(false)
+/** Whether the motion library carries her travel now (`syncLibraryTravel`); exposed so a host or a test can tell when it attached. */
+const walksWithLibrary = shallowRef(false)
 /** Whether the performance playing now is a library act, so its end stops the act and not a clip layer. */
 let playedLibraryAct = false
 /** The card editor's walk preview; one sent before the scene mounted is not replayed. */
@@ -1006,6 +1008,7 @@ function disposeModel() {
   playedLibraryAct = false
   libraryActs = undefined
   libraryActsReady.value = false
+  walksWithLibrary.value = false
   directorBaseApplied = false
   layerClip = null
   dragging = false
@@ -1885,8 +1888,10 @@ async function syncLibraryTravel() {
   const target = body
   const wanted = target !== undefined && props.stageWorld !== undefined && stageExtent !== undefined && motionDriver.value === 'natural'
   if (!wanted) {
-    if (libraryTravelBody && libraryTravelBody === body)
+    if (libraryTravelBody && libraryTravelBody === body) {
       libraryTravelBody.setLibraryTravel(null)
+      walksWithLibrary.value = false
+    }
     libraryTravelBody = undefined
     return
   }
@@ -1896,7 +1901,7 @@ async function syncLibraryTravel() {
   try {
     const library = await loadMotionLibrary()
     if (libraryTravelBody === target && body === target)
-      target.setLibraryTravel(library)
+      walksWithLibrary.value = target.setLibraryTravel(library)
   }
   catch (error) {
     // The generated gait keeps walking her.
@@ -2099,6 +2104,8 @@ defineExpose({
   listMorphs: () => morphs?.availableMorphs ?? [],
   listMotions: () => animation?.availableClips() ?? [],
   listActions: () => libraryModelKey.value ? labeledActions(libraryModelKey.value) : [],
+  /** Whether the motion library carries her travel; it turns true once library travel attaches on the desktop stage. */
+  walksWithLibrary: computed(() => walksWithLibrary.value),
   action: (label: string, gesture?: { kind: string }) => {
     if (!loadedModelKey)
       return false
