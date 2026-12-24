@@ -1,6 +1,5 @@
 import type { InferOutput } from 'valibot'
 
-import type { PerformanceEmotion } from '../expression-performance/types'
 import type { HostCapabilities, HostSignal } from '../host-capabilities'
 import type { PerformanceMode } from '../performance-state'
 import type { ForegroundWindowSample } from '../stores/foreground-window'
@@ -9,6 +8,7 @@ import { defineInvokeEventa } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/event-target'
 import { array, boolean, finite, integer, literal, looseObject, maxLength, maxValue, minLength, minValue, nullable, number, optional, picklist, pipe, record, strictObject, string, union, variant } from 'valibot'
 
+import { PERFORMANCE_EMOTIONS } from '../expression-performance/types'
 import { HOST_IDS, HOST_REASONS, HOST_SIGNALS, LINUX_DESKTOP_BACKENDS } from '../host-capabilities'
 import { MotionScenarioSchema } from './schema'
 
@@ -17,12 +17,7 @@ export { isMotionQaBridgeEnabled } from './flag'
 /** Dev-only control surface of the rendered app. Dispatch goes through these contracts; handlers live in stage-ui. */
 
 const nonEmpty = pipe(string(), minLength(1))
-// NOTICE:
-// This picklist duplicates the `PerformanceEmotion` union that expression-performance/types.ts owns, as schema.ts does.
-// The `satisfies` clause makes the compiler reject a value the union does not contain.
-// Source: expression-performance/types.ts.
-// Removal condition: the union becomes an exported value array in its owning module.
-const emotion = picklist(['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'neutral', 'love', 'flustered', 'sleepy'] as const satisfies readonly PerformanceEmotion[])
+const emotion = picklist(PERFORMANCE_EMOTIONS)
 
 // NOTICE:
 // This list duplicates the `PerformanceMode` union, which is not exported as a value.

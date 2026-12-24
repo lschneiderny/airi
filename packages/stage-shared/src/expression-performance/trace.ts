@@ -3,10 +3,11 @@ import type { AffectSignal, Decider, DeciderContext, PerformanceDecision } from 
 import { array, boolean, check, finite, literal, maxValue, minValue, nullable, number, optional, parse, picklist, pipe, strictObject, string, unknown, variant } from 'valibot'
 
 import { EffectiveCatalogEntrySchema, EffectiveExpressionPerformanceSettingsSchema } from './profile'
+import { PERFORMANCE_EMOTIONS } from './types'
 
 const seconds = pipe(number(), finite(), minValue(0))
 const turnId = optional(string())
-const emotion = picklist(['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'neutral', 'love', 'flustered', 'sleepy'])
+const emotion = picklist(PERFORMANCE_EMOTIONS)
 // Recorded contexts hold profile-resolved settings and catalogs, bounded by the profile-scaled persisted bounds.
 const contextSchema = strictObject({ catalog: array(EffectiveCatalogEntrySchema), settings: EffectiveExpressionPerformanceSettingsSchema })
 const unit = pipe(number(), finite(), minValue(0), maxValue(1))

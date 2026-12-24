@@ -1,6 +1,8 @@
 import type { EmotionBehaviorSettings } from './settings'
 import type { Band, PerformanceEmotion, ReactionEpisode } from './types'
 
+import { PERFORMANCE_EMOTIONS } from './types'
+
 /** Checkpointable history for the uninterrupted current emotion, with seconds supplied by callers. It holds no random source. */
 export interface ReactionState {
   counter: number
@@ -48,7 +50,7 @@ function jittered(dose: number, u: number, settings: EmotionBehaviorSettings) {
  * jitter of a new episode; an escalation reuses the episode's draw, and nothing else draws.
  */
 export function acceptReaction(state: ReactionState, emotion: PerformanceEmotion, nominal: number, at: number, settings: EmotionBehaviorSettings, draw: () => number): { episode: ReactionEpisode | null, state: ReactionState } {
-  if (!['happy', 'sad', 'angry', 'think', 'surprised', 'awkward', 'question', 'curious', 'neutral', 'love', 'flustered', 'sleepy'].includes(emotion)
+  if (!PERFORMANCE_EMOTIONS.includes(emotion)
     || !Number.isFinite(at) || (state.lastAt !== null && at < state.lastAt)) {
     return { episode: null, state }
   }
