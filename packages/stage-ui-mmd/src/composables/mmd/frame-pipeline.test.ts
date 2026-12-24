@@ -192,6 +192,6 @@ describe('mmd frame pipeline', () => {
       measure(id, run)
     })
     pipeline.step(1 / 60)
-    expect(order.slice(order.indexOf('natural') + 1, order.indexOf('beforePhysics'))).toEqual(['locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'foot-seat', 'eyes'])
+    expect(order.slice(order.indexOf('natural') + 1, order.indexOf('classic-gaze'))).toEqual(['locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'foot-seat', 'eyes'])
   })
 })
