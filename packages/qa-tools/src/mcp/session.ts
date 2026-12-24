@@ -259,7 +259,9 @@ export class AppSession {
     const sendPath = await failOnExit(live.app, 'send', sendMessage({ port: live.app.port, bridge: live.bridge, text, timeoutMs: options.timeoutMs }))
     const turn = new TurnEvents(sinceSeq, [...new Set([...options.expect, 'turn' as const])])
     await turn.wait({
-      poll: (since, timeoutMs) => failOnExit(live.app, 'turn events', live.bridge.call('events', { sinceSeq: since }, timeoutMs)),
+      // A fixed timeout, not the time left: with a shorter one a slow final poll would reject with a bridge timeout, where
+      // the call should return the kinds still missing.
+      poll: since => failOnExit(live.app, 'turn events', live.bridge.call('events', { sinceSeq: since }, 10_000)),
       deadline: startedAt + options.timeoutMs,
       pauseMs: 100,
     })

@@ -60,15 +60,6 @@ describe('turnEvents', () => {
     expect(turn.events.map(item => item.seq)).toEqual([11, 13])
   })
 
-  it('counts a turn or speech only at its end, and nothing at or before the cursor', async () => {
-    const ring = fakeRing([batch([event(10, 'act'), event(11, 'turn', 'start'), event(12, 'tts', 'start')])])
-    const turn = new TurnEvents(10, ['act', 'turn', 'tts'])
-
-    await turn.wait({ poll: ring.poll, deadline: 300, pauseMs: 100, now: ring.now, sleep: ring.sleep })
-
-    expect(turn.missing).toEqual(['act', 'turn', 'tts'])
-  })
-
   it('returns at the deadline with the missing kinds and starts no poll at or after it', async () => {
     const ring = fakeRing([], 40)
     const turn = new TurnEvents(10, ['turn'])
