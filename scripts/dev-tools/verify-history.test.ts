@@ -1,18 +1,19 @@
 import type { VerifyRun } from './verify-history'
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appendVerifyRun, readVerifyStats } from './verify-history'
+import { git } from './lib/git'
+import { appendVerifyRun, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { parseVerifyArgs } from './verify-plan'
 
 const run: VerifyRun = {
   ts: 1000,
   worktree: '/work/lane',
-  branch: 'luke/feat/lane',
+  branch: 'user/feat/lane',
   head: 'head',
   tree: 'tree',
   scopeBase: 'base',
@@ -91,7 +92,7 @@ describe('verify history', () => {
     })
     expect(stats.modes.incremental?.counts).toEqual({ pass: 0, fail: 1, cached: 1, skipped: 0 })
     expect(stats.slowest.map(row => [row.durationMs, row.worktree, row.branch])).toEqual([
-      [100, '/work/lane', 'luke/feat/lane'],
+      [100, '/work/lane', 'user/feat/lane'],
       [60, '/work/5', 'branch-5'],
       [50, '/work/4', 'branch-4'],
       [40, '/work/3', 'branch-3'],
@@ -109,6 +110,23 @@ describe('verify history', () => {
     writeFileSync(path, '')
     expect(() => appendVerifyRun(path, run)).not.toThrow()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('verify: history write failed'))
+  })
+})
+
+describe('verifyHistoryDir', () => {
+  it('takes AIRI_VERIFY_HISTORY_DIR when it is set, without asking git', () => {
+    expect(verifyHistoryDir('/home/user/missing', { AIRI_VERIFY_HISTORY_DIR: '/home/user/history' })).toBe('/home/user/history')
+  })
+
+  it('falls back to airi-verify in the git common directory', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'verify-history-repo-')))
+    try {
+      git(root, ['init'])
+      expect(verifyHistoryDir(root, {})).toBe(join(root, '.git', 'airi-verify'))
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

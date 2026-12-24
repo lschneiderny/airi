@@ -17,7 +17,7 @@ import { compileCacheEnv } from './lib/compile-cache'
 import { capture, chunkByLength, nodeCommandChunkLimitsFor, run, shimCommandChunkLimits } from './lib/exec'
 import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './lib/gated-tests'
 import { changedFiles, git, gitCommonDir, repoRoot, workingTreeHash } from './lib/git'
-import { appendVerifyRun, formatVerifyStats, readVerifyStats } from './verify-history'
+import { appendVerifyRun, formatVerifyStats, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
 import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
@@ -263,7 +263,7 @@ async function main(): Promise<number> {
   const { args } = parsed
   const root = repoRoot(process.cwd())
   const cacheDir = join(gitCommonDir(root), 'airi-verify')
-  const historyDir = process.env.AIRI_VERIFY_HISTORY_DIR ?? cacheDir
+  const historyDir = verifyHistoryDir(root, process.env)
   if (args.stats) {
     const stats = readVerifyStats(historyDir, args.stats.sinceMs ? Date.now() - args.stats.sinceMs : 0)
     console.info(args.stats.json ? JSON.stringify(stats, null, 2) : formatVerifyStats(stats))

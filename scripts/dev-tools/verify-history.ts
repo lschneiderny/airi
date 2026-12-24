@@ -3,6 +3,8 @@ import type { VerifyScope, VerifyStep } from './verify-plan'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { gitCommonDir } from './lib/git'
+
 export interface VerifyStatsOptions {
   sinceMs: number
   json: boolean
@@ -46,6 +48,14 @@ export interface VerifyRun {
   readonly durationMs: number
   readonly commands: string[][]
   readonly files: string[]
+}
+
+/**
+ * The folder of verify's history: `AIRI_VERIFY_HISTORY_DIR` when it is set, else `airi-verify` in the git common
+ * directory of `root`, which every worktree of the repository shares. `pnpm evidence` reads the history from here too.
+ */
+export function verifyHistoryDir(root: string, env: NodeJS.ProcessEnv): string {
+  return env.AIRI_VERIFY_HISTORY_DIR ?? join(gitCommonDir(root), 'airi-verify')
 }
 
 function missing(error: unknown): boolean {
