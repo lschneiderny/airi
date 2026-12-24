@@ -2,6 +2,7 @@
 import type { ControlsIslandDock, ControlsIslandMotionPhase, ControlsIslandPlacement } from './use-controls-island-placement'
 
 import { useElectronAllDisplays, useElectronWindowBounds } from '@proj-airi/electron-vueuse'
+import { acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { refDebounced, usePreferredReducedMotion, useTimeoutFn } from '@vueuse/core'
 import { computed, provide, shallowRef, watch } from 'vue'
@@ -90,7 +91,7 @@ function relocate(nextDock: ControlsIslandDock) {
 
 // Defer origin-based docking until the snapshot establishes trust; keep the initial UI dock meanwhile.
 // Live origins count only while main still delivers this window's rectangle.
-const windowOriginLive = computed(() => hostCapabilities.status('windowOrigin')?.kind === 'live' && windowBounds.available.value)
+const windowOriginLive = computed(() => acceptOrigin(hostCapabilities.status('windowOrigin')) && windowBounds.available.value)
 const liveWindowBounds = computed(() => windowOriginLive.value
   ? {
       x: windowBounds.x.value,

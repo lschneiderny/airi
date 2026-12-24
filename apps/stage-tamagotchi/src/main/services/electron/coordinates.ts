@@ -5,7 +5,7 @@ import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from '../linux-deskt
 import type { PointerSample } from '../linux-desktop/geometry/verification'
 
 import { useLogg } from '@guiiai/logg'
-import { acceptCursorReading } from '@proj-airi/stage-shared/host-capabilities'
+import { acceptCursorReading, acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow as ElectronBrowserWindow, screen } from 'electron'
 
 import { findDominantDisplayArea } from '../../../shared/utils/electron/display'
@@ -463,7 +463,7 @@ export function onCompositorCursor(listener: (point: Point | null) => void): () 
 
 /** Global positions are usable only while the host reports a live window origin. */
 export function windowOriginTrusted(): boolean {
-  return getCurrentHostCapabilities().signals.windowOrigin.kind === 'live'
+  return acceptOrigin(getCurrentHostCapabilities().signals.windowOrigin)
 }
 
 /**
