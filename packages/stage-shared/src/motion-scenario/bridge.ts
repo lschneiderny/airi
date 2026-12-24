@@ -1,7 +1,6 @@
 import type { InferOutput } from 'valibot'
 
 import type { HostCapabilities, HostSignal } from '../host-capabilities'
-import type { PerformanceMode } from '../performance-state'
 import type { ForegroundWindowSample } from '../stores/foreground-window'
 
 import { defineInvokeEventa } from '@moeru/eventa'
@@ -10,6 +9,7 @@ import { array, boolean, finite, integer, literal, looseObject, maxLength, maxVa
 
 import { PERFORMANCE_EMOTIONS } from '../expression-performance/types'
 import { HOST_IDS, HOST_REASONS, HOST_SIGNALS, LINUX_DESKTOP_BACKENDS } from '../host-capabilities'
+import { PERFORMANCE_MODES } from '../performance-state'
 import { MotionScenarioSchema } from './schema'
 
 export { isMotionQaBridgeEnabled } from './flag'
@@ -19,15 +19,7 @@ export { isMotionQaBridgeEnabled } from './flag'
 const nonEmpty = pipe(string(), minLength(1))
 const emotion = picklist(PERFORMANCE_EMOTIONS)
 
-// NOTICE:
-// This list duplicates the `PerformanceMode` union, which is not exported as a value.
-// `SameMembers` checks the list against the union both ways.
-// Source: performance-state/index.ts.
-// Removal condition: performance-state exports a value array.
 type SameMembers<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never
-const performanceModes = ['idle', 'watching', 'listening', 'thinking', 'talking'] as const
-const _modesMatch: SameMembers<typeof performanceModes[number], PerformanceMode> = true
-void _modesMatch
 // NOTICE:
 // This list duplicates the `ForegroundWindowSample['busy']` union, which is not exported as a value.
 // `SameMembers` checks the list against the union both ways.
@@ -37,7 +29,7 @@ const foregroundBusyStates = ['accepts', 'busy', 'fullscreen', 'presentation', '
 const _busyMatches: SameMembers<typeof foregroundBusyStates[number], NonNullable<ForegroundWindowSample['busy']>> = true
 void _busyMatches
 const hostId = picklist(HOST_IDS)
-const performanceMode = picklist(performanceModes)
+const performanceMode = picklist(PERFORMANCE_MODES)
 const hostReason = picklist(HOST_REASONS)
 const signalStatus = variant('kind', [
   strictObject({ kind: literal('live') }),

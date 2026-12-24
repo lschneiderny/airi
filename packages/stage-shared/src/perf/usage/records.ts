@@ -1,7 +1,5 @@
 import type { GenericSchema, InferOutput } from 'valibot'
 
-import type { PerformanceMode } from '../../performance-state'
-
 import {
   array,
   boolean,
@@ -29,6 +27,7 @@ import {
   variant,
 } from 'valibot'
 
+import { PERFORMANCE_MODES } from '../../performance-state'
 import { FRAME_BINS_V1, STAGE_BINS_V1 } from './bins'
 
 /** The format version of every record kind except `segment-rollup`. Readers skip and count lines of any other version. */
@@ -51,11 +50,7 @@ const label = pipe(string(), minLength(1))
 const scalar = union([string(), pipe(number(), finite()), boolean(), null_()])
 
 export const USAGE_RENDERERS = ['live2d', 'mmd', 'vrm', 'spine', 'tachie', 'godot', 'none'] as const
-export const USAGE_ACTIVITIES = ['idle', 'watching', 'listening', 'thinking', 'talking', 'unknown'] as const satisfies readonly (PerformanceMode | 'unknown')[]
-
-// Fails typecheck with the missing mode named in the error when `PerformanceMode` gains a mode that the picklist above lacks.
-type MissingActivities<Missing extends never = Exclude<PerformanceMode, (typeof USAGE_ACTIVITIES)[number]>> = Missing
-export type UsageActivitiesCoverPerformanceModes = MissingActivities
+export const USAGE_ACTIVITIES = [...PERFORMANCE_MODES, 'unknown'] as const
 export const USAGE_EVENT_NAMES = [
   'model-load',
   'feature-change',

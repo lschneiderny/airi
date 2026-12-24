@@ -1,12 +1,12 @@
 import type { InferOutput } from 'valibot'
 
 import type { Band } from '../expression-performance/types'
-import type { PerformanceMode } from '../performance-state'
 
 import { array, boolean, check, finite, integer, literal, maxValue, minLength, minValue, nullable, number, optional, picklist, pipe, rawCheck, strictObject, string, unknown, variant } from 'valibot'
 
 import { PERFORMANCE_EMOTIONS } from '../expression-performance/types'
 import { HOST_IDS } from '../host-capabilities'
+import { PERFORMANCE_MODES } from '../performance-state'
 import { hostProfileViolations } from './host-profile'
 
 /** The QA levels a scenario can run at: T1 simulated pipeline, T2 headless rig, T3 rendered app. */
@@ -19,10 +19,9 @@ export const motionScenarioHosts = HOST_IDS
 // NOTICE:
 // These picklists duplicate unions that stage-shared owns elsewhere (or, for `PostureHome`, that stage-ui-live2d owns,
 // which stage-shared must not import). The `satisfies` clauses make the compiler reject drift on the stage-shared side.
-// Source: performance-state/index.ts, stage-ui-live2d natural-motion/posture.ts and natural-motion/cue-gestures.ts.
+// Source: expression-performance/types.ts, stage-ui-live2d natural-motion/posture.ts and natural-motion/cue-gestures.ts.
 // Removal condition: the unions become exported value arrays in their owning modules.
 const bands = ['slight', 'clear', 'strong'] as const satisfies readonly Band[]
-const modes = ['idle', 'watching', 'listening', 'thinking', 'talking'] as const satisfies readonly PerformanceMode[]
 const postureHomes = ['product', 'desk'] as const
 /** `CueGestureKind` of stage-ui-live2d; the qa-tools sink passes the value to the scene's `gesture` API, which type-checks the pairing. */
 const cueGestures = ['nod', 'shake', 'shrug', 'lean', 'glance'] as const
@@ -37,7 +36,7 @@ export const ScenarioEventSchema = variant('kind', [
   strictObject({ kind: literal('emotion'), at: seconds, emotion: picklist(PERFORMANCE_EMOTIONS), band: picklist(bands), source: picklist(['devtools', 'act']), trialId }),
   /** `marker` is the raw `<|ACT {...}|>` text. */
   strictObject({ kind: literal('act'), at: seconds, marker: nonEmpty, trialId }),
-  strictObject({ kind: literal('mode'), at: seconds, mode: picklist(modes), energy: optional(pipe(number(), finite(), minValue(0), maxValue(1))) }),
+  strictObject({ kind: literal('mode'), at: seconds, mode: picklist(PERFORMANCE_MODES), energy: optional(pipe(number(), finite(), minValue(0), maxValue(1))) }),
   strictObject({ kind: literal('speech'), at: seconds, turnId: nonEmpty, seconds: pipe(number(), finite(), minValue(0)), envelopeSeed: uint32 }),
   /**
    * The cursor offset Natural attends to: head widths from the eye anchor, x right and y up.

@@ -2,6 +2,7 @@
 import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 import type { SelectTabOption } from '@proj-airi/ui'
 
+import { PERFORMANCE_MODES } from '@proj-airi/stage-shared/performance-state'
 import { FieldCheckbox, FieldRange, SelectTab } from '@proj-airi/ui'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
@@ -31,7 +32,7 @@ const overrideEnabled = computed({
 })
 
 const modeOptions = computed<SelectTabOption<PerformanceMode>[]>(() =>
-  (['idle', 'watching', 'listening', 'thinking', 'talking'] as const).map(mode => ({
+  PERFORMANCE_MODES.map(mode => ({
     value: mode,
     label: t(`tamagotchi.settings.devtools.pages.live2d-natural-motion.mode.options.${mode}`),
   })),
