@@ -105,10 +105,14 @@ describe('prepareBaseCheckout', () => {
   const sha = '0123456789abcdef0123456789abcdef01234567'
   const lockedEntry = (base: string) => `worktree ${base}\nHEAD ${sha}\ndetached\nlocked perf cost check base\n`
 
-  /** Fakes for git and pnpm that log each call as `<cwd>: <command>`, answering as a repository whose base checkout is in `state`. */
-  function fakeRepository(state: { head: string, status: string, worktrees: string }) {
+  /**
+   * Fakes for git and pnpm that log each call as `<cwd>: <command>`, answering as a repository whose base checkout is
+   * in `state`. `worktrees` lists the worktrees other than the main checkout, given the base checkout's path.
+   */
+  function fakeRepository(state: { head: string, status: string, worktrees: (base: string) => string }) {
     const main = join(root, 'repo')
     const base = join(root, 'repo-wt', 'perf-cost-base')
+    const checkout = join(root, 'tip')
     const marker = join(base, '.temp', 'perf-cost-prepared')
     const calls: string[] = []
     const git = (cwd: string, args: readonly string[]) => {
@@ -119,7 +123,7 @@ describe('prepareBaseCheckout', () => {
       if (command === 'rev-parse --path-format=absolute --git-common-dir')
         return join(main, '.git')
       if (command === 'worktree list --porcelain')
-        return `worktree ${main}\nHEAD ${'f'.repeat(40)}\nbranch refs/heads/main\n\n${state.worktrees}`
+        return `worktree ${main}\nHEAD ${'f'.repeat(40)}\nbranch refs/heads/main\n\n${state.worktrees(base)}`
       if (command === 'rev-parse HEAD')
         return state.head
       if (command === 'status --porcelain --untracked-files=no')
@@ -132,7 +136,7 @@ describe('prepareBaseCheckout', () => {
     const note = (text: string) => {
       calls.push(`note: ${text}`)
     }
-    return { main, base, marker, calls, git, pnpm, note }
+    return { main, base, checkout, marker, calls, git, pnpm, note }
   }
 
   /** A base checkout perf:cost made earlier: its `.git` file, and the marker when `prepared` names a commit. */
@@ -145,13 +149,12 @@ describe('prepareBaseCheckout', () => {
 
   it('creates, locks, checks out, installs and builds a missing base, then marks it prepared', () => {
     // A fresh `git worktree add --detach <base> <sha>` is at `sha` and clean.
-    const repo = fakeRepository({ head: sha, status: '', worktrees: '' })
-    const checkout = join(root, 'tip')
+    const repo = fakeRepository({ head: sha, status: '', worktrees: () => '' })
 
-    expect(prepareBaseCheckout({ checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note })).toBe(repo.base)
+    expect(prepareBaseCheckout({ checkout: repo.checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note })).toBe(repo.base)
 
     expect(repo.calls).toEqual([
-      `${checkout}: git rev-parse --path-format=absolute --git-common-dir`,
+      `${repo.checkout}: git rev-parse --path-format=absolute --git-common-dir`,
       `${repo.main}: git worktree add --detach ${repo.base} ${sha}`,
       `${repo.main}: git worktree lock --reason perf cost check base ${repo.base}`,
       `${repo.base}: git rev-parse HEAD`,
@@ -166,44 +169,40 @@ describe('prepareBaseCheckout', () => {
   })
 
   it('reuses a base already prepared at the commit without checking it out', () => {
-    const repo = fakeRepository({ head: sha, status: '', worktrees: lockedEntry(join(root, 'repo-wt', 'perf-cost-base')) })
+    const repo = fakeRepository({ head: sha, status: '', worktrees: lockedEntry })
     existingBase(repo.base, sha)
-    const checkout = join(root, 'tip')
 
-    expect(prepareBaseCheckout({ checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note })).toBe(repo.base)
+    expect(prepareBaseCheckout({ checkout: repo.checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note })).toBe(repo.base)
 
     expect(repo.calls).toEqual([
-      `${checkout}: git rev-parse --path-format=absolute --git-common-dir`,
+      `${repo.checkout}: git rev-parse --path-format=absolute --git-common-dir`,
       `${repo.main}: git worktree list --porcelain`,
       `${repo.base}: git rev-parse HEAD`,
     ])
   })
 
   it('refuses a checkout at the base path that perf:cost did not lock', () => {
-    const base = join(root, 'repo-wt', 'perf-cost-base')
-    const repo = fakeRepository({ head: sha, status: '', worktrees: `worktree ${base}\nHEAD ${sha}\ndetached\nlocked\n` })
+    const repo = fakeRepository({ head: sha, status: '', worktrees: base => `worktree ${base}\nHEAD ${sha}\ndetached\nlocked\n` })
     existingBase(repo.base, sha)
-    const checkout = join(root, 'tip')
 
-    expect(() => prepareBaseCheckout({ checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note }))
-      .toThrow(`${base} is not the locked base checkout perf:cost creates; move it away so perf:cost can create its own`)
+    expect(() => prepareBaseCheckout({ checkout: repo.checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note }))
+      .toThrow(`${repo.base} is not the locked base checkout perf:cost creates; move it away so perf:cost can create its own`)
 
     expect(repo.calls).toEqual([
-      `${checkout}: git rev-parse --path-format=absolute --git-common-dir`,
+      `${repo.checkout}: git rev-parse --path-format=absolute --git-common-dir`,
       `${repo.main}: git worktree list --porcelain`,
     ])
   })
 
   it('refuses a base with uncommitted edits before it touches the marker or checks out', () => {
-    const repo = fakeRepository({ head: 'f'.repeat(40), status: ' M package.json', worktrees: lockedEntry(join(root, 'repo-wt', 'perf-cost-base')) })
+    const repo = fakeRepository({ head: sha, status: ' M package.json', worktrees: lockedEntry })
     existingBase(repo.base)
-    const checkout = join(root, 'tip')
 
-    expect(() => prepareBaseCheckout({ checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note }))
+    expect(() => prepareBaseCheckout({ checkout: repo.checkout, sha, git: repo.git, pnpm: repo.pnpm, note: repo.note }))
       .toThrow(`the base checkout ${repo.base} has uncommitted changes to tracked files; it is managed by perf:cost, so remove or clean it`)
 
     expect(repo.calls).toEqual([
-      `${checkout}: git rev-parse --path-format=absolute --git-common-dir`,
+      `${repo.checkout}: git rev-parse --path-format=absolute --git-common-dir`,
       `${repo.main}: git worktree list --porcelain`,
       `${repo.base}: git rev-parse HEAD`,
       `${repo.base}: git status --porcelain --untracked-files=no`,
