@@ -30,7 +30,7 @@ export interface TurnWaitOptions {
   poll: (sinceSeq: number, timeoutMs: number) => Promise<MotionQaEventsResult>
   /** Epoch milliseconds. No poll starts at or after it. */
   deadline: number
-  /** The pause between polls while kinds are missing, capped by the time left. */
+  /** The pause between polls while kinds are missing, capped by the time left when the poll started. */
   pauseMs: number
   signal?: AbortSignal
   /** Throw `EventRingGapError` on a gap, before the batch is recorded. Without it the wait records the batch and goes on. */
@@ -73,8 +73,10 @@ export class TurnEvents {
       this.lastSeq = result.lastSeq
       this.dropped = result.dropped
       this.missing = matchExpectations(this.events, this.expected, this.sinceSeq)
+      // Capped by the time left when the poll started, as the callers' own loops did: once less than `pauseMs` is
+      // left, the pause ends past the deadline and no further poll starts.
       if (this.missing.length)
-        await sleep(Math.max(0, Math.min(pauseMs, deadline - now())), signal)
+        await sleep(Math.min(pauseMs, left), signal)
     }
   }
 }
