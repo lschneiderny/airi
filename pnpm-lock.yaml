@@ -2643,7 +2643,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
       '@proj-airi/stage-shared':
         specifier: workspace:^
         version: link:../stage-shared
@@ -2652,7 +2652,7 @@ importers:
         version: 9.7.0(supports-color@10.2.2)
       electron:
         specifier: '>=43.8.4 <44'
-        version: 43.8.4(supports-color@10.2.2)
+        version: 43.8.13(supports-color@10.2.2)
 
   packages/electron-native-backdrop:
     devDependencies:
@@ -2673,17 +2673,17 @@ importers:
         version: 1.2.12
       electron:
         specifier: '>=43.8.4 <44'
-        version: 43.8.4(supports-color@10.2.2)
+        version: 43.8.13(supports-color@10.2.2)
       std-env:
         specifier: 'catalog:'
         version: 4.2.0
     devDependencies:
       '@electron-toolkit/preload':
         specifier: 'catalog:'
-        version: 3.0.2(electron@43.8.4(supports-color@10.2.2))
+        version: 3.0.2(electron@43.8.13(supports-color@10.2.2))
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2704,7 +2704,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2713,7 +2713,7 @@ importers:
         version: 14.4.0(vue@3.5.46(typescript@6.0.3))
       electron:
         specifier: '>=43.8.4 <44'
-        version: 43.8.4(supports-color@10.2.2)
+        version: 43.8.13(supports-color@10.2.2)
       es-toolkit:
         specifier: 'catalog:'
         version: 1.51.0
@@ -13774,11 +13774,6 @@ packages:
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
-  electron@43.8.4:
-    resolution: {integrity: sha512-Vt1SigFO1Oe5ZX5aJYtkAtGaB4XZFipr9l565/ghd4IA/FYJCnRbp5I2PhKqPKoDJESXBitaK6NMBkl+bTGy6Q==}
-    engines: {node: '>= 22.12.0'}
-    hasBin: true
-
   email-addresses@3.1.0:
     resolution: {integrity: sha512-k0/r7GrWVL32kZlGwfPNgB2Y/mMXVTq/decgLczm/j34whdaspNrZO8CnXPf1laaHxI6ptUlsnAxN+UAPw+fzg==}
 
@@ -16889,12 +16884,12 @@ packages:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
     engines: {node: '>=20'}
 
-  qs@6.15.4:
-    resolution: {integrity: sha512-d1zNHS+ltAfSgTmYjzXXH9gy9d6pEb33n0ZtUUkukA8UHhFSjv2mSYRiePyjbRiJh0g5sFJbMdAtMIg01Xf5/w==}
+  qs@6.15.5:
+    resolution: {integrity: sha512-dmxWJRhqX480YWMlVsmoEfCrYHEC2uf4jaZCH5V7sKUEJq/rUjD/0v2LIOrGRZqysRf6zgfaELNOFmPfiJYxUg==}
     engines: {node: '>=0.6'}
 
-  qs@6.16.2:
-    resolution: {integrity: sha512-VYdnB5S7/0IeXzBacUtwNAaM6d7Y/PgYnNC7bJCI6meqA/OgnsQbZMtVW8Dt2D1PHgbHGtYmhSoEIgvt7xZ2ZA==}
+  qs@6.16.3:
+    resolution: {integrity: sha512-sW09qAaIaVrB8p5tTWxx32sY5b0gZnF2tMBX/vwlv4iv5lvri8GnpYWKRKunDgrOF0YgjFZOPvUh8/QMmYhoww==}
     engines: {node: '>=0.6'}
 
   qs@6.17.1:
@@ -20344,10 +20339,6 @@ snapshots:
     dependencies:
       electron: 43.8.13(supports-color@10.2.2)
 
-  '@electron-toolkit/preload@3.0.2(electron@43.8.4(supports-color@10.2.2))':
-    dependencies:
-      electron: 43.8.4(supports-color@10.2.2)
-
   '@electron-toolkit/tsconfig@2.0.0(@types/node@26.6.6)':
     dependencies:
       '@types/node': 26.6.6
@@ -21820,16 +21811,6 @@ snapshots:
       electron: 43.8.13(supports-color@10.2.2)
       h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))
       hono: 4.13.3
-      web-worker: 1.5.0
-
-  '@moeru/eventa@1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)':
-    dependencies:
-      nanoid: 6.0.2
-      picomatch: 4.0.7
-    optionalDependencies:
-      electron: 43.8.4(supports-color@10.2.2)
-      h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))
-      hono: 4.13.19
       web-worker: 1.5.0
 
   '@moeru/std@0.1.0-beta.1': {}
@@ -26437,7 +26418,7 @@ snapshots:
       http-errors: 2.0.1
       iconv-lite: 0.4.24
       on-finished: 2.4.1
-      qs: 6.16.2
+      qs: 6.16.3
       raw-body: 2.5.3
       type-is: 1.6.18
       unpipe: 1.0.0
@@ -27508,14 +27489,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@43.8.4(supports-color@10.2.2):
-    dependencies:
-      '@electron-internal/extract-zip': 1.0.5
-      '@electron/get': 5.1.0(supports-color@10.2.2)
-      '@types/node': 24.13.3
-    transitivePeerDependencies:
-      - supports-color
-
   email-addresses@3.1.0: {}
 
   embla-carousel-autoplay@9.0.0-rc01(embla-carousel@9.0.0-rc01):
@@ -28167,7 +28140,7 @@ snapshots:
       parseurl: 1.3.3
       path-to-regexp: 0.1.13
       proxy-addr: 2.0.8
-      qs: 6.15.4
+      qs: 6.15.5
       range-parser: 1.2.1
       safe-buffer: '@nolyfill/safe-buffer@1.0.44'
       send: 0.19.2(supports-color@10.2.2)
@@ -31590,12 +31563,12 @@ snapshots:
     dependencies:
       hookified: 2.2.0
 
-  qs@6.15.4:
+  qs@6.15.5:
     dependencies:
       es-define-property: 1.0.1
       side-channel: '@nolyfill/side-channel@1.0.44'
 
-  qs@6.16.2:
+  qs@6.16.3:
     dependencies:
       es-define-property: 1.0.1
       side-channel: '@nolyfill/side-channel@1.0.44'
