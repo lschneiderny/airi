@@ -736,8 +736,8 @@ catalogs:
       specifier: 1.0.0-beta.1
       version: 1.0.0-beta.1
     hono:
-      specifier: 4.13.3
-      version: 4.13.3
+      specifier: 4.13.26
+      version: 4.13.26
     hono-rate-limiter:
       specifier: ^0.5.3
       version: 0.5.3
@@ -1427,7 +1427,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2120,7 +2120,7 @@ importers:
         version: 26.6.6
       vieval:
         specifier: 'catalog:'
-        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
+        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
 
   evals/tts-speech-formula:
     dependencies:
@@ -2150,7 +2150,7 @@ importers:
         version: 1.0.0-beta.6(vue@3.5.46(typescript@6.0.3))
       '@vieval/ui':
         specifier: 'catalog:'
-        version: 0.10.3(crossws@0.4.17(srvx@1.0.8))(typescript@6.0.3)(vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1))
+        version: 0.10.3(crossws@0.4.17(srvx@1.0.8))(typescript@6.0.3)(vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1))
       '@xsai-apple-speech/transcription-native':
         specifier: 'catalog:'
         version: 0.1.3(@xsai/generate-transcription@0.5.1)
@@ -2184,7 +2184,7 @@ importers:
         version: 26.6.6
       vieval:
         specifier: 'catalog:'
-        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
+        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
       vitest:
         specifier: catalog:vitest
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(vite@8.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.0(supports-color@10.2.2))(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -2461,7 +2461,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.1-rc.29(crossws@0.4.12(srvx@0.12.7)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.1-rc.29(crossws@0.4.12(srvx@0.12.7)))(hono@4.13.26)(web-worker@1.5.0)
       crossws:
         specifier: 'catalog:'
         version: 0.4.12(srvx@0.12.7)
@@ -2516,7 +2516,7 @@ importers:
         version: 3.4.0
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2600,7 +2600,7 @@ importers:
         version: 1.5.0(typescript@6.0.3)
       vieval:
         specifier: 'catalog:'
-        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
+        version: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
       xsschema:
         specifier: 'catalog:'
         version: 1.0.0-beta.15(@valibot/to-json-schema@1.8.0(valibot@1.5.0(typescript@6.0.3)))(zod-to-json-schema@3.25.2(zod@4.4.3))(zod@4.4.3)
@@ -2643,7 +2643,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@proj-airi/stage-shared':
         specifier: workspace:^
         version: link:../stage-shared
@@ -2683,7 +2683,7 @@ importers:
         version: 3.0.2(electron@43.8.4(supports-color@10.2.2))
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2704,7 +2704,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2949,7 +2949,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -2973,7 +2973,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@proj-airi/extension-protocol':
         specifier: workspace:*
         version: link:../extension-protocol
@@ -2982,7 +2982,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -3013,7 +3013,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@proj-airi/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -3384,7 +3384,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -3499,7 +3499,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -3665,7 +3665,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -3744,7 +3744,7 @@ importers:
         version: 3.1.7
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -3864,10 +3864,10 @@ importers:
         version: link:../vite-plugin-sherpaw
       '@sherpaw/kws':
         specifier: 'catalog:'
-        version: 0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)
+        version: 0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)
       '@sherpaw/speaker-diarization':
         specifier: 'catalog:'
-        version: 0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.3)(onnxruntime-web@1.27.0)(web-worker@1.5.0)
+        version: 0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(onnxruntime-web@1.27.0)(web-worker@1.5.0)
       '@sherpaw/xsai-transcription':
         specifier: 'catalog:'
         version: 0.3.0(electron@43.8.13(supports-color@10.2.2))(onnxruntime-web@1.27.0)(web-worker@1.5.0)
@@ -3891,10 +3891,10 @@ importers:
         version: 0.1.3(@xsai/generate-transcription@0.5.1)
       '@xsai-apple-speech/transcription-electron-plugin':
         specifier: 'catalog:'
-        version: 0.1.3(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)
+        version: 0.1.3(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)
       '@xsai-apple-vision/vision-electron-plugin':
         specifier: 'catalog:'
-        version: 0.1.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)
+        version: 0.1.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)
       '@xsai-ext/providers':
         specifier: 'catalog:'
         version: 1.0.0-beta.15(@xsai/audio@1.0.0-beta.15)(@xsai/embed@1.0.0-beta.15)(@xsai/model@1.0.0-beta.15)(@xsai/text-chat@1.0.0-beta.15(@xsai/text@1.0.0-beta.15))(@xsai/text-messages@1.0.0-beta.15(@xsai/text@1.0.0-beta.15))(@xsai/text-responses@1.0.0-beta.15(@xsai/text@1.0.0-beta.15))(@xsai/text@1.0.0-beta.15)
@@ -4243,7 +4243,7 @@ importers:
         version: 0.1.1
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -4367,7 +4367,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -4550,7 +4550,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -5025,7 +5025,7 @@ importers:
         version: 1.2.4
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -5085,16 +5085,16 @@ importers:
         version: 1.2.12
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.11(hono@4.13.3)
+        version: 2.1.11(hono@4.13.26)
       '@hono/node-ws':
         specifier: 'catalog:'
-        version: 1.3.1(@hono/node-server@2.1.11(hono@4.13.3))(bufferutil@4.1.0)(hono@4.13.3)(utf-8-validate@5.0.10)
+        version: 1.3.1(@hono/node-server@2.1.11(hono@4.13.26))(bufferutil@4.1.0)(hono@4.13.26)(utf-8-validate@5.0.10)
       '@hono/otel':
         specifier: 'catalog:'
-        version: 1.1.2(hono@4.13.3)
+        version: 1.1.2(hono@4.13.26)
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.3)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -5178,10 +5178,10 @@ importers:
         version: 1.51.0
       hono:
         specifier: 'catalog:'
-        version: 4.13.3
+        version: 4.13.26
       hono-rate-limiter:
         specifier: 'catalog:'
-        version: 0.5.3(hono@4.13.3)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2)))
+        version: 0.5.3(hono@4.13.26)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2)))
       injeca:
         specifier: 'catalog:'
         version: 0.5.2(@guiiai/logg@1.2.12)(error-stack-parser@2.1.4)(nanoid@6.0.2)
@@ -5254,7 +5254,7 @@ importers:
         version: 1.2.12
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.11(hono@4.13.3)
+        version: 2.1.11(hono@4.13.26)
       '@moeru/std':
         specifier: 'catalog:'
         version: 0.1.0-beta.17
@@ -5320,10 +5320,10 @@ importers:
         version: 0.45.2(@electric-sql/pglite@0.5.6)(@opentelemetry/api@1.9.1)(@prisma/client@5.22.0)(@types/pg@8.23.1)(better-sqlite3@12.11.1)(kysely@0.29.5)(pg@8.23.0)(postgres@3.4.9)
       hono:
         specifier: 'catalog:'
-        version: 4.13.3
+        version: 4.13.26
       hono-rate-limiter:
         specifier: 'catalog:'
-        version: 0.5.3(hono@4.13.3)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2)))
+        version: 0.5.3(hono@4.13.26)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2)))
       injeca:
         specifier: 'catalog:'
         version: 0.5.2(@guiiai/logg@1.2.12)(error-stack-parser@2.1.4)(nanoid@6.0.2)
@@ -5388,7 +5388,7 @@ importers:
         version: 1.2.12
       hono:
         specifier: 'catalog:'
-        version: 4.13.3
+        version: 4.13.26
       ioredis:
         specifier: 'catalog:'
         version: 6.0.0(supports-color@10.2.2)
@@ -5419,7 +5419,7 @@ importers:
     dependencies:
       '@moeru/eventa':
         specifier: 'catalog:'
-        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+        version: 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       valibot:
         specifier: 'catalog:'
         version: 1.5.0(typescript@6.0.3)
@@ -14855,8 +14855,8 @@ packages:
     resolution: {integrity: sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==}
     engines: {node: '>=16.9.0'}
 
-  hono@4.13.3:
-    resolution: {integrity: sha512-r8AO2mYHoLxSHkgafNeC/BXyb2vWRxD3jem4Ts+ptav8oTG5FIRifAjuJEmZI4bSvvc2ns0GxmIYiZnHqN3mMw==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   hookable@5.5.3:
@@ -21082,24 +21082,24 @@ snapshots:
     dependencies:
       hono: 4.13.19
 
-  '@hono/node-server@2.1.11(hono@4.13.3)':
+  '@hono/node-server@2.1.11(hono@4.13.26)':
     dependencies:
-      hono: 4.13.3
+      hono: 4.13.26
 
-  '@hono/node-ws@1.3.1(@hono/node-server@2.1.11(hono@4.13.3))(bufferutil@4.1.0)(hono@4.13.3)(utf-8-validate@5.0.10)':
+  '@hono/node-ws@1.3.1(@hono/node-server@2.1.11(hono@4.13.26))(bufferutil@4.1.0)(hono@4.13.26)(utf-8-validate@5.0.10)':
     dependencies:
-      '@hono/node-server': 2.1.11(hono@4.13.3)
-      hono: 4.13.3
+      '@hono/node-server': 2.1.11(hono@4.13.26)
+      hono: 4.13.26
       ws: 8.23.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@hono/otel@1.1.2(hono@4.13.3)':
+  '@hono/otel@1.1.2(hono@4.13.26)':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/semantic-conventions': 1.43.0
-      hono: 4.13.3
+      hono: 4.13.26
 
   '@huggingface/jinja@0.5.9': {}
 
@@ -21764,32 +21764,23 @@ snapshots:
       electron: 43.8.13(supports-color@10.2.2)
       web-worker: 1.5.0
 
-  '@moeru/eventa@1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)':
+  '@moeru/eventa@1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
       nanoid: 6.0.2
       picomatch: 4.0.7
     optionalDependencies:
       electron: 43.8.13(supports-color@10.2.2)
-      hono: 4.13.19
+      hono: 4.13.26
       web-worker: 1.5.0
 
-  '@moeru/eventa@1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.3)(web-worker@1.5.0)':
-    dependencies:
-      nanoid: 6.0.2
-      picomatch: 4.0.7
-    optionalDependencies:
-      electron: 43.8.13(supports-color@10.2.2)
-      hono: 4.13.3
-      web-worker: 1.5.0
-
-  '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.1-rc.29(crossws@0.4.12(srvx@0.12.7)))(hono@4.13.19)(web-worker@1.5.0)':
+  '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.1-rc.29(crossws@0.4.12(srvx@0.12.7)))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
       nanoid: 6.0.2
       picomatch: 4.0.7
     optionalDependencies:
       electron: 43.8.13(supports-color@10.2.2)
       h3: 2.0.1-rc.29(crossws@0.4.12(srvx@0.12.7))
-      hono: 4.13.19
+      hono: 4.13.26
       web-worker: 1.5.0
 
   '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.1-rc.29(crossws@0.4.12(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)':
@@ -21802,34 +21793,24 @@ snapshots:
       hono: 4.13.19
       web-worker: 1.5.0
 
-  '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)':
+  '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
       nanoid: 6.0.2
       picomatch: 4.0.7
     optionalDependencies:
       electron: 43.8.13(supports-color@10.2.2)
       h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))
-      hono: 4.13.19
+      hono: 4.13.26
       web-worker: 1.5.0
 
-  '@moeru/eventa@1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.3)(web-worker@1.5.0)':
-    dependencies:
-      nanoid: 6.0.2
-      picomatch: 4.0.7
-    optionalDependencies:
-      electron: 43.8.13(supports-color@10.2.2)
-      h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))
-      hono: 4.13.3
-      web-worker: 1.5.0
-
-  '@moeru/eventa@1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)':
+  '@moeru/eventa@1.0.3(electron@43.8.4(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
       nanoid: 6.0.2
       picomatch: 4.0.7
     optionalDependencies:
       electron: 43.8.4(supports-color@10.2.2)
       h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))
-      hono: 4.13.19
+      hono: 4.13.26
       web-worker: 1.5.0
 
   '@moeru/std@0.1.0-beta.1': {}
@@ -23794,9 +23775,9 @@ snapshots:
     optionalDependencies:
       onnxruntime-web: 1.27.0
 
-  '@sherpaw/kws@0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)':
+  '@sherpaw/kws@0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
-      '@moeru/eventa': 1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)
+      '@moeru/eventa': 1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)
       '@sherpaw/preloader': 0.3.0
       '@sherpaw/shared': 0.3.0
     transitivePeerDependencies:
@@ -23812,9 +23793,9 @@ snapshots:
     dependencies:
       '@types/emscripten': 1.41.6
 
-  '@sherpaw/speaker-diarization@0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.3)(onnxruntime-web@1.27.0)(web-worker@1.5.0)':
+  '@sherpaw/speaker-diarization@0.3.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(onnxruntime-web@1.27.0)(web-worker@1.5.0)':
     dependencies:
-      '@moeru/eventa': 1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.3)(web-worker@1.5.0)
+      '@moeru/eventa': 1.0.1(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)
       '@sherpaw/preloader': 0.3.0
       '@sherpaw/shared': 0.3.0
       '@sherpaw/speaker-identification': 0.3.0
@@ -24872,7 +24853,7 @@ snapshots:
     dependencies:
       '@vibrant/types': 4.0.4
 
-  '@vieval/ui@0.10.3(crossws@0.4.17(srvx@1.0.8))(typescript@6.0.3)(vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1))':
+  '@vieval/ui@0.10.3(crossws@0.4.17(srvx@1.0.8))(typescript@6.0.3)(vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1))':
     dependencies:
       '@moeru/std': 0.1.0-beta.17
       '@napi-rs/image': 1.16.0
@@ -24882,7 +24863,7 @@ snapshots:
       thumbhash: 0.1.1
       tinyglobby: 0.2.17
       valibot: 1.5.0(typescript@6.0.3)
-      vieval: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
+      vieval: 0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - crossws
       - ocache
@@ -25664,9 +25645,9 @@ snapshots:
       - hono
       - web-worker
 
-  '@xsai-apple-speech/transcription-electron-plugin@0.1.3(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)':
+  '@xsai-apple-speech/transcription-electron-plugin@0.1.3(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
-      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@xsai-apple-speech/transcription': 0.1.3(@xsai/generate-transcription@0.5.0-beta.8)
       '@xsai/generate-transcription': 0.5.0-beta.8
     optionalDependencies:
@@ -25715,9 +25696,9 @@ snapshots:
       - hono
       - web-worker
 
-  '@xsai-apple-vision/vision-electron-plugin@0.1.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.19)(web-worker@1.5.0)':
+  '@xsai-apple-vision/vision-electron-plugin@0.1.0(electron@43.8.13(supports-color@10.2.2))(hono@4.13.26)(web-worker@1.5.0)':
     dependencies:
-      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@xsai-apple-vision/vision': 0.1.0
     optionalDependencies:
       electron: 43.8.13(supports-color@10.2.2)
@@ -28980,15 +28961,15 @@ snapshots:
       - utf-8-validate
       - yaml
 
-  hono-rate-limiter@0.5.3(hono@4.13.3)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2))):
+  hono-rate-limiter@0.5.3(hono@4.13.26)(unstorage@1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2))):
     dependencies:
-      hono: 4.13.3
+      hono: 4.13.26
     optionalDependencies:
       unstorage: 1.17.5(idb-keyval@6.3.0)(ioredis@6.0.0(supports-color@10.2.2))
 
   hono@4.13.19: {}
 
-  hono@4.13.3: {}
+  hono@4.13.26: {}
 
   hookable@5.5.3: {}
 
@@ -33348,10 +33329,10 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
 
-  vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1):
+  vieval@0.10.3(@types/node@26.6.6)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(dotenv@17.4.2)(electron@43.8.13(supports-color@10.2.2))(esbuild@0.28.2)(giget@3.3.1)(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(jiti@2.7.0)(jsdom@30.0.1(@noble/hashes@2.3.0)(canvas@3.2.3))(less@4.9.0(supports-color@10.2.2))(magicast@0.5.5)(terser@5.50.0)(tsx@4.23.15)(typescript@6.0.3)(web-worker@1.5.0)(yaml@2.9.1):
     dependencies:
       '@henrygd/queue': 1.2.0
-      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.19)(web-worker@1.5.0)
+      '@moeru/eventa': 1.0.3(electron@43.8.13(supports-color@10.2.2))(h3@2.0.8(crossws@0.4.17(srvx@1.0.8)))(hono@4.13.26)(web-worker@1.5.0)
       '@moeru/std': 0.1.0-beta.17
       '@opentelemetry/api': 1.9.1
       '@vitest/expect': 4.1.12

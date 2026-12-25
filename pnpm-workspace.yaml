@@ -326,7 +326,7 @@ catalog:
   gpuu: ^1.0.7
   h3: 2.0.1-rc.29
   histoire: 1.0.0-beta.1
-  hono: 4.13.3
+  hono: 4.13.26
   hono-rate-limiter: ^0.5.3
   html2canvas: ^1.4.1
   idb-keyval: ^6.3.0
