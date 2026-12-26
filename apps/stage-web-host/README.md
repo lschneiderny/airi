@@ -79,7 +79,7 @@ ssh mac.example.com "osascript -e 'tell application \"Safari\" to close (every t
 
 Safari draws nothing while Lockdown Mode is on. Lockdown Mode turns WebGL off, and every run fails with `WebGL unsupported in this browser`.
 
-The bench is part of the dev server only. It hands a model file only to a page that holds the bench token, and it takes commands only from the machine that runs the dev server, on a loopback address: a request that came through a proxy is refused.
+The bench is part of the dev server only. It hands a model file only to a page that holds the bench token, and it takes commands only from the machine that runs the dev server, on a loopback address: a request that carries a proxy's forwarding header or names another host is refused. Do not run a reverse proxy on the dev machine itself that rewrites the host name and adds no forwarding header; the bench cannot tell its visitors from a local command.
 
 The dev server answers a request for any file under the repository, from any device that reaches it. The token is therefore kept outside the repository, in `airi-web-host-bench/token` under `$XDG_STATE_HOME` or `~/.local/state`, and the bench hands out no model while the models folder is inside the repository. The readings file holds no secret.
 
