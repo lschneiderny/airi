@@ -392,9 +392,9 @@ function readEvidence(file: string, source: string, json: unknown): StageEvidenc
     const walk = readWalk(source, series)
     if (!walk)
       throw new Error(`${source}: perFrameSeries needs columns and rows`)
-    // A frame-budget measurement of a standing character is not a walk: its series gives stage-walk-skate no input.
-    const standing = json.kind === 'stage-measure' && walk.kind === 'walk' && walk.frames.every(frame => frame.mode === 'idle')
-    if (!standing)
+    // A frame-budget measurement in which she never walked, a turn in place included, gives stage-walk-skate no input.
+    const neverWalked = json.kind === 'stage-measure' && walk.kind === 'walk' && !walk.frames.some(frame => frame.mode === 'walking')
+    if (!neverWalked)
       found.push(walk)
   }
 

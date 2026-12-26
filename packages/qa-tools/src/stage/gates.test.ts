@@ -54,9 +54,10 @@ describe('stage-walk-skate', () => {
     const result = { mode: 'desktop', fps: 60, p95StageMs: 3, readbackMs: null, frames: 3600 }
     const measured = (rows: unknown[][] | null) => ({ kind: 'stage-measure', result, ...rows ? { perFrameSeries: { columns: [...stageMeasureColumns], rows } } : {} })
 
-    it('reads no walk from a record without a series or whose series never leaves idle: NO INPUT, not a pass', () => {
+    it('reads no walk from a record without a series or in whose series she never walks: NO INPUT, not a pass', () => {
       expect(gateWalkSkate(readStageEvidence('old', measured(null))).verdict).toBe('NO INPUT')
       expect(gateWalkSkate(readStageEvidence('standing', measured([[0, 'idle', 0, 0, 0], [16, 'idle', 0, 0, 0]]))).verdict).toBe('NO INPUT')
+      expect(gateWalkSkate(readStageEvidence('turned', measured([[0, 'idle', 0, 0, 0], [16, 'turning', 0, 0, 0]]))).verdict).toBe('NO INPUT')
     })
 
     it('judges the walk it records on the contact point: a planted roll passes, a sliding contact fails', () => {

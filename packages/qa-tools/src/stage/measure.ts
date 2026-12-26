@@ -89,7 +89,7 @@ export interface StageMeasureRecord {
   load: StageMeasureAttempt
   discarded: StageMeasureAttempt[]
   valid: boolean
-  /** The walk series of the measured span (`stageMeasureColumns`), which `stage-walk-skate` judges when it leaves idle. */
+  /** The walk series of the measured span (`stageMeasureColumns`), which `stage-walk-skate` judges when she walks in it. */
   perFrameSeries: { columns: string[], rows: unknown[][] }
 }
 
