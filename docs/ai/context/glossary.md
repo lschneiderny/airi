@@ -983,6 +983,14 @@ What one window knows of the voice host: the responses it speaks, whether the us
 **Not to be confused with:** the voice host itself, the window whose `useVoiceStore` connected its output; and the voice controls (`useVoiceControlsStore`), which send input and message commands to the host.
 **Avoid:** "voice bus", "voice mirror".
 
+### Web host
+
+The fork's browser app, built for a phone and kept apart from upstream's retired web app. It holds one test page so far, which plays a Live2D model from a file on the device and shows the frame rate. The [web host ADR](../adr/2026-12-24-web-host-and-demo-mode.md) records what it will hold.
+
+**Code:** `apps/stage-web-host/src/phone-test.vue`; `apps/stage-web-host/src/frame-meter.ts` `createFrameMeter`.
+**Not to be confused with:** the [stage host](#stage-host), which is the Electron window; the host in host capabilities, which is the desktop platform and session; and `apps/stage-web`, upstream's web app, which stays retired.
+**Avoid:** "web app", "Stage Web", "mobile app".
+
 ### Widget reaction
 
 A spoken reaction that a plugin or widget asks for with a [Spark Notify](#spark-notify). It reaches the character mind as a `voice-request` stimulus, served only by the leader. The [voice policy](#voice-policy) holds it until she and the user are quiet, then yields a `speak` with a `widget` line, which runs as an unprompted turn on the `base.prompt.unprompted-widget` instruction; the model may decline with `<|SILENT|>`. A request that does not start within `WIDGET_START_WAIT_MS` is dropped, and a line not spoken by the caller's deadline is cancelled. The caller always gets a `ChatUnpromptedResult`, and the widget gets the spoken text or its fallback.
