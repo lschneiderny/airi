@@ -28,6 +28,8 @@ export interface HostQuietResult {
   waitedSeconds: number
   /** The last reading, which decided `quiet`. */
   sample: HostLoad
+  /** What `blocker` last named, when it kept the host from counting as quiet. */
+  blockedBy?: string
 }
 
 function cpuTimes(): CpuTimes[] {
@@ -76,15 +78,24 @@ export function formatHostLoad(sample: HostLoad): string {
   return `load ${sample.load1.toFixed(2)} on ${sample.cores} cores, ${psi}, machine CPU ${sample.externalCpuPct.toFixed(0)}% busy${app}`
 }
 
+/** The reading of a host wait, with the processes that block it, if any. */
+export function formatHostWait(wait: Pick<HostQuietResult, 'sample' | 'blockedBy'>): string {
+  return `${formatHostLoad(wait.sample)}${wait.blockedBy ? `; running: ${wait.blockedBy.replaceAll('\n', '; ')}` : ''}`
+}
+
 /**
- * Samples the host until `decideHostContended` calls it calm or `waitSeconds` has passed. `sample`, `now` and `sleep`
- * default to the real host, clock and timer; tests replace them to replay readings without waiting.
+ * Samples the host until `decideHostContended` calls it calm or `waitSeconds` has passed. `blocker` names what else
+ * keeps the host from counting as quiet, or returns an empty value. `onBusy` receives each reading that prolongs the
+ * wait. `sample`, `now` and `sleep` default to the real host, clock and timer; tests replace them to replay readings
+ * without waiting.
  */
 export async function waitForHostQuiet(options: {
   waitSeconds: number
   signal?: AbortSignal
   pollMs?: number
   sample?: () => Promise<HostLoad>
+  blocker?: () => Promise<string | null>
+  onBusy?: (wait: HostQuietResult) => void
   now?: () => number
   sleep?: (ms: number) => Promise<void>
 }): Promise<HostQuietResult> {
@@ -95,10 +106,13 @@ export async function waitForHostQuiet(options: {
   const started = now()
   for (;;) {
     const reading = await sample()
-    const quiet = !decideHostContended(reading)
+    const blockedBy = await options.blocker?.()
+    const quiet = !decideHostContended(reading) && !blockedBy
     const waited = now() - started
+    const result: HostQuietResult = { quiet, waitedSeconds: Math.round(waited / 1_000), sample: reading, ...(blockedBy ? { blockedBy } : {}) }
     if (quiet || waited >= options.waitSeconds * 1_000)
-      return { quiet, waitedSeconds: Math.round(waited / 1_000), sample: reading }
+      return result
+    options.onBusy?.(result)
     await sleep(Math.min(pollMs, options.waitSeconds * 1_000 - waited))
   }
 }

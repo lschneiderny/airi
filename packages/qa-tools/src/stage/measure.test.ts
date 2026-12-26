@@ -1,7 +1,8 @@
 import type { LiveProcess } from '../env/processes'
-import type { AppSessionDeps, SessionStage } from '../session/app-session'
+import type { HostLoad } from '../host-quiet/wait'
+import type { AppSessionDeps } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
-import type { StagePairsRecord } from './measure'
+import type { MeasuredStage, StageMeasureDeps, StagePairsRecord } from './measure'
 
 import process from 'node:process'
 
@@ -15,22 +16,45 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppSessionCore } from '../session/app-session'
 import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, kwinWindowOrigin, measurePairs, topCpu } from './measure'
 
-import * as processes from '../env/processes'
-import * as hostQuiet from '../host-quiet/wait'
-
 let scratch: string
 let live: LiveProcess[]
 let launched: number
 let killed: number[]
 let survivors: number[]
-let deps: AppSessionDeps<SessionStage>
+let deps: AppSessionDeps<MeasuredStage>
+/** The host readings in order; the last one repeats. */
+let readings: HostLoad[]
+let measureDeps: StageMeasureDeps
 
 /** Runs git in the scratch checkout, whose commit the records name. */
 function git(...args: string[]): string {
   return execFileSync('git', ['-C', scratch, '-c', 'user.name=Example', '-c', 'user.email=user@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
 }
 
-const calm = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
+const calm: HostLoad = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
+const busy: HostLoad = { load1: 9, cores: 8, externalCpuPct: 70, psiCpuSomeAvg10: 32 }
+
+/** What the page collects over a finished measurement window. */
+const finished = {
+  snapshots: 600,
+  loadedModelKey: 'vrm-a',
+  modelKeys: ['vrm-a'],
+  sawRunning: true,
+  driver: 'natural',
+  measurement: { state: 'done', fps: 60, frames: 3600, durationMs: 60_000, stages: { 'vrm.motion': { meanMs: 0.2, p95Ms: 0.4, maxMs: 1 } } },
+  readbackMs: { max: 0.8, mean: 0.3, windows: 590 },
+  rows: [[0, 'idle', 0, 0, 0]],
+}
+
+/** Makes every launch reach a stage page with a mounted model; `collect` answers each measurement window. */
+function mountStage(collect: () => unknown = () => finished) {
+  const stage: MeasuredStage = {
+    evaluate: async <T>(expression: string) => (expression.includes('startMeasurement') ? collect() : { loadedModelKey: 'vrm-a', cx: 100, cy: 100, r: 10, origin: { x: 0, y: 0 }, width: 450, height: 600 }) as T,
+    send: async () => ({}),
+    close: () => {},
+  }
+  deps.connect = async () => ({ stage, browserUrl: 'ws://browser', targetUrl: 'http://localhost/#/' })
+}
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'qa-measure-pairs-'))
@@ -43,8 +67,7 @@ beforeEach(() => {
   launched = 0
   killed = []
   survivors = []
-  vi.spyOn(hostQuiet, 'waitForHostQuiet').mockResolvedValue({ quiet: true, waitedSeconds: 0, sample: calm })
-  vi.spyOn(processes, 'listLiveProcesses').mockImplementation(async () => live)
+  readings = [calm]
   deps = {
     list: async () => live,
     kill: async (pid) => {
@@ -87,8 +110,16 @@ beforeEach(() => {
     importRig: async () => { throw new Error('not reached') },
     readGitState: () => ({ gitSha: 'test', dirty: false }),
   }
-  const open = AppSessionCore.open.bind(AppSessionCore)
-  vi.spyOn(AppSessionCore, 'open').mockImplementation(options => open<SessionStage>(options, deps))
+  measureDeps = {
+    sampleHost: vi.fn(async () => readings.length > 1 ? readings.shift()! : readings[0]),
+    connectAppCpu: async () => ({ readSeconds: async () => 0, close: () => {} }),
+    heavyweight: async () => null,
+    topCpu: async () => null,
+    pointer: { locate: async () => null, circle: () => ({ method: 'kwin', moves: Promise.resolve(3000) }) },
+    sleep: ms => deps.sleep(ms),
+    listProcesses: async () => live,
+    openSession: options => AppSessionCore.open(options, deps),
+  }
 })
 
 afterEach(() => {
@@ -118,14 +149,14 @@ describe('measurePairs launch lifecycle', () => {
       throw new Error('fake spawn failure')
     }
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 1, onRun: partial => written.push(partial) })
+    const record = await measurePairs({ ...pairOptions(), pairs: 1, onRun: partial => written.push(partial) }, measureDeps)
 
     expect(record.failures.map(failure => failure.error)).toEqual(['fake spawn failure', 'fake spawn failure'])
     expect(written[0]).toMatchObject({ runs: [], source: { gitSha: git('rev-parse', 'HEAD'), model: null } })
   })
 
   it('tears each launch down, descendants included, so all three pairs launch', async () => {
-    const record = await measurePairs({ ...pairOptions(), pairs: 3 })
+    const record = await measurePairs({ ...pairOptions(), pairs: 3 }, measureDeps)
 
     expect(record.failures).toHaveLength(6)
     expect(launched).toBe(6)
@@ -140,7 +171,7 @@ describe('measurePairs launch lifecycle', () => {
       return seen < 3 ? [{ pid: rootPid + 1, state: 'Z' }] : []
     }
 
-    await measurePairs({ ...pairOptions(), pairs: 1 })
+    await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
 
     expect([...calls.values()]).toEqual([3, 3])
   })
@@ -154,7 +185,7 @@ describe('measurePairs launch lifecycle', () => {
       return await launch(options)
     }
 
-    await measurePairs({ ...pairOptions(), pairs: 1 })
+    await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
 
     expect(launches.map(entry => [entry.copied, entry.env?.AIRI_STAGE_HOST])).toEqual([[true, 'window'], [true, 'desktop']])
     expect(launches.every(entry => entry.profileDir.startsWith(join(scratch, '.temp', 'qa-profiles')) && !existsSync(entry.profileDir))).toBe(true)
@@ -165,7 +196,7 @@ describe('measurePairs launch lifecycle', () => {
     const { profile: _profile, ...rest } = pairOptions()
     writeFileSync(join(scratch, 'avatar.VRM'), 'abc')
 
-    const record = await measurePairs({ ...rest, model: join(scratch, 'avatar.VRM'), pairs: 1 })
+    const record = await measurePairs({ ...rest, model: join(scratch, 'avatar.VRM'), pairs: 1 }, measureDeps)
 
     expect(record).toMatchObject({ profile: null, format: 'vrm' })
     // The digest is the published SHA-256 test vector for "abc".
@@ -176,7 +207,7 @@ describe('measurePairs launch lifecycle', () => {
   it('records a launch that meets processes the previous pair left as a failure, without killing them', async () => {
     survivors = [800_003]
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 1 })
+    const record = await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
 
     expect(launched).toBe(1)
     expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited', expect.stringContaining('already runs the app')])
@@ -184,10 +215,9 @@ describe('measurePairs launch lifecycle', () => {
   })
 
   it('refuses the launch and ends the pairs while the host stays busy', async () => {
-    const busy = { load1: 9, cores: 8, externalCpuPct: 70, psiCpuSomeAvg10: 32 }
-    vi.mocked(hostQuiet.waitForHostQuiet).mockResolvedValueOnce({ quiet: true, waitedSeconds: 0, sample: calm }).mockResolvedValue({ quiet: false, waitedSeconds: 1800, sample: busy })
+    readings = [calm, busy]
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 3 })
+    const record = await measurePairs({ ...pairOptions(), pairs: 3 }, measureDeps)
 
     expect(launched).toBe(1)
     expect(record.failures).toHaveLength(2)
@@ -195,12 +225,57 @@ describe('measurePairs launch lifecycle', () => {
   })
 })
 
+describe('measurePairs calm host after the launch', () => {
+  /** Runs one pair on a mounted stage and returns its record. */
+  const measureOnePair = () => measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
+
+  it('measures at a load of 5 on 16 cores', async () => {
+    mountStage()
+    readings = [{ ...calm, load1: 5, cores: 16 }]
+
+    const record = await measureOnePair()
+
+    expect(record.failures).toEqual([])
+    expect(record.runs.map(entry => [entry.mode, entry.valid])).toEqual([['window', true], ['desktop', true]])
+  })
+
+  it('leaves the launched app\'s own CPU out of the reading', async () => {
+    mountStage()
+    // The running app alone keeps the machine 60% busy.
+    measureDeps.sampleHost = async options => ({ ...calm, externalCpuPct: live.length > 0 && !options?.appCpuSeconds ? 60 : 5 })
+
+    expect((await measureOnePair()).runs).toHaveLength(2)
+  })
+
+  it('waits for the host to calm down, and gives up after 300 s with the reading', async () => {
+    mountStage()
+    // Before the launch, then three busy readings after it, then calm for the window run; busy after the desktop launch.
+    measureDeps.sampleHost = async options => !options?.appCpuSeconds || launched === 1 ? readings.shift()! : busy
+    readings = [calm, busy, busy, busy, calm, calm, calm, calm, calm]
+
+    const record = await measureOnePair()
+
+    expect(record.runs.map(entry => entry.mode)).toEqual(['window'])
+    expect(record.failures).toEqual([{ mode: 'desktop', n: 1, error: 'the host stayed busy for 300 s after the launch (load 9.00 on 8 cores, CPU PSI some avg10 32.0, machine CPU 70% busy)' }])
+  })
+
+  it('does not measure beside a heavyweight check on macOS', async () => {
+    mountStage()
+    measureDeps.heavyweight = async () => '42 vitest'
+
+    const record = await measureOnePair()
+
+    expect(record.runs).toEqual([])
+    expect(record.failures[0].error).toContain('running: 42 vitest')
+  })
+})
+
 describe('measurePairs busy worktree', () => {
   it('refuses before the first host wait while the worktree already runs an Electron session', async () => {
     live = [{ pid: 900, parentPid: 1, created: 1, commandLine: `${scratch}/node_modules/electron/dist/electron .` }]
 
-    await expect(measurePairs({ ...pairOptions(), pairs: 1 })).rejects.toThrow('already runs the app')
-    expect(hostQuiet.waitForHostQuiet).not.toHaveBeenCalled()
+    await expect(measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)).rejects.toThrow('already runs the app')
+    expect(measureDeps.sampleHost).not.toHaveBeenCalled()
     expect(launched).toBe(0)
     expect(killed).toEqual([])
   })
@@ -208,14 +283,14 @@ describe('measurePairs busy worktree', () => {
 
 describe('measurePairs interruption', () => {
   it('stops waiting for a calm host when interrupted, before any launch', async () => {
-    vi.mocked(hostQuiet.waitForHostQuiet).mockImplementation(async ({ signal }) => {
-      signal?.throwIfAborted()
-      return { quiet: true, waitedSeconds: 0, sample: calm }
-    })
+    measureDeps.sampleHost = async (options) => {
+      options?.signal?.throwIfAborted()
+      return calm
+    }
     const interrupt = new AbortController()
     interrupt.abort(new Error('interrupted'))
 
-    await expect(measurePairs({ ...pairOptions(), pairs: 1, signal: interrupt.signal })).rejects.toThrow('interrupted')
+    await expect(measurePairs({ ...pairOptions(), pairs: 1, signal: interrupt.signal }, measureDeps)).rejects.toThrow('interrupted')
     expect(launched).toBe(0)
   })
 })
@@ -240,13 +315,6 @@ describe('quiet-machine host probes', () => {
 
 describe('incomplete stage measurements', () => {
   const kwin = { method: 'kwin' as const, moves: 3000 }
-  const finished = {
-    snapshots: 600,
-    modelKeys: ['vrm-a'],
-    sawRunning: true,
-    measurement: { state: 'done', fps: 60, frames: 3600, durationMs: 60_000, stages: { 'vrm.motion': { meanMs: 0.2, p95Ms: 0.4, maxMs: 1 } } },
-    readbackMs: { max: 0.8, mean: 0.3, windows: 590 },
-  }
 
   it('accepts a finished run of the mounted model with frames, stages and readback', () => {
     expect(incompleteMeasurement(finished, 'vrm-a', kwin)).toBeNull()
