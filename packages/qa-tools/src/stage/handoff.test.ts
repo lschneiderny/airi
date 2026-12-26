@@ -1,8 +1,14 @@
+import type { HandOffDeps, StageHandOffRecord } from './handoff'
+
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { runInThisContext } from 'node:vm'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { handOffFormatOf, legExpression, settledShort } from './handoff'
+import { createRun } from '../evidence/run'
+import { handOffFormatOf, legExpression, runHandOff, settledShort } from './handoff'
 import { diagnosticsChannel } from './measure'
 
 interface Frame {
@@ -118,6 +124,46 @@ describe('settledShort', () => {
     expect(settledShort(3, final(3.1))).toBeNull()
     expect(settledShort(3, final(2.5))).toMatch(/settled 0\.5000 from goal 3\.000/)
     expect(settledShort(3, null)).toMatch(/no measured root/)
+  })
+})
+
+describe('runHandOff', () => {
+  it('writes its record before the teardown, so a teardown that throws does not lose it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qa-handoff-'))
+    try {
+      const run = createRun({ repoRoot: dir, tool: 'stage', label: 'handoff', readGitState: () => ({ gitSha: 'c0ffee', dirty: false }) })
+      let written: StageHandOffRecord | undefined
+      let writtenAtTeardown: { given?: StageHandOffRecord, file: unknown } | undefined
+      const deps: HandOffDeps = {
+        openSession: async () => ({
+          run,
+          app: undefined,
+          tracked: [],
+          profileDir: run.profileDir,
+          start: async () => { throw new Error('fake launch failure') },
+          importModel: async () => ({ modelId: 'imported' }),
+          whileRunning: async (_step, work) => await work,
+          bounded: async work => await work,
+          teardown: async () => {
+            writtenAtTeardown = { given: written, file: JSON.parse(readFileSync(run.path('handoff.json'), 'utf8')) }
+            throw new Error('fake teardown failure')
+          },
+        }),
+        listProcesses: async () => [],
+        sleep: async () => {},
+      }
+
+      const result = await runHandOff({ repoRoot: dir, model: '/home/user/avatar.vrm', limitSeconds: 1, signal: new AbortController().signal, log: () => {}, onRecord: (record) => {
+        written = record
+      } }, deps)
+
+      expect(writtenAtTeardown?.given).toMatchObject({ kind: 'stage-handoff', refusal: 'fake launch failure' })
+      expect(writtenAtTeardown?.file).toMatchObject({ kind: 'stage-handoff', refusal: 'fake launch failure' })
+      expect(result.teardownOk).toBe(false)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -1,16 +1,24 @@
+import type { ProcessLister } from '../env/processes'
+import type { AppSessionOpenOptions } from '../session/app-session'
+import type { MeasuredSession, MeasuredStage } from './measure'
+
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 
+import { listLiveProcesses } from '../env/processes'
 import { AppSessionCore } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
 import { captureStagePng } from '../t3/screenshot'
 import { stageGateThresholds, stageHandOffColumns } from './gates'
+import { exitDeadline } from './interrupt'
 import { diagnosticsChannel } from './measure'
+import { tearDownStage } from './teardown'
 
 /**
  * Column order of a hand-off record's `detailSeries`, one row per measured snapshot, beside `perFrameSeries`: `t` as
@@ -234,6 +242,19 @@ function captureSessionDisplay(repoRoot: string, file: string): void {
   }
 }
 
+/** The app session, process table and clock of a hand-off. Tests pass fakes. */
+export interface HandOffDeps {
+  openSession: (options: AppSessionOpenOptions) => Promise<MeasuredSession & Pick<AppSessionCore<MeasuredStage>, 'bounded'>>
+  listProcesses: ProcessLister
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+
+const realDeps: HandOffDeps = {
+  openSession: options => AppSessionCore.open(options),
+  listProcesses: listLiveProcesses,
+  sleep: (ms, signal) => delay(ms, undefined, { signal }),
+}
+
 /**
  * Walks her to another display and back in a fresh desktop stage session and records both crossings.
  *
@@ -243,13 +264,17 @@ function captureSessionDisplay(repoRoot: string, file: string): void {
  * Returns:
  * - The record `qa:stage gate` judges with `stage-handoff` and `stage-walk-skate`, and the run directory with the app
  *   log, a screenshot of the stage window after the walk, and, in a KWin QA display, a capture of every output
+ *
+ * `onRecord` receives the record before the app is torn down, so a teardown fault does not lose it. An abort of
+ * `signal` ends the walk, and the teardown gets 45 s from it.
  */
-export async function runHandOff(options: { repoRoot: string, model: string, limitSeconds: number, signal: AbortSignal }): Promise<{ record: StageHandOffRecord, runDir: string, teardownOk: boolean }> {
-  const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: 'handoff' }, signal: options.signal })
+export async function runHandOff(options: { repoRoot: string, model: string, limitSeconds: number, signal: AbortSignal, log: (line: string) => void, onRecord: (record: StageHandOffRecord) => void }, deps: HandOffDeps = realDeps): Promise<{ record: StageHandOffRecord, runDir: string, teardownOk: boolean }> {
+  const selfPids = [process.pid, process.ppid]
+  const deadline = exitDeadline(options.signal, deps.sleep)
+  const session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: 'handoff' }, selfPids, signal: options.signal })
   const { run } = session
   const format = handOffFormatOf(options.model)
   const record: StageHandOffRecord = { kind: 'stage-handoff', version: 2, format, model: options.model, loadedModelKey: null, refusal: 'the app did not reach the walk', reach: [], from: null, goals: [], timedOut: false, legs: [], final: null, perFrameSeries: { columns: stageHandOffColumns, rows: [] }, detailSeries: { columns: stageHandOffDetailColumns, rows: [] } }
-  let teardownOk = false
   try {
     // The desktop stage is enabled the way the setting saves it, so the launch goes through `selectHostMode`.
     const { stage } = await session.start({
@@ -299,11 +324,15 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
   catch (error) {
     record.refusal = errorMessageFrom(error) ?? record.refusal
   }
-  finally {
-    const teardown = await session.teardown()
-    teardownOk = teardown.ok
+  let teardownOk = false
+  try {
+    writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`)
+    options.onRecord(record)
   }
-  writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`)
+  finally {
+    teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids, what: 'the hand-off', log: options.log, listProcesses: deps.listProcesses, deadline })
+    deadline.dispose()
+  }
   addExistingArtifacts(run, ['handoff.json', 'stage.png', 'display-away.png', 'display-back.png', 'app.log'])
   const ok = record.refusal === null && !record.timedOut && teardownOk
   run.finish({ exitCode: ok ? 0 : 1, summary: record.refusal ?? (record.timedOut ? 'She did not settle after a goal in time' : 'She walked to the other display and back') })
