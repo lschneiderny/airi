@@ -49,6 +49,7 @@ describe('findWorktreeAppProcesses', () => {
     ['an orphaned Linux helper with its profile in the worktree', `/proc/self/exe --type=utility --user-data-dir=${wt}/.temp/qa-profiles/run-1`],
     ['an orphaned Linux helper with its app in the worktree', `/proc/self/exe --type=renderer --user-data-dir=/home/user/.config/app --app-path=${app}`],
     ['electron-vite dev', `node ${app}/node_modules/.bin/../electron-vite/bin/electron-vite.js dev -- --ozone-platform=x11`],
+    ['electron-vite dev behind a Node option with a separate value', `node --require node:path ${wt}/node_modules/electron-vite/bin/electron-vite.js dev`],
     ['electron-vite preview', `node ${app}/node_modules/electron-vite/bin/electron-vite.js preview`],
     ['the pnpm launcher', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt} -F @proj-airi/stage-tamagotchi dev:xwayland --lang=en`],
   ])('matches %s', (_, commandLine) => {
