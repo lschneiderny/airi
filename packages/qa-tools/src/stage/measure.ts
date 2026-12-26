@@ -1,6 +1,7 @@
 import type { Buffer } from 'node:buffer'
 
 import type { ProcessLister } from '../env/processes'
+import type { HostLoad } from '../host-quiet/wait'
 import type { AppSessionOpenOptions } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
 import type { AppCpuReader } from './app-cpu'
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { CdpClient, findDebugTarget } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
+import { decideHostContended } from '@proj-airi/stage-shared/perf/usage'
 import { VRM_RENDERER_STAGES } from '@proj-airi/stage-ui-three/composables/vrm/frame-meter'
 
 import { listLiveProcesses } from '../env/processes'
@@ -32,9 +34,9 @@ import { readCollectionSource, stageModelDigest, withMountedModel } from './sour
  * The K6 measurement of todo 1, productised: it reads the MMD frame measurement through the motion diagnostics
  * BroadcastChannel of the stage target while the OS cursor circles over the character, so the synchronous hit-test
  * readback is part of the measured frames. Both host pages take the cursor from the main process, not from DOM
- * events, so the real cursor must move. Each attempt waits for a calm host first. A 1 Hz sidecar records the load average
- * and, on macOS, any concurrent heavyweight check (Vitest, tsc, vue-tsc); a run with a hit is INVALID-CONCURRENT-LOAD
- * and is repeated.
+ * events, so the real cursor must move. Each attempt waits for a calm host first and reads the host through
+ * its window; an attempt with a contended reading, or on macOS with a concurrent heavyweight check (Vitest, tsc,
+ * vue-tsc), is INVALID-CONCURRENT-LOAD and is repeated.
  */
 
 const stageTargetPatterns: Record<StageMode, RegExp> = {
@@ -66,11 +68,16 @@ interface Collected {
   rows: unknown[][]
 }
 
+/** One reading of the calm-host rule inside a measurement window, `t` seconds after the window started. */
+export interface HostReading extends HostLoad { t: number, contended: boolean }
+
 export interface LoadSample { t: number, load1: number, heavyweight: string | null }
 
 export interface StageMeasureAttempt {
   startedAt: string
   pre: { load: number[], heavyweight: string | null }
+  /** Back-to-back host readings over the window, without the measured app's own CPU use. */
+  host: HostReading[]
   samples: LoadSample[]
   heavyweightHits: number
   psBackground: string[] | null
@@ -392,14 +399,20 @@ function startOsWiggle(pointer: StagePointerCircle, seconds: number): { method: 
   }
 }
 
+/** How long each host reading of a measurement window averages the CPU use. */
+const WINDOW_READING_MS = 5_000
+
 /**
- * Starts the 1 Hz concurrent-load sidecar of one attempt (load average and, on macOS, heavyweight checks and one
- * `ps` listing halfway through `seconds`). `stop` ends it and sets the verdict.
+ * Runs `work`, one attempt's window, beside its load watch: back-to-back host readings that leave the app's CPU out, a
+ * 1 Hz sidecar of the load average and, on macOS, heavyweight checks, and one `ps` listing halfway through `seconds`.
+ * The reading in progress when `work` ends is finished, so every part of the window is judged. Rejects when `work` or a
+ * host reading fails.
  */
-async function startLoadWatch(seconds: number, deps: StageMeasureDeps): Promise<{ attempt: StageMeasureAttempt, stop: () => void }> {
+async function withLoadWatch<T>(seconds: number, appCpu: AppCpuReader, deps: StageMeasureDeps, work: (attempt: StageMeasureAttempt) => Promise<T>): Promise<{ result: T, attempt: StageMeasureAttempt }> {
   const attempt: StageMeasureAttempt = {
     startedAt: new Date().toISOString(),
     pre: { load: loadavg().map(value => Number(value.toFixed(2))), heavyweight: await deps.heavyweight() },
+    host: [],
     samples: [],
     heavyweightHits: 0,
     psBackground: null,
@@ -407,9 +420,11 @@ async function startLoadWatch(seconds: number, deps: StageMeasureDeps): Promise<
     verdict: 'VALID',
   }
   const started = Date.now()
+  const elapsedSeconds = () => Math.round((Date.now() - started) / 100) / 10
+  let lastProbe = Promise.resolve()
   const sidecar = setInterval(() => {
-    void deps.heavyweight().then((heavyweight) => {
-      attempt.samples.push({ t: Math.round((Date.now() - started) / 100) / 10, load1: Number(loadavg()[0].toFixed(2)), heavyweight: heavyweight || null })
+    lastProbe = deps.heavyweight().then((heavyweight) => {
+      attempt.samples.push({ t: elapsedSeconds(), load1: Number(loadavg()[0].toFixed(2)), heavyweight: heavyweight || null })
       if (heavyweight)
         attempt.heavyweightHits += 1
     })
@@ -419,19 +434,47 @@ async function startLoadWatch(seconds: number, deps: StageMeasureDeps): Promise<
       attempt.psBackground = top
     })
   }, seconds * 500)
-  return {
-    attempt,
-    stop: () => {
-      clearInterval(sidecar)
-      clearTimeout(psTimer)
-      attempt.verdict = attempt.heavyweightHits > 0 ? 'INVALID-CONCURRENT-LOAD' : 'VALID'
-    },
+
+  const ended = new AbortController()
+  const attemptWindow = { open: true }
+  const readHost = async () => {
+    while (attemptWindow.open) {
+      const load = await deps.sampleHost({ intervalMs: WINDOW_READING_MS, signal: ended.signal, appCpuSeconds: appCpu.readSeconds })
+      attempt.host.push({ t: elapsedSeconds(), ...load, contended: decideHostContended(load) })
+    }
+  }
+  const readings = readHost()
+  // Awaited once the window ends; a failed reading must not end the process before that.
+  readings.catch(() => {})
+
+  try {
+    const result = await work(attempt)
+    attemptWindow.open = false
+    clearInterval(sidecar)
+    await readings
+    await lastProbe
+    if (attempt.heavyweightHits > 0 || attempt.host.some(reading => reading.contended))
+      attempt.verdict = 'INVALID-CONCURRENT-LOAD'
+    return { result, attempt }
+  }
+  finally {
+    attemptWindow.open = false
+    ended.abort()
+    clearInterval(sidecar)
+    clearTimeout(psTimer)
   }
 }
 
-async function measureAttempt(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle }, deps: StageMeasureDeps): Promise<{ collected: Collected, attempt: StageMeasureAttempt }> {
+/** The load an attempt ran beside, for the log line that repeats it. */
+function concurrentLoad(attempt: StageMeasureAttempt): string {
+  const contended = attempt.host.filter(reading => reading.contended)
+  const worst = contended.at(-1)
+  return `${contended.length} of ${attempt.host.length} host readings contended${worst ? `, the last ${formatHostLoad(worst)}` : ''}, ${attempt.heavyweightHits} heavyweight hits`
+}
+
+/** Moves the pointer over the character while the page collects one measurement window. */
+async function collectWindow(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle }, attempt: StageMeasureAttempt, deps: StageMeasureDeps): Promise<Collected> {
   const { seconds, pointer } = options
-  const { attempt, stop } = await startLoadWatch(seconds, deps)
   const wiggle = deps.pointer.circle(pointer, seconds)
   let angle = 0
   let moving = false
@@ -457,11 +500,10 @@ async function measureAttempt(client: MeasuredStage, options: { seconds: number,
     const collected = await client.evaluate<Collected>(collectExpression(seconds), seconds * 1_000 + 30_000)
     if (wiggle)
       attempt.pointer = { method: wiggle.method, moves: await wiggle.moves }
-    return { collected, attempt }
+    return collected
   }
   finally {
     clearInterval(pointerTimer)
-    stop()
   }
 }
 
@@ -511,7 +553,7 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
       options.log(`qa-tools stage: the ${options.mode} window stands at ${pointer.origin.x},${pointer.origin.y} in the QA display`)
     }
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
-    const { collected, attempt } = await measureAttempt(client, { seconds: options.seconds, pointer }, deps)
+    const { result: collected, attempt } = await withLoadWatch(options.seconds, appCpu, deps, attempt => collectWindow(client, { seconds: options.seconds, pointer }, attempt, deps))
     const incomplete = incompleteMeasurement(collected, page.loadedModelKey, attempt.pointer)
     if (incomplete !== null || !collected.measurement)
       throw new Error(`the ${options.mode} measurement is incomplete: ${incomplete}`)
@@ -536,7 +578,7 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
         perFrameSeries: { columns: [...stageMeasureColumns], rows: collected.rows },
       }
     }
-    options.log(`qa-tools stage: attempt ${index} INVALID-CONCURRENT-LOAD (${attempt.heavyweightHits} sidecar hits), repeating`)
+    options.log(`qa-tools stage: attempt ${index} INVALID-CONCURRENT-LOAD (${concurrentLoad(attempt)}), repeating`)
     discarded.push(attempt)
   }
 }
@@ -789,14 +831,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
     for (let index = 1; ; index += 1) {
       await waitForCalmHost(appCpu, options.log, deps)
       options.log(`qa-tools stage: ${options.scenario} with ${options.clip} on the ${options.mode} stage (attempt ${index}/${options.attempts})`)
-      const { attempt, stop } = await startLoadWatch(budgetSeconds, deps)
-      let collected: ScenarioCollected
-      try {
-        collected = await client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000)
-      }
-      finally {
-        stop()
-      }
+      const { result: collected, attempt } = await withLoadWatch(budgetSeconds, appCpu, deps, () => client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000))
       if (collected.refusal)
         options.log(`qa-tools stage: the director refused ${options.clip}: ${collected.refusal}`)
       // An earlier attempt that played the clip arms the action or dance refractory (15 s, 60 s); wait it out and repeat
@@ -840,7 +875,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
           valid: attempt.verdict === 'VALID',
         }
       }
-      options.log(`qa-tools stage: attempt ${index} INVALID-CONCURRENT-LOAD (${attempt.heavyweightHits} sidecar hits), repeating`)
+      options.log(`qa-tools stage: attempt ${index} INVALID-CONCURRENT-LOAD (${concurrentLoad(attempt)}), repeating`)
       discarded.push(attempt)
     }
   }
