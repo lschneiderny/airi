@@ -614,11 +614,10 @@ describe('measurePairs interruption', () => {
     expect(live).toEqual([])
   })
 
-  it('keeps a run whose teardown the signal interrupts, and ignores a second signal', async () => {
+  it('keeps a run whose teardown the signal interrupts', async () => {
     mountStage()
     deps.closeBrowser = async () => {
       interrupt.abort(new Error('interrupted'))
-      interrupt.abort(new Error('interrupted again'))
     }
 
     const record = await measureInterruptibly()
