@@ -112,14 +112,16 @@ function pairOptions() {
 }
 
 describe('measurePairs launch lifecycle', () => {
-  it('records each launch whose spawn throws as a failed run', async () => {
+  it('records each launch whose spawn throws as a failed run, and writes the source with a null model for --profile', async () => {
+    const written: StagePairsRecord[] = []
     deps.launch = async () => {
       throw new Error('fake spawn failure')
     }
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 1 })
+    const record = await measurePairs({ ...pairOptions(), pairs: 1, onRun: partial => written.push(partial) })
 
     expect(record.failures.map(failure => failure.error)).toEqual(['fake spawn failure', 'fake spawn failure'])
+    expect(written[0]).toMatchObject({ runs: [], source: { gitSha: git('rev-parse', 'HEAD'), model: null } })
   })
 
   it('tears each launch down, descendants included, so all three pairs launch', async () => {
@@ -141,14 +143,6 @@ describe('measurePairs launch lifecycle', () => {
     await measurePairs({ ...pairOptions(), pairs: 1 })
 
     expect([...calls.values()]).toEqual([3, 3])
-  })
-
-  it('writes the source with a null model for --profile, in a record that holds no run', async () => {
-    const written: StagePairsRecord[] = []
-
-    await measurePairs({ ...pairOptions(), pairs: 1, onRun: record => written.push(record) })
-
-    expect(written[0]).toMatchObject({ runs: [], source: { gitSha: git('rev-parse', 'HEAD'), model: null } })
   })
 
   it('launches each run on a local copy of --profile with its stage host set, and removes the copy', async () => {
