@@ -55,7 +55,7 @@ describe('appSession start on Linux', () => {
     vi.mocked(listLiveProcesses).mockResolvedValueOnce([{ pid: 900, parentPid: 1, created: 1, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }])
     const session = new AppSession(repoRoot)
 
-    await expect(session.start({})).rejects.toThrow('already has an Electron session')
+    await expect(session.start({})).rejects.toThrow('already runs the app')
     expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])
   })
 
@@ -69,7 +69,7 @@ describe('appSession start on Linux', () => {
     const session = new AppSession(repoRoot)
 
     try {
-      await expect(session.start({})).rejects.toThrow('already has an Electron session')
+      await expect(session.start({})).rejects.toThrow('already runs the app')
     }
     finally {
       delete process.env.XDG_RUNTIME_DIR

@@ -143,6 +143,23 @@ describe('appSessionCore.open', () => {
     await expect(open({ deps }, { selfPids: [900] })).resolves.toBeInstanceOf(AppSessionCore)
   })
 
+  it.each([
+    ['inside a QA display session', { AIRI_QA_DISPLAY_SESSION: 'agent-2' }, (): string => 'pnpm qa:display down --name agent-2'],
+    ['elsewhere', {}, (): string => `pnpm dev:top kill ${basename(repoRoot)} --yes`],
+  ])('names each process and the cleanup command of a busy worktree %s', async (_, processEnv, cleanup) => {
+    const electron = `${repoRoot}/node_modules/electron/dist/electron .`
+    const vite = `node ${repoRoot}/node_modules/electron-vite/bin/electron-vite.js dev`
+    const deps = { ...fakeWorld().deps, list: async () => [{ pid: 900, parentPid: 1, commandLine: electron }, { pid: 901, parentPid: 1, commandLine: vite }, { pid: 902, parentPid: 1, commandLine: `tail -f ${repoRoot}/app.log` }] }
+
+    const refusal: unknown = await open({ deps }, { processEnv }).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(WorktreeBusyError)
+    const { message } = refusal as WorktreeBusyError
+    expect(message).toContain(`900 ${electron}`)
+    expect(message).toContain(`901 ${vite}`)
+    expect(message).not.toContain('902')
+    expect(message).toContain(cleanup())
+  })
+
   it('creates nothing when the signal is already aborted', async () => {
     const controller = new AbortController()
     controller.abort(new Error('interrupted'))

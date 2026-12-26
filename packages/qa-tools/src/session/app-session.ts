@@ -11,7 +11,7 @@ import type { RunGroupExit, TeardownReport } from '../t3/teardown'
 import process from 'node:process'
 
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -32,10 +32,21 @@ import { findWorktreeAppProcesses, teardownRun, trackTree, waitForRunGroupExit }
 /** A rendered run refused because this worktree already runs an Electron session; commands map it to their refusal. */
 export class WorktreeBusyError extends Error {}
 
-/** Throws `WorktreeBusyError` when this worktree already runs an Electron or stage-tamagotchi process. */
-export async function refuseIfWorktreeBusy(repoRoot: string, list: ProcessLister = listLiveProcesses, selfPids: readonly number[] = [process.pid, process.ppid]): Promise<void> {
-  if (findWorktreeAppProcesses(await list(), repoRoot, selfPids).length)
-    throw new WorktreeBusyError('Refusing to launch while this worktree already has an Electron session')
+/**
+ * Throws `WorktreeBusyError` when this worktree already runs the app. The message lists each process and the command
+ * that stops them: `env` names the QA display session whose processes `list` reads, if there is one.
+ */
+export async function refuseIfWorktreeBusy(repoRoot: string, list: ProcessLister = listLiveProcesses, selfPids: readonly number[] = [process.pid, process.ppid], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const running = findWorktreeAppProcesses(await list(), repoRoot, selfPids)
+  if (running.length === 0)
+    return
+  const session = env.AIRI_QA_DISPLAY_SESSION
+  const cleanup = session ? `pnpm qa:display down --name ${session}` : `pnpm dev:top kill ${basename(repoRoot)} --yes`
+  throw new WorktreeBusyError([
+    'Refusing to launch while this worktree already runs the app:',
+    ...running.map(entry => `  ${entry.pid} ${entry.commandLine}`),
+    `Stop it with: ${cleanup}`,
+  ].join('\n'))
 }
 
 /** The profile settings that point the app at the replay LLM, by key. Only a disposable profile receives this. */
@@ -255,7 +266,7 @@ export class AppSessionCore<Stage extends SessionStage> {
   }
 
   private static async openWith<Stage extends SessionStage>(options: AppSessionOpenOptions, deps: AppSessionDeps<Stage>): Promise<AppSessionCore<Stage>> {
-    await refuseIfWorktreeBusy(options.repoRoot, deps.list, options.selfPids)
+    await refuseIfWorktreeBusy(options.repoRoot, deps.list, options.selfPids, options.processEnv)
     options.signal?.throwIfAborted()
     const run = createRun({ ...options.run, repoRoot: options.repoRoot, readGitState: deps.readGitState })
     let server: ReplayServer | undefined
