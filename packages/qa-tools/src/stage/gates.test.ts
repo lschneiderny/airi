@@ -424,6 +424,14 @@ describe('stage-action-preempt', () => {
 })
 
 describe('scenario records', () => {
+  it('fail with the recorded refusal or timeout instead of the checks a run without a performance would fail', () => {
+    const refused = gateGestureWalk(readStageEvidence('gw', scenarioRecord('gesture-walk', [], { refusal: 'asleep' })))
+    const late = gateActionPreempt(readStageEvidence('ap', scenarioRecord('action-preempt', preemptRows({ resumeMs: null }), { refusal: null, timedOut: true })))
+
+    expect(refused).toEqual({ id: 'stage-gesture-walk', verdict: 'FAIL', checks: [{ name: 'gw ran', pass: false, detail: 'the director refused arms-wave: asleep' }] })
+    expect(late).toEqual({ id: 'stage-action-preempt', verdict: 'FAIL', checks: [{ name: 'ap ran', pass: false, detail: 'timed out: no goal followed the stop' }] })
+  })
+
   it('feed only the scenario gates', () => {
     const results = runStageGates(readStageEvidence('gw', scenarioRecord('gesture-walk', gestureRows())))
 

@@ -134,7 +134,7 @@ export type StageEvidence
     /** `skateContact` is set on every frame when the timeline has that column, and on none otherwise. */
     | { kind: 'walk', source: string, frames: { mode: string, skate: number, feetMaxError: number, skateContact?: number }[] }
     | { kind: 'arms', source: string, model: string, spanMs: number | null, penetration: { left: number, right: number }, clothContact: { left: number, right: number } | null }
-    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, valid: boolean, samples: ScenarioSample[], resume: ScenarioResume | null }
+    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, valid: boolean, refusal: string | null, timedOut: boolean, samples: ScenarioSample[], resume: ScenarioResume | null }
     | { kind: 'handoff', source: string, run: HandOffRun }
 
 export interface GateCheck {
@@ -283,6 +283,8 @@ function readScenario(source: string, json: Record<string, unknown>): StageEvide
     stopAtMs: isFiniteNumber(json.stopAtMs) ? json.stopAtMs : null,
     p95StageMs: isRecord(measurement) && isFiniteNumber(measurement.p95StageMs) ? measurement.p95StageMs : null,
     valid: json.valid,
+    refusal: typeof json.refusal === 'string' ? json.refusal : null,
+    timedOut: json.timedOut === true,
     samples: series.rows.map((row: unknown, index: number) => readScenarioSample(source, row, index, contact)),
     resume: readResume(json.resume),
   }
@@ -641,6 +643,13 @@ function nameFrames(samples: readonly ScenarioSample[], rows: readonly number[])
   return rows.length > 8 ? `${named}, ...` : named
 }
 
+/** The failure of a scenario that did not run to its end, whose samples then explain nothing; null when it did. */
+function brokenScenarioCheck({ source, clip, refusal, timedOut }: ScenarioEvidence): GateCheck | null {
+  if (refusal === null && !timedOut)
+    return null
+  return { name: `${source} ran`, pass: false, detail: refusal === null ? 'timed out: no goal followed the stop' : `the director refused ${clip}: ${refusal}` }
+}
+
 function loadCheck(record: ScenarioEvidence): GateCheck {
   return { name: `${record.source} load`, pass: record.valid, detail: record.valid ? 'VALID' : 'INVALID-CONCURRENT-LOAD' }
 }
@@ -656,6 +665,11 @@ export function gateGestureWalk(evidence: readonly StageEvidence[]): GateResult 
   const limits = stageGateThresholds
   const checks: GateCheck[] = []
   for (const record of scenarios(evidence, 'gesture-walk')) {
+    const broken = brokenScenarioCheck(record)
+    if (broken) {
+      checks.push(broken)
+      continue
+    }
     const { samples, clip, source } = record
     const window = samples.map((_, row) => row).filter(row => samples[row].t > 0 && (record.stopAtMs === null || samples[row].t <= record.stopAtMs))
     checks.push(loadCheck(record))
@@ -754,6 +768,11 @@ export function gateActionPreempt(evidence: readonly StageEvidence[]): GateResul
   const limits = stageGateThresholds
   const checks: GateCheck[] = []
   for (const record of scenarios(evidence, 'action-preempt')) {
+    const broken = brokenScenarioCheck(record)
+    if (broken) {
+      checks.push(broken)
+      continue
+    }
     const { samples, clip, source } = record
     checks.push(loadCheck(record))
     const performingRows = samples.map((_, row) => row).filter(row => samples[row].performing?.name === clip)
