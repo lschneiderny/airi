@@ -50,18 +50,27 @@ function readPsi(): number | null {
  * Reads the load average and PSI, and the machine's busy share between two `os.cpus()` snapshots `intervalMs` apart.
  * `appCpuSeconds` reads the cumulative CPU seconds of an app the caller is about to measure; the app's share over the
  * same interval is left out of the busy share, because it is the target and not outside load. The load average and
- * PSI still count the app.
+ * PSI still count the app. When `endEarly` fires, the reading ends at once and covers the time that did pass; when
+ * `signal` fires during the interval, it rejects.
  */
-export async function sampleHost(options: { intervalMs?: number, signal?: AbortSignal, appCpuSeconds?: () => Promise<number> } = {}): Promise<HostLoad> {
+export async function sampleHost(options: { intervalMs?: number, signal?: AbortSignal, endEarly?: AbortSignal, appCpuSeconds?: () => Promise<number> } = {}): Promise<HostLoad> {
   const appBefore = await options.appCpuSeconds?.()
   const prevTimes = cpuTimes()
   const started = performance.now()
-  await delay(options.intervalMs ?? 1_000, undefined, { signal: options.signal })
+  const signals = [options.signal, options.endEarly].filter(signal => signal !== undefined)
+  try {
+    await delay(options.intervalMs ?? 1_000, undefined, { signal: AbortSignal.any(signals) })
+  }
+  catch (error) {
+    if (options.signal?.aborted || !options.endEarly?.aborted)
+      throw error
+  }
   const nowTimes = cpuTimes()
   const elapsedSeconds = (performance.now() - started) / 1_000
   const appAfter = await options.appCpuSeconds?.()
   const cores = availableParallelism()
-  // Percent of one core, summed over the app's processes. A process that exited between the reads lowers the sum.
+  // Percent of one core, summed over the app's processes. For a process that exited between
+  // the reads, the time it used after the first read is missing.
   const appCpuPctOfCoreSum = appBefore === undefined || appAfter === undefined ? 0 : Math.max(0, appAfter - appBefore) / elapsedSeconds * 100
   return {
     load1: loadavg()[0],

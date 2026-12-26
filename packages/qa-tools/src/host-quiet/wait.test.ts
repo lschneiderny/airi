@@ -86,6 +86,15 @@ describe('sampleHost', () => {
     expect(sample.appCpuPct).toBeGreaterThan(100)
   })
 
+  it('ends early over the time that did pass, and still rejects on its signal', async () => {
+    const reads = [0, 10_000]
+    const sample = await sampleHost({ intervalMs: 60_000, endEarly: AbortSignal.timeout(50), appCpuSeconds: async () => reads.shift()! })
+
+    // 10,000 CPU seconds over the whole minute would be 16,667% of one core; over the time that passed they are far more.
+    expect(sample.appCpuPct! * sample.cores).toBeGreaterThan(100_000)
+    await expect(sampleHost({ intervalMs: 60_000, endEarly: new AbortController().signal, signal: AbortSignal.abort() })).rejects.toThrow('aborted')
+  })
+
   it('names no app share when no app was named', async () => {
     expect(await sampleHost({ intervalMs: 10 })).not.toHaveProperty('appCpuPct')
   })
