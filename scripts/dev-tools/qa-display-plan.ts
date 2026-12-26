@@ -112,6 +112,18 @@ export function qaDisplayRunScopeStopArgs(name: string): string[] {
   return ['stop', qaDisplayRunScopePattern(name)]
 }
 
+/**
+ * The signals `run` passes to its command, with the signal the scope gets. A closed terminal means "stop", and some
+ * QA commands end at once on SIGHUP without their teardown, so it is sent as SIGTERM.
+ */
+export const qaDisplayRunSignals = { SIGINT: 'SIGINT', SIGTERM: 'SIGTERM', SIGHUP: 'SIGTERM' } as const
+export type QaDisplayRunSignal = keyof typeof qaDisplayRunSignals
+
+/** The `systemctl --user` arguments that signal every process of the run scope that wrapper `pid` created. */
+export function qaDisplayRunSignalArgs(name: string, pid: number, received: QaDisplayRunSignal): string[] {
+  return ['kill', `--signal=${qaDisplayRunSignals[received]}`, qaDisplayRunScopeUnit(name, pid)]
+}
+
 export function isQaDisplayRunScope(name: string, unit: string): boolean {
   const prefix = `airi-qa-display-${name}.run-`
   return unit.startsWith(prefix) && /^\d+\.scope$/.test(unit.slice(prefix.length))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayRunSignalArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
 
 describe('qa display arguments', () => {
   it('defaults to a 1920x1080 headless session named qa without portals or audio', () => {
@@ -600,6 +600,14 @@ describe('qa display run scope', () => {
     const restore = ['XDG_RUNTIME_DIR=/run/user/1000/airi-qa-display/lsp/runtime', 'DBUS_SESSION_BUS_ADDRESS=unix:path=/b']
     expect(qaDisplayRunArgs('lsp', 42, { XDG_RUNTIME_DIR: '/run/user/1000/airi-qa-display/lsp/runtime', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/b' }, ['pnpm', 'qa:smoke'])).toEqual([...scope, ...restore, 'pnpm', 'qa:smoke'])
     expect(qaDisplayRunArgs('lsp', 42, {}, ['x'])).toEqual(['--user', '--scope', '--quiet', '--collect', '--unit=airi-qa-display-lsp.run-42.scope', '--', 'env', '-u', 'XDG_RUNTIME_DIR', '-u', 'DBUS_SESSION_BUS_ADDRESS', 'x'])
+  })
+
+  it.each([
+    ['SIGINT', 'SIGINT'],
+    ['SIGTERM', 'SIGTERM'],
+    ['SIGHUP', 'SIGTERM'],
+  ] as const)('passes %s to its own run scope as %s', (received, sent) => {
+    expect(qaDisplayRunSignalArgs('lsp', 42, received)).toEqual(['kill', `--signal=${sent}`, 'airi-qa-display-lsp.run-42.scope'])
   })
 
   it('stops every run scope of the session on down, and only those', () => {

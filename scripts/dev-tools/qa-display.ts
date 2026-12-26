@@ -1,4 +1,6 @@
-import type { QaCompositor, QaDisplayArgs, QaDisplayDownPlan, QaDisplayPaths, QaDisplayUnitState, QaSession } from './qa-display-plan'
+import type { ChildProcess } from 'node:child_process'
+
+import type { QaCompositor, QaDisplayArgs, QaDisplayDownPlan, QaDisplayPaths, QaDisplayRunSignal, QaDisplayUnitState, QaSession } from './qa-display-plan'
 
 import process from 'node:process'
 
@@ -12,7 +14,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { run } from './lib/exec'
 import { procStat } from './qa-display-guard'
-import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunSignalArgs, qaDisplayRunSignals, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
 
 const startTimeoutMs = 20_000
 /** Extra startup time for `--private-audio`, whose own waits add up to 20 seconds at most. */
@@ -232,6 +234,18 @@ function runningSession(unit: string, envFile: string, name: string): QaSession 
   return session
 }
 
+/**
+ * Passes a signal this wrapper received to the command of its run scope; the wrapper keeps waiting for the command.
+ * It must not block the event loop, because tsx kills a script that does not acknowledge a signal within 30 ms.
+ */
+async function signalRunScope(name: string, received: QaDisplayRunSignal, child: ChildProcess | undefined) {
+  const status = await run('systemctl', ['--user', ...qaDisplayRunSignalArgs(name, process.pid, received)], { cwd: process.cwd(), env: systemdEnv(), onOutput: () => {}, echo: false }).catch(() => 1)
+  // systemd refuses while `systemd-run` has not created the scope yet. The child is that `systemd-run`, which later
+  // becomes the command, so a signal to it also stops a command that has not started.
+  if (status !== 0)
+    child?.kill(qaDisplayRunSignals[received])
+}
+
 async function main() {
   const args = parseQaDisplayArgs(process.argv.slice(2))
   if ('error' in args) {
@@ -281,7 +295,14 @@ async function main() {
       // The command runs in a scope unit of the session, so qa-tools process discovery, which reads only the
       // session's cgroups, also sees what the command leaves behind after its parent exits.
       const env = clientEnv(process.env, session.env, args.name)
-      process.exitCode = await run('systemd-run', qaDisplayRunArgs(args.name, process.pid, env, args.argv), { cwd: process.cwd(), env: { ...env, ...systemdEnvKeys() } })
+      let child: ChildProcess | undefined
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+        process.on(signal, () => void signalRunScope(args.name, signal, child))
+      process.exitCode = await run('systemd-run', qaDisplayRunArgs(args.name, process.pid, env, args.argv), {
+        cwd: process.cwd(),
+        env: { ...env, ...systemdEnvKeys() },
+        onSpawn: (spawned) => { child = spawned },
+      })
       return
     }
     case 'shot': {
