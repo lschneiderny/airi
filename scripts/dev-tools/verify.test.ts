@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { nodeCommandChunkLimitsFor } from './lib/exec'
 import { readLastPass } from './verify-last-pass'
 
 const exec = promisify(execFile)
@@ -186,9 +187,11 @@ describe('verify step execution', () => {
     }, 20_000)
 
     it('does not record a label when one of its commands failed, and runs all of them again', async () => {
-      // Enough path length to split the file list into two commands per label.
-      for (let index = 0; index < 1_700; index++)
-        writeFileSync(join(root, `${String(index).padStart(4, '0')}${'x'.repeat(230)}.ts`), '')
+      // Just enough files to pass the length limit once, so every label gets two commands wherever the fixture lives.
+      const longFile = (index: number) => join(root, `${String(index).padStart(4, '0')}${'x'.repeat(230)}.ts`)
+      const fileCount = Math.ceil(nodeCommandChunkLimitsFor(process.platform).maxLength / longFile(0).length)
+      for (let index = 0; index < fileCount; index++)
+        writeFileSync(longFile(index), '')
       expect(await relatedDirectories(verifyFails(['--only', 'test'], 'fail /0000x'))).toEqual(['', '', 'pkg', 'pkg'])
       expect(recordedLabels()).toEqual([])
       expect(await relatedDirectories(verify(['--only', 'test']))).toEqual(['', '', 'pkg', 'pkg'])
