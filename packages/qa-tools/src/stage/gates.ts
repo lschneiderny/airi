@@ -419,8 +419,6 @@ function readEvidence(file: string, source: string, json: unknown): StageEvidenc
     }
   }
 
-  if (found.length === 1 && found[0].kind === 'launch-failures')
-    throw new Error(`${source}: no measured run (${found[0].count} recorded failures)`)
   if (found.length === 0)
     throw new Error(`${source}: no stage gate input (measured run, walk perFrameSeries, arm perFrame or models)`)
   return found
@@ -574,11 +572,12 @@ function sameSubjectCheck(runs: readonly FrameEvidence[]): GateCheck {
 /** `stage-frame-budget`: the amended todo 1 criteria over at least three complete window/desktop pairs of one subject. */
 export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult {
   const frames = evidence.filter((entry): entry is FrameEvidence => entry.kind === 'frame')
-  if (frames.length === 0)
+  const failures = evidence.flatMap(entry => entry.kind === 'launch-failures' ? [`${entry.source} ${entry.count}`] : [])
+  // A collection that lost every launch is input with no pair, so it fails here instead of passing beside another gate.
+  if (frames.length === 0 && failures.length === 0)
     return verdictOf('stage-frame-budget', [])
   const limits = stageGateThresholds
   const { pairs, unpaired, repeated } = pairRuns(frames)
-  const failures = evidence.flatMap(entry => entry.kind === 'launch-failures' ? [`${entry.source} ${entry.count}`] : [])
   const checks: GateCheck[] = [{
     name: 'pairs',
     pass: repeated.length === 0 && pairs.length >= limits.minPairs,
