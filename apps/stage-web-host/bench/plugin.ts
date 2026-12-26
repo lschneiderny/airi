@@ -9,7 +9,7 @@ import { Buffer } from 'node:buffer'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { env } from 'node:process'
 import { pipeline } from 'node:stream'
 
@@ -63,18 +63,20 @@ interface Connected {
 
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip']
+/** Headers a reverse proxy adds. `x-forwarded-` is a family: for, host, proto, port, and more. */
+const PROXY_HEADER = /^(?:forwarded|via|x-real-ip|x-forwarded-.+)$/
 
 /**
  * Whether the request was made on this machine, to this machine.
  *
  * The socket address alone does not say so: a reverse proxy on this machine connects from the loopback address for
- * every visitor. A proxied request names the proxy's host, and most proxies add a forwarding header.
+ * every visitor. A proxied request names the proxy's host, and most proxies add a forwarding header. A proxy on this
+ * machine that rewrites the host to a loopback name and adds no such header is not told apart.
  */
 function isLocal(request: IncomingMessage) {
   if (!LOOPBACK_ADDRESSES.has(request.socket.remoteAddress ?? ''))
     return false
-  if (PROXY_HEADERS.some(header => request.headers[header] !== undefined))
+  if (Object.keys(request.headers).some(header => PROXY_HEADER.test(header)))
     return false
   const host = request.headers.host ?? ''
   return LOOPBACK_HOSTS.has(host.replace(/:\d+$/, ''))
@@ -132,11 +134,14 @@ export function Bench(): Plugin {
   let logger: Logger | undefined
 
   function token() {
-    if (!existsSync(tokenFile)) {
-      mkdirSync(join(tokenFile, '..'), { recursive: true, mode: 0o700 })
-      writeFileSync(tokenFile, randomBytes(18).toString('hex'), { mode: 0o600 })
-    }
-    return readFileSync(tokenFile, 'utf8').trim()
+    const saved = existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8').trim() : ''
+    // An empty file would make a request without a token match, so it counts as no file.
+    if (saved)
+      return saved
+    const created = randomBytes(18).toString('hex')
+    mkdirSync(join(tokenFile, '..'), { recursive: true, mode: 0o700 })
+    writeFileSync(tokenFile, created, { mode: 0o600 })
+    return created
   }
 
   function record(kind: string, name: string, entry: object) {
@@ -162,7 +167,8 @@ export function Bench(): Plugin {
     if (!sameToken(url.searchParams.get(BENCH_TOKEN_PARAM) ?? '', token()))
       return sendJson(response, 403, { error: 'The bench token is missing or wrong.' })
 
-    const name = basename(decodeURIComponent(url.pathname.slice('/__bench/models/'.length)))
+    // Only a name in the listing is served, so a name with a folder in it finds nothing.
+    const name = decodeURIComponent(url.pathname.slice('/__bench/models/'.length))
     if (!models().includes(name))
       return sendJson(response, 404, { error: `No model ${name} in AIRI_QA_WEB_HOST_MODELS.`, models: models() })
 
