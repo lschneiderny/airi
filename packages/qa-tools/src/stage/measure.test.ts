@@ -1,10 +1,11 @@
 import type { LiveProcess } from '../env/processes'
 import type { AppSessionDeps, SessionStage } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
+import type { StagePairsRecord } from './measure'
 
 import process from 'node:process'
 
-import { ChildProcess } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,11 +25,18 @@ let killed: number[]
 let survivors: number[]
 let deps: AppSessionDeps<SessionStage>
 
+/** Runs git in the scratch checkout, whose commit the records name. */
+function git(...args: string[]): string {
+  return execFileSync('git', ['-C', scratch, '-c', 'user.name=Example', '-c', 'user.email=user@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
+}
+
 const calm = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'qa-measure-pairs-'))
   mkdirSync(join(scratch, 'profile'))
+  git('init', '--quiet')
+  git('commit', '--quiet', '--allow-empty', '-m', 'init')
   // Teardown's waits read the clock; the fake `sleep` advances it, so no test waits in real time.
   vi.useFakeTimers()
   live = []
@@ -135,6 +143,14 @@ describe('measurePairs launch lifecycle', () => {
     expect([...calls.values()]).toEqual([3, 3])
   })
 
+  it('writes the source with a null model for --profile, in a record that holds no run', async () => {
+    const written: StagePairsRecord[] = []
+
+    await measurePairs({ ...pairOptions(), pairs: 1, onRun: record => written.push(record) })
+
+    expect(written[0]).toMatchObject({ runs: [], source: { gitSha: git('rev-parse', 'HEAD'), model: null } })
+  })
+
   it('launches each run on a local copy of --profile with its stage host set, and removes the copy', async () => {
     writeFileSync(join(scratch, 'profile', 'Preferences'), '{}')
     const launches: { copied: boolean, env?: Record<string, string>, profileDir: string }[] = []
@@ -153,10 +169,13 @@ describe('measurePairs launch lifecycle', () => {
   it('with --model, starts each run on a fresh profile on its stage host, with the bridge for the import', async () => {
     const start = vi.spyOn(AppSessionCore.prototype, 'start')
     const { profile: _profile, ...rest } = pairOptions()
+    writeFileSync(join(scratch, 'avatar.VRM'), 'abc')
 
     const record = await measurePairs({ ...rest, model: join(scratch, 'avatar.VRM'), pairs: 1 })
 
     expect(record).toMatchObject({ profile: null, format: 'vrm' })
+    // The digest is the published SHA-256 test vector for "abc".
+    expect(record.source).toMatchObject({ gitSha: git('rev-parse', 'HEAD'), dirty: false, model: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' })
     expect(start.mock.calls.map(([options]) => [options.stageHost, options.stageRenderer, options.bridge !== undefined, options.onboarding])).toEqual([['window', 'vrm', true, undefined], ['desktop', 'vrm', true, undefined]])
   })
 
