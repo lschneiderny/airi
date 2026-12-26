@@ -79,6 +79,35 @@ describe('qa:stage gate on pairs records', () => {
   })
 })
 
+describe('qa:stage gate --require', () => {
+  it('exits 0 when every required gate has input, wherever the option stands', async () => {
+    captureOutput()
+
+    expect(await runStageCli(['gate', '--require', 'stage-walk-skate,stage-arm-penetration', 'task-10-chisa.json', 'task-11-chisa.json'], context)).toBe(0)
+    expect(await runStageCli(['gate', 'task-10-chisa.json', 'task-11-chisa.json', '--require', 'stage-walk-skate', '--require', 'stage-arm-penetration'], context)).toBe(0)
+  })
+
+  it('exits 2 and names a required gate without input', async () => {
+    const output = captureOutput()
+
+    expect(await runStageCli(['gate', 'task-11-chisa.json', '--require', 'stage-frame-budget', '--require', 'stage-arm-penetration'], context)).toBe(2)
+    expect(output.stderr()).toContain('no input for the required stage-frame-budget')
+  })
+
+  it('exits 1 when a gate fails, also without the required input', async () => {
+    captureOutput()
+
+    expect(await runStageCli(['gate', 'task-11-penetration.json', '--require', 'stage-frame-budget'], context)).toBe(1)
+  })
+
+  it('exits 2 for an unknown gate id', async () => {
+    const output = captureOutput()
+
+    expect(await runStageCli(['gate', 'task-11-chisa.json', '--require', 'frame-budget'], context)).toBe(2)
+    expect(output.stderr()).toContain('--require names the unknown gate "frame-budget"')
+  })
+})
+
 describe('qa:stage gate on scenario records', () => {
   it('judges a gesture-walk and an action-preempt record and exits 1 for the gait-on playing frame', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))

@@ -1,5 +1,5 @@
 import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
-import type { StageMode, StageScenario } from './gates'
+import type { StageGateId, StageMode, StageScenario } from './gates'
 
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -11,7 +11,7 @@ import { formatHostLoad, sampleHost, waitForHostQuiet } from '../host-quiet/wait
 import { connectAppCpu } from './app-cpu'
 import { captureStage } from './capture'
 import { CaptureRefusal } from './capture-channel'
-import { formatGateResults, readStageEvidence, runStageGates } from './gates'
+import { formatGateResults, readStageEvidence, runStageGates, stageGateIds } from './gates'
 import { runHandOff } from './handoff'
 import { measureAttached, measurePairs, measureScenario } from './measure'
 
@@ -21,7 +21,7 @@ const stageUsage = `Usage:
   stage measure --pairs <n> (--profile <profile dir> | --model <MMD or .vrm model>) [--seconds 60] [--settle 10] [--attempts 3] --out <json>
   stage measure --mode <window|desktop> --port <cdp port> --scenario <gesture-walk|action-preempt> --clip <clip name> [--seconds 12] [--attempts 3] --out <json>
   stage handoff --model <MMD or .vrm model> [--seconds 120] --out <json>
-  stage gate <json> [<json>...]
+  stage gate <json> [<json>...] [--require <gate id>[,<gate id>...]]
 
 measure --port attaches to a running app started with APP_REMOTE_DEBUG=true and an MMD or VRM model mounted.
 measure --pairs launches the app per run (window, desktop, window, ...) on a copy of the profile, or on a fresh
@@ -34,7 +34,7 @@ fails after --seconds. It needs a session with more than one display: pnpm qa:di
 capture first samples the host's load average, CPU pressure and CPU use, and exits 2 with the reading while the host
 is busy; --wait-quiet waits up to <s> seconds for it to calm down, and --allow-busy captures anyway.
 gate prints PASS, FAIL or NO INPUT for stage-walk-skate, stage-arm-penetration, stage-frame-budget,
-stage-gesture-walk, stage-action-preempt and stage-handoff.`
+stage-gesture-walk, stage-action-preempt and stage-handoff. --require exits 2 when a named gate has no input.`
 
 const scenarioNames: readonly StageScenario[] = ['gesture-walk', 'action-preempt']
 
@@ -54,7 +54,17 @@ function writeJson(path: string, value: unknown) {
   writeFileSync(path, `${JSON.stringify(value, null, 1)}\n`)
 }
 
-function runGate(paths: readonly string[], cwd: string): number {
+/** Reads the gate ids of every `--require`, each a comma-separated list. */
+function requiredGates(values: readonly string[]): StageGateId[] {
+  return values.flatMap(value => value.split(',')).map((id) => {
+    const known = stageGateIds.find(gate => gate === id)
+    if (!known)
+      throw new UsageError(`--require names the unknown gate ${JSON.stringify(id)}; the gates are ${stageGateIds.join(', ')}`)
+    return known
+  })
+}
+
+function runGate(paths: readonly string[], required: readonly StageGateId[], cwd: string): number {
   if (paths.length === 0)
     throw new UsageError('gate needs at least one evidence JSON')
   // The gate tells files apart by name, so a file given under two spellings keeps its first one.
@@ -73,15 +83,21 @@ function runGate(paths: readonly string[], cwd: string): number {
   })
   const results = runStageGates(evidence)
   console.info(formatGateResults(results))
+  const missing = results.filter(result => required.includes(result.id) && result.verdict === 'NO INPUT')
+  if (missing.length > 0)
+    console.error(`qa-tools stage: no input for the required ${missing.map(result => result.id).join(', ')}`)
   if (results.some(result => result.verdict === 'FAIL'))
     return 1
+  if (missing.length > 0)
+    return 2
   return results.every(result => result.verdict === 'NO INPUT') ? 2 : 0
 }
 
 /**
  * `qa:stage` entry. Relative paths resolve against `cwd` (the caller's directory, not the package directory pnpm runs
  * in). Exit codes: 0 every gate with input passed or the measurement is valid, 1 a gate failed, a run broke or every
- * attempt saw concurrent load, 2 usage error, unreadable evidence or no gate input.
+ * attempt saw concurrent load, 2 usage error, unreadable evidence, no gate input at all or none for a gate
+ * that `gate --require` names.
  */
 export async function runStageCli(argv: readonly string[], context: { repoRoot: string, cwd: string, selfPids: readonly number[], signal?: AbortSignal, sampleHost?: () => Promise<HostLoad> }): Promise<number> {
   const [command, ...rest] = argv
@@ -166,8 +182,8 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
       return capture.valid ? 0 : 1
     }
     if (command === 'gate') {
-      const { positionals } = parse(() => parseArgs({ args: [...rest], options: {}, allowPositionals: true, strict: true }))
-      return runGate(positionals, context.cwd)
+      const { values, positionals } = parse(() => parseArgs({ args: [...rest], options: { require: { type: 'string', multiple: true } }, allowPositionals: true, strict: true }))
+      return runGate(positionals, requiredGates(values.require ?? []), context.cwd)
     }
     if (command === 'handoff') {
       const { values } = parse(() => parseArgs({ args: [...rest], options: { model: { type: 'string' }, seconds: { type: 'string' }, out: { type: 'string' } }, strict: true }))

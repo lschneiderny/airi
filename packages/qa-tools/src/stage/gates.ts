@@ -48,7 +48,8 @@ export const stageGateThresholds = {
 } as const
 
 export type StageMode = 'window' | 'desktop'
-export type StageGateId = 'stage-walk-skate' | 'stage-arm-penetration' | 'stage-frame-budget' | 'stage-gesture-walk' | 'stage-action-preempt' | 'stage-handoff'
+export const stageGateIds = ['stage-walk-skate', 'stage-arm-penetration', 'stage-frame-budget', 'stage-gesture-walk', 'stage-action-preempt', 'stage-handoff'] as const
+export type StageGateId = typeof stageGateIds[number]
 
 export type StageScenario = 'gesture-walk' | 'action-preempt'
 
