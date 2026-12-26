@@ -326,6 +326,38 @@ describe('measurePairs load during a window', () => {
   })
 })
 
+describe('measurePairs incomplete attempts', () => {
+  it('repeats an attempt without a hit-test readback and keeps it in discarded with its reason', async () => {
+    let windows = 0
+    mountStage(() => windows++ === 0 ? { ...finished, readbackMs: null } : finished)
+
+    const record = await measurePairs({ ...pairOptions(), attempts: 2, pairs: 1 }, measureDeps)
+
+    expect(record.runs[0].valid).toBe(true)
+    expect(record.runs[0].discarded).toEqual([expect.objectContaining({ verdict: 'INCOMPLETE', reason: 'no hit-test readback after 3000 kwin pointer moves; is the pointer circle over her?' })])
+  })
+
+  it('repeats an attempt whose pointer playback failed', async () => {
+    mountStage()
+    const moves = [Promise.reject(new Error('fake playback failure')), Promise.resolve(3000), Promise.resolve(3000)]
+    moves[0].catch(() => {})
+    measureDeps.pointer.circle = () => ({ method: 'kwin', moves: moves.shift()! })
+
+    const record = await measurePairs({ ...pairOptions(), attempts: 2, pairs: 1 }, measureDeps)
+
+    expect(record.runs[0].discarded).toEqual([expect.objectContaining({ verdict: 'INCOMPLETE', reason: 'the pointer did not play: fake playback failure' })])
+  })
+
+  it('fails the launch when the attempts run out', async () => {
+    mountStage(() => ({ ...finished, readbackMs: null }))
+
+    const record = await measurePairs({ ...pairOptions(), attempts: 2, pairs: 1 }, measureDeps)
+
+    expect(record.runs).toEqual([])
+    expect(record.failures[0].error).toContain('the window measurement is incomplete: no hit-test readback')
+  })
+})
+
 describe('measurePairs busy worktree', () => {
   it('refuses before the first host wait while the worktree already runs an Electron session', async () => {
     live = [{ pid: 900, parentPid: 1, created: 1, commandLine: `${scratch}/node_modules/electron/dist/electron .` }]
