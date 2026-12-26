@@ -988,7 +988,7 @@ What one window knows of the voice host: the responses it speaks, whether the us
 The fork's browser app, built for a phone and kept apart from upstream's retired web app. It holds one test page so far, which plays a Live2D model from a file on the device and shows the frame rate. The [web host ADR](../adr/2026-12-24-web-host-and-demo-mode.md) records what it will hold.
 
 **Code:** `apps/stage-web-host/src/phone-test.vue`; `apps/stage-web-host/src/frame-meter.ts` `createFrameMeter`.
-**Not to be confused with:** the [stage host](#stage-host), which is the Electron window; the host in host capabilities, which is the desktop platform and session; and `apps/stage-web`, upstream's web app, which stays retired.
+**Not to be confused with:** the [stage host](#stage-host), which is the Electron window; the host in host capabilities, which is the desktop platform and session; and upstream's web app, stage-web, which stays retired and is not in this repository.
 **Avoid:** "web app", "Stage Web", "mobile app".
 
 ### Widget reaction
