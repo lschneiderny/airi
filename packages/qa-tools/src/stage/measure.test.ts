@@ -61,8 +61,8 @@ beforeEach(() => {
       const pid = 800_000 + launched * 2
       const startedAt = Date.now()
       live = [
-        { pid, parentPid: process.pid, created: startedAt, commandLine: `stage-tamagotchi ${scratch}` },
-        { pid: pid + 1, parentPid: pid, created: startedAt, commandLine: `electron --user-data-dir=${options.profileDir}` },
+        { pid, parentPid: process.pid, created: startedAt, commandLine: `node pnpm.mjs --dir ${scratch} -F @proj-airi/stage-tamagotchi dev` },
+        { pid: pid + 1, parentPid: pid, created: startedAt, commandLine: `${scratch}/node_modules/electron/dist/electron --user-data-dir=${options.profileDir}` },
       ]
       const app: LaunchedApp = {
         child: new ChildProcess(),

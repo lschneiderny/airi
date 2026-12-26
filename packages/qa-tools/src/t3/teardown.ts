@@ -2,7 +2,7 @@ import type { KillReceipt, LiveProcess, OwnedProcess, ProcessLister, TreeKiller 
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { commandLineContainsPath, descendantsOf, isSameProcess, killOwnedTree } from '../env/processes'
+import { commandLineContainsPath, descendantsOf, isSameProcess, killOwnedTree, normalizePath, splitCommandLine } from '../env/processes'
 
 /** What a run owns: the root it launched, every process seen in its tree, and the paths that mark its processes. */
 export interface RunOwnership {
@@ -14,11 +14,38 @@ export interface RunOwnership {
   selfPids: readonly number[]
 }
 
-const appFamilyPattern = /electron|stage-tamagotchi/i
+const electronVitePattern = /\/electron-vite(?:\.js)?$/
+const pnpmPattern = /(?:^|\/)pnpm(?:\.[cm]?js|\.exe)?$/
+
+/**
+ * Whether a command line runs the desktop app of the worktree: its Electron binary or a helper beside it,
+ * `electron-vite dev` or `preview`, or the pnpm launcher that `launchStageTamagotchi` starts. Only these positions
+ * count, because a typecheck, a test run or a log `tail` also names `stage-tamagotchi`, and a worktree's own path can
+ * hold the word `electron`. Teardown kills what this matches.
+ */
+function isWorktreeAppProcess(commandLine: string, repoRoot: string): boolean {
+  const root = normalizePath(repoRoot).replace(/\/+$/, '')
+  const args = splitCommandLine(commandLine).map(normalizePath)
+  const isInside = (arg: string) => arg.startsWith(`${root}/`)
+
+  const executable = args[0] ?? ''
+  if (isInside(executable) && executable.includes('/node_modules/electron/dist/'))
+    return true
+
+  if (args.some((arg, index) => isInside(arg) && electronVitePattern.test(arg) && ['dev', 'preview'].includes(args[index + 1])))
+    return true
+
+  // `normalizePath` lowercased the arguments, so `-F` reads `-f`.
+  const filter = args.findIndex((arg, index) => arg === '-f' && args[index + 1] === '@proj-airi/stage-tamagotchi')
+  return filter !== -1
+    && (args[filter + 2] ?? '').startsWith('dev')
+    && args.some(arg => pnpmPattern.test(arg))
+    && args.some((arg, index) => arg === '--dir' && args[index + 1]?.replace(/\/+$/, '') === root)
+}
 
 /**
  * The live processes that belong to the run: anything recorded in its tree (same PID and creation time), anything whose
- * command line contains the run's profile directory, and any Electron or stage-tamagotchi process of this worktree.
+ * command line contains the run's profile directory, and any app process of this worktree.
  * Processes of other worktrees never match, because the worktree path must match as a whole path.
  */
 export function findRunProcesses(listing: readonly LiveProcess[], ownership: RunOwnership): LiveProcess[] {
@@ -30,13 +57,13 @@ export function findRunProcesses(listing: readonly LiveProcess[], ownership: Run
       return true
     if (commandLineContainsPath(entry.commandLine, ownership.profileDir))
       return true
-    return commandLineContainsPath(entry.commandLine, ownership.repoRoot) && appFamilyPattern.test(entry.commandLine)
+    return isWorktreeAppProcess(entry.commandLine, ownership.repoRoot)
   })
 }
 
-/** Electron or stage-tamagotchi processes of this worktree; a rendered run refuses to start while any runs. */
+/** The app processes of this worktree; a rendered run refuses to start while any runs. */
 export function findWorktreeAppProcesses(listing: readonly LiveProcess[], repoRoot: string, selfPids: readonly number[]): LiveProcess[] {
-  return listing.filter(entry => !selfPids.includes(entry.pid) && commandLineContainsPath(entry.commandLine, repoRoot) && appFamilyPattern.test(entry.commandLine))
+  return listing.filter(entry => !selfPids.includes(entry.pid) && isWorktreeAppProcess(entry.commandLine, repoRoot))
 }
 
 /** Records the current tree of the root, so processes that lose their parent link later are still known. */

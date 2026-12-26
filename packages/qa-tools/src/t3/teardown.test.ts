@@ -33,8 +33,41 @@ describe('findRunProcesses', () => {
 })
 
 describe('findWorktreeAppProcesses', () => {
-  it('reports only this worktree\'s electron/stage-tamagotchi processes', () => {
-    expect(findWorktreeAppProcesses([electron, foreignElectron, foreignGodot, siblingWorktree, self], repoRoot, [7]).map(entry => entry.pid)).toEqual([102])
+  it('reports only this worktree\'s app processes', () => {
+    expect(findWorktreeAppProcesses([root, vite, electron, esbuild, foreignElectron, foreignGodot, siblingWorktree, self], repoRoot, [7]).map(entry => entry.pid)).toEqual([100, 101, 102])
+  })
+
+  const wt = '/home/user/airi-wt/electron-fix'
+  const app = `${wt}/apps/stage-tamagotchi`
+  const electronDist = `${wt}/node_modules/.pnpm/electron@43.0.0/node_modules/electron/dist`
+
+  it.each([
+    ['the Linux Electron binary', `${electronDist}/electron .`],
+    ['a Linux Electron helper', `${electronDist}/electron --type=zygote`],
+    ['the macOS Electron binary', `${electronDist}/Electron.app/Contents/MacOS/Electron .`],
+    ['a macOS Electron helper', `${electronDist}/Electron.app/Contents/Frameworks/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer) --type=renderer`],
+    ['electron-vite dev', `node ${app}/node_modules/.bin/../electron-vite/bin/electron-vite.js dev -- --ozone-platform=x11`],
+    ['electron-vite preview', `node ${app}/node_modules/electron-vite/bin/electron-vite.js preview`],
+    ['the pnpm launcher', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt} -F @proj-airi/stage-tamagotchi dev:xwayland --lang=en`],
+  ])('matches %s', (_, commandLine) => {
+    expect(findWorktreeAppProcesses([{ pid: 500, parentPid: 1, commandLine }], wt, [])).toHaveLength(1)
+  })
+
+  // The words `electron` and `stage-tamagotchi` in a path or an argument once made each of these an app session.
+  it.each([
+    ['a typecheck', `node ${wt}/node_modules/vue-tsc/bin/vue-tsc.js --noEmit -p ${app}/tsconfig.json`],
+    ['a test run', `node ${app}/node_modules/vitest/vitest.mjs run`],
+    ['a pnpm typecheck', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt} -F @proj-airi/stage-tamagotchi typecheck`],
+    ['a log tail', `tail -f ${wt}/.temp/dev/proj-airi-stage-tamagotchi-dev.log`],
+    ['the esbuild service', `${wt}/node_modules/@esbuild/linux-x64/bin/esbuild --service`],
+    ['an app build', `node ${app}/node_modules/electron-vite/bin/electron-vite.js build`],
+    ['a command that reads the Electron folder', `ls ${electronDist}/electron`],
+    ['the Electron of a worktree whose name only starts the same', `${wt}-2/node_modules/electron/dist/electron .`],
+    ['the pnpm launcher of another worktree', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt}-2 -F @proj-airi/stage-tamagotchi dev`],
+  ])('ignores %s', (_, commandLine) => {
+    const entry: LiveProcess = { pid: 500, parentPid: 1, commandLine }
+    expect(findWorktreeAppProcesses([entry], wt, [])).toEqual([])
+    expect(findRunProcesses([entry], { repoRoot: wt, profileDir: `${wt}/.temp/qa-profiles/run-1`, tracked: [], selfPids: [] })).toEqual([])
   })
 })
 

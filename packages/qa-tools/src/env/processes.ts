@@ -33,7 +33,8 @@ export interface KillReceipt {
 export type ProcessLister = () => Promise<LiveProcess[]>
 export type TreeKiller = (pid: number) => Promise<Omit<KillReceipt, 'commandLine'>>
 
-function normalizePath(value: string): string {
+/** One spelling for a path in any slash direction and case, so command lines of every platform compare. */
+export function normalizePath(value: string): string {
   return value.replaceAll('\\', '/').toLowerCase()
 }
 
