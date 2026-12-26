@@ -106,11 +106,15 @@ onMounted(() => {
   const meter = createFrameMeter(READING_WINDOW_MS)
   const coreMeter = installCoreMeter()
   const tick = (nowMs: number) => {
-    const next = meter.frame(nowMs)
-    if (next) {
+    const frames = meter.frame(nowMs)
+    if (frames) {
+      const updates = coreMeter?.read()
+      // Animation frames follow the display, which can run faster than the scene's frame cap. While a model draws,
+      // the frame rate is the rate of its core updates, one per drawn frame.
+      const next = updates?.updates ? { ...frames, fps: updates.updates * 1000 / frames.windowMs } : frames
       reading.value = next
-      core.value = coreMeter?.read()
-      bench?.reading(next, core.value)
+      core.value = updates
+      bench?.reading(next, updates)
     }
     frameHandle = requestAnimationFrame(tick)
   }

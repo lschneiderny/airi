@@ -64,6 +64,7 @@ export interface BenchCommand extends BenchRun {
 }
 
 const FrameReadingSchema = v.object({
+  windowMs: v.number(),
   fps: v.number(),
   worstFrameMs: v.number(),
   longFrames: v.number(),
