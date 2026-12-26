@@ -15,6 +15,7 @@ import { CaptureRefusal } from './capture-channel'
 import { formatGateResults, readStageEvidence, runStageGates, stageGateIds } from './gates'
 import { runHandOff } from './handoff'
 import { measureAttached, measurePairs, measureScenario } from './measure'
+import { missingRuns } from './pairs-record'
 
 const stageUsage = `Usage:
   stage capture --port <cdp port> --scenario <idle|walk|attach> --seconds <s> --out <dir> [--mode window|desktop] [--shots 12] [--seed 1] [--collect-before] [--class idle|talk] [--wait-quiet <s> | --allow-busy]
@@ -255,8 +256,9 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         onRun: partial => writeJson(out, partial),
         signal: context.signal,
       }, context.measureDeps)
-      console.info(`qa-tools stage: wrote ${record.runs.length} runs (${record.failures.length} failed) to ${out}`)
-      return record.failures.length > 0 || record.runs.some(entry => !entry.valid) ? 1 : 0
+      const missing = missingRuns(record).length
+      console.info(`qa-tools stage: wrote ${record.runs.length} runs (${record.failures.length} failed) to ${out}${missing ? `; ${missing} runs have no valid measurement` : ''}${record.stopped ? `; stopped: ${record.stopped}` : ''}`)
+      return missing === 0 ? 0 : 1
     }
 
     if (values.mode !== 'window' && values.mode !== 'desktop')

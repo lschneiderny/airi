@@ -2,7 +2,8 @@ import type { LiveProcess } from '../env/processes'
 import type { HostLoad } from '../host-quiet/wait'
 import type { AppSessionDeps } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
-import type { MeasuredStage, StageMeasureDeps, StagePairsRecord } from './measure'
+import type { MeasuredStage, StageMeasureDeps } from './measure'
+import type { StagePairsRecord } from './pairs-record'
 
 import process from 'node:process'
 
@@ -205,24 +206,51 @@ describe('measurePairs launch lifecycle', () => {
     expect(start.mock.calls.map(([options]) => [options.stageHost, options.stageRenderer, options.bridge !== undefined, options.onboarding])).toEqual([['window', 'vrm', true, undefined], ['desktop', 'vrm', true, undefined]])
   })
 
-  it('records a launch that meets processes the previous pair left as a failure, without killing them', async () => {
+  it('ends after a teardown that left processes, without another launch', async () => {
     survivors = [800_003]
+    const lines: string[] = []
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
+    const record = await measurePairs({ ...pairOptions(), pairs: 1, log: line => lines.push(line) }, measureDeps)
 
     expect(launched).toBe(1)
-    expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited', expect.stringContaining('already runs the app')])
+    expect(record.stopped).toBe('teardown')
+    expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited'])
+    expect(lines.join('\n')).toContain(`800003 ${scratch}/node_modules/electron/dist/electron`)
     expect(killed.every(pid => pid === 800_003)).toBe(true)
   })
 
-  it('refuses the launch and ends the pairs while the host stays busy', async () => {
-    readings = [calm, busy]
+  it('ends without a failure while the host stays busy before a launch', async () => {
+    mountStage()
+    measureDeps.sampleHost = async options => launched === 1 && !options?.appCpuSeconds ? busy : calm
+    const lines: string[] = []
 
-    const record = await measurePairs({ ...pairOptions(), pairs: 3 }, measureDeps)
+    const record = await measurePairs({ ...pairOptions(), pairs: 3, log: line => lines.push(line) }, measureDeps)
 
     expect(launched).toBe(1)
-    expect(record.failures).toHaveLength(2)
-    expect(record.failures[1]).toMatchObject({ mode: 'desktop', n: 1, error: expect.stringContaining('load 9.00 on 8 cores') })
+    expect(record).toMatchObject({ stopped: 'host busy', failures: [] })
+    expect(record.runs).toHaveLength(1)
+    expect(lines.at(-1)).toContain('load 9.00 on 8 cores')
+  })
+
+  it('writes a measured run before the teardown, and ends with it kept when the teardown throws', async () => {
+    mountStage()
+    const written: StagePairsRecord[] = []
+    let runsAtTeardown: number | undefined
+    deps.closeBrowser = async () => {
+      runsAtTeardown = written.at(-1)?.runs.length
+      deps.list = async () => {
+        throw new Error('fake listing failure')
+      }
+    }
+    // The session reads the listing through `deps` on every call, so the teardown meets the failure.
+    measureDeps.openSession = options => AppSessionCore.open(options, { ...deps, list: () => deps.list() })
+
+    const record = await measurePairs({ ...pairOptions(), pairs: 1, onRun: partial => written.push(structuredClone(partial)) }, measureDeps)
+
+    expect(runsAtTeardown).toBe(1)
+    expect(launched).toBe(1)
+    expect(record).toMatchObject({ stopped: 'teardown', failures: [], runs: [{ mode: 'window', n: 1, valid: true }] })
+    expect(written.at(-1)).toEqual(record)
   })
 })
 

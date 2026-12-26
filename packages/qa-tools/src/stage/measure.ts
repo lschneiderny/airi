@@ -7,6 +7,7 @@ import type { AppSessionOpenOptions } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
 import type { AppCpuReader } from './app-cpu'
 import type { StageFrameRun, StageMode, StageScenario } from './gates'
+import type { StagePairsRecord, StagePairsStop } from './pairs-record'
 import type { StageCollectionSource, StageRecordSource } from './source'
 
 import process, { platform } from 'node:process'
@@ -29,7 +30,9 @@ import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
 import { connectAppCpu } from './app-cpu'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
+import { keepRun, missingRuns } from './pairs-record'
 import { readCollectionSource, stageModelDigest, withMountedModel } from './source'
+import { tearDownStage } from './teardown'
 
 /**
  * The K6 measurement of todo 1, productised: it reads the MMD frame measurement through the motion diagnostics
@@ -111,25 +114,6 @@ export interface StageMeasureRecord {
   perFrameSeries: { columns: string[], rows: unknown[][] }
 }
 
-export interface StagePairsRecord {
-  kind: 'stage-measure-pairs'
-  version: 1
-  /** Read when the collection starts. `model` is the digest of `--model`, or null with `--profile`; each run names its own. */
-  source: StageCollectionSource
-  pairs: number
-  seconds: number
-  /** The `--profile` copied into each launch, or null when each launch imported `--model` itself. */
-  profile: string | null
-  /** With `--model`: the renderer the model was imported as. */
-  format?: StageModelFormat
-  runs: StageMeasureRecord[]
-  /**
-   * Runs that broke (launch, model mount, CDP). The gate judges the pairs that are complete and reports this count.
-   * `runId` names the launch's run folder under `.temp/qa`, null when the launch never got one.
-   */
-  failures: { mode: StageMode, n: number, error: string, runId: string | null }[]
-}
-
 function run(command: string, args: string[], timeoutMs = 5_000): Promise<string> {
   return new Promise((resolveRun) => {
     execFile(command, args, { timeout: timeoutMs }, (error, stdout) => {
@@ -166,7 +150,7 @@ export async function topCpu(os: NodeJS.Platform = platform, exec: typeof run = 
 export type MeasuredStage = Pick<CdpClient, 'evaluate' | 'send' | 'close'>
 
 /** The app session of one launch; `AppSessionCore` in production. */
-export type MeasuredSession = Pick<AppSessionCore<MeasuredStage>, 'run' | 'profileDir' | 'start' | 'importModel' | 'whileRunning' | 'teardown'>
+export type MeasuredSession = Pick<AppSessionCore<MeasuredStage>, 'run' | 'app' | 'tracked' | 'profileDir' | 'start' | 'importModel' | 'whileRunning' | 'teardown'>
 
 /** The real pointer that circles over the character. */
 export interface StagePointerDriver {
@@ -931,8 +915,9 @@ const HOST_QUIET_WAIT_SECONDS = 30 * 60
  * Alternating window/desktop pairs, each run on a fresh launch of the stage host: a throwaway copy of `profile`, which
  * must already hold the onboarded profile with the model selected (`AIRI_STAGE_HOST=<mode>`), or a fresh profile that
  * imports `model` (the desktop stage enabled the way the setting saves it, as `handoff` does). It refuses to start while the
- * worktree already runs an Electron session. Each launch first waits for a calm host; a host still busy after the wait records a failure and ends the pairs. `onRun` receives the record after every
- * run, so a broken later run keeps the earlier ones.
+ * worktree already runs an Electron session. Each launch first waits for a calm host. `onRun` receives the record after
+ * every run and before its app is torn down, so neither a teardown fault nor a later run loses it. The collection ends
+ * early, with the reason in `stopped`, when the host stays busy before a launch or a teardown leaves something behind.
  */
 export async function measurePairs(options: StagePairsSource & {
   repoRoot: string
@@ -959,32 +944,41 @@ export async function measurePairs(options: StagePairsSource & {
     ...(options.model === undefined ? {} : { format: modelFormatOf(options.model) }),
     runs: [],
     failures: [],
+    stopped: null,
   }
-  for (let n = 1; n <= options.pairs; n += 1) {
-    for (const mode of ['window', 'desktop'] as const) {
-      const host = await waitForHostQuiet({
-        waitSeconds: HOST_QUIET_WAIT_SECONDS,
-        sample: () => deps.sampleHost({ signal: options.signal }),
-        onBusy: logHostWait(`to launch ${mode} pair ${n}`, HOST_QUIET_WAIT_SECONDS, line => options.log(`qa-tools stage: ${line}`)),
-        sleep: ms => deps.sleep(ms, options.signal),
-      })
-      if (!host.quiet) {
-        const message = `the host stayed busy for ${host.waitedSeconds} s before the launch (${formatHostLoad(host.sample)})`
-        options.log(`qa-tools stage: ${mode} pair ${n} refused: ${message}`)
-        record.failures.push({ mode, n, error: message, runId: null })
-        options.onRun(record)
-        return record
-      }
-      // The source is read again for each launch: the dev app builds the checkout as it stands then.
-      const outcome = await launchAndMeasure({ ...options, source: readCollectionSource(options.repoRoot, model), mode, n }, deps)
+  const stop = (reason: StagePairsStop) => {
+    if (missingRuns(record).length > 0)
+      record.stopped = reason
+    options.onRun(record)
+  }
+  for (const slot of missingRuns(record)) {
+    const what = `${slot.mode} pair ${slot.n}`
+    const host = await waitForHostQuiet({
+      waitSeconds: HOST_QUIET_WAIT_SECONDS,
+      sample: () => deps.sampleHost({ signal: options.signal }),
+      onBusy: logHostWait(`to launch ${what}`, HOST_QUIET_WAIT_SECONDS, line => options.log(`qa-tools stage: ${line}`)),
+      sleep: ms => deps.sleep(ms, options.signal),
+    })
+    if (!host.quiet) {
+      options.log(`qa-tools stage: ending before ${what}: the host stayed busy for ${host.waitedSeconds} s (${formatHostLoad(host.sample)})`)
+      stop('host busy')
+      break
+    }
+    // The source is read again for each launch: the dev app builds the checkout as it stands then.
+    const source = readCollectionSource(options.repoRoot, model)
+    const teardownOk = await launchAndMeasure({ ...options, source, ...slot, onOutcome: (outcome) => {
       if ('measured' in outcome) {
-        record.runs.push(outcome.measured)
+        keepRun(record, slot, outcome.measured)
       }
       else {
-        options.log(`qa-tools stage: ${mode} pair ${n} failed: ${outcome.error}`)
-        record.failures.push({ mode, n, error: outcome.error, runId: outcome.runId })
+        options.log(`qa-tools stage: ${what} failed: ${outcome.error}`)
+        record.failures.push({ ...slot, error: outcome.error, runId: outcome.runId })
       }
       options.onRun(record)
+    } }, deps)
+    if (!teardownOk) {
+      stop('teardown')
+      break
     }
   }
   return record
@@ -999,18 +993,21 @@ type LaunchOutcome = { runId: string | null } & ({ measured: StageMeasureRecord 
 
 /**
  * One measured launch on a fresh copy of `profile` or with `model` imported, opened and torn down by `AppSessionCore`:
- * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch. Its run
- * folder keeps the app log and a manifest with the outcome; teardown removes its profile.
+ * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch.
+ * `onOutcome` receives the result before the teardown. The launch's run folder keeps the app log and a manifest with the
+ * outcome; teardown removes its profile. Returns whether the teardown left nothing behind.
  */
-async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, selfPids: readonly number[], log: (line: string) => void }, deps: StageMeasureDeps): Promise<LaunchOutcome> {
+async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, selfPids: readonly number[], log: (line: string) => void, onOutcome: (outcome: LaunchOutcome) => void }, deps: StageMeasureDeps): Promise<boolean> {
   const { mode, n, log } = options
-  log(`qa-tools stage: launching ${mode} pair ${n}`)
+  const what = `${mode} pair ${n}`
+  log(`qa-tools stage: launching ${what}`)
   let session: MeasuredSession
   try {
     session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${mode}-${n}` }, selfPids: options.selfPids })
   }
   catch (error) {
-    return { runId: null, error: errorMessageFrom(error) ?? 'the app session did not open' }
+    options.onOutcome({ runId: null, error: errorMessageFrom(error) ?? 'the app session did not open' })
+    return true
   }
 
   const { runId } = session.run
@@ -1021,14 +1018,15 @@ async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, 
   catch (error) {
     outcome = { runId, error: errorMessageFrom(error) ?? 'unknown error' }
   }
-  const report = await session.teardown()
-  const waited = report.runGroupExit
-  if (waited)
-    log(`qa-tools stage: ${mode} pair ${n}: waited ${waited.waitedMs} ms for the run's process group to exit${waited.remaining.length ? `; still present: ${waited.remaining.map(member => `${member.pid} (${member.state})`).join(', ')}` : ''}`)
-  if (!report.ok)
-    log(`qa-tools stage: teardown of ${mode} pair ${n} left ${report.leftovers.length} processes${report.refused.length ? `; ${report.refused.join('; ')}` : ''}`)
-  finishLaunch(session.run, outcome, report.ok)
-  return outcome
+  options.onOutcome(outcome)
+  const teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses })
+  try {
+    finishLaunch(session.run, outcome, teardownOk)
+  }
+  catch (error) {
+    log(`qa-tools stage: could not finish the run folder of ${what}: ${errorMessageFrom(error) ?? 'unknown error'}`)
+  }
+  return teardownOk
 }
 
 /** Closes the launch's manifest over its app log. */
