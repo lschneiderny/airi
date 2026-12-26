@@ -144,6 +144,11 @@ function pairOptions() {
   }
 }
 
+/** The manifest of a launch under the repository's QA run directory. */
+function manifest(runId: string | null | undefined) {
+  return JSON.parse(readFileSync(join(scratch, '.temp', 'qa', runId!, 'run.json'), 'utf8')) as { result: { exitCode: number, summary: string }, artifacts: { path: string }[] }
+}
+
 describe('measurePairs launch lifecycle', () => {
   it('records each launch whose spawn throws as a failed run, and writes the source with a null model for --profile', async () => {
     const written: StagePairsRecord[] = []
@@ -332,9 +337,6 @@ describe('measurePairs resume', () => {
 })
 
 describe('measurePairs run folders', () => {
-  /** The manifest of a launch under the repository's QA run directory. */
-  const manifest = (runId: string | null | undefined) => JSON.parse(readFileSync(join(scratch, '.temp', 'qa', runId!, 'run.json'), 'utf8')) as { result: { exitCode: number, summary: string }, artifacts: { path: string }[] }
-
   it('keeps each launch\'s folder with its app log and its outcome, and names it in the record without a path', async () => {
     mountStage()
     const launch = deps.launch
@@ -522,15 +524,18 @@ describe('measurePairs busy worktree', () => {
 })
 
 describe('measurePairs record writes', () => {
-  it('tears the app down when the record cannot be written', async () => {
+  it('tears the app down and finishes its run folder when the record cannot be written', async () => {
     mountStage()
+    let runId: string | null | undefined
 
-    await expect(measurePairs({ ...pairOptions(), pairs: 1, onRun: () => {
+    await expect(measurePairs({ ...pairOptions(), pairs: 1, onRun: (partial) => {
+      runId = partial.runs[0].runId
       throw new Error('fake full disk')
     } }, measureDeps)).rejects.toThrow('fake full disk')
 
     expect(launched).toBe(1)
     expect(live).toEqual([])
+    expect(manifest(runId)).toMatchObject({ result: { exitCode: 0, summary: 'measured' } })
   })
 })
 

@@ -1094,12 +1094,12 @@ async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, 
   }
   finally {
     teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses, deadline: options.deadline })
-  }
-  try {
-    finishLaunch(session.run, outcome, teardownOk)
-  }
-  catch (error) {
-    log(`qa-tools stage: could not finish the run folder of ${what}: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    try {
+      finishLaunch(session.run, outcome, teardownOk)
+    }
+    catch (error) {
+      log(`qa-tools stage: could not finish the run folder of ${what}: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    }
   }
   return teardownOk
 }
