@@ -17,6 +17,8 @@ export interface RunOwnership {
 const electronVitePattern = /\/electron-vite(?:\.js)?$/
 const helperPathPattern = /^--(?:user-data-dir|app-path)=(.+)$/
 const nodePattern = /(?:^|\/)node(?:\.exe)?$/
+/** Node options that load a module and may take it as a separate argument, which is then not the script. */
+const nodeModuleOptions = ['-r', '--require', '--import', '--loader', '--experimental-loader']
 const pnpmPattern = /(?:^|\/)pnpm(?:\.[cm]?js|\.exe)?$/
 
 /**
@@ -39,7 +41,9 @@ function isWorktreeAppProcess(commandLine: string, repoRoot: string): boolean {
   if (args.some(arg => /^--type=./.test(arg)) && args.some(arg => isInside(helperPathPattern.exec(arg)?.[1] ?? '')))
     return true
 
-  const programIndex = nodePattern.test(executable) ? args.findIndex((arg, index) => index > 0 && !arg.startsWith('-')) : 0
+  const programIndex = nodePattern.test(executable)
+    ? args.findIndex((arg, index) => index > 0 && !arg.startsWith('-') && !nodeModuleOptions.includes(args[index - 1]))
+    : 0
   const program = args[programIndex] ?? ''
   const programArgs = args.slice(programIndex + 1)
   if (isInside(program) && electronVitePattern.test(program) && ['dev', 'preview'].includes(programArgs[0]))
