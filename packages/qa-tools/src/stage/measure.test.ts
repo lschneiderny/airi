@@ -7,7 +7,7 @@ import type { MeasuredStage, StageMeasureDeps, StagePairsRecord } from './measur
 import process from 'node:process'
 
 import { ChildProcess, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -225,6 +225,32 @@ describe('measurePairs launch lifecycle', () => {
   })
 })
 
+describe('measurePairs run folders', () => {
+  /** The manifest of a launch under the repository's QA run directory. */
+  const manifest = (runId: string | null | undefined) => JSON.parse(readFileSync(join(scratch, '.temp', 'qa', runId!, 'run.json'), 'utf8')) as { result: { exitCode: number, summary: string }, artifacts: { path: string }[] }
+
+  it('keeps each launch\'s folder with its app log and its outcome, and names it in the record without a path', async () => {
+    mountStage()
+    const launch = deps.launch
+    deps.launch = async (options) => {
+      writeFileSync(options.logFile, 'app output')
+      if (launched === 1)
+        throw new Error('fake spawn failure')
+      return await launch(options)
+    }
+
+    const record = await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
+
+    const [measured] = record.runs
+    const [failed] = record.failures
+    expect(measured.runId).toMatch(/-stage-pair-window-1$/)
+    expect(failed.runId).toMatch(/-stage-pair-desktop-1$/)
+    expect(manifest(measured.runId)).toMatchObject({ result: { exitCode: 0 }, artifacts: [{ path: 'app.log' }] })
+    expect(manifest(failed.runId)).toMatchObject({ result: { exitCode: 1, summary: 'fake spawn failure' }, artifacts: [{ path: 'app.log' }] })
+    expect(readdirSync(join(scratch, '.temp', 'qa-profiles'))).toEqual([])
+  })
+})
+
 describe('measurePairs calm host after the launch', () => {
   /** Runs one pair on a mounted stage and returns its record. */
   const measureOnePair = () => measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
@@ -256,7 +282,7 @@ describe('measurePairs calm host after the launch', () => {
     const record = await measureOnePair()
 
     expect(record.runs.map(entry => entry.mode)).toEqual(['window'])
-    expect(record.failures).toEqual([{ mode: 'desktop', n: 1, error: 'the host stayed busy for 300 s after the launch (load 9.00 on 8 cores, CPU PSI some avg10 32.0, machine CPU 70% busy)' }])
+    expect(record.failures).toEqual([expect.objectContaining({ mode: 'desktop', n: 1, error: 'the host stayed busy for 300 s after the launch (load 9.00 on 8 cores, CPU PSI some avg10 32.0, machine CPU 70% busy)' })])
   })
 
   it('does not measure beside a heavyweight check on macOS', async () => {
