@@ -16,8 +16,9 @@ const guarded = command === 'handoff' || command === 'measure'
 const argv = guarded ? [command, ...requireQaDisplaySession(`qa:stage ${command}`, rest)] : process.argv.slice(2)
 const interrupt = new AbortController()
 const stop = () => interrupt.abort(new Error('interrupted'))
-process.on('SIGINT', stop)
-process.on('SIGTERM', stop)
+const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+// The handlers stay until the command ends, so a second signal does not break the orderly exit.
+signals.forEach(name => process.on(name, stop))
 
 void runStageCli(argv, {
   repoRoot,
@@ -26,8 +27,9 @@ void runStageCli(argv, {
   selfPids: [process.pid, process.ppid],
   signal: interrupt.signal,
 }).then((code) => {
-  process.exitCode = interrupt.signal.aborted ? 130 : code
-}).finally(() => {
-  process.off('SIGINT', stop)
-  process.off('SIGTERM', stop)
+  // An interrupted command abandons its connects, evaluations and a teardown past its deadline; they must not hold the exit.
+  if (interrupt.signal.aborted)
+    process.exit(code)
+  signals.forEach(name => process.off(name, stop))
+  process.exitCode = code
 })

@@ -476,16 +476,89 @@ describe('measurePairs busy worktree', () => {
 })
 
 describe('measurePairs interruption', () => {
-  it('stops waiting for a calm host when interrupted, before any launch', async () => {
-    measureDeps.sampleHost = async (options) => {
-      options?.signal?.throwIfAborted()
-      return calm
-    }
-    const interrupt = new AbortController()
-    interrupt.abort(new Error('interrupted'))
+  let interrupt: AbortController
+  let written: StagePairsRecord[]
+  /** Runs one pair that `interrupt` can end, and keeps every record it writes. */
+  const measureInterruptibly = (lines: string[] = []) => measurePairs({ ...pairOptions(), pairs: 1, signal: interrupt.signal, log: line => lines.push(line), onRun: partial => written.push(structuredClone(partial)) }, measureDeps)
 
-    await expect(measurePairs({ ...pairOptions(), pairs: 1, signal: interrupt.signal }, measureDeps)).rejects.toThrow('interrupted')
+  beforeEach(() => {
+    interrupt = new AbortController()
+    written = []
+    // The exit deadline is a real wait here; every other wait still advances the clock at once.
+    measureDeps.sleep = async ms => await (ms === 45_000 ? new Promise<void>(() => {}) : deps.sleep(ms))
+  })
+
+  it('ends the host wait before a launch and writes the record', async () => {
+    measureDeps.sampleHost = async () => {
+      interrupt.abort(new Error('interrupted'))
+      return await new Promise<HostLoad>(() => {})
+    }
+
+    await measureInterruptibly()
+
+    expect(written.at(-1)).toMatchObject({ stopped: 'signal', runs: [], failures: [], source: { model: null } })
     expect(launched).toBe(0)
+  })
+
+  it('ends a measurement window, writes the record, stops the pointer and then tears the app down', async () => {
+    let pointer: AbortSignal | undefined
+    measureDeps.pointer.circle = (_circle, _seconds, signal) => {
+      pointer = signal
+      return { method: 'kwin', moves: new Promise(() => {}) }
+    }
+    mountStage(() => {
+      interrupt.abort(new Error('interrupted'))
+      return new Promise(() => {})
+    })
+    let writtenAtTeardown: StagePairsRecord | undefined
+    deps.closeBrowser = async () => {
+      writtenAtTeardown = written.at(-1)
+    }
+
+    const record = await measureInterruptibly()
+
+    expect(writtenAtTeardown).toMatchObject({ stopped: 'signal', runs: [], failures: [] })
+    expect(record.stopped).toBe('signal')
+    expect(pointer?.aborted).toBe(true)
+    expect(launched).toBe(1)
+    expect(live).toEqual([])
+  })
+
+  it('keeps a run whose teardown the signal interrupts, and ignores a second signal', async () => {
+    mountStage()
+    deps.closeBrowser = async () => {
+      interrupt.abort(new Error('interrupted'))
+      interrupt.abort(new Error('interrupted again'))
+    }
+
+    const record = await measureInterruptibly()
+
+    expect(record).toMatchObject({ stopped: 'signal', failures: [], runs: [{ mode: 'window', valid: true }] })
+    expect(launched).toBe(1)
+  })
+
+  it('gives up a teardown at the deadline and logs the processes still present', async () => {
+    let passDeadline = () => {}
+    measureDeps.sleep = async ms => await (ms === 45_000
+      ? new Promise<void>((resolve) => {
+          passDeadline = resolve
+        })
+      : deps.sleep(ms))
+    mountStage(() => {
+      interrupt.abort(new Error('interrupted'))
+      return new Promise(() => {})
+    })
+    deps.closeBrowser = () => {
+      passDeadline()
+      return new Promise(() => {})
+    }
+    const lines: string[] = []
+
+    const record = await measureInterruptibly(lines)
+
+    expect(record.stopped).toBe('signal')
+    expect(written.at(-1)).toEqual(record)
+    expect(lines.join('\n')).toContain(`800003 ${scratch}/node_modules/electron/dist/electron`)
   })
 })
 

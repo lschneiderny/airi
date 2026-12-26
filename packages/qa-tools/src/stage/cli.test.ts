@@ -1,6 +1,12 @@
+import type { Buffer } from 'node:buffer'
+
 import type { StageMeasureDeps } from './measure'
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import process from 'node:process'
+
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -158,6 +164,35 @@ describe('qa:stage measure arguments', () => {
     expect(await runStageCli(argv, context)).toBe(2)
     expect(output.stderr()).toContain(message)
   })
+})
+
+describe('qa:stage signals', () => {
+  it('ends an attached measurement that still connects within 10 s of SIGTERM, without a record', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
+    try {
+      const child = spawn(process.execPath, ['--import', 'tsx', join(import.meta.dirname, '../../bin/stage.ts'), 'measure', '--allow-host-session', '--mode', 'window', '--port', '9', '--out', 'x.json'], { env: { ...process.env, INIT_CWD: dir }, stdio: ['ignore', 'ignore', 'pipe'] })
+      const exited = once(child, 'exit')
+      // Port 9 answers no debugger, so the command keeps polling once it logs that it attaches.
+      await new Promise<void>((resolve, reject) => {
+        let stderr = ''
+        child.stderr.on('data', (chunk: Buffer) => {
+          stderr += String(chunk)
+          if (stderr.includes('attaching to the window stage'))
+            resolve()
+        })
+        child.once('exit', () => reject(new Error(`the command ended before it attached: ${stderr}`)))
+      })
+      const signalled = performance.now()
+      child.kill('SIGTERM')
+
+      expect(await exited).toEqual([130, null])
+      expect(performance.now() - signalled).toBeLessThan(10_000)
+      expect(existsSync(join(dir, 'x.json'))).toBe(false)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 })
 
 /** The outside world of an attached measurement: a calm host and a stage page that answers each evaluation with `page`. */
