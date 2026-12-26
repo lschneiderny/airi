@@ -144,7 +144,7 @@ CPU pressure under 10%, at least 7 GB free, and no desktop stall. Keep no more
 than three heavy lanes active at once.
 
 Frame-timing work needs a calm host instead: `qa:bench` and `qa:bench-matched`
-launches, launched `qa:stage measure` pairs, and `qa:stage capture` wait for one, judged by
+launches, `qa:stage measure`, and `qa:stage capture` wait for one, judged by
 `decideHostContended` in `@proj-airi/stage-shared/perf/usage`, and a bench
 run sampled on a contended host is invalid. Start such work only when no
 other heavy check is running.
