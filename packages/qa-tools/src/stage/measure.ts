@@ -24,7 +24,7 @@ import { decideHostContended } from '@proj-airi/stage-shared/perf/usage'
 import { VRM_RENDERER_STAGES } from '@proj-airi/stage-ui-three/composables/vrm/frame-meter'
 
 import { listLiveProcesses } from '../env/processes'
-import { formatHostLoad, formatHostWait, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
+import { formatHostLoad, formatHostWait, logHostWait, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
 import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
 import { connectAppCpu } from './app-cpu'
@@ -206,13 +206,13 @@ const LAUNCHED_QUIET_WAIT_SECONDS = 300
  * Waits until the host is calm beside the launched app, whose own CPU is left out of the reading, and on macOS until no
  * heavyweight check runs. Throws with the last reading when it does not calm down in time.
  */
-async function waitForCalmHost(appCpu: AppCpuReader, log: (line: string) => void, deps: StageMeasureDeps): Promise<void> {
+async function waitForCalmHost(what: string, appCpu: AppCpuReader, log: (line: string) => void, deps: StageMeasureDeps): Promise<void> {
   const host = await waitForHostQuiet({
     waitSeconds: LAUNCHED_QUIET_WAIT_SECONDS,
     pollMs: 5_000,
     sample: () => deps.sampleHost({ appCpuSeconds: appCpu.readSeconds }),
     blocker: deps.heavyweight,
-    onBusy: wait => log(`qa-tools stage: waiting for a calm host (${formatHostWait(wait)})`),
+    onBusy: logHostWait(`to measure ${what}`, LAUNCHED_QUIET_WAIT_SECONDS, line => log(`qa-tools stage: ${line}`)),
     sleep: deps.sleep,
   })
   if (!host.quiet)
@@ -551,7 +551,7 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
   const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
   const discarded: StageMeasureAttempt[] = []
   for (let index = 1; ; index += 1) {
-    await waitForCalmHost(appCpu, options.log, deps)
+    await waitForCalmHost(`${options.mode}${options.n ? ` pair ${options.n}` : ''}`, appCpu, options.log, deps)
     // Placed after the wait, so a window that moved during it or between attempts gets the circle where it stands now.
     const origin = await deps.pointer.locate(page)
     if (origin) {
@@ -835,7 +835,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
     // resumed walk.
     const budgetSeconds = 60 + 10 + options.seconds * 6 + 10 + 30 + 30
     for (let index = 1; ; index += 1) {
-      await waitForCalmHost(appCpu, options.log, deps)
+      await waitForCalmHost(options.scenario, appCpu, options.log, deps)
       options.log(`qa-tools stage: ${options.scenario} with ${options.clip} on the ${options.mode} stage (attempt ${index}/${options.attempts})`)
       const { result: collected, attempt } = await withLoadWatch(budgetSeconds, appCpu, deps, () => client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000))
       if (collected.refusal)
@@ -938,7 +938,12 @@ export async function measurePairs(options: StagePairsSource & {
   }
   for (let n = 1; n <= options.pairs; n += 1) {
     for (const mode of ['window', 'desktop'] as const) {
-      const host = await waitForHostQuiet({ waitSeconds: HOST_QUIET_WAIT_SECONDS, signal: options.signal, sample: () => deps.sampleHost({ signal: options.signal }), sleep: ms => deps.sleep(ms, options.signal) })
+      const host = await waitForHostQuiet({
+        waitSeconds: HOST_QUIET_WAIT_SECONDS,
+        sample: () => deps.sampleHost({ signal: options.signal }),
+        onBusy: logHostWait(`to launch ${mode} pair ${n}`, HOST_QUIET_WAIT_SECONDS, line => options.log(`qa-tools stage: ${line}`)),
+        sleep: ms => deps.sleep(ms, options.signal),
+      })
       if (!host.quiet) {
         const message = `the host stayed busy for ${host.waitedSeconds} s before the launch (${formatHostLoad(host.sample)})`
         options.log(`qa-tools stage: ${mode} pair ${n} refused: ${message}`)
