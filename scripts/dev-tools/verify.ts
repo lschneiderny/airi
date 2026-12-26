@@ -16,7 +16,7 @@ import { loadQaEnv } from '../../packages/qa-tools/src/env/load'
 import { compileCacheEnv } from './lib/compile-cache'
 import { capture, chunkByLength, nodeCommandChunkLimitsFor, run, shimCommandChunkLimits } from './lib/exec'
 import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './lib/gated-tests'
-import { changedFiles, git, gitCommonDir, repoRoot, workingTreeHash } from './lib/git'
+import { changedFiles, defaultBaseRef, git, gitCommonDir, localMainLag, repoRoot, workingTreeHash } from './lib/git'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
 import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
@@ -306,12 +306,13 @@ async function main(): Promise<number> {
 }
 
 async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, historyDir: string, out: Reporter): Promise<number> {
+  const baseRef = args.base ?? defaultBaseRef(root)
   let base: string
   try {
-    base = git(root, ['merge-base', 'HEAD', args.base])
+    base = git(root, ['merge-base', 'HEAD', baseRef])
   }
   catch (error) {
-    out.say(`Cannot find the merge base with ${args.base}: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    out.say(`Cannot find the merge base with ${baseRef}: ${errorMessageFrom(error) ?? 'unknown error'}`)
     return 2
   }
   const workspaces = workspacePackages(root)
@@ -340,7 +341,10 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
   const color = out.tty && process.env.FORCE_COLOR === undefined && process.env.NO_COLOR === undefined ? { FORCE_COLOR: '1' } : {}
   const env = { ...inherited, ...color, ...compileCacheEnv(process.env, root), [pathKey]: `${join(root, 'node_modules/.bin')}${delimiter}${process.env[pathKey] ?? ''}` }
 
-  out.say(`verify: merge base with ${args.base} ${base.slice(0, 9)}, tree ${tree.slice(0, 9)}`)
+  out.say(`verify: merge base with ${baseRef} ${base.slice(0, 9)}, tree ${tree.slice(0, 9)}`)
+  const lag = localMainLag(root)
+  if (lag > 0)
+    out.say(`local main is ${lag} commit(s) behind origin/main; this run compares with ${baseRef}`)
   const branchChanges = changedFiles(root, base, tree)
   const results: StepResult[] = []
   const finish = (result: StepResult, history: Pick<VerifyRun, 'scopeBase' | 'mode' | 'commands' | 'files'>) => {

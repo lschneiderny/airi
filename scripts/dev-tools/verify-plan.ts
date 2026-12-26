@@ -401,7 +401,8 @@ export function planVerify(
 }
 
 export interface VerifyArgs {
-  base: string
+  /** The ref `--base` names, or `null` for the default base (`defaultBaseRef`). */
+  base: string | null
   steps: VerifyStep[]
   dryRun: boolean
   gate: boolean
@@ -428,7 +429,7 @@ export const verifyUsage = `Usage: pnpm verify [--gate] [--base <ref>] [--only l
   --since    include history from this duration ago (positive integer ms, s, m, h, d)
   --json     print statistics as JSON
   --gate     check the full branch instead of changes since each step's last pass; upstream-sync branches only
-  --base     compare against the merge base with <ref> (default main)
+  --base     compare against the merge base with <ref> (default origin/main, or main without it)
   --only     run only these steps (default all)
   --dry-run  print the plan and commands without running them
   --detach   run in the background; print the run id and return
@@ -458,19 +459,19 @@ function parseWaitArgs(argv: string[]): ParsedVerifyArgs {
       return { ok: false, message: `${JSON.stringify(flag)} does not combine with --wait` }
     }
   }
-  return { ok: true, args: { base: 'main', steps: [], dryRun: false, gate: false, detach: false, wait } }
+  return { ok: true, args: { base: null, steps: [], dryRun: false, gate: false, detach: false, wait } }
 }
 
 export function parseVerifyArgs(argv: string[]): ParsedVerifyArgs {
   if (argv.includes('--stats')) {
     const parsed = parseStatsArgs(argv)
     return parsed.ok
-      ? { ok: true, args: { base: 'main', steps: [], dryRun: false, gate: false, detach: false, stats: parsed.stats } }
+      ? { ok: true, args: { base: null, steps: [], dryRun: false, gate: false, detach: false, stats: parsed.stats } }
       : parsed
   }
   if (argv.includes('--wait'))
     return parseWaitArgs(argv)
-  const args: VerifyArgs = { base: 'main', steps: [...verifySteps], dryRun: false, gate: false, detach: false }
+  const args: VerifyArgs = { base: null, steps: [...verifySteps], dryRun: false, gate: false, detach: false }
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]
     if (flag === '--gate') {

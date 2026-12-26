@@ -152,8 +152,8 @@ describe('relatedTestCommand', () => {
 })
 
 describe('parseVerifyArgs', () => {
-  it('defaults to every step against main', () => {
-    expect(parseVerifyArgs([])).toEqual({ ok: true, args: { base: 'main', steps: ['lint', 'typecheck', 'test'], dryRun: false, gate: false, detach: false } })
+  it('defaults to every step against the default base', () => {
+    expect(parseVerifyArgs([])).toEqual({ ok: true, args: { base: null, steps: ['lint', 'typecheck', 'test'], dryRun: false, gate: false, detach: false } })
   })
 
   it('keeps step order canonical whatever order --only lists', () => {
