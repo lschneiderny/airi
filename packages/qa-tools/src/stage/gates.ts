@@ -544,22 +544,23 @@ function pairRuns(frames: readonly FrameEvidence[]): { pairs: StagePair[], unpai
 }
 
 /**
- * Whether the judged runs describe one subject: the same commit, platform, model and window length. The loaded model key
- * is no identity, because each import of a model gets a new random one.
+ * Whether the judged runs describe one subject: the same commit, platform, model and window length. `source.model` is
+ * compared and not `detail.loadedModelKey`, because each import of one model gets a new random key.
  */
 function sameSubjectCheck(runs: readonly FrameEvidence[]): GateCheck {
   const name = 'same-subject'
   const unknown = runs.filter(entry => entry.subject === null || entry.seconds === null)
   if (unknown.length > 0)
     return { name, pass: false, detail: `measure again: no source or seconds in ${unknown.map(nameRun).join(', ')}` }
+  const distinct = (read: (entry: FrameEvidence) => string | number | undefined | null) => [...new Set(runs.map(read))]
   const values = {
-    gitSha: [...new Set(runs.map(entry => entry.subject!.gitSha))],
-    platform: [...new Set(runs.map(entry => entry.subject!.platform))],
-    model: [...new Set(runs.map(entry => entry.subject!.model))],
-    seconds: [...new Set(runs.map(entry => entry.seconds!))],
+    gitSha: distinct(entry => entry.subject?.gitSha),
+    platform: distinct(entry => entry.subject?.platform),
+    model: distinct(entry => entry.subject?.model),
+    seconds: distinct(entry => entry.seconds),
   }
   const mixed = Object.entries(values).filter(([, found]) => found.length > 1)
-  const dirty = runs.filter(entry => entry.subject!.dirty)
+  const dirty = runs.filter(entry => entry.subject?.dirty)
   const subject = mixed.length > 0
     ? `the runs differ in ${mixed.map(([field, found]) => `${field}: ${found.join(', ')}`).join('; ')}`
     : `commit ${values.gitSha[0]}, ${values.platform[0]}, model ${values.model[0]}, ${values.seconds[0]} s`
@@ -592,11 +593,11 @@ export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult 
     return verdictOf('stage-frame-budget', checks)
 
   const judged = pairs.flatMap(pair => [pair.window, pair.desktop])
-  const loaded = judged.filter(entry => !entry.valid)
+  const underLoad = judged.filter(entry => !entry.valid)
   checks.push({
     name: 'load',
-    pass: loaded.length === 0,
-    detail: loaded.length === 0 ? 'no judged run is marked invalid' : `INVALID-CONCURRENT-LOAD: ${loaded.map(nameRun).join(', ')}`,
+    pass: underLoad.length === 0,
+    detail: underLoad.length === 0 ? 'no judged run is marked invalid' : `INVALID-CONCURRENT-LOAD: ${underLoad.map(nameRun).join(', ')}`,
   })
   checks.push(sameSubjectCheck(judged))
 
