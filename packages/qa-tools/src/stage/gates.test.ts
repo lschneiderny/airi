@@ -250,10 +250,21 @@ describe('stage-frame-budget', () => {
     expect(check(result, 'same-subject')).toMatchObject({ pass: false, detail: 'measure again: no source or seconds in a.json desktop 3' })
   })
 
-  it('refuses a file in which every launch failed, so it cannot pass beside another gate that does', () => {
-    const lost = { runs: [], failures: [{ mode: 'window', n: 1, error: 'lost' }, { mode: 'desktop', n: 1, error: 'lost' }] }
+  /** A pairs record in which every launch failed. */
+  const allFailed = { runs: [], failures: [{ mode: 'window', n: 1, error: 'lost' }, { mode: 'desktop', n: 1, error: 'lost' }] }
 
-    expect(() => readStageEvidence('lost.json', lost)).toThrow('lost.json: no measured run (2 recorded failures)')
+  it('fails a file in which every launch failed, so it cannot pass beside another gate that does', () => {
+    const result = frameBudget(['lost.json', allFailed])
+
+    expect(result.verdict).toBe('FAIL')
+    expect(result.checks).toEqual([{ name: 'pairs', pass: false, detail: '0 window/desktop pairs (needs >= 3); recorded failures: lost.json 2' }])
+  })
+
+  it('judges the pairs of another file beside one in which every launch failed, and names the failures', () => {
+    const result = frameBudget(['a.json', { runs: threePairs() }], ['lost.json', allFailed])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'pairs').detail).toBe('3 window/desktop pairs (needs >= 3); recorded failures: lost.json 2')
   })
 })
 
