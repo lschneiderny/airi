@@ -1,5 +1,6 @@
 import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
 import type { StageGateId, StageMode, StageScenario } from './gates'
+import type { StageMeasureDeps } from './measure'
 
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -95,11 +96,11 @@ function runGate(paths: readonly string[], required: readonly StageGateId[], cwd
 
 /**
  * `qa:stage` entry. Relative paths resolve against `cwd` (the caller's directory, not the package directory pnpm runs
- * in). Exit codes: 0 every gate with input passed or the measurement is valid, 1 a gate failed, a run broke or every
- * attempt saw concurrent load, 2 usage error, unreadable evidence, no gate input at all or none for a gate
+ * in). Exit codes: 0 every gate with input passed or the measurement is valid, 1 a gate failed, a run broke, every
+ * attempt saw concurrent load or the scenario was refused or timed out, 2 usage error, unreadable evidence, no gate input at all or none for a gate
  * that `gate --require` names.
  */
-export async function runStageCli(argv: readonly string[], context: { repoRoot: string, cwd: string, selfPids: readonly number[], signal?: AbortSignal, sampleHost?: () => Promise<HostLoad> }): Promise<number> {
+export async function runStageCli(argv: readonly string[], context: { repoRoot: string, cwd: string, selfPids: readonly number[], signal?: AbortSignal, sampleHost?: () => Promise<HostLoad>, measureDeps?: StageMeasureDeps }): Promise<number> {
   const [command, ...rest] = argv
   const log = (line: string) => console.error(line)
   const parse = <T>(read: () => T): T => {
@@ -253,7 +254,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         log,
         onRun: partial => writeJson(out, partial),
         signal: context.signal,
-      })
+      }, context.measureDeps)
       console.info(`qa-tools stage: wrote ${record.runs.length} runs (${record.failures.length} failed) to ${out}`)
       return record.failures.length > 0 || record.runs.some(entry => !entry.valid) ? 1 : 0
     }
@@ -265,14 +266,14 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
     const mode: StageMode = values.mode
     const port = positiveInteger('port', values.port, 0)
     if (scenario !== undefined) {
-      const record = await measureScenario({ repoRoot: context.repoRoot, port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log })
+      const record = await measureScenario({ repoRoot: context.repoRoot, port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log }, context.measureDeps)
       writeJson(out, record)
-      console.info(JSON.stringify({ scenario: record.scenario, clip: record.clip, samples: record.series.rows.length, stopAtMs: record.stopAtMs, refusal: record.refusal, p95StageMs: record.measurement?.p95StageMs ?? null, valid: record.valid }))
+      console.info(JSON.stringify({ scenario: record.scenario, clip: record.clip, samples: record.series.rows.length, stopAtMs: record.stopAtMs, refusal: record.refusal, timedOut: record.timedOut, p95StageMs: record.measurement?.p95StageMs ?? null, valid: record.valid }))
       if (!record.valid)
         log(`qa-tools stage: every attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
-      return record.valid ? 0 : 1
+      return record.valid && record.refusal === null && !record.timedOut ? 0 : 1
     }
-    const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log })
+    const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log }, context.measureDeps)
     writeJson(out, record)
     console.info(JSON.stringify(record.result))
     if (!record.valid)

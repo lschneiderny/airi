@@ -178,6 +178,8 @@ export interface StagePointerDriver {
 /** The host, pointer, clock and app session of a stage measurement. Tests pass fakes. */
 export interface StageMeasureDeps {
   sampleHost: typeof sampleHost
+  /** Attaches to the stage page of a running app. */
+  connectStage: typeof connectTarget
   connectAppCpu: (port: number) => Promise<AppCpuReader>
   heavyweight: () => Promise<string | null>
   topCpu: () => Promise<string[] | null>
@@ -189,6 +191,7 @@ export interface StageMeasureDeps {
 
 const realDeps: StageMeasureDeps = {
   sampleHost,
+  connectStage: connectTarget,
   connectAppCpu,
   heavyweight: () => heavyweightProcesses(),
   topCpu: () => topCpu(),
@@ -292,7 +295,7 @@ function mountedExpression(timeoutMs: number): string {
 })()`
 }
 
-async function connectTarget(port: number, mode: StageMode): Promise<{ client: CdpClient, url: string }> {
+async function connectTarget(port: number, mode: StageMode): Promise<{ client: MeasuredStage, url: string }> {
   const target = await findDebugTarget(port, `the ${mode} stage target`, candidate => candidate.type === 'page' && stageTargetPatterns[mode].test(candidate.url), 120_000)
   if (!target.webSocketDebuggerUrl)
     throw new Error(`the ${mode} stage target ${target.url} has no WebSocket debugger URL`)
@@ -623,7 +626,7 @@ async function withAppCpu<T>(port: number, deps: StageMeasureDeps, work: (appCpu
 
 export async function measureAttached(options: { repoRoot: string, port: number, mode: StageMode, seconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps = realDeps): Promise<StageMeasureRecord> {
   const source = readCollectionSource(options.repoRoot, null)
-  const { client, url } = await connectTarget(options.port, options.mode)
+  const { client, url } = await deps.connectStage(options.port, options.mode)
   try {
     return await withAppCpu(options.port, deps, appCpu => measureStage(client, appCpu, { ...options, source, target: url }, deps))
   }
@@ -846,7 +849,7 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
  */
 export async function measureScenario(options: { repoRoot: string, port: number, mode: StageMode, scenario: StageScenario, clip: string, seconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps = realDeps): Promise<StageScenarioRecord> {
   const source = readCollectionSource(options.repoRoot, null)
-  const { client, url } = await connectTarget(options.port, options.mode)
+  const { client, url } = await deps.connectStage(options.port, options.mode)
   let appCpu: AppCpuReader | undefined
   try {
     appCpu = await deps.connectAppCpu(options.port)
