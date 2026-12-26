@@ -214,8 +214,9 @@ function gc(root: string, command: Extract<WtCommand, { kind: 'gc' }>): number {
   const { days, yes: confirmed } = command
   const now = Date.now()
   let failures = 0
-  for (const state of collect(root).states) {
-    const decision = gcDecision(state, days, now)
+  const { states, main } = collect(root)
+  for (const state of states) {
+    const decision = gcDecision(state, days, now, main)
     if (!decision.remove) {
       console.info(`keep    ${state.name.padEnd(34)} ${decision.reason}`)
       continue

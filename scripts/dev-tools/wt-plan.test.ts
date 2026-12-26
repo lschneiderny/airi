@@ -29,22 +29,22 @@ function state(overrides: Partial<WorktreeState>): WorktreeState {
 
 describe('gcDecision', () => {
   it('never removes the main, locked, busy, or dirty worktree', () => {
-    expect(gcDecision(state({ main: true, merged: true }), 14, now).remove).toBe(false)
-    expect(gcDecision(state({ locked: true, merged: true }), 14, now).remove).toBe(false)
-    expect(gcDecision(state({ liveProcesses: 2, merged: true }), 14, now)).toEqual({ remove: false, reason: '2 live process(es)' })
-    expect(gcDecision(state({ dirtyFiles: 3, merged: true }), 14, now)).toEqual({ remove: false, reason: '3 uncommitted file(s)' })
+    expect(gcDecision(state({ main: true, merged: true }), 14, now, 'origin/main').remove).toBe(false)
+    expect(gcDecision(state({ locked: true, merged: true }), 14, now, 'origin/main').remove).toBe(false)
+    expect(gcDecision(state({ liveProcesses: 2, merged: true }), 14, now, 'origin/main')).toEqual({ remove: false, reason: '2 live process(es)' })
+    expect(gcDecision(state({ dirtyFiles: 3, merged: true }), 14, now, 'origin/main')).toEqual({ remove: false, reason: '3 uncommitted file(s)' })
   })
 
   it('removes merged, gone, and idle clean branch worktrees', () => {
-    expect(gcDecision(state({ merged: true }), 14, now)).toEqual({ remove: true, reason: 'merged into main' })
-    expect(gcDecision(state({ prunable: true, dirtyFiles: 0 }), 14, now).remove).toBe(true)
-    expect(gcDecision(state({ lastCommitAt: daysAgo(20) }), 14, now)).toEqual({ remove: true, reason: 'no commit for 20 days; branch user/feat/feature keeps its commits' })
+    expect(gcDecision(state({ merged: true }), 14, now, 'origin/main')).toEqual({ remove: true, reason: 'merged into origin/main' })
+    expect(gcDecision(state({ prunable: true, dirtyFiles: 0 }), 14, now, 'origin/main').remove).toBe(true)
+    expect(gcDecision(state({ lastCommitAt: daysAgo(20) }), 14, now, 'origin/main')).toEqual({ remove: true, reason: 'no commit for 20 days; branch user/feat/feature keeps its commits' })
   })
 
   it('keeps an active branch and a detached HEAD with commits main lacks', () => {
-    expect(gcDecision(state({ lastCommitAt: daysAgo(3) }), 14, now).remove).toBe(false)
-    expect(gcDecision(state({ branch: null, lastCommitAt: daysAgo(90) }), 14, now)).toEqual({ remove: false, reason: 'detached with commits main does not contain' })
-    expect(gcDecision(state({ branch: null, merged: true }), 14, now)).toEqual({ remove: true, reason: 'detached with every commit in main' })
+    expect(gcDecision(state({ lastCommitAt: daysAgo(3) }), 14, now, 'origin/main').remove).toBe(false)
+    expect(gcDecision(state({ branch: null, lastCommitAt: daysAgo(90) }), 14, now, 'origin/main')).toEqual({ remove: false, reason: 'detached with commits origin/main does not contain' })
+    expect(gcDecision(state({ branch: null, merged: true }), 14, now, 'origin/main')).toEqual({ remove: true, reason: 'detached with every commit in origin/main' })
   })
 })
 

@@ -33,9 +33,10 @@ export function cherryMerged(cherryOutput: string): boolean {
 /**
  * Why `gc` may remove this worktree, or why it must not. Removal deletes only the directory:
  * a branch keeps its commits, so an idle clean branch is safe to drop, while a detached HEAD that
- * main does not contain would lose its commits and is never a candidate.
+ * `mainRef` does not contain would lose its commits and is never a candidate. `mainRef` is the ref `state.merged` was
+ * checked against.
  */
-export function gcDecision(state: WorktreeState, idleDays: number, now: number): { remove: true, reason: string } | { remove: false, reason: string } {
+export function gcDecision(state: WorktreeState, idleDays: number, now: number, mainRef: string): { remove: true, reason: string } | { remove: false, reason: string } {
   if (state.main)
     return { remove: false, reason: 'main worktree' }
   if (state.locked)
@@ -47,9 +48,9 @@ export function gcDecision(state: WorktreeState, idleDays: number, now: number):
   if (state.dirtyFiles)
     return { remove: false, reason: `${state.dirtyFiles} uncommitted file(s)` }
   if (state.merged)
-    return { remove: true, reason: state.branch ? 'merged into main' : 'detached with every commit in main' }
+    return { remove: true, reason: state.branch ? `merged into ${mainRef}` : `detached with every commit in ${mainRef}` }
   if (!state.branch)
-    return { remove: false, reason: 'detached with commits main does not contain' }
+    return { remove: false, reason: `detached with commits ${mainRef} does not contain` }
   const idle = state.lastCommitAt === null ? Number.POSITIVE_INFINITY : (now - state.lastCommitAt) / dayMs
   if (idle >= idleDays)
     return { remove: true, reason: `no commit for ${Math.floor(idle)} days; branch ${state.branch} keeps its commits` }
