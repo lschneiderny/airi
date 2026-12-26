@@ -127,7 +127,8 @@ function run(command: string, args: string[], timeoutMs = 5_000): Promise<string
 
 /**
  * Whether the quiet-machine sidecar may read the host process table. Only macOS does: Windows has no `pgrep`, and on
- * Linux agent QA must not read the user's processes (todo 27), so there only the host reading (load, CPU use, CPU pressure) judges the host.
+ * Linux agent QA must not read the user's processes (todo 27), so there only the host reading (load, CPU use, CPU
+ * pressure) judges the host.
  */
 function readsHostProcesses(os: NodeJS.Platform): boolean {
   return os === 'darwin'
@@ -405,9 +406,9 @@ const WINDOW_READING_MS = 5_000
  * Runs `work`, one attempt's window, beside its load watch: back-to-back host readings that leave the app's CPU out, a
  * 1 Hz sidecar of the load average and, on macOS, heavyweight checks, and one `ps` listing halfway through `seconds`.
  * The reading in progress when `work` ends is finished, so every part of the window is judged. Rejects when `work` or a
- * host reading fails.
+ * host reading fails, and when `signal` aborts before the last reading.
  */
-async function withLoadWatch<T>(seconds: number, appCpu: AppCpuReader, deps: StageMeasureDeps, work: (attempt: StageMeasureAttempt) => Promise<T>): Promise<{ result: T, attempt: StageMeasureAttempt }> {
+async function withLoadWatch<T>(options: { seconds: number, signal?: AbortSignal }, appCpu: AppCpuReader, deps: StageMeasureDeps, work: (attempt: StageMeasureAttempt) => Promise<T>): Promise<{ result: T, attempt: StageMeasureAttempt }> {
   const attempt: StageMeasureAttempt = {
     startedAt: new Date().toISOString(),
     pre: { load: loadavg().map(value => Number(value.toFixed(2))), heavyweight: await deps.heavyweight() },
@@ -432,7 +433,7 @@ async function withLoadWatch<T>(seconds: number, appCpu: AppCpuReader, deps: Sta
     void deps.topCpu().then((top) => {
       attempt.psBackground = top
     })
-  }, seconds * 500)
+  }, options.seconds * 500)
 
   const ended = new AbortController()
   const attemptWindow = { open: true }
@@ -450,8 +451,8 @@ async function withLoadWatch<T>(seconds: number, appCpu: AppCpuReader, deps: Sta
     const result = await work(attempt)
     attemptWindow.open = false
     clearInterval(sidecar)
-    await readings
-    await lastProbe
+    await abortable(readings, options.signal)
+    await abortable(lastProbe, options.signal)
     if (attempt.heavyweightHits > 0 || attempt.host.some(reading => reading.contended))
       attempt.verdict = 'INVALID-CONCURRENT-LOAD'
     return { result, attempt }
@@ -569,8 +570,8 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
       options.log(`qa-tools stage: the ${options.mode} window stands at ${pointer.origin.x},${pointer.origin.y} in the QA display`)
     }
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
-    const window = { seconds: options.seconds, pointer, modelKey, signal }
-    const { result: { collected, incomplete }, attempt } = await withLoadWatch(options.seconds, appCpu, deps, attempt => collectWindow(client, window, attempt, deps))
+    const windowOptions = { seconds: options.seconds, pointer, modelKey, signal }
+    const { result: { collected, incomplete }, attempt } = await withLoadWatch(windowOptions, appCpu, deps, attempt => collectWindow(client, windowOptions, attempt, deps))
     if (incomplete !== null || !collected.measurement) {
       const reason = incomplete ?? 'no measurement arrived'
       if (index >= options.attempts)
@@ -857,7 +858,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
     for (let index = 1; ; index += 1) {
       await waitForCalmHost(options.scenario, appCpu, options, deps)
       options.log(`qa-tools stage: ${options.scenario} with ${options.clip} on the ${options.mode} stage (attempt ${index}/${options.attempts})`)
-      const { result: collected, attempt } = await withLoadWatch(budgetSeconds, appCpu, deps, () => abortable(client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000), options.signal))
+      const { result: collected, attempt } = await withLoadWatch({ seconds: budgetSeconds, signal: options.signal }, appCpu, deps, () => abortable(client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000), options.signal))
       if (collected.refusal)
         options.log(`qa-tools stage: the director refused ${options.clip}: ${collected.refusal}`)
       // An earlier attempt that played the clip arms the action or dance refractory (15 s, 60 s); wait it out and repeat
@@ -971,7 +972,15 @@ export async function measurePairs(options: StagePairsSource & {
       record.stopped ??= reason
     options.onRun(record)
   }
-  const onAbort = () => stop('signal')
+  const onAbort = () => {
+    try {
+      stop('signal')
+    }
+    catch (error) {
+      // Thrown out of the listener, this would end the process before the teardown.
+      options.log(`qa-tools stage: could not write the record: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    }
+  }
   signal?.addEventListener('abort', onAbort, { once: true })
   if (signal?.aborted)
     onAbort()
@@ -992,6 +1001,9 @@ export async function measurePairs(options: StagePairsSource & {
       const onOutcome = (outcome: LaunchOutcome) => {
         if ('measured' in outcome) {
           keepRun(record, slot, outcome.measured)
+          // A signal that came as the last run finished stopped nothing.
+          if (missingRuns(record).length === 0)
+            record.stopped = null
         }
         else if (!signal?.aborted) {
           options.log(`qa-tools stage: ${what} failed: ${outcome.error}`)
@@ -1067,8 +1079,13 @@ async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, 
   catch (error) {
     outcome = { runId, error: errorMessageFrom(error) ?? 'unknown error' }
   }
-  options.onOutcome(outcome)
-  const teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses, deadline: options.deadline })
+  let teardownOk = false
+  try {
+    options.onOutcome(outcome)
+  }
+  finally {
+    teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses, deadline: options.deadline })
+  }
   try {
     finishLaunch(session.run, outcome, teardownOk)
   }
@@ -1082,7 +1099,7 @@ async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, 
 function finishLaunch(run: RunHandle, outcome: LaunchOutcome, teardownOk: boolean): void {
   const problems = [
     ...('error' in outcome ? [outcome.error] : []),
-    ...('measured' in outcome && !outcome.measured.valid ? ['every attempt was INVALID-CONCURRENT-LOAD'] : []),
+    ...('measured' in outcome && !outcome.measured.valid ? ['the last attempt was INVALID-CONCURRENT-LOAD'] : []),
     ...(teardownOk ? [] : ['the teardown did not finish cleanly']),
   ]
   addExistingArtifacts(run, ['app.log'])

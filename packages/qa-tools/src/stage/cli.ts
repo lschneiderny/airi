@@ -297,14 +297,14 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
       writeJson(out, record)
       console.info(JSON.stringify({ scenario: record.scenario, clip: record.clip, samples: record.series.rows.length, stopAtMs: record.stopAtMs, refusal: record.refusal, timedOut: record.timedOut, p95StageMs: record.measurement?.p95StageMs ?? null, valid: record.valid }))
       if (!record.valid)
-        log(`qa-tools stage: every attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
+        log(`qa-tools stage: the last attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
       return record.valid && record.refusal === null && !record.timedOut ? 0 : 1
     }
     const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log, signal: context.signal }, context.measureDeps)
     writeJson(out, record)
     console.info(JSON.stringify(record.result))
     if (!record.valid)
-      log(`qa-tools stage: every attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
+      log(`qa-tools stage: the last attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
     return record.valid ? 0 : 1
   }
   catch (error) {
