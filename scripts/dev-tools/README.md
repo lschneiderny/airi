@@ -212,23 +212,24 @@ On Fedora, electron-builder's bundled `fpm` needs `libcrypt.so.1` to build the d
 ## `pnpm wt`
 
 ```bash
-pnpm wt ls                                  # name, branch, idle time, uncommitted files, merged into main, live processes
+pnpm wt ls                                  # name, branch, idle time, uncommitted files, merged into origin/main, live processes
 pnpm wt new my-feature                      # <repo>-wt/my-feature on <prefix>/feat/my-feature, then pnpm install
-pnpm wt new my-feature --base main --branch username/fix/x --no-install
+pnpm wt new my-feature --base <ref> --branch username/fix/x --no-install
 pnpm wt new my-feature --qa                 # also .env.qa, pnpm qa:setup cubism, install check, one ready line
 pnpm wt rm my-feature [--force] [--delete-branch]
 pnpm wt gc [--days 14]                      # dry run
 pnpm wt gc --yes
 ```
 
+- `new` starts the branch from `origin/main` unless `--base` names another ref, and `ls`, `rm` and `gc` compare with `origin/main`. A clone without `origin/main` uses local `main`. `wt` does not fetch, so run `git fetch origin` first when `origin/main` may be old.
 - The branch prefix comes from `git config airi.branchPrefix`, or else the OS user name.
 - The live process count leaves out the caller: the shell and `pnpm` that run `pnpm wt rm <path>` name that worktree on their command line, so they and the pipeline they started do not count as work running in it. A process whose own command line names the worktree still counts.
 - `new` refuses a worktree path inside the system temporary directory (`os.tmpdir()`). One install there takes about 144,000 inodes, and a tmpfs has a fixed inode table that every job on the machine shares.
 - `new` links the new worktree's `.temp/qa` to the [QA store](../../packages/qa-tools/README.md#qa-store) after the install, when `AIRI_QA_STORE` is set in the environment or in the `.env.qa` of the checkout you run it in. A store that does not answer leaves `.temp/qa` local with a warning; it does not fail the command. `--no-install` skips the link.
 - `new --qa` prepares a worktree for model-gated QA. It takes `AIRI_QA_MMD_MODEL` from the environment, or else from the `.env.qa` of the checkout you run it in, and refuses before creating anything when neither sets it or the file does not exist. After the install it writes `AIRI_QA_MMD_MODEL` to the new worktree's `.env.qa`, runs `pnpm qa:setup cubism` there, checks `node_modules/.modules.yaml`, and prints one `wt: ready ...` line. `--qa` cannot be combined with `--no-install`.
-- `rm` refuses while any process still runs from the worktree. It also refuses for uncommitted files (`--force` overrides only this) and for a detached HEAD holding commits main does not contain. If `git worktree remove` fails on long `node_modules` paths, it deletes the directory with extended-length paths and prunes.
-- A worktree counts as merged when `git cherry main HEAD` prints no `+` line, so main holds each of its commits by hash or as a patch-equivalent copy. Rebase merges, the fork's only pull request merge, give every commit a new hash, so an ancestor check would never see a landed branch. `rm --delete-branch` deletes a merged branch with `git branch -D`, because `-d` refuses rebased copies, and keeps any other branch.
-- `gc` removes a worktree when it is merged into main, its directory is gone, or it is clean and has had no commit for `--days`. Removal deletes only the directory. Branches keep their commits.
+- `rm` refuses while any process still runs from the worktree. It also refuses for uncommitted files (`--force` overrides only this) and for a detached HEAD holding commits `origin/main` does not contain. If `git worktree remove` fails on long `node_modules` paths, it deletes the directory with extended-length paths and prunes.
+- A worktree counts as merged when `git cherry origin/main HEAD` prints no `+` line, so `origin/main` holds each of its commits by hash or as a patch-equivalent copy. Rebase merges, the fork's only pull request merge, give every commit a new hash, so an ancestor check would never see a landed branch. `rm --delete-branch` deletes a merged branch with `git branch -D`, because `-d` refuses rebased copies, and keeps any other branch.
+- `gc` removes a worktree when it is merged into `origin/main`, its directory is gone, or it is clean and has had no commit for `--days`. Removal deletes only the directory. Branches keep their commits.
 
 ## `pnpm dev:top`
 
