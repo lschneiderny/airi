@@ -303,16 +303,17 @@ lazy 3D rule requires.
 
 ### Frame pipeline and diagnostics
 
-`./composables/mmd/motion-trace` exports `createMMDMotionTraceSampler(mmd, rig, pose)`.
-It returns `{ recorder, stage, rig, inputs }`. Give `rig` a model key and asset
-hash, pass it in `recorder.start(header)`, and place `stage` last in the surface
-stages to read final bones after physics. The stage assembly composes it last,
-after `morphs`. It never writes bones or changes motion, and returns immediately
+The stage assembly builds the motion trace sampler
+(`createMMDMotionTraceSampler(mmd, rig, pose)` in `motion-trace.ts`) and exposes
+its `recorder`, header `rig` and per-frame `inputs` as `trace`. Give `rig` a model
+key and asset hash and pass it in `recorder.start(header)`. The sampler's stage
+runs last in the surface stages, after `morphs`, to read final bones after
+physics. It never writes bones or changes motion, and returns immediately
 while idle.
 
-Set `inputs.channels` to the voice, speaking, trace-axis world target, locomotion
-mode and gait weight used for that frame. Omitted scalars become NaN. Set
-`inputs.wall` in seconds for a headless clock; null selects `performance.now()`.
+Each frame the assembly sets `inputs.channels` to the host's `trace.channels()`
+(voice, speaking and the trace-axis world target) and the gait's locomotion mode
+and weight. Omitted scalars become NaN. Set `inputs.wall` in seconds for a headless clock; null selects `performance.now()`.
 Motion time is the sum of pipeline dt, rebased with wall time to frame zero.
 The sampler derives bind rotations and offsets from the skeleton inverse bind
 matrices, folds helper bones into canonical humanoid parents, excludes physics
@@ -394,8 +395,9 @@ The Natural and body stages run only for the Natural driver; the classic
 stages run only for Classic. Every stage is timed under its id.
 
 The order has one owner: `composeMMDStages({ body, host })`
-(`./composables/mmd/stage-composition`) returns both lists from
-`MMD_POSE_STAGE_IDS` and `MMD_SURFACE_STAGE_IDS`, taking the body stages
+(`stage-composition.ts`) returns both lists from `MMD_POSE_STAGE_IDS` and
+`MMD_SURFACE_STAGE_IDS`, which tools import from
+`./composables/mmd/stage-assembly`, taking the body stages
 from `MMDBody` and the rest from `host`. A host that does not run a stage
 leaves it out, and the stage keeps its id and slot and does nothing. The stage
 assembly composes it for `MMD.vue` and for the headless runner of

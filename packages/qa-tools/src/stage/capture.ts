@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks'
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { findDebugTarget, CdpClient as RemoteClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-import { MMD_POSE_STAGE_IDS, MMD_SURFACE_STAGE_IDS } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
+import { MMD_POSE_STAGE_IDS, MMD_SURFACE_STAGE_IDS } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'
 
 import { readGitStateFromRepo } from '../evidence/run'
 import { parseTrace } from '../t2-3d/read-trace'

@@ -1,5 +1,5 @@
 import type { MMDFrameStage } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
-import type { MMDPoseStageId } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
+import type { MMDPoseStageId } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'
 import type { Bone } from 'three'
 
 import { Quaternion, Vector3 } from 'three'
