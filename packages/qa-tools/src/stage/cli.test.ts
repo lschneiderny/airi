@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runStageCli } from './cli'
 import { stageScenarioColumns } from './gates'
@@ -46,6 +46,36 @@ describe('qa:stage gate', () => {
     expect(await runStageCli(['gate'], context)).toBe(2)
     expect(await runStageCli(['gate', 'missing.json'], context)).toBe(2)
     expect(output.stderr()).toContain('missing.json: ENOENT')
+  })
+})
+
+describe('qa:stage gate on pairs records', () => {
+  let dir: string
+  let gate: (...args: string[]) => Promise<number>
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
+    gate = (...args) => runStageCli(['gate', ...args], { ...context, cwd: dir })
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** Writes a pairs record of runs inside every limit. */
+  function writePairs(name: string, numbers: readonly number[], change: Record<string, unknown> = {}) {
+    const source = { gitSha: 'c0ffee', dirty: false, platform: 'linux', arch: 'x64', cores: 16, model: 'sha256:a' }
+    const runs = numbers.flatMap(n => ['window', 'desktop'].map(mode => ({ kind: 'stage-measure', mode, n, seconds: 60, source, valid: true, result: { mode, fps: 60, p95StageMs: 2, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...change })))
+    writeFileSync(join(dir, name), JSON.stringify({ kind: 'stage-measure-pairs', runs, failures: [] }))
+  }
+
+  it('gates two collections together, and fails one collection given under two spellings', async () => {
+    writePairs('a.json', [1, 2])
+    writePairs('b.json', [1])
+    const output = captureOutput()
+
+    expect(await gate('a.json', 'b.json')).toBe(0)
+    expect(await gate('a.json', './a.json')).toBe(1)
+    expect(output.stdout()).toContain('measured twice: a.json window 1')
   })
 })
 

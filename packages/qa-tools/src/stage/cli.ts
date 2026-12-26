@@ -1,7 +1,7 @@
 import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
 import type { StageMode, StageScenario } from './gates'
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -57,9 +57,14 @@ function writeJson(path: string, value: unknown) {
 function runGate(paths: readonly string[], cwd: string): number {
   if (paths.length === 0)
     throw new UsageError('gate needs at least one evidence JSON')
+  // The gate tells files apart by name, so a file given under two spellings keeps its first one.
+  const names = new Map<string, string>()
   const evidence = paths.flatMap((path) => {
     try {
-      return readStageEvidence(path, JSON.parse(readFileSync(resolve(cwd, path), 'utf8')))
+      const file = realpathSync(resolve(cwd, path))
+      const name = names.get(file) ?? path
+      names.set(file, name)
+      return readStageEvidence(name, JSON.parse(readFileSync(file, 'utf8')))
     }
     catch (error) {
       const message = errorMessageFrom(error) ?? 'unreadable evidence'
