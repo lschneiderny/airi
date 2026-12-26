@@ -35,7 +35,7 @@ import type { AnimationClip, SkinnedMesh, Texture } from 'three'
 
 import type { GazeOffset, MMDAnimationManager, MorphController } from '../../composables/mmd'
 import type { ActActionDropReason } from '../../composables/mmd/actions/resolve-act-action'
-import type { MMDBodyEvent } from '../../composables/mmd/body'
+import type { MMDBody } from '../../composables/mmd/body'
 import type { MMDLibraryBody } from '../../composables/mmd/library'
 import type { MMDOverlayStage } from '../../composables/mmd/overlays'
 import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
@@ -49,8 +49,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { deriveClipMeta, effectiveLayer } from '@proj-airi/motion-driver-humanoid/clip-meta'
 import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-humanoid/idle-clips'
-import { buildLibraryRig, LIBRARY_ACT_LABELS, libraryActClipId, libraryActOfClip, libraryActRequest } from '@proj-airi/motion-driver-humanoid/library'
-import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { LIBRARY_ACT_LABELS, libraryActClipId, libraryActOfClip, libraryActRequest } from '@proj-airi/motion-driver-humanoid/library'
 import { planRetime, timeMapDuration } from '@proj-airi/motion-driver-humanoid/retime'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
@@ -94,16 +93,14 @@ import {
 } from '../../composables/mmd'
 import { MMDActionPort } from '../../composables/mmd/action-port'
 import { resolveActAction } from '../../composables/mmd/actions/resolve-act-action'
-import { idleKindsOutOfReach, MMDBody } from '../../composables/mmd/body'
+import { idleKindsOutOfReach } from '../../composables/mmd/body'
 import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
 import { LIBRARY_ARRIVAL_LEGS } from '../../composables/mmd/body/library-travel'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
 import { ARM_SWING_REACH, resolveFrameBounds, withMeshWidth } from '../../composables/mmd/camera-bounds'
-import { createMMDLibraryBody, readMMDLibraryRest } from '../../composables/mmd/library'
 import { createMMDMorphRuntime } from '../../composables/mmd/morph-runtime'
 import { MotionRegistrations } from '../../composables/mmd/motion-registrations'
-import { createMMDMotionTraceSampler } from '../../composables/mmd/motion-trace'
 import { MMD_NATURAL_CAPABILITIES, MMDNaturalAdapter, mmdScreenInwardness, projectMMDHead } from '../../composables/mmd/natural/adapter'
 import { fnv1a32 } from '../../composables/mmd/natural/seed'
 import { createOverlayLabel } from '../../composables/mmd/overlay-label'
@@ -111,7 +108,7 @@ import { MMDOverlays } from '../../composables/mmd/overlays'
 import { readMMDRigProfile } from '../../composables/mmd/rig'
 import { buildMMDClipMask, mmdClipMaskBones } from '../../composables/mmd/rig/clip-mask'
 import { measureSoleReserve } from '../../composables/mmd/sole-reserve'
-import { composeMMDStages } from '../../composables/mmd/stage-composition'
+import { managedAnimator, MMDStageAssembly } from '../../composables/mmd/stage-assembly'
 import { MMDStagePerformer } from '../../composables/mmd/stage-performer'
 import { chatStand, cursorSampleDirectorMs, frameClocks } from '../../composables/mmd/stance'
 import { buildMMDTouchColliders, MMDTouch, mmdTouchRegionRoots } from '../../composables/mmd/touch'
@@ -249,7 +246,6 @@ let actionFeedback: { seq: number, state: 'finished' | 'failed' } | null = null
 let playedActionSeq: number | null = null
 /** A driver switch replaces the base outside the director; its next frame must reapply the selected stance. */
 let directorBaseApplied = false
-let layerClip: string | null = null
 /**
  * Natural's standing acting from the motion library, once it has loaded for this model: rests, directed acts (wave, nod,
  * bow), touch reactions and attention. A label the user gave one of their own clips stays theirs. `libraryActsReady`
@@ -362,8 +358,8 @@ function replaceNatural(next: MMDNaturalAdapter | undefined) {
 }
 let traceSource: MMDMotionTraceSource | null = null
 let stopTraceEvents: (() => void) | undefined
-// The loaded model's sampler stamps body events with the time of the frame that raised them.
-let traceBodyEvent: ((event: MMDBodyEvent) => void) | undefined
+/** The loaded model's stage assembly; `mountStageAssembly` sets it and `disposeModel` clears it. */
+let stageAssembly: MMDStageAssembly | undefined
 let body: MMDBody | undefined
 let rig: ReturnType<typeof readMMDRigProfile> | undefined
 let stopMorphOverrides: (() => void) | undefined
@@ -373,8 +369,6 @@ let stance: MMDStanceDirector | undefined
 // The body director's target points for the current frame, in model units.
 let bodyPoints: ReturnType<typeof resolveBodyPoints> = null
 let overlays: MMDOverlays | undefined
-// Natural's clock for the current frame; the director clock offset never reaches it.
-let naturalSeconds = performance.now() / 1000
 // Motion names already bound to the current model runtime.
 const registeredMotions = new MotionRegistrations()
 let rafHandle = 0
@@ -800,50 +794,13 @@ function renderLoop(now = performance.now()) {
   expressions.setSlotSettings(props.performanceSettings.slots)
   expressions.update(now / 1000)
   const clocks = frameClocks(now, diagnostics.directorClockOffsetMs)
-  naturalSeconds = clocks.naturalSeconds
   walkBaseline = walkPreview.update(clocks.directorMs, stance?.debugGoal ?? null, body?.traveling ?? false, cardWalkBaseline)
-  if (capabilities.value.body && animation && stance && body && loadedModelKey) {
-    bodyPoints = motionDriver.value === 'natural' && natural && mesh && camera && canvasRef.value
-      ? resolveBodyPoints({ mesh, camera, viewport: canvasRef.value.getBoundingClientRect(), gazeMode: gazeMode.value, calibration: props.stageWorld?.calibration }, natural.bodyFrame)
-      : null
-    // Attend intents and clip requests also apply without a stage world. The step sets the body's locomotion goal.
-    const base = stagePerformer.direct({
-      directorMs: clocks.directorMs,
-      body,
-      performance: props.performance,
-      slots: stanceSlots.value[loadedModelKey] ?? {},
-      idleMotionName: idleMotionName.value,
-      isRegistered: name => registeredMotions.has(name),
-      baseEligible: isBaseEligible,
-      world: props.stageWorld ? directorWorld(props.stageWorld, loadedModelKey, clocks.directorMs) : undefined,
-      actionRequest: pendingAction,
-      actionFeedback,
-      dragging,
-    })
-    if (base.reports.length > 0)
-      emit('bodyReports', base.reports)
-    if (base.changed || !directorBaseApplied) {
-      animation.setBaseMotion(base.motion)
-      directorBaseApplied = true
-    }
-    obeyAction()
-    // Outside the stage-world block: perform_action answers in the classic window too.
-    actionPort.observe({ directorMs: clocks.directorMs, diagnostics: stance.diagnostics })
-    reportBody(stance.intent)
-    stagePerformer.answerErrands(clocks.directorMs)
-    if (props.stageWorld) {
-      bodyToolPort.observe({
-        rootX: stageRootX,
-        homeX: props.stageWorld.homeX,
-        standX: chatStandSpotX,
-        locomotionMode: body?.directorWorld.locomotionMode ?? 'idle',
-        directorMs: clocks.directorMs,
-        diagnostics: stance.diagnostics,
-      })
-    }
-  }
-  layerClip = animation?.snapshot().layer?.name ?? null
-  animation?.update(delta)
+  // The director section and the pipeline step. Classic runs no director, and neither does a model still loading.
+  stageAssembly?.frame({
+    delta,
+    naturalSeconds: clocks.naturalSeconds,
+    directorMs: capabilities.value.body && loadedModelKey ? clocks.directorMs : null,
+  })
   if (touch)
     handleTouchEvents(touch.update(now))
   overlays?.update()
@@ -978,7 +935,6 @@ function disposeModel() {
   stopTraceEvents = undefined
   diagnostics.setTraceSource(null)
   traceSource = null
-  traceBodyEvent = undefined
   expressions.dispose()
   stopMorphOverrides?.()
   stopMorphOverrides = undefined
@@ -1010,7 +966,6 @@ function disposeModel() {
   libraryActsReady.value = false
   walksWithLibrary.value = false
   directorBaseApplied = false
-  layerClip = null
   dragging = false
   modelGroup = undefined
   mesh = undefined
@@ -1025,6 +980,8 @@ function disposeModel() {
   idleClipHistory = initialIdleClipHistory
   replaceNatural(undefined)
   releaseHeldEmotion()
+  stageAssembly?.dispose()
+  stageAssembly = undefined
   body = undefined
   stagePerformer.unload()
   stance = undefined
@@ -1312,28 +1269,268 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
  * Loads the shared motion library and hands this model's standing acting to it, when the rig calibrates for it. Without
  * one (no hips, the library unreachable) the model offers no library acts and the generated body keeps standing acting.
  */
-function loadLibraryActs(mmd: ResolvedMMDModel['mmd'], rig: ReturnType<typeof readMMDRigProfile>, owner: MMDBody) {
-  const pose = new MMDBodyPose(mmd, rig)
-  let libraryRig: ReturnType<typeof buildLibraryRig>
-  try {
-    libraryRig = buildLibraryRig(readMMDLibraryRest(pose))
-  }
-  catch {
+function loadLibraryActs(owner: MMDStageAssembly) {
+  if (!owner.carriesLibrary)
     return
-  }
   void loadMotionLibrary().then((library) => {
-    if (body !== owner)
+    if (stageAssembly !== owner)
       return
-    const acts = createMMDLibraryBody(pose, libraryRig, library, {
-      style: performanceSettings.libraryStyleFor(loadedModelKey ?? ''),
-      onEnd: (seq, state) => { actionFeedback = { seq, state } },
-    })
-    libraryActs = { acts, library }
-    owner.attachLibrary(acts)
+    libraryActs = { acts: owner.attachLibrary(library), library }
     libraryActsReady.value = true
   }, (error) => {
     console.warn('[mmd] library acts unavailable:', errorMessageFrom(error) ?? 'the motion library did not load')
   })
+}
+
+/** What `loadModel` built for the model that `mountStageAssembly` hands to the stage assembly. */
+interface MMDSceneModel {
+  mmd: ResolvedMMDModel['mmd']
+  mesh: SkinnedMesh
+  rig: ReturnType<typeof readMMDRigProfile>
+  modelKey: string
+  director: MMDStanceDirector
+  manager: MMDAnimationManager
+  runtime: ReturnType<typeof createMMDMorphRuntime>
+  blinkMorphs: MorphController
+  lipMorphs: MorphController
+  /** The bones' pose for the bone-morph stage, which copies the bone quaternions into it each frame. */
+  proceduralPose: { position: Vector3, quaternion: { x: number, y: number, z: number, w: number } }[]
+}
+
+/**
+ * Builds the scene's stage assembly for a loaded model and makes the host calls that follow it, in this order: the
+ * travel port, the library acts load, the capability warm-up, the frame metrics, the trace source and the trace event
+ * observer. The closures are the scene's inputs to the assembly; `renderLoop` runs them through `frame`.
+ */
+function mountStageAssembly(model: MMDSceneModel) {
+  const { mmd, mesh: activeMesh, rig, modelKey, director: activeStance, manager, runtime, blinkMorphs, lipMorphs, proceduralPose } = model
+  let source: MMDMotionTraceSource | undefined
+  let lastGoal: string | null = null
+  const assembly: MMDStageAssembly = new MMDStageAssembly({
+    mmd,
+    rig,
+    modelKey,
+    // Per-frame root motion: no physics reset on this path, so Ammo feels the travel.
+    root: { setPose: (x, yaw, z) => {
+      if (!modelGroup)
+        return
+      stageRootX = x
+      stageRootZ = z
+      stageRootYaw = yaw
+      modelGroup.position.x = x
+      modelGroup.position.z = z
+      modelGroup.rotation.y = yaw
+      modelGroup.updateMatrixWorld(true)
+      publishPlacement()
+    } },
+    performer: stagePerformer,
+    animator: managedAnimator(manager),
+    directorSeed: fnv1a32(modelKey),
+    direction: (directorMs) => {
+      bodyPoints = motionDriver.value === 'natural' && natural && mesh && camera && canvasRef.value
+        ? resolveBodyPoints({ mesh, camera, viewport: canvasRef.value.getBoundingClientRect(), gazeMode: gazeMode.value, calibration: props.stageWorld?.calibration }, natural.bodyFrame)
+        : null
+      // Attend intents and clip requests also apply without a stage world. The step sets the body's locomotion goal.
+      return {
+        performance: props.performance,
+        slots: stanceSlots.value[modelKey] ?? {},
+        idleMotionName: idleMotionName.value,
+        isRegistered: name => registeredMotions.has(name),
+        baseEligible: isBaseEligible,
+        world: props.stageWorld ? directorWorld(props.stageWorld, modelKey, directorMs) : undefined,
+        actionRequest: pendingAction,
+        actionFeedback,
+        dragging,
+      }
+    },
+    body: (layerClip) => {
+      if (!natural || !camera || !canvasRef.value)
+        return null
+      return {
+        enabled: motionDriver.value === 'natural',
+        // The root is placed on the floor line (and the body re-based there) once the stage extent is measured.
+        rootMotion: props.stageWorld !== undefined && stageExtent !== undefined,
+        frame: natural.bodyFrame.frame,
+        intent: natural.bodyFrame.intent,
+        energy: props.naturalEnergy ?? naturalSettings.document.energy,
+        stance: activeStance.intent?.stance,
+        rest: activeStance.intent?.rest,
+        points: bodyGazePoints(bodyPoints, gazeMode.value),
+        ...diagnostics.debugFlags,
+        stanceClips: activeStance.baseClips,
+        dragging,
+        layerClip,
+        fullLayerPlaying: activeStance.intent?.action?.phase === 'playing' && activeStance.intent.action.layer === 'full',
+        libraryActPlaying: activeStance.intent?.action?.phase === 'playing' && libraryActOfClip(activeStance.intent.action.clipId) !== null,
+        walkBaseline,
+        walkStyle: undefined,
+      }
+    },
+    natural: {
+      begin: () => {
+        if (motionDriver.value !== 'natural' || !natural || !camera || !canvasRef.value)
+          return null
+        const rect = canvasRef.value.getBoundingClientRect()
+        activeMesh.updateWorldMatrix(true, false)
+        const head = projectMMDHead(activeMesh, camera, rect)
+        const cursor = gazeMode.value === 'mouse' && head && props.cursorPosition
+          ? { x: (props.cursorPosition.x - head.x) / head.width, y: (head.y - props.cursorPosition.y) / head.width }
+          : gazeMode.value === 'camera' ? { x: 0, y: 0 } : null
+        const headX = props.stageWorld ? stageHeadDipX(props.stageWorld) ?? head?.x : head?.x
+        const speaking = props.nowSpeaking
+        const placement = props.screenPlacement
+        const dipScale = placement ? placement.windowBounds.width / document.documentElement.clientWidth : 0
+        const bounds = props.chatTarget?.bounds
+        const chatPoint = head && placement && bounds && dipScale > 0
+          ? {
+              x: ((bounds.x + bounds.width / 2 - placement.windowBounds.x) / dipScale - head.x) / head.width,
+              y: (head.y - (bounds.y + bounds.height / 2 - placement.windowBounds.y) / dipScale) / head.width,
+            }
+          : null
+        return () => ({
+          performance: props.performance,
+          energy: props.naturalEnergy ?? naturalSettings.document.energy,
+          pep: props.pep,
+          voice: { speaking, speechActiveOrRecent: speaking, level: props.mouthOpenSize },
+          cursor: props.cursorAttention ? cursor : null,
+          chat: props.chatAttention && props.chatTarget
+            ? { typing: props.chatActivity?.typing ?? false, target: props.chatTarget.visible ? chatPoint : null }
+            : null,
+          placement: !head || headX === undefined
+            ? null
+            : placement && dipScale > 0
+              ? screenInwardness(placement.displays, placement.windowBounds.x + headX * dipScale)
+              : mmdScreenInwardness(rect, headX),
+          emotionStrengths: naturalSettings.document.emotionStrength[props.modelId ?? ''] ?? defaultEmotionStrengths,
+        })
+      },
+      performanceSettings: () => toRaw(props.performanceSettings),
+      idleDrive: resolveIdleDrive,
+      travelGuarded: true,
+      advanced: (adapter) => {
+        for (const report of adapter.idleBehaviours)
+          emit('idle', report)
+        // Channels must be prepared before bone-morph evaluation. Their surface
+        // effects are applied after physics by the morph-runtime surface stage.
+        adapter.applySurface(runtime, morphOverrides.value, assembly.body.lidClose)
+      },
+    },
+    trace: {
+      pose: () => new MMDBodyPose(mmd, rig),
+      begin: (context) => {
+        if (!source || assembly.trace.recorder.state() !== 'recording')
+          return null
+        if (assembly.trace.recorder.frames === 0)
+          lastGoal = null
+        else
+          source.seconds += context.dt
+        return source.seconds
+      },
+      channels: () => {
+        const target = assembly.body.diagnostics.lookAt.target
+        const voice = natural?.bodyFrame.input?.voice
+        return {
+          voiceLevel: voice?.level ?? 0,
+          speaking: voice?.speaking ? 1 : 0,
+          targetX: target?.x,
+          targetY: target?.y,
+          targetZ: target?.z,
+        }
+      },
+      end: (seconds) => {
+        const goal = stance?.intent?.locomotion
+        const key = `${goal?.goalX ?? null}:${goal?.urgency ?? null}`
+        if (key !== lastGoal) {
+          assembly.trace.recorder.event({ t: seconds, kind: 'goal', x: goal?.goalX ?? null, urgency: goal?.urgency ?? null })
+          lastGoal = key
+        }
+        if (source && seconds >= source.maxSeconds)
+          assembly.trace.recorder.stop()
+      },
+    },
+    stages: {
+      'classic-gaze': ({ dt, clean }) => {
+        if (motionDriver.value === 'classic')
+          gaze?.update(resolveGazeOffset(), dt, clean)
+      },
+      'classic-face': ({ dt }) => {
+        if (motionDriver.value !== 'classic')
+          return
+        emote?.update(dt)
+        blink.update(blinkMorphs, dt)
+      },
+      'lip-sync': ({ dt }) => {
+        lipSync.update(lipMorphs, dt)
+        runtime.setComposition({ speakEnv: props.nowSpeaking ? 1 : 0 })
+      },
+      'bone-morphs': () => {
+        activeMesh.skeleton.bones.forEach((bone, index) => {
+          const quaternion = proceduralPose[index].quaternion
+          quaternion.x = bone.quaternion.x
+          quaternion.y = bone.quaternion.y
+          quaternion.z = bone.quaternion.z
+          quaternion.w = bone.quaternion.w
+        })
+        runtime.setMaterialOpacityOverrides(materialOpacity.value)
+        runtime.applyBoneStage(proceduralPose)
+      },
+      'morphs': () => runtime.applySurfaceStage(),
+    },
+    steps: {
+      'directed': ({ directorMs, direction: base }) => {
+        if (base.reports.length > 0)
+          emit('bodyReports', base.reports)
+        if (base.changed || !directorBaseApplied) {
+          manager.setBaseMotion(base.motion)
+          directorBaseApplied = true
+        }
+        obeyAction()
+        // Outside the stage-world block: perform_action answers in the classic window too.
+        actionPort.observe({ directorMs, diagnostics: activeStance.diagnostics })
+        reportBody(activeStance.intent)
+      },
+      'answered': ({ directorMs }) => {
+        if (props.stageWorld) {
+          bodyToolPort.observe({
+            rootX: stageRootX,
+            homeX: props.stageWorld.homeX,
+            standX: chatStandSpotX,
+            locomotionMode: body?.directorWorld.locomotionMode ?? 'idle',
+            directorMs,
+            diagnostics: activeStance.diagnostics,
+          })
+        }
+      },
+      'before-step': () => {},
+    },
+    library: {
+      style: () => performanceSettings.libraryStyleFor(loadedModelKey ?? ''),
+      onEnd: (seq, state) => { actionFeedback = { seq, state } },
+    },
+    libraryTravel: {
+      load: () => loadMotionLibrary(),
+      walks: (attached) => { walksWithLibrary.value = attached },
+    },
+  })
+  stageAssembly = assembly
+  body = assembly.body
+  bodyToolPort.setTravel(body.travel)
+  loadLibraryActs(assembly)
+  // Reads the rig's capabilities while the model loads: the first read searches the clasp and hair-tuck forms, which
+  // must not happen inside a frame.
+  void body.capabilities
+  diagnostics.setMetrics(manager.pipeline.metrics)
+  // The scene reports the stages it actually registered; `qa:stage capture` compares them with the shared composition.
+  source = {
+    recorder: assembly.trace.recorder,
+    rig: { ...assembly.trace.rig, id: modelKey },
+    stages: { pose: manager.pipeline.poseStages.map(stage => stage.id), surface: manager.pipeline.surfaceStages.map(stage => stage.id) },
+    seconds: 0,
+    maxSeconds: 0,
+  }
+  traceSource = source
+  diagnostics.setTraceSource(source)
+  observeTraceEvents()
 }
 
 /**
@@ -1500,176 +1697,7 @@ async function loadModel(src: string) {
       if (event.state !== 'playing')
         actionFeedback = { seq: event.seq, state: event.state }
     })
-    body = new MMDBody(resolved.mmd, rig, {
-      modelKey,
-      input: () => {
-        if (!natural || !camera || !canvasRef.value)
-          return null
-        return {
-          enabled: motionDriver.value === 'natural',
-          // The root is placed on the floor line (and the body re-based there) once the stage extent is measured.
-          rootMotion: props.stageWorld !== undefined && stageExtent !== undefined,
-          frame: natural.bodyFrame.frame,
-          intent: natural.bodyFrame.intent,
-          energy: props.naturalEnergy ?? naturalSettings.document.energy,
-          stance: activeStance.intent?.stance,
-          rest: activeStance.intent?.rest,
-          points: bodyGazePoints(bodyPoints, gazeMode.value),
-          ...diagnostics.debugFlags,
-          stanceClips: activeStance.baseClips,
-          dragging,
-          layerClip,
-          fullLayerPlaying: activeStance.intent?.action?.phase === 'playing' && activeStance.intent.action.layer === 'full',
-          libraryActPlaying: activeStance.intent?.action?.phase === 'playing' && libraryActOfClip(activeStance.intent.action.clipId) !== null,
-          walkBaseline,
-        }
-      },
-      // Per-frame root motion: no physics reset on this path, so Ammo feels the travel.
-      root: { setPose: (x, yaw, z) => {
-        if (!modelGroup)
-          return
-        stageRootX = x
-        stageRootZ = z
-        stageRootYaw = yaw
-        modelGroup.position.x = x
-        modelGroup.position.z = z
-        modelGroup.rotation.y = yaw
-        modelGroup.updateMatrixWorld(true)
-        publishPlacement()
-      } },
-    })
-    bodyToolPort.setTravel(body.travel)
-    loadLibraryActs(resolved.mmd, rig, body)
-    // Reads the rig's capabilities while the model loads: the first read searches the clasp and hair-tuck forms, which
-    // must not happen inside a frame.
-    void body.capabilities
-    diagnostics.setMetrics(animation.pipeline.metrics)
-    const activeBody = body
-    const sampler = createMMDMotionTraceSampler(resolved.mmd, rig, new MMDBodyPose(resolved.mmd, rig))
-    let source: MMDMotionTraceSource | undefined
-    let lastGoal: string | null = null
-    const stages = composeMMDStages({
-      body: activeBody,
-      host: {
-        'natural': ({ dt }) => {
-          if (motionDriver.value !== 'natural' || !natural || !camera || !canvasRef.value)
-            return
-          const rect = canvasRef.value.getBoundingClientRect()
-          activeMesh.updateWorldMatrix(true, false)
-          const head = projectMMDHead(activeMesh, camera, rect)
-          const cursor = gazeMode.value === 'mouse' && head && props.cursorPosition
-            ? { x: (props.cursorPosition.x - head.x) / head.width, y: (head.y - props.cursorPosition.y) / head.width }
-            : gazeMode.value === 'camera' ? { x: 0, y: 0 } : null
-          const headX = props.stageWorld ? stageHeadDipX(props.stageWorld) ?? head?.x : head?.x
-          const speaking = props.nowSpeaking
-          const placement = props.screenPlacement
-          const dipScale = placement ? placement.windowBounds.width / document.documentElement.clientWidth : 0
-          const bounds = props.chatTarget?.bounds
-          const chatPoint = head && placement && bounds && dipScale > 0
-            ? {
-                x: ((bounds.x + bounds.width / 2 - placement.windowBounds.x) / dipScale - head.x) / head.width,
-                y: (head.y - (bounds.y + bounds.height / 2 - placement.windowBounds.y) / dipScale) / head.width,
-              }
-            : null
-          natural.setPerformanceSettings(toRaw(props.performanceSettings))
-          natural.setIdleDrive(resolveIdleDrive())
-          stagePerformer.advanceNatural(dt, {
-            performance: props.performance,
-            energy: props.naturalEnergy ?? naturalSettings.document.energy,
-            pep: props.pep,
-            voice: { speaking, speechActiveOrRecent: speaking, level: props.mouthOpenSize },
-            cursor: props.cursorAttention ? cursor : null,
-            chat: props.chatAttention && props.chatTarget
-              ? { typing: props.chatActivity?.typing ?? false, target: props.chatTarget.visible ? chatPoint : null }
-              : null,
-            placement: !head || headX === undefined
-              ? null
-              : placement && dipScale > 0
-                ? screenInwardness(placement.displays, placement.windowBounds.x + headX * dipScale)
-                : mmdScreenInwardness(rect, headX),
-            emotionStrengths: naturalSettings.document.emotionStrength[props.modelId ?? ''] ?? defaultEmotionStrengths,
-            traveling: activeBody.traveling,
-            travelGuarded: activeBody.travelGuarded,
-          }, naturalSeconds)
-          for (const report of natural.idleBehaviours)
-            emit('idle', report)
-          // Channels must be prepared before bone-morph evaluation. Their surface
-          // effects are applied after physics by the morph-runtime surface stage.
-          natural.applySurface(runtime, morphOverrides.value, activeBody.lidClose)
-        },
-        'classic-gaze': ({ dt, clean }) => {
-          if (motionDriver.value === 'classic')
-            gaze?.update(resolveGazeOffset(), dt, clean)
-        },
-        'classic-face': ({ dt }) => {
-          if (motionDriver.value !== 'classic')
-            return
-          emote?.update(dt)
-          blink.update(blinkMorphs, dt)
-        },
-        'lip-sync': ({ dt }) => {
-          lipSync.update(lipMorphs, dt)
-          runtime.setComposition({ speakEnv: props.nowSpeaking ? 1 : 0 })
-        },
-        'bone-morphs': () => {
-          activeMesh.skeleton.bones.forEach((bone, index) => {
-            const quaternion = proceduralPose[index].quaternion
-            quaternion.x = bone.quaternion.x
-            quaternion.y = bone.quaternion.y
-            quaternion.z = bone.quaternion.z
-            quaternion.w = bone.quaternion.w
-          })
-          runtime.setMaterialOpacityOverrides(materialOpacity.value)
-          runtime.applyBoneStage(proceduralPose)
-        },
-        'morphs': () => runtime.applySurfaceStage(),
-        'motion-trace': (context) => {
-          if (!source || sampler.recorder.state() !== 'recording')
-            return
-          if (sampler.recorder.frames === 0)
-            lastGoal = null
-          else
-            source.seconds += context.dt
-          const gait = activeBody.locomotionFrame
-          const target = activeBody.diagnostics.lookAt.target
-          const voice = natural?.bodyFrame.input?.voice
-          sampler.inputs.channels = {
-            voiceLevel: voice?.level ?? 0,
-            speaking: voice?.speaking ? 1 : 0,
-            targetX: target?.x,
-            targetY: target?.y,
-            targetZ: target?.z,
-            locomotionMode: gait ? LOCOMOTION_MODE_CODES[gait.mode] : 0,
-            gaitWeight: gait?.weight ?? 0,
-          }
-          sampler.stage.run(context)
-          for (const event of gait?.events ?? [])
-            sampler.recorder.event({ t: source.seconds, kind: 'gait', gait: event.kind, foot: event.foot })
-          const goal = stance?.intent?.locomotion
-          const key = `${goal?.goalX ?? null}:${goal?.urgency ?? null}`
-          if (key !== lastGoal) {
-            sampler.recorder.event({ t: source.seconds, kind: 'goal', x: goal?.goalX ?? null, urgency: goal?.urgency ?? null })
-            lastGoal = key
-          }
-          if (source.seconds >= source.maxSeconds)
-            sampler.recorder.stop()
-        },
-      },
-    })
-    animation.pipeline.poseStages.push(...stages.pose)
-    animation.pipeline.surfaceStages.push(...stages.surface)
-    // The scene reports the stages it actually registered; `qa:stage capture` compares them with the shared composition.
-    source = {
-      recorder: sampler.recorder,
-      rig: { ...sampler.rig, id: modelKey },
-      stages: { pose: animation.pipeline.poseStages.map(stage => stage.id), surface: animation.pipeline.surfaceStages.map(stage => stage.id) },
-      seconds: 0,
-      maxSeconds: 0,
-    }
-    traceSource = source
-    traceBodyEvent = sampler.bodyEvent
-    diagnostics.setTraceSource(source)
-    observeTraceEvents()
+    mountStageAssembly({ mmd: resolved.mmd, mesh: activeMesh, rig, modelKey, director: activeStance, manager: animation, runtime, blinkMorphs, lipMorphs, proceduralPose })
     stopMorphOverrides = watch(morphOverrides, (overrides) => {
       for (const morph of runtime.morphs) {
         runtime.clearChannel('naturalFace', morph.name)
@@ -1877,36 +1905,12 @@ watch(() => props.enableOrbitControls, (enabled) => {
 watch(() => props.stageWorld, () => applyStageWorld())
 watch(() => props.stageWorld !== undefined, () => void syncLibraryTravel())
 
-/** The body that walks with library travel, so a model change or a driver change hands its travel back once. */
-let libraryTravelBody: MMDBody | undefined
-
 /**
  * On the desktop stage under Natural, the library performer carries her travel; elsewhere, or when the library cannot
  * load or walk this rig, the generated gait does. The library loads once and stays cached by its module.
  */
 async function syncLibraryTravel() {
-  const target = body
-  const wanted = target !== undefined && props.stageWorld !== undefined && stageExtent !== undefined && motionDriver.value === 'natural'
-  if (!wanted) {
-    if (libraryTravelBody && libraryTravelBody === body) {
-      libraryTravelBody.setLibraryTravel(null)
-      walksWithLibrary.value = false
-    }
-    libraryTravelBody = undefined
-    return
-  }
-  if (libraryTravelBody === target)
-    return
-  libraryTravelBody = target
-  try {
-    const library = await loadMotionLibrary()
-    if (libraryTravelBody === target && body === target)
-      walksWithLibrary.value = target.setLibraryTravel(library)
-  }
-  catch (error) {
-    // The generated gait keeps walking her.
-    console.warn('[mmd] library travel could not load; the generated gait walks her', errorMessageFrom(error))
-  }
+  await stageAssembly?.syncLibraryTravel(props.stageWorld !== undefined && stageExtent !== undefined && motionDriver.value === 'natural')
 }
 
 // View transform sliders.
@@ -1949,12 +1953,6 @@ function observeTraceEvents() {
     if (recorded)
       source.recorder.event(recorded)
   })
-  const stopBodyEvents = body?.onEvent(event => traceBodyEvent?.(event))
-  const stopNaturalEvents = stopTraceEvents
-  stopTraceEvents = () => {
-    stopNaturalEvents?.()
-    stopBodyEvents?.()
-  }
 }
 
 watch(motionDriver, () => {
