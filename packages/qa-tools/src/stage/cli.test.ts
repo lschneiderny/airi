@@ -149,6 +149,7 @@ describe('qa:stage measure arguments', () => {
     [['measure', '--mode', 'desktop', '--port', '9222', '--scenario', 'gesture-walk', '--out', 'x.json'], '--scenario needs --clip <clip name>'],
     [['measure', '--mode', 'desktop', '--port', '9222', '--clip', 'arms-wave', '--out', 'x.json'], '--clip needs --scenario'],
     [['measure', '--pairs', '3', '--profile', 'p', '--scenario', 'gesture-walk', '--clip', 'a', '--out', 'x.json'], '--scenario attaches to a running app; drop --pairs'],
+    [['measure', '--mode', 'desktop', '--port', '9222', '--resume', '--out', 'x.json'], '--resume continues a --pairs record'],
     [['measure', '--bogus'], 'Unknown option'],
     [['launch'], 'unknown command launch'],
   ])('refuses %j before touching the app', async (argv, message) => {
@@ -173,6 +174,51 @@ function attachedDeps(page: unknown): StageMeasureDeps {
     openSession: async () => { throw new Error('not reached') },
   }
 }
+
+describe('qa:stage measure --pairs records', () => {
+  let dir: string
+  let measure: (...args: string[]) => Promise<number>
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
+    measure = (...args) => runStageCli(['measure', '--pairs', '1', '--profile', 'p', '--out', 'pairs.json', ...args], { ...context, cwd: dir, measureDeps: attachedDeps(null) })
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('refuses to overwrite an existing record', async () => {
+    writeFileSync(join(dir, 'pairs.json'), 'an hour of measurements')
+    const output = captureOutput()
+
+    expect(await measure()).toBe(2)
+    expect(output.stderr()).toContain('pairs.json exists; pass --resume')
+    expect(readFileSync(join(dir, 'pairs.json'), 'utf8')).toBe('an hour of measurements')
+  })
+
+  it('exits 2 for a --resume without a record, with an unreadable one or with another kind', async () => {
+    const output = captureOutput()
+
+    expect(await measure('--resume')).toBe(2)
+    expect(output.stderr()).toContain('pairs.json does not exist')
+    writeFileSync(join(dir, 'pairs.json'), '{')
+    expect(await measure('--resume')).toBe(2)
+    expect(output.stderr()).toContain('cannot resume an unreadable record')
+    writeFileSync(join(dir, 'pairs.json'), JSON.stringify({ kind: 'stage-measure' }))
+    expect(await measure('--resume')).toBe(2)
+    expect(output.stderr()).toContain('no measure --pairs record: kind')
+  })
+
+  it('resumes the record it wrote, and exits 2 when the collection differs', async () => {
+    const output = captureOutput()
+
+    // No session opens over these fakes, so both runs fail.
+    expect(await measure()).toBe(1)
+    expect(await measure('--resume')).toBe(1)
+    expect(await measure('--resume', '--seconds', '5')).toBe(2)
+    expect(output.stderr()).toContain('seconds was 60, now 5')
+  })
+})
 
 describe('qa:stage measure --scenario', () => {
   const played = { loadedModelKey: 'mmd-a', goal: { fromX: 0, x: 1, dip: 600, unitsPerDip: 0.01 }, stopAtMs: 12_000, refusal: null, retryAfterMs: null, timedOut: false, resume: null, measurement: null, rows: [] }
