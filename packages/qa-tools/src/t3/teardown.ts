@@ -92,7 +92,7 @@ export interface TeardownDeps {
   closeBrowser?: () => Promise<void>
   /** Resolves `true` when the root exits within the time. */
   waitRootExit?: (timeoutMs: number) => Promise<boolean>
-  removeDir: (path: string) => void
+  removeDir: (path: string) => void | Promise<void>
   /** Bounded wait for observable state between process-table reads. */
   sleep: (ms: number) => Promise<void>
   /** Clock of those waits; defaults to `Date.now`. */
@@ -208,7 +208,7 @@ export async function teardownRun(ownership: RunOwnership, deps: TeardownDeps, o
   if (report.leftovers.length === 0) {
     for (const path of [ownership.profileDir, ...extraPaths]) {
       try {
-        deps.removeDir(path)
+        await deps.removeDir(path)
         report.removed.push(path)
       }
       catch (error) {

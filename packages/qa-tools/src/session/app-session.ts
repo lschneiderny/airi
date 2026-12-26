@@ -11,6 +11,7 @@ import type { RunGroupExit, TeardownReport } from '../t3/teardown'
 import process from 'node:process'
 
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
@@ -287,7 +288,7 @@ export class AppSessionCore<Stage extends SessionStage> {
     }
     catch (error) {
       await server?.close().catch(() => {})
-      removeWithRetries(run.profileDir)
+      await removeWithRetries(run.profileDir)
       throw error
     }
   }
@@ -445,7 +446,10 @@ export class AppSessionCore<Stage extends SessionStage> {
   }
 }
 
-/** Removes a profile or file; Chromium can still hold a profile file for a moment after its process has exited. */
-function removeWithRetries(path: string): void {
-  rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
+/**
+ * Removes a profile or file; Chromium can still hold a profile file for a moment after its process has exited. The
+ * retries can wait 50 s, so they stay off the event loop, where they would hold back a caller's exit deadline.
+ */
+async function removeWithRetries(path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 }
