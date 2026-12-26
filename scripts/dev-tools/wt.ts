@@ -11,7 +11,7 @@ import { basename, join } from 'node:path'
 import { errorMessageFrom } from '@moeru/std'
 
 import { compileCacheEnv } from './lib/compile-cache'
-import { git, listWorktrees, repoRoot } from './lib/git'
+import { defaultBaseRef, git, listWorktrees, repoRoot } from './lib/git'
 import { ancestry, attribute, normalizePath, snapshotProcesses, withoutCommands } from './lib/processes'
 import { cherryMerged, defaultBranch, envQaLine, gcDecision, parseWtArgs, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, worktreePath } from './wt-plan'
 
@@ -24,25 +24,13 @@ const usage = `Usage: pnpm wt ls
   new   create <worktrees dir>/<name> on a new branch (default <prefix>/feat/<name>, prefix from
         \`git config airi.branchPrefix\` or the OS user name) and install with the shared store;
         after the install, links .temp/qa to the QA store when AIRI_QA_STORE is set (environment or .env.qa);
+        --base defaults to origin/main, or main without it; nothing is fetched;
         --qa also writes .env.qa with AIRI_QA_MMD_MODEL (from the environment or this checkout's
         .env.qa), runs pnpm qa:setup cubism, and checks the install
   rm    remove one worktree; refuses while processes run from it or files are uncommitted;
         --force overrides uncommitted files only; --delete-branch deletes the branch only when merged
   gc    list removable worktrees (merged, gone, or clean and idle for --days, default 14);
         --yes removes them. Removal keeps branches, so their commits stay reachable.`
-
-function mainBranch(root: string): string {
-  for (const candidate of ['main', 'master']) {
-    try {
-      git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`])
-      return candidate
-    }
-    catch {
-      // Not this name; try the next.
-    }
-  }
-  throw new Error('No main or master branch')
-}
 
 function stateOf(worktree: Worktree, index: number, main: string, liveByWorktree: Map<string, number>): WorktreeState {
   const base = { name: basename(worktree.path), path: worktree.path, branch: worktree.branch, main: index === 0, locked: worktree.locked, prunable: worktree.prunable, liveProcesses: liveByWorktree.get(normalizePath(worktree.path)) ?? 0 }
@@ -55,7 +43,7 @@ function stateOf(worktree: Worktree, index: number, main: string, liveByWorktree
 }
 
 function collect(root: string): { states: WorktreeState[], main: string } {
-  const main = mainBranch(root)
+  const main = defaultBaseRef(root)
   const worktrees = listWorktrees(root)
   const live = new Map<string, number>()
   const snapshot = snapshotProcesses()
@@ -75,10 +63,10 @@ function ago(at: number | null): string {
 
 function list(root: string): number {
   const { states, main } = collect(root)
-  console.info(`${'name'.padEnd(34)} ${'branch'.padEnd(44)} idle  dirty  ${`in ${main}`.padEnd(8)} procs`)
+  console.info(`${'name'.padEnd(34)} ${'branch'.padEnd(44)} idle  dirty  ${`in ${main}`.padEnd(14)} procs`)
   for (const state of states) {
     const branch = state.prunable ? '(directory gone)' : state.branch ?? '(detached)'
-    console.info(`${state.name.padEnd(34)} ${branch.padEnd(44)} ${ago(state.lastCommitAt).padStart(4)}  ${String(state.dirtyFiles).padStart(5)}  ${(state.merged ? 'yes' : 'no').padEnd(8)} ${state.liveProcesses}`)
+    console.info(`${state.name.padEnd(34)} ${branch.padEnd(44)} ${ago(state.lastCommitAt).padStart(4)}  ${String(state.dirtyFiles).padStart(5)}  ${(state.merged ? 'yes' : 'no').padEnd(14)} ${state.liveProcesses}`)
   }
   return 0
 }
@@ -145,8 +133,9 @@ async function create(root: string, command: Extract<WtCommand, { kind: 'new' }>
     // Unset; the OS user name is the prefix.
   }
   const branch = command.branch ?? defaultBranch(prefix, name)
-  const base = command.base ?? mainBranch(root)
-  git(root, ['worktree', 'add', '-b', branch, path, base])
+  const base = command.base ?? defaultBaseRef(root)
+  // Without --no-track, a branch started from origin/main gets it as upstream, and a plain `git pull` would merge main.
+  git(root, ['worktree', 'add', ...(command.base ? [] : ['--no-track']), '-b', branch, path, base])
   console.info(`Created ${path} on ${branch} from ${base}`)
   if (!command.install)
     return 0

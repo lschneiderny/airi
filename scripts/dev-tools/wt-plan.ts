@@ -12,7 +12,7 @@ export interface WorktreeState {
   /** Git reports the directory as gone. */
   prunable: boolean
   dirtyFiles: number
-  /** Main already holds every commit of HEAD, by hash or as a rebased copy (see `cherryMerged`). */
+  /** The default base (`defaultBaseRef`) already holds every commit of HEAD, by hash or as a rebased copy (see `cherryMerged`). */
   merged: boolean
   lastCommitAt: number | null
   liveProcesses: number
@@ -81,7 +81,7 @@ export function defaultBranch(prefix: string, name: string): string {
 
 export type WtCommand
   = | { kind: 'ls' }
-    /** `base` and `branch` are unset when the flag is absent or last; `wt new` then picks main and the default branch. */
+    /** `base` and `branch` are unset when the flag is absent or last; `wt new` then picks the default base and branch. */
     | { kind: 'new', name: string, base?: string, branch?: string, qa: boolean, install: boolean }
     | { kind: 'rm', name: string | undefined, force: boolean, deleteBranch: boolean }
     | { kind: 'gc', days: number, yes: boolean }
