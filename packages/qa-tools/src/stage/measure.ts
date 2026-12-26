@@ -401,12 +401,15 @@ function startOsWiggle(pointer: StagePointerCircle, seconds: number, signal: Abo
 
 /** How long each host reading of a measurement window averages the CPU use. */
 const WINDOW_READING_MS = 5_000
+/** Shortest last reading that counts: CPU shares over less time are noise. */
+const MIN_LAST_READING_MS = 1_000
 
 /**
  * Runs `work`, one attempt's window, beside its load watch: back-to-back host readings that leave the app's CPU out, a
  * 1 Hz sidecar of the load average and, on macOS, heavyweight checks, and one `ps` listing halfway through `seconds`.
- * The reading in progress when `work` ends is finished, so every part of the window is judged. Rejects when `work` or a
- * host reading fails, and when `signal` aborts before the last reading.
+ * The window ends when `work` settles, and the reading in progress ends with it, so no calm time after the window hides
+ * load in its last seconds. A last reading shorter than 1 s is dropped. Rejects when `work` or a host reading fails, and
+ * when `signal` aborts before the last reading.
  */
 async function withLoadWatch<T>(options: { seconds: number, signal?: AbortSignal }, appCpu: AppCpuReader, deps: StageMeasureDeps, work: (attempt: StageMeasureAttempt) => Promise<T>): Promise<{ result: T, attempt: StageMeasureAttempt }> {
   const attempt: StageMeasureAttempt = {
@@ -436,10 +439,13 @@ async function withLoadWatch<T>(options: { seconds: number, signal?: AbortSignal
   }, options.seconds * 500)
 
   const ended = new AbortController()
-  const attemptWindow = { open: true }
+  const windowEnd = new AbortController()
   const readHost = async () => {
-    while (attemptWindow.open) {
-      const load = await deps.sampleHost({ intervalMs: WINDOW_READING_MS, signal: ended.signal, appCpuSeconds: appCpu.readSeconds })
+    while (!windowEnd.signal.aborted) {
+      const readingStarted = Date.now()
+      const load = await deps.sampleHost({ intervalMs: WINDOW_READING_MS, signal: ended.signal, endEarly: windowEnd.signal, appCpuSeconds: appCpu.readSeconds })
+      if (windowEnd.signal.aborted && Date.now() - readingStarted < MIN_LAST_READING_MS)
+        return
       attempt.host.push({ t: elapsedSeconds(), ...load, contended: decideHostContended(load) })
     }
   }
@@ -449,7 +455,7 @@ async function withLoadWatch<T>(options: { seconds: number, signal?: AbortSignal
 
   try {
     const result = await work(attempt)
-    attemptWindow.open = false
+    windowEnd.abort()
     clearInterval(sidecar)
     await abortable(readings, options.signal)
     await abortable(lastProbe, options.signal)
@@ -458,8 +464,8 @@ async function withLoadWatch<T>(options: { seconds: number, signal?: AbortSignal
     return { result, attempt }
   }
   finally {
-    attemptWindow.open = false
     ended.abort()
+    windowEnd.abort()
     clearInterval(sidecar)
     clearTimeout(psTimer)
   }

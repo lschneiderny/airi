@@ -432,6 +432,52 @@ describe('measurePairs load during a window', () => {
   })
 })
 
+describe('measurePairs window end', () => {
+  /** Ends each window `lastMs` into its second reading; that reading comes back busy, the first one calm. */
+  async function endMidReading(lastMs: number) {
+    // The first reading of a window starts before the page collects, so it opens the window.
+    let collecting: { result: Promise<typeof finished>, finish: () => void } | null = null
+    mountStage(() => collecting?.result)
+    measureDeps.sampleHost = async (options) => {
+      if (options?.intervalMs !== 5_000)
+        return calm
+      if (!collecting) {
+        let finish = () => {}
+        const result = new Promise<typeof finished>((resolve) => {
+          finish = () => resolve(finished)
+        })
+        collecting = { result, finish }
+        vi.setSystemTime(Date.now() + 5_000)
+        return calm
+      }
+      const { endEarly } = options
+      if (!endEarly || endEarly.aborted)
+        throw new Error('a reading started after the window had ended, or cannot end with it')
+      const ended = new Promise<void>(resolve => endEarly.addEventListener('abort', () => resolve(), { once: true }))
+      vi.setSystemTime(Date.now() + lastMs)
+      collecting.finish()
+      await ended
+      collecting = null
+      return busy
+    }
+    return await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
+  }
+
+  it('ends the reading in progress with the window and judges it', async () => {
+    const [windowRun] = (await endMidReading(2_000)).runs
+
+    expect(windowRun.load.host.map(reading => [reading.t, reading.contended])).toEqual([[5, false], [7, true]])
+    expect(windowRun.valid).toBe(false)
+  })
+
+  it('drops a last reading shorter than 1 s', async () => {
+    const [windowRun] = (await endMidReading(900)).runs
+
+    expect(windowRun.load.host.map(reading => [reading.t, reading.contended])).toEqual([[5, false]])
+    expect(windowRun.valid).toBe(true)
+  })
+})
+
 describe('measurePairs incomplete attempts', () => {
   it('repeats an attempt without a hit-test readback and keeps it in discarded with its reason', async () => {
     let windows = 0
