@@ -9,6 +9,7 @@ import { storeToRefs } from 'pinia'
 import { onMounted, onUnmounted, ref } from 'vue'
 
 import { connectBench } from './bench/client'
+import { LOAD_TIMEOUT_MS } from './bench/protocol'
 import { installCoreMeter } from './core-meter'
 import { createFrameMeter } from './frame-meter'
 
@@ -31,6 +32,8 @@ const device = ref('')
 
 let frameHandle = 0
 let blobUrl: string | undefined
+/** Counts model loads. A download that ends after a newer load, or after a bench run began, is dropped. */
+let loads = 0
 
 // The dev server's bench drives this page and collects its readings; a built page has no bench.
 const bench = connectBench({
@@ -38,6 +41,7 @@ const bench = connectBench({
   settings: { driver: live2dMotionDriver, scale: live2dRenderScale, shadow: live2dShadowEnabled },
   showZip,
   showStockModel,
+  dropPendingLoads: () => { loads += 1 },
   captureFrame: async () => scene.value?.captureFrame(),
 })
 
@@ -54,6 +58,7 @@ function show(id: string, src: string) {
  * and the test page is opened over plain HTTP on the local network.
  */
 function showZip(name: string, zip: Blob) {
+  loads += 1
   if (blobUrl)
     URL.revokeObjectURL(blobUrl)
   blobUrl = URL.createObjectURL(zip)
@@ -67,19 +72,25 @@ function chooseModel(event: Event) {
 }
 
 async function showStockModel() {
+  loads += 1
+  const load = loads
   try {
-    const response = await fetch(STOCK_MODEL_URL)
+    const response = await fetch(STOCK_MODEL_URL, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) })
     if (!response.ok)
       throw new Error(`The stock model did not download: HTTP ${response.status}`)
-    showZip('hiyori_free_zh.zip', await response.blob())
+    const zip = await response.blob()
+    if (load === loads)
+      showZip('hiyori_free_zh.zip', zip)
   }
   catch (error) {
-    report(error)
+    if (load === loads)
+      report(error)
   }
 }
 
 function report(error: unknown) {
-  const message = errorMessageFrom(error) ?? 'Unknown error'
+  // A window error without an error object arrives as its message text.
+  const message = typeof error === 'string' ? error : errorMessageFrom(error) ?? 'Unknown error'
   errors.value = [...errors.value, message]
   bench?.error(message)
 }
@@ -148,33 +159,35 @@ onUnmounted(() => {
     </div>
 
     <footer :class="['flex flex-col gap-1 p-3 text-xs font-mono', 'pb-[max(0.75rem,env(safe-area-inset-bottom))]']">
-      <div :class="['flex flex-wrap items-center gap-2 text-sm']">
-        <input type="file" accept=".zip,application/zip" @change="chooseModel">
-        <button type="button" :class="['underline']" @click="showStockModel">
-          Stock model
-        </button>
-      </div>
-      <div :class="['flex flex-wrap items-center gap-3']">
-        <label>
-          Driver
-          <select v-model="live2dMotionDriver" :class="['bg-transparent']">
-            <option value="natural">natural</option>
-            <option value="universal">universal</option>
-          </select>
-        </label>
-        <label>
-          Scale
-          <select v-model.number="live2dRenderScale" :class="['bg-transparent']">
-            <option :value="1">1</option>
-            <option :value="2">2</option>
-            <option :value="3">3</option>
-          </select>
-        </label>
-        <label>
-          <input v-model="live2dShadowEnabled" type="checkbox">
-          Shadow
-        </label>
-      </div>
+      <fieldset :disabled="bench?.busy.value" :class="['contents']">
+        <div :class="['flex flex-wrap items-center gap-2 text-sm']">
+          <input type="file" accept=".zip,application/zip" @change="chooseModel">
+          <button type="button" :class="['underline']" @click="showStockModel">
+            Stock model
+          </button>
+        </div>
+        <div :class="['flex flex-wrap items-center gap-3']">
+          <label>
+            Driver
+            <select v-model="live2dMotionDriver" :class="['bg-transparent']">
+              <option value="natural">natural</option>
+              <option value="universal">universal</option>
+            </select>
+          </label>
+          <label>
+            Scale
+            <select v-model.number="live2dRenderScale" :class="['bg-transparent']">
+              <option :value="1">1</option>
+              <option :value="2">2</option>
+              <option :value="3">3</option>
+            </select>
+          </label>
+          <label>
+            <input v-model="live2dShadowEnabled" type="checkbox">
+            Shadow
+          </label>
+        </div>
+      </fieldset>
       <p>{{ device }}</p>
       <p v-if="reading">
         {{ reading.fps.toFixed(1) }} fps, worst frame {{ reading.worstFrameMs.toFixed(0) }} ms, {{ reading.longFrames }} long frames

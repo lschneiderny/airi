@@ -5,6 +5,7 @@ import type { FrameReading } from '../frame-meter'
 import type { BenchCommand, BenchHello, BenchLog, BenchReading, BenchResult, BenchSettings } from './protocol'
 
 import { errorMessageFrom } from '@moeru/std'
+import { shallowRef } from 'vue'
 
 import { BENCH_NAME_PARAM, BENCH_TOKEN_PARAM, benchEvents, LOAD_TIMEOUT_MS, SETTLE_MS, STOCK_MODEL } from './protocol'
 
@@ -25,6 +26,8 @@ export interface BenchPage {
   }
   showZip: (name: string, zip: Blob) => void
   showStockModel: () => Promise<void>
+  /** Drops a download the person started that has not ended, so it cannot replace the model during a run. */
+  dropPendingLoads: () => void
   /** The drawn frame, or `null` when no model is on the page. */
   captureFrame: () => Promise<Blob | null | undefined>
 }
@@ -74,6 +77,8 @@ export function connectBench(page: BenchPage) {
 
 function connect(page: BenchPage, hot: NonNullable<ImportMeta['hot']>, token: string) {
   let run: Run | undefined
+  /** Whether a run is in progress. The page locks its controls meanwhile, so the run measures what it loaded. */
+  const busy = shallowRef(false)
   /** The start of the model that a run loaded. */
   const start = {
     /** Reading windows to leave out before `seen` may turn true. */
@@ -158,6 +163,8 @@ function connect(page: BenchPage, hot: NonNullable<ImportMeta['hot']>, token: st
 
     const current: Run = { readings: [], errors: [], measuring: false }
     run = current
+    busy.value = true
+    page.dropPendingLoads()
     applySettings(command.settings)
     const settings = currentSettings()
     try {
@@ -166,8 +173,15 @@ function connect(page: BenchPage, hot: NonNullable<ImportMeta['hot']>, token: st
       current.measuring = true
       await wait(command.seconds * 1000)
       current.measuring = false
+      // A page that fails, stops drawing, or is hidden would otherwise return a run that reads as measured.
+      if (current.errors.length)
+        throw new Error(`The page reported an error during the run: ${current.errors[0]}`)
+      if (!current.readings.length || current.readings.some(entry => !entry.core?.updates))
+        throw new Error('The page did not draw a model for the whole measurement.')
 
       const frame = command.screenshot ? await page.captureFrame() : undefined
+      if (command.screenshot && !frame)
+        throw new Error('The page returned no frame for the screenshot.')
       return {
         runId: command.runId,
         error: null,
@@ -182,6 +196,7 @@ function connect(page: BenchPage, hot: NonNullable<ImportMeta['hot']>, token: st
     }
     finally {
       run = undefined
+      busy.value = false
     }
   }
 
@@ -199,6 +214,7 @@ function connect(page: BenchPage, hot: NonNullable<ImportMeta['hot']>, token: st
   } satisfies BenchHello)
 
   return {
+    busy,
     reading,
     error,
     /** Stops taking commands. A page that mounts again connects again. */
