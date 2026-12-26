@@ -1,9 +1,14 @@
 import type { ProcessLister } from '../env/processes'
 import type { AppSessionCore, SessionStage } from '../session/app-session'
+import type { ExitDeadline } from './interrupt'
 
 import { errorMessageFrom } from '@moeru/std'
 
 import { findRunProcesses } from '../t3/teardown'
+import { abortable } from './interrupt'
+
+/** Longest listing of the processes that an expired deadline left, so the listing does not hold up the exit. */
+const LAST_LISTING_MS = 5_000
 
 /** What a stage command needs of its app session to tear it down. */
 export type StageSessionTeardown = Pick<AppSessionCore<SessionStage>, 'app' | 'tracked' | 'profileDir' | 'teardown'>
@@ -15,16 +20,23 @@ export interface StageTeardownOptions {
   what: string
   log: (line: string) => void
   listProcesses: ProcessLister
+  /** Gives the teardown up once it has passed, which happens only after a signal. */
+  deadline: ExitDeadline
 }
 
 /**
  * Tears a stage launch down and returns whether nothing of it is left. A teardown that throws counts as failed, so the
- * caller keeps what it measured. A failed teardown logs the processes it left.
+ * caller keeps what it measured, and so does one that outlasts `deadline`. A failed teardown logs the processes it left.
  */
 export async function tearDownStage(session: StageSessionTeardown, options: StageTeardownOptions): Promise<boolean> {
   const { what, log } = options
   try {
-    const report = await session.teardown()
+    const report = await Promise.race([session.teardown(), options.deadline.passed])
+    if (!report) {
+      log(`qa-tools stage: gave up the teardown of ${what} at the exit deadline`)
+      await logPresentProcesses(session, options)
+      return false
+    }
     const waited = report.runGroupExit
     const remaining = waited?.remaining ?? []
     if (waited)
@@ -47,7 +59,7 @@ export async function tearDownStage(session: StageSessionTeardown, options: Stag
 async function logPresentProcesses(session: StageSessionTeardown, options: StageTeardownOptions): Promise<void> {
   const { what, log } = options
   try {
-    const present = findRunProcesses(await options.listProcesses(), { repoRoot: options.repoRoot, profileDir: session.profileDir, root: session.app?.root, tracked: session.tracked, selfPids: options.selfPids })
+    const present = findRunProcesses(await abortable(options.listProcesses(), AbortSignal.timeout(LAST_LISTING_MS)), { repoRoot: options.repoRoot, profileDir: session.profileDir, root: session.app?.root, tracked: session.tracked, selfPids: options.selfPids })
     log([`qa-tools stage: ${present.length} processes of ${what} are still present`, ...present.map(entry => `  ${entry.pid} ${entry.commandLine}`)].join('\n'))
   }
   catch (error) {

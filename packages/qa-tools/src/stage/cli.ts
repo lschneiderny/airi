@@ -14,6 +14,7 @@ import { captureStage } from './capture'
 import { CaptureRefusal } from './capture-channel'
 import { formatGateResults, readStageEvidence, runStageGates, stageGateIds } from './gates'
 import { runHandOff } from './handoff'
+import { abortable } from './interrupt'
 import { measureAttached, measurePairs, measureScenario } from './measure'
 import { missingRuns, readPairsRecord, ResumeRefusal } from './pairs-record'
 
@@ -100,9 +101,23 @@ function runGate(paths: readonly string[], required: readonly StageGateId[], cwd
  * `qa:stage` entry. Relative paths resolve against `cwd` (the caller's directory, not the package directory pnpm runs
  * in). Exit codes: 0 every gate with input passed or the measurement is valid, 1 a gate failed, a run broke, every
  * attempt saw concurrent load or the scenario was refused or timed out, 2 usage error, unreadable evidence, no gate input at all or none for a gate
- * that `gate --require` names.
+ * that `gate --require` names, 130 whenever `signal` aborted.
  */
-export async function runStageCli(argv: readonly string[], context: { repoRoot: string, cwd: string, selfPids: readonly number[], signal?: AbortSignal, sampleHost?: () => Promise<HostLoad>, measureDeps?: StageMeasureDeps }): Promise<number> {
+export async function runStageCli(argv: readonly string[], context: StageCliContext): Promise<number> {
+  const code = await runStageCommand(argv, context)
+  return context.signal?.aborted ? 130 : code
+}
+
+export interface StageCliContext {
+  repoRoot: string
+  cwd: string
+  selfPids: readonly number[]
+  signal?: AbortSignal
+  sampleHost?: () => Promise<HostLoad>
+  measureDeps?: StageMeasureDeps
+}
+
+async function runStageCommand(argv: readonly string[], context: StageCliContext): Promise<number> {
   const [command, ...rest] = argv
   const log = (line: string) => console.error(line)
   const parse = <T>(read: () => T): T => {
@@ -147,7 +162,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
       if (allowBusy && values['wait-quiet'] !== undefined)
         throw new UsageError('--allow-busy skips the pre-flight; drop --wait-quiet')
       // The app being captured is the target, not outside load, so its own CPU is left out of the reading.
-      const app = context.sampleHost ? null : await connectAppCpu(port)
+      const app = context.sampleHost ? null : await abortable(connectAppCpu(port), context.signal)
       let preflight: HostQuietResult
       try {
         preflight = await waitForHostQuiet({
@@ -278,14 +293,14 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
     const mode: StageMode = values.mode
     const port = positiveInteger('port', values.port, 0)
     if (scenario !== undefined) {
-      const record = await measureScenario({ repoRoot: context.repoRoot, port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log }, context.measureDeps)
+      const record = await measureScenario({ repoRoot: context.repoRoot, port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log, signal: context.signal }, context.measureDeps)
       writeJson(out, record)
       console.info(JSON.stringify({ scenario: record.scenario, clip: record.clip, samples: record.series.rows.length, stopAtMs: record.stopAtMs, refusal: record.refusal, timedOut: record.timedOut, p95StageMs: record.measurement?.p95StageMs ?? null, valid: record.valid }))
       if (!record.valid)
         log(`qa-tools stage: every attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
       return record.valid && record.refusal === null && !record.timedOut ? 0 : 1
     }
-    const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log }, context.measureDeps)
+    const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log, signal: context.signal }, context.measureDeps)
     writeJson(out, record)
     console.info(JSON.stringify(record.result))
     if (!record.valid)

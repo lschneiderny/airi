@@ -2,11 +2,12 @@ import type { Buffer } from 'node:buffer'
 
 import type { ProcessLister } from '../env/processes'
 import type { RunHandle } from '../evidence/run'
-import type { HostLoad } from '../host-quiet/wait'
+import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
 import type { AppSessionOpenOptions } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
 import type { AppCpuReader } from './app-cpu'
 import type { StageFrameRun, StageMode, StageScenario } from './gates'
+import type { ExitDeadline } from './interrupt'
 import type { StagePairsRecord, StagePairsStop } from './pairs-record'
 import type { StageCollectionSource, StageRecordSource } from './source'
 
@@ -30,6 +31,7 @@ import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
 import { connectAppCpu } from './app-cpu'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
+import { abortable, exitDeadline } from './interrupt'
 import { keepRun, missingRuns, resumeRecord } from './pairs-record'
 import { readCollectionSource, stageModelDigest, withMountedModel } from './source'
 import { tearDownStage } from './teardown'
@@ -195,15 +197,16 @@ const LAUNCHED_QUIET_WAIT_SECONDS = 300
  * Waits until the host is calm beside the launched app, whose own CPU is left out of the reading, and on macOS until no
  * heavyweight check runs. Throws with the last reading when it does not calm down in time.
  */
-async function waitForCalmHost(what: string, appCpu: AppCpuReader, log: (line: string) => void, deps: StageMeasureDeps): Promise<void> {
-  const host = await waitForHostQuiet({
+async function waitForCalmHost(what: string, appCpu: AppCpuReader, options: { log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps): Promise<void> {
+  const { log, signal } = options
+  const host = await abortable(waitForHostQuiet({
     waitSeconds: LAUNCHED_QUIET_WAIT_SECONDS,
     pollMs: 5_000,
-    sample: () => deps.sampleHost({ appCpuSeconds: appCpu.readSeconds }),
+    sample: () => deps.sampleHost({ signal, appCpuSeconds: appCpu.readSeconds }),
     blocker: deps.heavyweight,
     onBusy: logHostWait(`to measure ${what}`, LAUNCHED_QUIET_WAIT_SECONDS, line => log(`qa-tools stage: ${line}`)),
-    sleep: deps.sleep,
-  })
+    sleep: ms => deps.sleep(ms, signal),
+  }), signal)
   if (!host.quiet)
     throw new Error(`the host stayed busy for ${host.waitedSeconds} s after the launch (${formatHostWait(host)})`)
 }
@@ -330,9 +333,9 @@ export function kwinWindowOrigin(windows: readonly KwinWindow[], page: { width: 
   return { x: matches[0].client.x, y: matches[0].client.y }
 }
 
-function runKwinHelper(command: 'query' | 'play', input: string, timeoutMs: number): Promise<string> {
+function runKwinHelper(command: 'query' | 'play', input: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((resolveRun, reject) => {
-    const child = execFile('python3', ['-I', kwinPointerHelper, command], { timeout: timeoutMs }, (error, stdout, stderr) => {
+    const child = execFile('python3', ['-I', kwinPointerHelper, command], { timeout: timeoutMs, signal }, (error, stdout, stderr) => {
       if (error)
         reject(new Error(`kwin-pointer ${command} failed: ${String(stderr).trim() || error.message}`))
       else
@@ -350,9 +353,10 @@ async function queryKwinWindows(): Promise<KwinWindow[]> {
 /**
  * Circles the real pointer over the character for `seconds` from one long-lived process and resolves with the number of
  * moves it made, or returns `null` where no real pointer driver exists (CDP moves are used instead, and the hit test
- * then records no readback). Inside a `pnpm qa:display` session the pointer moves through KWin's EIS.
+ * then records no readback). Inside a `pnpm qa:display` session the pointer moves through KWin's EIS. Aborting `signal`
+ * stops the pointer.
  */
-function startOsWiggle(pointer: StagePointerCircle, seconds: number): { method: 'os' | 'kwin', moves: Promise<number> } | null {
+function startOsWiggle(pointer: StagePointerCircle, seconds: number, signal: AbortSignal): { method: 'os' | 'kwin', moves: Promise<number> } | null {
   const cx = pointer.origin.x + pointer.cx
   const cy = pointer.origin.y + pointer.cy
   let command: string
@@ -371,7 +375,7 @@ function startOsWiggle(pointer: StagePointerCircle, seconds: number): { method: 
   }
   else if (inQaDisplaySession()) {
     const input = `${Date.now()} 0\n${kwinCircleTable(pointer, seconds)}`
-    const moves = runKwinHelper('play', input, seconds * 1000 + 30_000)
+    const moves = runKwinHelper('play', input, seconds * 1000 + 30_000, signal)
       .then(stdout => (JSON.parse(stdout) as { played: number }).played)
     // The caller awaits the moves after the measurement; a failed playback must not end the process before that.
     moves.catch(() => {})
@@ -384,7 +388,7 @@ function startOsWiggle(pointer: StagePointerCircle, seconds: number): { method: 
     method: 'os',
     moves: new Promise((resolveMoves) => {
       let stdout = ''
-      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, signal })
       child.stdout.on('data', (chunk: Buffer) => {
         stdout += String(chunk)
       })
@@ -471,9 +475,10 @@ function concurrentLoad(attempt: StageMeasureAttempt): string {
  * Moves the pointer over the character while the page collects one measurement window. `incomplete` says why the window
  * holds no complete frame run of `modelKey`, or is null.
  */
-async function collectWindow(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle, modelKey: string }, attempt: StageMeasureAttempt, deps: StageMeasureDeps): Promise<{ collected: Collected, incomplete: string | null }> {
+async function collectWindow(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle, modelKey: string, signal?: AbortSignal }, attempt: StageMeasureAttempt, deps: StageMeasureDeps): Promise<{ collected: Collected, incomplete: string | null }> {
   const { seconds, pointer } = options
-  const wiggle = deps.pointer.circle(pointer, seconds)
+  const ended = new AbortController()
+  const wiggle = deps.pointer.circle(pointer, seconds, ended.signal)
   let angle = 0
   let moving = false
   const pointerTimer = wiggle
@@ -495,13 +500,14 @@ async function collectWindow(client: MeasuredStage, options: { seconds: number, 
           })
       }, 50)
   try {
-    const collected = await client.evaluate<Collected>(collectExpression(seconds), seconds * 1_000 + 30_000)
+    const collected = await abortable(client.evaluate<Collected>(collectExpression(seconds), seconds * 1_000 + 30_000), options.signal)
     if (wiggle) {
       attempt.pointer = { method: wiggle.method, moves: 0 }
       try {
-        attempt.pointer.moves = await wiggle.moves
+        attempt.pointer.moves = await abortable(wiggle.moves, options.signal)
       }
       catch (error) {
+        options.signal?.throwIfAborted()
         return { collected, incomplete: `the pointer did not play: ${errorMessageFrom(error) ?? 'unknown error'}` }
       }
     }
@@ -509,6 +515,7 @@ async function collectWindow(client: MeasuredStage, options: { seconds: number, 
   }
   finally {
     clearInterval(pointerTimer)
+    ended.abort()
   }
 }
 
@@ -546,22 +553,23 @@ export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | '
  * was incomplete. The record is `valid: false` when the last attempt still saw concurrent load; an incomplete last
  * attempt throws.
  */
-async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options: { source: StageCollectionSource, mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
+async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options: { source: StageCollectionSource, mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
+  const { signal } = options
   const discarded: StageMeasureAttempt[] = []
   let modelKey: string | undefined
   for (let index = 1; ; index += 1) {
-    await waitForCalmHost(`${options.mode}${options.n ? ` pair ${options.n}` : ''}`, appCpu, options.log, deps)
+    await waitForCalmHost(`${options.mode}${options.n ? ` pair ${options.n}` : ''}`, appCpu, options, deps)
     // Read after the wait, so the circle lies where she and the window stand now, also when the last attempt missed her.
-    const page = await client.evaluate<MountedPage>(mountedExpression(180_000), 190_000)
+    const page = await abortable(client.evaluate<MountedPage>(mountedExpression(180_000), 190_000), signal)
     modelKey ??= page.loadedModelKey
     const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
-    const origin = await deps.pointer.locate(page)
+    const origin = await abortable(deps.pointer.locate(page), signal)
     if (origin) {
       pointer.origin = origin
       options.log(`qa-tools stage: the ${options.mode} window stands at ${pointer.origin.x},${pointer.origin.y} in the QA display`)
     }
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
-    const window = { seconds: options.seconds, pointer, modelKey }
+    const window = { seconds: options.seconds, pointer, modelKey, signal }
     const { result: { collected, incomplete }, attempt } = await withLoadWatch(options.seconds, appCpu, deps, attempt => collectWindow(client, window, attempt, deps))
     if (incomplete !== null || !collected.measurement) {
       const reason = incomplete ?? 'no measurement arrived'
@@ -598,8 +606,8 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
 }
 
 /** Runs `work` with a connection that reads the CPU of the app behind `port`, and closes it afterwards. */
-async function withAppCpu<T>(port: number, deps: StageMeasureDeps, work: (appCpu: AppCpuReader) => Promise<T>): Promise<T> {
-  const appCpu = await deps.connectAppCpu(port)
+async function withAppCpu<T>(port: number, signal: AbortSignal | undefined, deps: StageMeasureDeps, work: (appCpu: AppCpuReader) => Promise<T>): Promise<T> {
+  const appCpu = await abortable(deps.connectAppCpu(port), signal)
   try {
     return await work(appCpu)
   }
@@ -608,11 +616,13 @@ async function withAppCpu<T>(port: number, deps: StageMeasureDeps, work: (appCpu
   }
 }
 
-export async function measureAttached(options: { repoRoot: string, port: number, mode: StageMode, seconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps = realDeps): Promise<StageMeasureRecord> {
+/** Measures the stage of a running app. An abort of `signal` rejects with its reason, without a record. */
+export async function measureAttached(options: { repoRoot: string, port: number, mode: StageMode, seconds: number, attempts: number, log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps = realDeps): Promise<StageMeasureRecord> {
   const source = readCollectionSource(options.repoRoot, null)
-  const { client, url } = await deps.connectStage(options.port, options.mode)
+  options.log(`qa-tools stage: attaching to the ${options.mode} stage on port ${options.port}`)
+  const { client, url } = await abortable(deps.connectStage(options.port, options.mode), options.signal)
   try {
-    return await withAppCpu(options.port, deps, appCpu => measureStage(client, appCpu, { ...options, source, target: url }, deps))
+    return await withAppCpu(options.port, options.signal, deps, appCpu => measureStage(client, appCpu, { ...options, source, target: url }, deps))
   }
   finally {
     client.close()
@@ -829,23 +839,25 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
 
 /**
  * Runs one stage scenario on an attached app with an MMD model mounted on the stage world: up to `attempts` runs,
- * repeating a run that saw concurrent load; the record is `valid: false` when every attempt was invalid.
+ * repeating a run that saw concurrent load; the record is `valid: false` when every attempt was invalid. An abort of
+ * `signal` rejects with its reason, without a record.
  */
-export async function measureScenario(options: { repoRoot: string, port: number, mode: StageMode, scenario: StageScenario, clip: string, seconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps = realDeps): Promise<StageScenarioRecord> {
+export async function measureScenario(options: { repoRoot: string, port: number, mode: StageMode, scenario: StageScenario, clip: string, seconds: number, attempts: number, log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps = realDeps): Promise<StageScenarioRecord> {
   const source = readCollectionSource(options.repoRoot, null)
-  const { client, url } = await deps.connectStage(options.port, options.mode)
+  options.log(`qa-tools stage: attaching to the ${options.mode} stage on port ${options.port}`)
+  const { client, url } = await abortable(deps.connectStage(options.port, options.mode), options.signal)
   let appCpu: AppCpuReader | undefined
   try {
-    appCpu = await deps.connectAppCpu(options.port)
+    appCpu = await abortable(deps.connectAppCpu(options.port), options.signal)
     const discarded: StageMeasureAttempt[] = []
     let refractoryWaits = 0
     // The longest page-side wait: stand still (60 s), the walk start, the span limit or the playing time, the resume, the
     // resumed walk.
     const budgetSeconds = 60 + 10 + options.seconds * 6 + 10 + 30 + 30
     for (let index = 1; ; index += 1) {
-      await waitForCalmHost(options.scenario, appCpu, options.log, deps)
+      await waitForCalmHost(options.scenario, appCpu, options, deps)
       options.log(`qa-tools stage: ${options.scenario} with ${options.clip} on the ${options.mode} stage (attempt ${index}/${options.attempts})`)
-      const { result: collected, attempt } = await withLoadWatch(budgetSeconds, appCpu, deps, () => client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000))
+      const { result: collected, attempt } = await withLoadWatch(budgetSeconds, appCpu, deps, () => abortable(client.evaluate<ScenarioCollected>(scenarioExpression(options.scenario, options.clip, options.seconds), budgetSeconds * 1_000 + 30_000), options.signal))
       if (collected.refusal)
         options.log(`qa-tools stage: the director refused ${options.clip}: ${collected.refusal}`)
       // An earlier attempt that played the clip arms the action or dance refractory (15 s, 60 s); wait it out and repeat
@@ -853,7 +865,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
       if (collected.refusal === 'refractory' && collected.retryAfterMs !== null && refractoryWaits < options.attempts) {
         refractoryWaits += 1
         options.log(`qa-tools stage: waiting ${Math.ceil(collected.retryAfterMs / 1000) + 1} s for the refractory, then repeating attempt ${index}`)
-        await deps.sleep(collected.retryAfterMs + 1_000)
+        await abortable(deps.sleep(collected.retryAfterMs + 1_000, options.signal), options.signal)
         index -= 1
         continue
       }
@@ -931,7 +943,10 @@ export async function measurePairs(options: StagePairsSource & {
   onRun: (record: StagePairsRecord) => void
   /** An earlier record of this collection: only its runs without a valid measurement are measured. */
   resume?: StagePairsRecord
-  /** Ends the host wait before a launch, so Ctrl-C does not sit out the 30 minutes. */
+  /**
+   * Ends the collection at once with `stopped: 'signal'`: `onRun` receives the record first, and then the launched app
+   * is torn down within 45 s of the abort.
+   */
   signal?: AbortSignal
 }, deps: StageMeasureDeps = realDeps): Promise<StagePairsRecord> {
   const model = options.model === undefined ? null : stageModelDigest(options.model)
@@ -950,42 +965,72 @@ export async function measurePairs(options: StagePairsSource & {
   const record = options.resume ? resumeRecord(options.resume, fresh) : fresh
   // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
   await refuseIfWorktreeBusy(options.repoRoot, deps.listProcesses, options.selfPids)
+  const { signal } = options
   const stop = (reason: StagePairsStop) => {
     if (missingRuns(record).length > 0)
-      record.stopped = reason
+      record.stopped ??= reason
     options.onRun(record)
   }
-  for (const slot of missingRuns(record)) {
-    const what = `${slot.mode} pair ${slot.n}`
-    const host = await waitForHostQuiet({
-      waitSeconds: HOST_QUIET_WAIT_SECONDS,
-      sample: () => deps.sampleHost({ signal: options.signal }),
-      onBusy: logHostWait(`to launch ${what}`, HOST_QUIET_WAIT_SECONDS, line => options.log(`qa-tools stage: ${line}`)),
-      sleep: ms => deps.sleep(ms, options.signal),
-    })
-    if (!host.quiet) {
-      options.log(`qa-tools stage: ending before ${what}: the host stayed busy for ${host.waitedSeconds} s (${formatHostLoad(host.sample)})`)
-      stop('host busy')
-      break
-    }
-    // The source is read again for each launch: the dev app builds the checkout as it stands then.
-    const source = readCollectionSource(options.repoRoot, model)
-    const teardownOk = await launchAndMeasure({ ...options, source, ...slot, onOutcome: (outcome) => {
-      if ('measured' in outcome) {
-        keepRun(record, slot, outcome.measured)
+  const onAbort = () => stop('signal')
+  signal?.addEventListener('abort', onAbort, { once: true })
+  if (signal?.aborted)
+    onAbort()
+  const deadline = exitDeadline(signal, deps.sleep)
+  try {
+    for (const slot of missingRuns(record)) {
+      if (signal?.aborted)
+        break
+      const what = `${slot.mode} pair ${slot.n}`
+      const host = await waitToLaunch(what, options, deps)
+      if (!host)
+        break
+      if (!host.quiet) {
+        options.log(`qa-tools stage: ending before ${what}: the host stayed busy for ${host.waitedSeconds} s (${formatHostLoad(host.sample)})`)
+        stop('host busy')
+        break
       }
-      else {
-        options.log(`qa-tools stage: ${what} failed: ${outcome.error}`)
-        record.failures.push({ ...slot, error: outcome.error, runId: outcome.runId })
+      const onOutcome = (outcome: LaunchOutcome) => {
+        if ('measured' in outcome) {
+          keepRun(record, slot, outcome.measured)
+        }
+        else if (!signal?.aborted) {
+          options.log(`qa-tools stage: ${what} failed: ${outcome.error}`)
+          record.failures.push({ ...slot, error: outcome.error, runId: outcome.runId })
+        }
+        options.onRun(record)
       }
-      options.onRun(record)
-    } }, deps)
-    if (!teardownOk) {
-      stop('teardown')
-      break
+      // The source is read again for each launch: the dev app builds the checkout as it stands then.
+      const source = readCollectionSource(options.repoRoot, model)
+      const teardownOk = await launchAndMeasure({ ...options, source, ...slot, deadline, onOutcome }, deps)
+      if (!teardownOk) {
+        stop('teardown')
+        break
+      }
     }
   }
+  finally {
+    signal?.removeEventListener('abort', onAbort)
+    deadline.dispose()
+  }
   return record
+}
+
+/** Waits for a calm host before a launch; null when the signal ended the wait. */
+async function waitToLaunch(what: string, options: { log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps): Promise<HostQuietResult | null> {
+  const { log, signal } = options
+  try {
+    return await abortable(waitForHostQuiet({
+      waitSeconds: HOST_QUIET_WAIT_SECONDS,
+      sample: () => deps.sampleHost({ signal }),
+      onBusy: logHostWait(`to launch ${what}`, HOST_QUIET_WAIT_SECONDS, line => log(`qa-tools stage: ${line}`)),
+      sleep: ms => deps.sleep(ms, signal),
+    }), signal)
+  }
+  catch (error) {
+    if (signal?.aborted)
+      return null
+    throw error
+  }
 }
 
 function modelFormatOf(model: string): StageModelFormat {
@@ -1001,13 +1046,13 @@ type LaunchOutcome = { runId: string | null } & ({ measured: StageMeasureRecord 
  * `onOutcome` receives the result before the teardown. The launch's run folder keeps the app log and a manifest with the
  * outcome; teardown removes its profile. Returns whether the teardown left nothing behind.
  */
-async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, selfPids: readonly number[], log: (line: string) => void, onOutcome: (outcome: LaunchOutcome) => void }, deps: StageMeasureDeps): Promise<boolean> {
+async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, selfPids: readonly number[], log: (line: string) => void, signal?: AbortSignal, deadline: ExitDeadline, onOutcome: (outcome: LaunchOutcome) => void }, deps: StageMeasureDeps): Promise<boolean> {
   const { mode, n, log } = options
   const what = `${mode} pair ${n}`
   log(`qa-tools stage: launching ${what}`)
   let session: MeasuredSession
   try {
-    session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${mode}-${n}` }, selfPids: options.selfPids })
+    session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${mode}-${n}` }, selfPids: options.selfPids, signal: options.signal })
   }
   catch (error) {
     options.onOutcome({ runId: null, error: errorMessageFrom(error) ?? 'the app session did not open' })
@@ -1023,7 +1068,7 @@ async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, 
     outcome = { runId, error: errorMessageFrom(error) ?? 'unknown error' }
   }
   options.onOutcome(outcome)
-  const teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses })
+  const teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids: options.selfPids, what, log, listProcesses: deps.listProcesses, deadline: options.deadline })
   try {
     finishLaunch(session.run, outcome, teardownOk)
   }
@@ -1045,7 +1090,7 @@ function finishLaunch(run: RunHandle, outcome: LaunchOutcome, teardownOk: boolea
 }
 
 /** Starts the app of an opened session, waits for the model to mount and settle, and measures it. */
-async function measureSession(session: MeasuredSession, options: StagePairsSource & { source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
+async function measureSession(session: MeasuredSession, options: StagePairsSource & { source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, log: (line: string) => void, signal?: AbortSignal }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
   let started: { app: LaunchedApp, stage: MeasuredStage, targetUrl: string }
   if (options.model !== undefined) {
     const format = modelFormatOf(options.model)
@@ -1058,6 +1103,6 @@ async function measureSession(session: MeasuredSession, options: StagePairsSourc
   }
   const { app, stage, targetUrl } = started
   await session.whileRunning('the model mount', stage.evaluate(mountedExpression(180_000), 190_000))
-  await session.whileRunning('the settle', deps.sleep(options.settleSeconds * 1_000))
-  return await session.whileRunning('the measurement', withAppCpu(app.port, deps, appCpu => measureStage(stage, appCpu, { ...options, target: targetUrl }, deps)))
+  await session.whileRunning('the settle', deps.sleep(options.settleSeconds * 1_000, options.signal))
+  return await session.whileRunning('the measurement', withAppCpu(app.port, options.signal, deps, appCpu => measureStage(stage, appCpu, { ...options, target: targetUrl }, deps)))
 }
