@@ -342,6 +342,9 @@ function runKwinHelper(command: 'query' | 'play', input: string, timeoutMs: numb
       else
         resolveRun(String(stdout))
     })
+    // An abort closes the pipe under a write in progress. Unhandled, that EPIPE would end the process before the teardown;
+    // the callback above reports the failure.
+    child.stdin?.on('error', () => {})
     child.stdin?.end(input)
   })
 }
