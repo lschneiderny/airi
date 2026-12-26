@@ -254,6 +254,83 @@ describe('measurePairs launch lifecycle', () => {
   })
 })
 
+describe('measurePairs resume', () => {
+  /** A three-run record: window 1 valid, desktop 1 failed, window 2 invalid, desktop 2 never launched. */
+  async function interruptedRecord(change: Partial<Parameters<typeof measurePairs>[0]> = {}): Promise<StagePairsRecord> {
+    mountStage()
+    const measure = measureDeps.sampleHost
+    const launch = deps.launch
+    deps.launch = async (options) => {
+      if (launched === 1) {
+        launched += 1
+        throw new Error('fake spawn failure')
+      }
+      return await launch(options)
+    }
+    // The second pair's window run is measured beside load, and then the host stays busy.
+    measureDeps.sampleHost = async options => launched === 3 && (options?.intervalMs || !options?.appCpuSeconds) ? busy : calm
+    const record = await measurePairs({ ...pairOptions(), pairs: 2, ...change } as Parameters<typeof measurePairs>[0], measureDeps)
+    deps.launch = launch
+    measureDeps.sampleHost = measure
+    launched = 0
+    return structuredClone(record)
+  }
+
+  const slots = (entries: { mode: string, n?: number }[]) => entries.map(entry => `${entry.mode} ${entry.n}`)
+
+  it('keeps the valid runs, measures the rest in order and clears what they replace', async () => {
+    const earlier = await interruptedRecord()
+    expect(earlier).toMatchObject({ stopped: 'host busy', failures: [{ mode: 'desktop', n: 1 }], runs: [{ n: 1, valid: true }, { n: 2, valid: false }] })
+    const measured: string[] = []
+
+    const record = await measurePairs({ ...pairOptions(), pairs: 3, resume: earlier, log: line => measured.push(...line.match(/(?<=launching ).*/) ?? []) }, measureDeps)
+
+    expect(measured).toEqual(['desktop pair 1', 'window pair 2', 'desktop pair 2', 'window pair 3', 'desktop pair 3'])
+    expect(slots(record.runs).sort()).toEqual(['desktop 1', 'desktop 2', 'desktop 3', 'window 1', 'window 2', 'window 3'])
+    expect(record.runs.every(entry => entry.valid)).toBe(true)
+    expect(record).toMatchObject({ pairs: 3, stopped: null, failures: [] })
+    expect(record.runs[0]).toEqual(earlier.runs[0])
+  })
+
+  it('refuses a record of another commit, window length, host or profile, and a lower pair count, before any launch', async () => {
+    const earlier = await interruptedRecord()
+
+    const resume = (record: StagePairsRecord, pairs = 2) => measurePairs({ ...pairOptions(), pairs, resume: record }, measureDeps)
+
+    await expect(resume({ ...earlier, source: { ...earlier.source, gitSha: 'c0ffee' } })).rejects.toThrow('source.gitSha was "c0ffee"')
+    await expect(resume({ ...earlier, source: { ...earlier.source, platform: 'aix' } })).rejects.toThrow('source.platform was "aix"')
+    await expect(resume({ ...earlier, source: { ...earlier.source, dirty: true } })).rejects.toThrow('source.dirty was true, now false')
+    await expect(resume({ ...earlier, seconds: 60 })).rejects.toThrow('seconds was 60, now 1')
+    await expect(resume({ ...earlier, profile: '/home/user/other' })).rejects.toThrow('profile was "/home/user/other"')
+    await expect(resume(earlier, 1)).rejects.toThrow('a record of 2 pairs with --pairs 1')
+    expect(launched).toBe(0)
+  })
+
+  it('refuses another model of the same format, by its content', async () => {
+    const model = join(scratch, 'avatar.vrm')
+    writeFileSync(model, 'one')
+    deps.importRig = async () => ({ modelId: 'imported' })
+    readings = [busy]
+    const { profile: _profile, ...rest } = pairOptions()
+    const earlier = await measurePairs({ ...rest, model, pairs: 1 }, measureDeps)
+    writeFileSync(model, 'two')
+
+    await expect(measurePairs({ ...rest, model, pairs: 1, resume: earlier }, measureDeps)).rejects.toThrow('source.model was "sha256:')
+  })
+
+  it('resumes a --profile collection that stopped before its first launch', async () => {
+    readings = [busy]
+    const earlier = await measurePairs({ ...pairOptions(), pairs: 1 }, measureDeps)
+    expect(earlier).toMatchObject({ stopped: 'host busy', runs: [], failures: [], source: { model: null } })
+    readings = [calm]
+    mountStage()
+
+    const record = await measurePairs({ ...pairOptions(), pairs: 1, resume: earlier }, measureDeps)
+
+    expect(record.runs.map(entry => entry.source.model)).toEqual(['key:vrm-a', 'key:vrm-a'])
+  })
+})
+
 describe('measurePairs run folders', () => {
   /** The manifest of a launch under the repository's QA run directory. */
   const manifest = (runId: string | null | undefined) => JSON.parse(readFileSync(join(scratch, '.temp', 'qa', runId!, 'run.json'), 'utf8')) as { result: { exitCode: number, summary: string }, artifacts: { path: string }[] }

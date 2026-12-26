@@ -2,7 +2,7 @@ import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
 import type { StageGateId, StageMode, StageScenario } from './gates'
 import type { StageMeasureDeps } from './measure'
 
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -15,19 +15,20 @@ import { CaptureRefusal } from './capture-channel'
 import { formatGateResults, readStageEvidence, runStageGates, stageGateIds } from './gates'
 import { runHandOff } from './handoff'
 import { measureAttached, measurePairs, measureScenario } from './measure'
-import { missingRuns } from './pairs-record'
+import { missingRuns, readPairsRecord, ResumeRefusal } from './pairs-record'
 
 const stageUsage = `Usage:
   stage capture --port <cdp port> --scenario <idle|walk|attach> --seconds <s> --out <dir> [--mode window|desktop] [--shots 12] [--seed 1] [--collect-before] [--class idle|talk] [--wait-quiet <s> | --allow-busy]
   stage measure --mode <window|desktop> --port <cdp port> [--seconds 60] [--attempts 3] --out <json>
-  stage measure --pairs <n> (--profile <profile dir> | --model <MMD or .vrm model>) [--seconds 60] [--settle 10] [--attempts 3] --out <json>
+  stage measure --pairs <n> (--profile <profile dir> | --model <MMD or .vrm model>) [--seconds 60] [--settle 10] [--attempts 3] --out <json> [--resume]
   stage measure --mode <window|desktop> --port <cdp port> --scenario <gesture-walk|action-preempt> --clip <clip name> [--seconds 12] [--attempts 3] --out <json>
   stage handoff --model <MMD or .vrm model> [--seconds 120] --out <json>
   stage gate <json> [<json>...] [--require <gate id>[,<gate id>...]]
 
 measure --port attaches to a running app started with APP_REMOTE_DEBUG=true and an MMD or VRM model mounted.
 measure --pairs launches the app per run (window, desktop, window, ...) on a copy of the profile, or on a fresh
-profile that imports --model. On Linux, run it in a pnpm qa:display session so the real pointer reaches the hit test.
+profile that imports --model. It refuses an existing --out; --resume continues that record: it keeps the valid runs and
+measures the missing, failed and invalid ones, up to --pairs, which may be higher than before. On Linux, run it in a pnpm qa:display session so the real pointer reaches the hit test.
 measure --scenario walks her 600 DIP and plays the imported clip over the walk (gesture-walk, looped) or into it
 (action-preempt, with a second goal and a stop after --seconds of playing).
 handoff launches the desktop stage on a fresh profile, imports the model (a .vrm file walks the VRM stage, anything
@@ -220,6 +221,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         scenario: { type: 'string' },
         clip: { type: 'string' },
         out: { type: 'string' },
+        resume: { type: 'boolean' },
       },
       strict: true,
     }))
@@ -235,6 +237,8 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
       throw new UsageError('--clip needs --scenario')
     if (scenario !== undefined && values.pairs !== undefined)
       throw new UsageError('--scenario attaches to a running app; drop --pairs')
+    if (values.resume && values.pairs === undefined)
+      throw new UsageError('--resume continues a --pairs record; pass --pairs')
     // A scenario's seconds are the walk span with the gesture or the playing time before the stop, not a frame window.
     const seconds = positiveInteger('seconds', values.seconds, scenario === undefined ? 60 : 12)
     const attempts = positiveInteger('attempts', values.attempts, 3)
@@ -244,9 +248,15 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         throw new UsageError('--pairs launches the app itself and alternates modes; drop --mode and --port')
       if (!values.profile === !values.model)
         throw new UsageError('--pairs needs --profile <profile dir> with onboarding done and the model selected, or --model <MMD or .vrm model> to import in each launch')
+      const exists = existsSync(out)
+      if (values.resume && !exists)
+        throw new UsageError(`--resume needs an existing record, and ${values.out} does not exist`)
+      if (!values.resume && exists)
+        throw new UsageError(`${values.out} exists; pass --resume to measure only the runs it misses, or name another file`)
       const record = await measurePairs({
         repoRoot: context.repoRoot,
         ...(values.profile ? { profile: resolve(context.cwd, values.profile) } : { model: resolve(context.cwd, values.model!) }),
+        ...(values.resume ? { resume: readPairsRecord(out) } : {}),
         pairs: positiveInteger('pairs', values.pairs, 3),
         seconds,
         settleSeconds: positiveInteger('settle', values.settle, 10),
@@ -285,6 +295,6 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
   catch (error) {
     const usage = error instanceof UsageError
     console.error(`qa-tools stage: ${errorMessageFrom(error) ?? 'unknown error'}${usage ? `\n${stageUsage}` : ''}`)
-    return usage || error instanceof CaptureRefusal ? 2 : 1
+    return usage || error instanceof CaptureRefusal || error instanceof ResumeRefusal ? 2 : 1
   }
 }

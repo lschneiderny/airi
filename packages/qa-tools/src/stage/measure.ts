@@ -30,7 +30,7 @@ import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
 import { connectAppCpu } from './app-cpu'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
-import { keepRun, missingRuns } from './pairs-record'
+import { keepRun, missingRuns, resumeRecord } from './pairs-record'
 import { readCollectionSource, stageModelDigest, withMountedModel } from './source'
 import { tearDownStage } from './teardown'
 
@@ -918,6 +918,7 @@ const HOST_QUIET_WAIT_SECONDS = 30 * 60
  * worktree already runs an Electron session. Each launch first waits for a calm host. `onRun` receives the record after
  * every run and before its app is torn down, so neither a teardown fault nor a later run loses it. The collection ends
  * early, with the reason in `stopped`, when the host stays busy before a launch or a teardown leaves something behind.
+ * `resume` continues such a record, and throws `ResumeRefusal` when it is a record of another collection.
  */
 export async function measurePairs(options: StagePairsSource & {
   repoRoot: string
@@ -928,13 +929,13 @@ export async function measurePairs(options: StagePairsSource & {
   selfPids: readonly number[]
   log: (line: string) => void
   onRun: (record: StagePairsRecord) => void
+  /** An earlier record of this collection: only its runs without a valid measurement are measured. */
+  resume?: StagePairsRecord
   /** Ends the host wait before a launch, so Ctrl-C does not sit out the 30 minutes. */
   signal?: AbortSignal
 }, deps: StageMeasureDeps = realDeps): Promise<StagePairsRecord> {
-  // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
-  await refuseIfWorktreeBusy(options.repoRoot, deps.listProcesses, options.selfPids)
   const model = options.model === undefined ? null : stageModelDigest(options.model)
-  const record: StagePairsRecord = {
+  const fresh: StagePairsRecord = {
     kind: 'stage-measure-pairs',
     version: 1,
     source: readCollectionSource(options.repoRoot, model),
@@ -946,6 +947,9 @@ export async function measurePairs(options: StagePairsSource & {
     failures: [],
     stopped: null,
   }
+  const record = options.resume ? resumeRecord(options.resume, fresh) : fresh
+  // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
+  await refuseIfWorktreeBusy(options.repoRoot, deps.listProcesses, options.selfPids)
   const stop = (reason: StagePairsStop) => {
     if (missingRuns(record).length > 0)
       record.stopped = reason
