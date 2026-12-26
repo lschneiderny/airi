@@ -57,7 +57,7 @@ The dev server can drive the test page on any device and collect its readings, s
 
    With `--headless` in place of `--client`, `run` opens its own page in a headless Chromium on this machine, with a phone-sized viewport and the machine's graphics card, and closes it afterwards. Use it after each change; it needs no device.
 
-   `run` loads the model on that page, waits for it to settle, measures, and prints JSON: the settings used, a summary (median and lowest frame rate, worst frame, long frames, core time per update, rig size), every reading, and the errors the page caught. `--model stock` loads the sample model. `--driver`, `--scale`, and `--shadow` change a setting first. `bench --help` lists the exit codes. A page takes one run at a time and refuses a second one until the first ends.
+   `run` loads the model on that page, waits for it to settle, measures, and prints JSON: the settings used, a summary (median and lowest frame rate, worst frame, long frames, core time per update, rig size), every reading, and the errors the page caught. `--model stock` loads the sample model. `--driver`, `--scale`, and `--shadow` change a setting first. `bench --help` lists the exit codes. A page takes one run at a time and refuses a second one until the first ends. It locks its controls during a run. A run fails when the page reports an error, stops drawing the model, or returns no frame for `--screenshot`.
 
 Every reading and error of every connected page is also appended to `.temp/web-host-bench/readings.jsonl`, with or without a run.
 
