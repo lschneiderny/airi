@@ -157,6 +157,23 @@ describe('verify step execution', () => {
     expect(existsSync(join(root, 'receipts.jsonl'))).toBe(false)
   }, 20_000)
 
+  it('compares with local main without origin/main, with origin/main once it exists, and says how far main is behind', async () => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    expect((await verify(['--only', 'test', '--dry-run'])).stdout).toContain('merge base with main ')
+
+    // The branch holds a commit that was pushed to origin's main while local main stayed.
+    git('add', 'change.ts')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(root, '.git/hooks')}`, 'commit', '-m', 'landed')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const { stdout } = await verify(['--only', 'test', '--dry-run'])
+    expect(stdout).toContain(`merge base with origin/main ${git('rev-parse', 'HEAD').slice(0, 9)}`)
+    expect(stdout).not.toContain('M change.ts')
+    expect(stdout).toMatch(/^local main is 1 commit\(s\) behind origin\/main; .*origin\/main$/m)
+
+    const overridden = await verify(['--only', 'test', '--dry-run', '--base', 'main'])
+    expect(overridden.stdout).toContain('M change.ts')
+  }, 20_000)
+
   it('prints only its own lines and a failing command\'s tail when output is not a terminal, and --wait replays them', async () => {
     const failure = await verifyFails(['--only', 'test'], 'fail')
     expect(failure.code).toBe(1)

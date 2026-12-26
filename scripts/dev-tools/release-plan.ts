@@ -31,7 +31,7 @@ export interface ReleaseStep {
 
 /**
  * Whole-repository checks that run before anything is built, on whatever commit is released. `pnpm verify --gate`
- * checks only the diff against main, which is empty on main itself, so release runs the full checks instead.
+ * checks only the diff against origin/main, which a released main matches, so release runs the full checks instead.
  * On Linux the smoke runs inside a `pnpm qa:display` session, so its app window stays off the user's desktop.
  */
 export function releaseChecks(platform: NodeJS.Platform): ReleaseStep[] {

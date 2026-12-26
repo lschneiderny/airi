@@ -59,15 +59,17 @@ Use `AIRI_DEV_QUIET=1 pnpm dev` (or another `dev:*` command routed through `scri
 
 ```bash
 pnpm verify                      # changes since each step's last passing tree
-pnpm verify --gate               # full branch against the merge base with main (upstream syncs)
+pnpm verify --gate               # full branch against the merge base with origin/main (upstream syncs)
 pnpm verify --only lint,test     # some steps
-pnpm verify --base origin/main   # another base
+pnpm verify --base <ref>         # another base, such as the branch a stacked branch starts from
 pnpm verify --dry-run            # print the plan and commands
 pnpm verify --detach             # run in the background and print the run id
 pnpm verify --wait [<run id>]    # block until a run ends and print its report
 pnpm verify --stats              # summarize recorded step outcomes
 pnpm verify --stats --since 2d --json
 ```
+
+Verify compares with the merge base of `HEAD` and `origin/main`, or local `main` in a clone without `origin/main`. `--base <ref>` selects another ref. Verify does not fetch, so run `git fetch origin` first when `origin/main` may be old. When local `main` is behind `origin/main`, verify prints one line with the number of commits and the base it used.
 
 The steps, in the order they run:
 
@@ -93,7 +95,7 @@ A failed command stops the remaining commands in that step.
 
 Each step prints its scope. Plain verify uses that step's last passing tree on the current branch, including committed, staged, unstaged, and untracked changes since that tree. A commit without verification does not advance the baseline. Comparing working-tree snapshots also avoids repeatedly checking unchanged untracked files.
 
-The per-branch record lives at `<git common dir>/airi-verify/last/<encoded-branch>.json`, with slashes percent-encoded. It holds the merge base and a `{ tree, head, recordedAt }` entry per step. A missing or malformed record, missing step entry, changed merge base, or pruned tree falls back to the full branch scope and prints why. Detached HEAD always uses branch scope and never reads or writes a last-pass record. `--base` selects the ref used to compute the merge base.
+The per-branch record lives at `<git common dir>/airi-verify/last/<encoded-branch>.json`, with slashes percent-encoded. It holds the merge base and a `{ tree, head, recordedAt }` entry per step. A missing or malformed record, missing step entry, changed merge base, or pruned tree falls back to the full branch scope and prints why. Detached HEAD always uses branch scope and never reads or writes a last-pass record.
 
 After a pass, only that step's entry advances. Skipped and failed steps leave their entries unchanged. A pass against a different merge base starts a new record so old entries cannot narrow the other steps. Dry runs never write records. Files must remain unchanged during the step before the last-pass record is written.
 
@@ -194,7 +196,7 @@ Before it builds, the command refuses to continue unless:
 - `gh` is signed in;
 - no published release has this tag, and an existing draft targets the same commit as `HEAD`.
 
-It then checks the whole repository, not only a diff: `pnpm lint`, `pnpm typecheck`, `pnpm test:run`, `pnpm test:root`, and a clean-start smoke (through `pnpm qa:display run --` on Linux). `pnpm verify --gate` would check nothing here, because a release builds `main` and the gate compares against `main`. Then it runs the Godot export into `engines/stage-tamagotchi-godot/out/<linux|mac>`, the app build, the [bundle check](#pnpm-checkbundle) on that build, and electron-builder with `AIRI_REQUIRE_GODOT_STAGE=true`. Any failed step stops the release before upload. The first platform creates the draft; the second adds its files to it. `--dry-run` stops after the preflight checks above and runs nothing else.
+It then checks the whole repository, not only a diff: `pnpm lint`, `pnpm typecheck`, `pnpm test:run`, `pnpm test:root`, and a clean-start smoke (through `pnpm qa:display run --` on Linux). `pnpm verify --gate` would check nothing here, because a release builds a `main` that matches `origin/main`, and the gate compares against `origin/main`. Then it runs the Godot export into `engines/stage-tamagotchi-godot/out/<linux|mac>`, the app build, the [bundle check](#pnpm-checkbundle) on that build, and electron-builder with `AIRI_REQUIRE_GODOT_STAGE=true`. Any failed step stops the release before upload. The first platform creates the draft; the second adds its files to it. `--dry-run` stops after the preflight checks above and runs nothing else.
 
 The smoke starts the development build, not the installer. Before you publish the draft, install each installer on a real display and start it:
 

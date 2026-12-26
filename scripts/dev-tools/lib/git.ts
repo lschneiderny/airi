@@ -16,6 +16,25 @@ export function isAncestor(root: string, commit: string, ref = 'HEAD'): boolean 
   return spawnSync('git', ['merge-base', '--is-ancestor', commit, ref], { cwd: root }).status === 0
 }
 
+function refExists(root: string, ref: string): boolean {
+  return spawnSync('git', ['show-ref', '--verify', '--quiet', ref], { cwd: root }).status === 0
+}
+
+/**
+ * The ref a branch is compared with when the caller names none: `origin/main` when this clone has it, otherwise local
+ * `main`. Local `main` can lag far behind what landed. Nothing is fetched.
+ */
+export function defaultBaseRef(root: string): 'origin/main' | 'main' {
+  return refExists(root, 'refs/remotes/origin/main') ? 'origin/main' : 'main'
+}
+
+/** How many commits of `origin/main` local `main` lacks. Zero when either ref does not exist. */
+export function localMainLag(root: string): number {
+  if (!refExists(root, 'refs/heads/main') || !refExists(root, 'refs/remotes/origin/main'))
+    return 0
+  return Number(git(root, ['rev-list', '--count', 'refs/heads/main..refs/remotes/origin/main']))
+}
+
 export function repoRoot(cwd: string): string {
   return resolve(git(cwd, ['rev-parse', '--show-toplevel']))
 }
