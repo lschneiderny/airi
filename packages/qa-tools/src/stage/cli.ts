@@ -210,10 +210,10 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
         throw new UsageError('handoff needs --model <MMD or .vrm model>')
       if (!values.out)
         throw new UsageError('--out is required')
+      const out = resolve(context.cwd, values.out)
       const limitSeconds = positiveInteger('seconds', values.seconds, 120)
       const signal = context.signal ?? new AbortController().signal
-      const { record, runDir, teardownOk } = await runHandOff({ repoRoot: context.repoRoot, model: resolve(context.cwd, values.model), limitSeconds, signal })
-      writeJson(resolve(context.cwd, values.out), record)
+      const { record, runDir, teardownOk } = await runHandOff({ repoRoot: context.repoRoot, model: resolve(context.cwd, values.model), limitSeconds, signal, log, onRecord: record => writeJson(out, record) })
       console.info(JSON.stringify({ runDir, refusal: record.refusal, timedOut: record.timedOut, samples: record.perFrameSeries.rows.length, from: record.from, goals: record.goals, final: record.final }))
       if (record.refusal)
         log(`qa-tools stage: ${record.refusal}`)
