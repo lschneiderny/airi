@@ -326,8 +326,21 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
   }
   let teardownOk = false
   try {
-    writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`)
-    options.onRecord(record)
+    // Each write is attempted, so a full QA volume does not also lose the record the caller keeps elsewhere.
+    const failures: unknown[] = []
+    for (const write of [
+      () => writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`),
+      () => options.onRecord(record),
+    ]) {
+      try {
+        write()
+      }
+      catch (error) {
+        failures.push(error)
+      }
+    }
+    if (failures.length > 0)
+      throw failures[0]
   }
   finally {
     teardownOk = await tearDownStage(session, { repoRoot: options.repoRoot, selfPids, what: 'the hand-off', log: options.log, listProcesses: deps.listProcesses, deadline })

@@ -1,6 +1,6 @@
 import type { HandOffDeps, StageHandOffRecord } from './handoff'
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInThisContext } from 'node:vm'
@@ -160,6 +160,41 @@ describe('runHandOff', () => {
       expect(writtenAtTeardown?.given).toMatchObject({ kind: 'stage-handoff', refusal: 'fake launch failure' })
       expect(writtenAtTeardown?.file).toMatchObject({ kind: 'stage-handoff', refusal: 'fake launch failure' })
       expect(result.teardownOk).toBe(false)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('writes the --out record when the copy in the run folder fails, and throws that failure after the teardown', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qa-handoff-'))
+    try {
+      const run = createRun({ repoRoot: dir, tool: 'stage', label: 'handoff', readGitState: () => ({ gitSha: 'c0ffee', dirty: false }) })
+      // A folder in the copy's place fails its write.
+      mkdirSync(run.path('handoff.json'))
+      const steps: string[] = []
+      const deps: HandOffDeps = {
+        openSession: async () => ({
+          run,
+          app: undefined,
+          tracked: [],
+          profileDir: run.profileDir,
+          start: async () => { throw new Error('fake launch failure') },
+          importModel: async () => ({ modelId: 'imported' }),
+          whileRunning: async (_step, work) => await work,
+          bounded: async work => await work,
+          teardown: async () => {
+            steps.push('teardown')
+            throw new Error('fake teardown failure')
+          },
+        }),
+        listProcesses: async () => [],
+        sleep: async () => {},
+      }
+
+      await expect(runHandOff({ repoRoot: dir, model: '/home/user/avatar.vrm', limitSeconds: 1, signal: new AbortController().signal, log: () => {}, onRecord: record => steps.push(`record: ${record.refusal}`) }, deps)).rejects.toThrow('EISDIR')
+
+      expect(steps).toEqual(['record: fake launch failure', 'teardown'])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
