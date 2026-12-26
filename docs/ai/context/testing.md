@@ -21,6 +21,7 @@ runs.
 | Recorded motion scan (`scripts/dev-tools/recorded-motion.test.ts`) | `pnpm verify`, when a package's code, a body-motion package, the motion library, a package manifest, or a motion file changes | The shipped app depends on neither lab-tools nor qa-tools and imports neither by path, holds no `.vmd`, `.vpd`, `.bvh`, or `.vrma` file, every motion library file is listed in the library manifest with an unchanged content identity and original or verified redistributable provenance, and no body-motion source (`motion-driver-*`, `motion-library`, `stage-ui-mmd`, `stage-ui-three`) outside the approved library files holds a long numeric table. | A take fetched at run time or encoded as neither numbers nor a motion file; long tables outside the body-motion packages; Live2D motions that upstream ships; whether a provenance claim is true. |
 | Rendered smoke (`pnpm qa:smoke`) | `pnpm release` runs it before each release; run it by hand when app runtime code changed and you need it sooner | The app starts from a fresh profile with no renderer or main-process error in any window. | Chat, speech, or motion behavior. |
 | Rendered sessions (`pnpm qa:app`, the `airi-qa` MCP server) | A visible change to motion, expression, or speech | A real chat turn in the running app, with events and screenshots that show the change works. Use a Live2D or MMD model that matches the change. | Whether the motion looks natural; that is [motion review](#motion-review)'s job. |
+| Web host bench (`pnpm -F @proj-airi/stage-web-host bench run`) | A change to `apps/stage-web-host`, with `--headless` on this machine and with `--client` on each device that must show the change | The page loads the model and draws it on that page: frame rate, core time per update, the errors the page caught, and the drawn frame | Speed on a phone, unless the run is on the phone. Speed in Safari, unless the page is secure. Sound, and anything a person must hear or say. |
 
 On Linux, start `qa:smoke`, `qa:app`, `qa:bench`, `qa:bench-matched`, and every other command
 that opens app windows through `pnpm qa:display run --`. On macOS, the same
@@ -71,6 +72,9 @@ Windows, sway, and X11 code stays in the repository and is not removed, but
 it is planned, not checked: no check above runs there, and a change does not
 need evidence from them.
 
+The web host is checked on one iPhone in Safari, through the bench. Its headless
+run uses Chromium on Linux, which does not show a Safari fault.
+
 ## Checks by change type
 
 `pnpm verify` lists the rows below that it can detect from changed paths, under
@@ -89,6 +93,7 @@ are listed only here.
 | Natural or Live2D motion | `pnpm qa:test:model`; set `AIRI_QA_RIG_FORBOOTH` in `.env.qa` so it runs the rig test. Naturalness goes to [motion review](#motion-review). |
 | MMD body motion (`motion-driver-humanoid` performance or locomotion, `stage-ui-mmd` body) | `pnpm qa:test:model` and `pnpm qa:motion3d affected`; keep `AIRI_QA_MMD_MODEL` set in `.env.qa` so it runs the MMD model tests. Unless it prints NOT AFFECTED, run each affected scenario with `pnpm qa:motion3d run`; for every scenario the change must not move, run it at the base and the tip and require `pnpm qa:motion3d diff` to print `IDENTICAL`. To measure quality, score the runs with `lab:motion3d gate` or a topic report; these are motion scores, which inform tuning and do not gate. `pnpm verify` also runs the headless work budget (`src/composables/mmd/work-budget.test.ts` in stage-ui-mmd), which counts frame-pipeline work, not time. To raise a limit, re-measure, then give the entry and the commit body a reason, as the [stage-ui-mmd README](../../../packages/stage-ui-mmd/README.md#headless-work-budget) says. Naturalness goes to [motion review](#motion-review). |
 | A `lab:motion3d` report rule (`packages/lab-tools/src/t2-3d/reports`) | Labelled cases in a `lab:motion3d inject` labels file, sealed before any scoring, including injected faults that must fail the changed line; the report's version bump in its own commit; every other line of the report unchanged on the identity runs, read from `--json` verdicts or a `lab:motion3d matrix` receipt. |
+| The web host (`apps/stage-web-host`) | `pnpm verify`, then a headless bench run. A change to loading, drawing, or speed also needs a bench run on the phone, with its summary in the pull request. See the [web host README](../../../apps/stage-web-host/README.md#the-bench). |
 | Documentation only | `pnpm verify`, which lints the files and skips typecheck and tests for Markdown. A doc in `docs/ai/context/` still runs its guard test. |
 | Performance-sensitive runtime change (frame loop, stage rendering, host CPU sampling, perf recording) | `pnpm verify`. Before the first edit, run `pnpm perf:cost profile` for the starting profile. After the final rebase, run `pnpm perf:cost check` and paste its report into the PR body; when it says `off`, reduce the cost or add an `Accepted cost: <reason>` line. `pnpm evidence status` checks both. The [cost check section](../../../packages/qa-tools/README.md#cost-check) describes the runs and the verdict. Start a cost check or a bench only when no other CPU-sensitive check is running. The nightly perf tracker and `pnpm perf status` still report findings on benchmarked commits, as the [perf reports section](../../../packages/qa-tools/README.md#perf-reports) says. |
 
@@ -158,6 +163,8 @@ smoke, app sessions, rig runners, evidence, and CLI mechanics. For perf
 recording, `pnpm perf`, and `qa:bench`, use the
 [perf reports section](../../../packages/qa-tools/README.md#perf-reports) and
 the [usage performance recording ADR](../adr/2026-11-14-usage-performance-recording.md).
+The bench of the web host is in the
+[web host README](../../../apps/stage-web-host/README.md#the-bench).
 Motion, screenshot, and browser procedures live in the
 [motion QA skill](../../../.agents/skills/motion-qa/SKILL.md),
 [Vishot skill](../../../.agents/skills/use-vishot/SKILL.md), and

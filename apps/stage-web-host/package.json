@@ -1,0 +1,35 @@
+{
+  "name": "@proj-airi/stage-web-host",
+  "type": "module",
+  "private": true,
+  "description": "The web host: the character in a phone browser",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host",
+    "bench": "node --import tsx bench/cli.ts",
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@moeru/std": "catalog:",
+    "@proj-airi/stage-shared": "workspace:^",
+    "@proj-airi/stage-ui-live2d": "workspace:^",
+    "pinia": "catalog:",
+    "valibot": "catalog:",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@proj-airi/unplugin-fetch": "catalog:",
+    "@proj-airi/unplugin-live2d-sdk": "catalog:",
+    "@types/node": "catalog:",
+    "@unocss/reset": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "playwright": "catalog:",
+    "tsx": "catalog:",
+    "unocss": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:vitest",
+    "vue-tsc": "catalog:"
+  }
+}

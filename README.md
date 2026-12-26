@@ -22,6 +22,7 @@ The design records for these features are in [`docs/ai/adr/`](./docs/ai/adr/).
 | App | Path | Status in this fork |
 | --- | --- | --- |
 | Desktop (Stage Tamagotchi, Electron) | [`apps/stage-tamagotchi`](./apps/stage-tamagotchi) | Main target |
+| Web host | [`apps/stage-web-host`](./apps/stage-web-host) | The character in a phone browser. It holds a test page only so far; see the [web host ADR](./docs/ai/adr/2026-12-24-web-host-and-demo-mode.md) |
 | Web (Stage Web) | apps/stage-web | Retired on 2026-11-16; see [Support scope](#support-scope) |
 
 ## Platform support
@@ -39,7 +40,7 @@ Wayland and XWayland.
 
 ## Support scope
 
-The fork targets one app: the Electron desktop app, on the platforms listed under [Platform support](#platform-support). Every workspace project falls into one of three groups. A project is retired only when it is an easy drop; otherwise it is kept (owner ruling 2026-11-16).
+The fork targets the Electron desktop app, on the platforms listed under [Platform support](#platform-support). The web host is a second, smaller app for one phone. Every workspace project falls into one of three groups. A project is retired only when it is an easy drop; otherwise it is kept (owner ruling 2026-11-16).
 
 ### Supported
 
@@ -49,6 +50,7 @@ Fork features land here, and bugs here are fixed.
 | --- | --- | --- |
 | `apps/stage-tamagotchi` | Supported | The desktop app |
 | `apps/motion-review` | Supported | The motion review site, a development tool that plays a scene for a judge |
+| `apps/stage-web-host` | Supported | The web host, checked by hand on one iPhone in Safari |
 | `engines/stage-tamagotchi-godot` | Supported | The VRM stage |
 | `integrations/minecraft` | Supported | The Minecraft bot, module, and situation sensor |
 | `plugins/airi-plugin-web-extension` | Supported | Presence browser activity |
