@@ -107,6 +107,8 @@ See the [dev-tools README's verify section](../../../scripts/dev-tools/README.md
 for scope selection, last-pass records, and command behavior, and its
 [`pnpm test:run` section](../../../scripts/dev-tools/README.md#pnpm-testrun)
 for what Turbo caches. If a step fails, fix the cause and rerun it.
+The test step reports every failing package in one run, and a rerun skips the
+packages that passed and that the fix cannot reach.
 
 When its output is not a terminal, verify prints its own lines and the tail
 of a failed command, and writes everything else to a run log. A full run

@@ -1,6 +1,6 @@
 import type { GatedRun } from './lib/gated-tests'
 import type { VerifyRun } from './verify-history'
-import type { GateNeed, GateQaOutcome, VerifyArgs, VerifyStep } from './verify-plan'
+import type { GateNeed, GateQaOutcome, LastVerifyPass, VerifiedTree, VerifyArgs, VerifyStep } from './verify-plan'
 
 import process from 'node:process'
 
@@ -19,7 +19,7 @@ import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './l
 import { changedFiles, defaultBaseRef, git, gitCommonDir, localMainLag, repoRoot, workingTreeHash } from './lib/git'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
-import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
+import { advanceLastPass, advanceTestLabel, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, passedTestLabels, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
 
 interface Command {
@@ -32,6 +32,8 @@ interface Command {
   /** The package directory the command runs in, relative to the root. Without it, the command runs in the root. */
   packagePath?: string
   env?: Record<string, string>
+  /** Runs related tests, so verify records its label's pass and skips the label while that pass holds. */
+  relatedTests?: boolean
 }
 
 /** Lines of a failed command's output that verify prints when its output is not a terminal. */
@@ -181,6 +183,7 @@ function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof pla
   const rootRelated: Command[] = chunks.map(files => ({
     label: 'tests related to changes (root projects)',
     args: node('node_modules/vitest/vitest.mjs', ['related', '--run', '--passWithNoTests', '--config', 'vitest.config.ts', ...files]),
+    relatedTests: true,
   }))
   // One Vitest process per package, in the package's own directory and config, one after the other.
   const packageRelated: Command[] = testedPackagePaths.flatMap((packagePath) => {
@@ -193,6 +196,7 @@ function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof pla
       args: node('node_modules/vitest/vitest.mjs', [...command.args, ...files]),
       packagePath,
       env: command.env,
+      relatedTests: true,
     }))
   })
   return [rebuild, forceStale, ...rootRelated, ...packageRelated]
@@ -321,17 +325,36 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
   const head = git(root, ['rev-parse', 'HEAD'])
   const context = { branch, mergeBase: base, gate: args.gate }
   const record = branch && !args.gate ? readLastPass(cacheDir, branch) : null
-  const recordStep = (step: VerifyStep) => {
+  const recordPass = (advance: (record: LastVerifyPass | null, entry: VerifiedTree) => LastVerifyPass | null) => {
     if (!branch)
       return
     // Reread so a completed step never replaces another step's newer record with the startup copy.
-    const next = advanceLastPass(readLastPass(cacheDir, branch), context, {
-      step,
-      status: 'passed',
-      entry: { tree, head, recordedAt: new Date().toISOString() },
-    })
+    const next = advance(readLastPass(cacheDir, branch), { tree, head, recordedAt: new Date().toISOString() })
     if (next)
       writeLastPass(cacheDir, branch, next)
+  }
+  const treeExists = (candidate: string) => {
+    try {
+      git(root, ['cat-file', '-e', `${candidate}^{tree}`])
+      return true
+    }
+    catch {
+      return false
+    }
+  }
+  const planStep = (step: VerifyStep, scopeBase: string) => {
+    const changed = changedFiles(root, scopeBase, tree)
+    const plan = planVerify(changed, workspaces.paths, workspaces.rootDependencyPaths, packagePath => packageSources(root, packagePath))
+    const affected = step === 'test' ? withDependents(root, plan.testPackagePaths) : []
+    const commands = commandsFor(step, root, plan, affected, workspaces.paths, { base: scopeBase, tree, identityOnly: isUpstreamSyncBranch(branch) })
+    return { changed, affected, commands }
+  }
+  /** The labels the test step would run for the changes since `since`, or `null` when Git pruned that tree. */
+  const testLabelsSince = (since: string) => {
+    if (!treeExists(since))
+      return null
+    const { commands } = planStep('test', since)
+    return new Set(typeof commands === 'string' ? [] : commands.map(item => item.label))
   }
   // Windows spells the variable `Path`; a second `PATH` key would hide the system directories.
   const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'
@@ -372,19 +395,9 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       continue
     }
     const entry = record?.steps[step]
-    let treeExists = false
-    if (entry && record?.mergeBase === base) {
-      try {
-        git(root, ['cat-file', '-e', `${entry.tree}^{tree}`])
-        treeExists = true
-      }
-      catch {
-        // Pruned objects invalidate the incremental baseline; selectVerifyScope explains the fallback.
-      }
-    }
-    const scope = selectVerifyScope(context, { record, step, treeExists })
+    const scope = selectVerifyScope(context, { record, step, treeExists: entry !== undefined && treeExists(entry.tree) })
     out.say(`[${step}] scope: ${scope.mode === 'incremental' ? `incremental from ${scope.base} (${scope.reason})` : `branch (${scope.reason})`}`)
-    const changed = changedFiles(root, scope.base, tree)
+    const { changed, affected, commands } = planStep(step, scope.base)
     const history: Pick<VerifyRun, 'scopeBase' | 'mode' | 'commands' | 'files'> = {
       scopeBase: scope.base,
       mode: scope.mode,
@@ -396,21 +409,21 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       for (const file of changed)
         out.say(`  ${file.deleted ? 'D' : 'M'} ${file.path}`)
     }
-    const plan = planVerify(changed, workspaces.paths, workspaces.rootDependencyPaths, packagePath => packageSources(root, packagePath))
-    const affected = step === 'test' ? withDependents(root, plan.testPackagePaths) : []
-    const commands = commandsFor(step, root, plan, affected, workspaces.paths, { base: scope.base, tree, identityOnly: isUpstreamSyncBranch(branch) })
     if (typeof commands === 'string') {
       finish({ step, status: 'skipped', detail: commands, durationMs: 0 }, history)
       continue
     }
     if (step === 'test')
       gatedTestNotice = gatedNotice(listGatedTestFiles(root), affected, changed.map(file => file.path), process.env)
+    const passedLabels = passedTestLabels(commands.filter(item => item.relatedTests).map(item => item.label), context, record, testLabelsSince)
+    const pending = commands.filter(item => !passedLabels.has(item.label))
+    const skippedNote = passedLabels.size ? `; already passed, not run again: ${[...passedLabels].join('; ')}` : ''
     if (args.dryRun) {
-      for (const item of commands) {
+      for (const item of pending) {
         const line = typeof item.args === 'function' ? '(decided after the commands before it)' : `node ${[relative(root, item.args[0]), ...item.args.slice(1)].join(' ')}`
         out.say(`[${step}] ${item.label}\n  ${item.packagePath ? `(in ${item.packagePath}) ` : ''}${line}`)
       }
-      finish({ step, status: 'skipped', detail: 'dry run', durationMs: 0 }, history)
+      finish({ step, status: 'skipped', detail: `dry run${skippedNote}`, durationMs: 0 }, history)
       continue
     }
     const started = Date.now()
@@ -418,8 +431,12 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     const executed: string[][] = []
     const execution = { ...history, commands: executed }
     let stepOutput = ''
+    // Labels with a command that failed or ran while the tree differed from the one this run checks.
+    const unprovenLabels = new Set<string>()
+    let rebuildFailed = false
+    let treeBefore = tree
     try {
-      for (const item of commands) {
+      for (const [index, item] of pending.entries()) {
         const args = typeof item.args === 'function' ? item.args() : item.args
         if (!args) {
           out.detail(`\n[${step}] ${item.label}: none`)
@@ -435,6 +452,21 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
           if (step !== 'test')
             break
         }
+        if (step !== 'test')
+          continue
+        const treeAfter = workingTreeHash(root)
+        if (exitCode !== 0 || treeBefore !== tree || treeAfter !== tree)
+          unprovenLabels.add(item.label)
+        treeBefore = treeAfter
+        if (!item.relatedTests) {
+          // Tests that follow a failed rebuild may import stale output, so their pass proves nothing.
+          rebuildFailed ||= exitCode !== 0
+          continue
+        }
+        // Recorded at once, so a run that is stopped later keeps the pass.
+        const labelDone = pending.slice(index + 1).every(later => later.label !== item.label)
+        if (labelDone && !rebuildFailed && !unprovenLabels.has(item.label))
+          recordPass((last, entry) => advanceTestLabel(last, context, item.label, entry))
       }
     }
     catch (error) {
@@ -443,7 +475,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     }
     const durationMs = Date.now() - started
     if (failures.length) {
-      finish({ step, status: 'failed', detail: failures.join('; '), durationMs }, execution)
+      finish({ step, status: 'failed', detail: `${failures.join('; ')}${skippedNote}`, durationMs }, execution)
       if (step === 'lint') {
         lintFailed = true
         if (lintAllFixable(stepOutput))
@@ -451,12 +483,12 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       }
       continue
     }
-    const labels = commands.length > 3 ? `${commands.length} commands` : commands.map(item => item.label).join('; ')
+    const labels = `${pending.length > 3 ? `${pending.length} commands` : pending.map(item => item.label).join('; ')}${skippedNote}`
     if (workingTreeHash(root) !== tree) {
       finish({ step, status: 'passed', detail: `${labels} (not recorded: files changed during the step)`, durationMs }, execution)
       continue
     }
-    recordStep(step)
+    recordPass((last, entry) => advanceLastPass(last, context, { step, status: 'passed', entry }))
     finish({ step, status: 'passed', detail: labels, durationMs }, execution)
   }
 

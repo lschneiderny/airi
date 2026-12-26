@@ -54,9 +54,9 @@ describe('verify step execution', () => {
         flag: process.env.FIXTURE_FLAG ?? null,
       }) + '\\n')
       const [action, failing] = (process.env.VERIFY_FIXTURE_ACTION ?? '').split(' ')
-      // 'fail' fails every command; 'fail <text>' fails the related tests whose directory or files hold the text.
-      const related = process.argv.includes('related') ? \`[\${relative(fixtureRoot, process.cwd())}] \${process.argv.join(' ')}\` : ''
-      if (action === 'fail' && (!failing || failing.split(',').some(text => related.includes(text)))) {
+      // 'fail' fails every command; 'fail <text>' fails the build ('build') or the related tests whose directory or files hold the text.
+      const subject = process.argv.includes('related') ? \`[\${relative(fixtureRoot, process.cwd())}] \${process.argv.join(' ')}\` : 'build'
+      if (action === 'fail' && (!failing || failing.split(',').some(text => subject.includes(text)))) {
         console.log('All tests passed')
         process.exit(1)
       }
@@ -122,6 +122,73 @@ describe('verify step execution', () => {
     expect(summary).toContain('tests related to changes (pkg) exited 1')
     expect(summary).not.toContain('(app)')
   }, 20_000)
+
+  describe('test labels that already passed', () => {
+    const rootLabel = 'tests related to changes (root projects)'
+    const pkgLabel = 'tests related to changes (pkg)'
+    const appLabel = 'tests related to changes (app)'
+
+    /** The commands of one verify run, as the directories of its related tests; the build is checked and left out. */
+    async function relatedDirectories(started: Promise<unknown>): Promise<string[]> {
+      rmSync(join(root, 'receipts.jsonl'), { force: true })
+      await started
+      const [build, ...related] = receipts()
+      expect(build.command).toBe('build')
+      return related.map(({ directory }) => directory)
+    }
+
+    function recordedLabels(): string[] {
+      return Object.keys(readLastPass(join(root, '.git/airi-verify'), syncBranch)?.testLabels ?? {})
+    }
+
+    it('skips them in a rerun and names them in the summary', async () => {
+      addDependent()
+      await verifyFails(['--only', 'test'], 'fail [pkg]')
+      expect(recordedLabels()).toEqual([rootLabel, appLabel])
+
+      const planned = await verify(['--only', 'test', '--dry-run'])
+      expect(planned.stdout).not.toContain('(in app)')
+
+      const rerun = verify(['--only', 'test'])
+      expect(await relatedDirectories(rerun)).toEqual(['pkg'])
+      const summary = /verify summary\n(.*)/.exec((await rerun).stdout)?.[1]
+      expect(summary).toContain('passed')
+      expect(summary).toContain(`already passed, not run again: ${rootLabel}; ${appLabel}`)
+      expect(readLastPass(join(root, '.git/airi-verify'), syncBranch)?.steps.test).toBeDefined()
+    }, 20_000)
+
+    it('reruns a changed package and its dependents, and still skips a package the change cannot reach', async () => {
+      addDependent()
+      await verifyFails(['--only', 'test'], 'fail []')
+      expect(recordedLabels()).toEqual([pkgLabel, appLabel])
+
+      writeFileSync(join(root, 'app/main.ts'), 'export const app = false\n')
+      expect(await relatedDirectories(verifyFails(['--only', 'test'], 'fail []'))).toEqual(['', 'app'])
+
+      writeFileSync(join(root, 'pkg/change.ts'), 'export const changed = false\n')
+      expect(await relatedDirectories(verify(['--only', 'test']))).toEqual(['', 'pkg', 'app'])
+    }, 20_000)
+
+    it('does not record a label when one of its commands failed, and runs all of them again', async () => {
+      // Enough path length to split the file list into two commands per label.
+      for (let index = 0; index < 1_700; index++)
+        writeFileSync(join(root, `${String(index).padStart(4, '0')}${'x'.repeat(230)}.ts`), '')
+      expect(await relatedDirectories(verifyFails(['--only', 'test'], 'fail /0000x'))).toEqual(['', '', 'pkg', 'pkg'])
+      expect(recordedLabels()).toEqual([])
+      expect(await relatedDirectories(verify(['--only', 'test']))).toEqual(['', '', 'pkg', 'pkg'])
+    }, 40_000)
+
+    it('does not record a label that ran after a failed rebuild', async () => {
+      await verifyFails(['--only', 'test'], 'fail build')
+      expect(recordedLabels()).toEqual([])
+    }, 20_000)
+
+    it('runs everything at the gate', async () => {
+      await verifyFails(['--only', 'test'], 'fail [pkg]')
+      expect(recordedLabels()).toEqual([rootLabel])
+      expect(await relatedDirectories(verify(['--gate', '--only', 'test']))).toEqual(['', 'pkg'])
+    }, 20_000)
+  })
 
   it('force-rebuilds a package whose dist is older than its src after the build, before the related tests', async () => {
     mkdirSync(join(root, 'packages/lib/src'), { recursive: true })
