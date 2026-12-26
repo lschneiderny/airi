@@ -82,8 +82,8 @@ export function advanceTestLabel(record: LastVerifyPass | null, context: VerifyC
 
 /**
  * The labels, of the planned `labels`, whose recorded pass still holds: no change since the recorded tree reaches the
- * label. `labelsSince` plans the test step for the changes since a tree and returns its labels, or `null` when Git no
- * longer has the tree.
+ * label. `labelsSince` plans the test step for the changes since a tree and returns its labels, or `null` when no pass on
+ * that tree holds: Git no longer has it, or a dependency or tooling file changed.
  */
 export function passedTestLabels(labels: readonly string[], context: VerifyContext, record: LastVerifyPass | null, labelsSince: (tree: string) => ReadonlySet<string> | null): Set<string> {
   const passed = new Set<string>()
@@ -275,7 +275,7 @@ const codeFile = /\.(?:[cm]?[jt]sx?|vue)$/
 /** Data that tests import, such as fixtures, gate bands, and locales. `vitest related` finds the tests that import it. */
 const testDataFile = /\.(?:json5?|jsonc|ya?ml)$/
 /** Manifests and compiler configs that no test imports; a change to one alone would only start browsers to find nothing. */
-const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/
+export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/
 /**
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads.

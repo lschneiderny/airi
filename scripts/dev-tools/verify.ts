@@ -19,7 +19,7 @@ import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './l
 import { changedFiles, defaultBaseRef, git, gitCommonDir, localMainLag, repoRoot, workingTreeHash } from './lib/git'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
-import { advanceLastPass, advanceTestLabel, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, passedTestLabels, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
+import { advanceLastPass, advanceTestLabel, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, passedTestLabels, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, toolingFile, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
 
 interface Command {
@@ -349,11 +349,16 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     const commands = commandsFor(step, root, plan, affected, workspaces.paths, { base: scopeBase, tree, identityOnly: isUpstreamSyncBranch(branch) })
     return { changed, affected, commands }
   }
-  /** The labels the test step would run for the changes since `since`, or `null` when Git pruned that tree. */
+  /**
+   * The labels the test step would run for the changes since `since`, or `null` when Git pruned that tree or a manifest,
+   * lockfile or other tooling file changed: the plan selects no tests for those, yet they can break any label.
+   */
   const testLabelsSince = (since: string) => {
     if (!treeExists(since))
       return null
-    const { commands } = planStep('test', since)
+    const { changed, commands } = planStep('test', since)
+    if (changed.some(file => toolingFile.test(file.path)))
+      return null
     return new Set(typeof commands === 'string' ? [] : commands.map(item => item.label))
   }
   // Windows spells the variable `Path`; a second `PATH` key would hide the system directories.
