@@ -1,8 +1,11 @@
 import type { HostLoad, HostQuietResult } from '../host-quiet/wait'
 import type { StageGateId, StageMode, StageScenario } from './gates'
 import type { StageMeasureDeps } from './measure'
+import type { StagePairsRecord } from './pairs-record'
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import process from 'node:process'
+
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -56,6 +59,27 @@ function positiveInteger(name: string, value: string | undefined, fallback: numb
 function writeJson(path: string, value: unknown) {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, `${JSON.stringify(value, null, 1)}\n`)
+}
+
+/**
+ * Writes a collection's record through a temporary file beside it, so a write that fails, as on a full disk, leaves the
+ * record of the earlier runs readable.
+ */
+function writeCheckpoint(path: string, record: StagePairsRecord) {
+  const temporary = `${path}.${process.pid}.tmp`
+  try {
+    writeJson(temporary, record)
+    renameSync(temporary, path)
+  }
+  catch (error) {
+    try {
+      rmSync(temporary, { force: true })
+    }
+    catch {
+      // The write error says more than a temporary file that stays.
+    }
+    throw error
+  }
 }
 
 /** Reads the gate ids of every `--require`, each a comma-separated list. */
@@ -278,7 +302,7 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
         attempts,
         selfPids: context.selfPids,
         log,
-        onRun: partial => writeJson(out, partial),
+        onRun: partial => writeCheckpoint(out, partial),
         signal: context.signal,
       }, context.measureDeps)
       const missing = missingRuns(record).length

@@ -6,7 +6,7 @@ import process from 'node:process'
 
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -252,6 +252,23 @@ describe('qa:stage measure --pairs records', () => {
     expect(await measure('--resume')).toBe(1)
     expect(await measure('--resume', '--seconds', '5')).toBe(2)
     expect(output.stderr()).toContain('seconds was 60, now 5')
+  })
+
+  it('leaves the earlier record as it was when a checkpoint cannot be written', async () => {
+    captureOutput()
+    expect(await measure()).toBe(1)
+    const earlier = readFileSync(join(dir, 'pairs.json'), 'utf8')
+
+    // The folder takes no new file, and the record itself stays writable.
+    chmodSync(dir, 0o555)
+    try {
+      expect(await measure('--resume')).toBe(1)
+    }
+    finally {
+      chmodSync(dir, 0o755)
+    }
+
+    expect(readFileSync(join(dir, 'pairs.json'), 'utf8')).toBe(earlier)
   })
 })
 
