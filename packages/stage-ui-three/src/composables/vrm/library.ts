@@ -40,7 +40,9 @@ export function vrmToLibrary(vrm: VRMCore, point: Vector3, legLength: number): V
   return facingFlip(vrm) ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
 }
 
+const parentAt = new Vector3()
 const parentQuat = new Quaternion()
+const parentScale = new Vector3()
 const value = new Quaternion()
 
 /**
@@ -60,15 +62,22 @@ export function applyVRMLibraryPose(vrm: VRMCore, pose: RigPose): void {
   const scene = vrm.scene.getWorldQuaternion(new Quaternion())
   for (const bone of LIBRARY_BONES) {
     const node = vrm.humanoid.getNormalizedBoneNode(bone)
-    const rotation = pose.rotations[bone]
-    if (!node || !rotation)
+    if (!node)
       continue
-    value.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
-    if (node.parent)
-      node.parent.getWorldQuaternion(parentQuat)
-    else
-      parentQuat.identity()
-    node.quaternion.copy(parentQuat.invert().multiply(scene).multiply(value))
-    node.updateWorldMatrix(false, true)
+    const rotation = pose.rotations[bone]
+    if (rotation) {
+      value.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
+      // `LIBRARY_BONES` lists parents before children, so the parent's world matrix already holds this pose. This relies on
+      // three-vrm hanging the hips from the rig root and every other library bone directly from another library bone.
+      if (node.parent)
+        node.parent.matrixWorld.decompose(parentAt, parentQuat, parentScale)
+      else
+        parentQuat.identity()
+      node.quaternion.copy(parentQuat.invert().multiply(scene).multiply(value))
+    }
+    // A bone the pose leaves out keeps its turn, but its parent may have moved.
+    node.updateWorldMatrix(false, false)
   }
+  // The fingers, eyes and colliders that hang from the posed bones follow in one pass.
+  hips?.updateWorldMatrix(false, true)
 }

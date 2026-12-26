@@ -40,6 +40,46 @@ function sortedPercentile95(sorted: Float64Array) {
   return sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0
 }
 
+/** The order a typed-array sort gives `a` and `b`: ascending, -0 before +0 and NaN last. */
+function sortOrder(a: number, b: number): number {
+  if (Number.isNaN(a))
+    return Number.isNaN(b) ? 0 : 1
+  if (Number.isNaN(b))
+    return -1
+  if (a !== b)
+    return a < b ? -1 : 1
+  return Object.is(a, b) ? 0 : Object.is(a, -0) ? -1 : 1
+}
+
+/**
+ * Whether a sort of `samples[0, count)` puts `value` at `rank`: as many samples sort before it as `rank` or fewer, and more
+ * than `rank` sort before it or with it. A typed-array sort orders numbers ascending, -0 before +0 and NaN last, which
+ * `<` and `<=` give for any other value.
+ */
+function sortsAt(samples: Float64Array, count: number, value: number, rank: number): boolean {
+  let before = 0
+  let atOrBefore = 0
+  if (value !== 0 && !Number.isNaN(value)) {
+    for (let index = 0; index < count; index++) {
+      const sample = samples[index]
+      if (sample < value)
+        before++
+      if (sample <= value)
+        atOrBefore++
+    }
+  }
+  else {
+    for (let index = 0; index < count; index++) {
+      const order = sortOrder(samples[index], value)
+      if (order < 0)
+        before++
+      if (order <= 0)
+        atOrBefore++
+    }
+  }
+  return before <= rank && rank < atOrBefore
+}
+
 /** Stage ids a usage accumulator tracks; the pipeline times about 25. Ids seen after the table is full go untracked. */
 export const MMD_USAGE_STAGE_CAPACITY = 64
 /** About 30 s of frames at 60 fps. */
@@ -163,10 +203,10 @@ export class MMDFrameRing {
 
 /**
  * `usageIndex` is the stage's index in the usage totals, or -1 when it is untracked. `p95Ms` is the window's p95 since
- * the last write, or undefined until a read sorts it; every write clears it, also one that leaves `count` and `lastMs`
- * unchanged.
+ * the last write, or undefined until a read finds it; every write clears it, also one that leaves `count` and `lastMs`
+ * unchanged. `lastP95Ms` is the p95 the last read found, which writes keep, or undefined before the first read.
  */
-interface StageRing { samples: Float64Array, count: number, cursor: number, lastMs: number, usageIndex: number, p95Ms: number | undefined }
+interface StageRing { samples: Float64Array, count: number, cursor: number, lastMs: number, usageIndex: number, p95Ms: number | undefined, lastP95Ms: number | undefined }
 interface MeasuredStage { samples: number[], sumMs: number, maxMs: number, fullP95Ms?: number }
 
 /**
@@ -203,7 +243,7 @@ export class MMDFrameMetrics {
   recordStage(id: string, ms: number): void {
     let ring = this.stageSamples.get(id)
     if (!ring) {
-      ring = { samples: new Float64Array(ringSize), count: 0, cursor: 0, lastMs: 0, usageIndex: this.usage.stageIndex(id), p95Ms: undefined }
+      ring = { samples: new Float64Array(ringSize), count: 0, cursor: 0, lastMs: 0, usageIndex: this.usage.stageIndex(id), p95Ms: undefined, lastP95Ms: undefined }
       this.stageSamples.set(id, ring)
     }
     this.frameStageMs += ms
@@ -231,15 +271,25 @@ export class MMDFrameMetrics {
     }
   }
 
-  /** The p95 of a stage's rolling window, sorted in the shared scratch buffer on the first read after a write. */
+  /**
+   * The p95 of a stage's rolling window, found on the first read after a write. The writes since the last read usually
+   * leave the same value at the p95's rank, which one count over the window confirms; otherwise the window is sorted in
+   * the shared scratch buffer.
+   */
   private ringPercentile95(ring: StageRing | undefined) {
     if (!ring)
       return 0
     if (ring.p95Ms !== undefined)
       return ring.p95Ms
+    const last = ring.lastP95Ms
+    if (last !== undefined && sortsAt(ring.samples, ring.count, last, Math.max(0, Math.ceil(ring.count * 0.95) - 1))) {
+      ring.p95Ms = last
+      return last
+    }
     const window = this.scratch.subarray(0, ring.count)
     window.set(ring.samples.subarray(0, ring.count))
     ring.p95Ms = sortedPercentile95(window)
+    ring.lastP95Ms = ring.p95Ms
     return ring.p95Ms
   }
 

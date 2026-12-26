@@ -221,10 +221,11 @@ describe('mmd frame metrics rolling percentiles', () => {
       expect(metrics.measurement()?.stages ?? null).toEqual(oracle.stages())
     }
 
-    // Warm and wrapped rings before the first read: the first stage passes 600 samples twice over.
+    // Uneven, partly filled rings before the first read: the first stage gets 500 samples, and two MMD stages get none.
     for (let sample = 0; sample < 1500; sample++)
       record(stages[sample % 3 === 0 ? 0 : 1 + (sample % (stages.length - 1))], Math.round(random() * 400) / 100)
-    for (let step = 0; step < 30_000; step++) {
+    // Every ring wraps at least once and every read path is taken by step 6200; the rest is margin.
+    for (let step = 0; step < 12_000; step++) {
       const roll = random()
       if (roll < 0.70) {
         // Zero times, repeated values and ties keep count and the last value unchanged across many writes.
@@ -250,7 +251,7 @@ describe('mmd frame metrics rolling percentiles', () => {
       }
     }
     read()
-    expect(reads).toBeGreaterThan(4000)
+    expect(reads).toBeGreaterThan(1600)
   })
 
   it('reads a new p95 after a write that keeps the count and the last value', () => {
@@ -265,7 +266,7 @@ describe('mmd frame metrics rolling percentiles', () => {
     expect(metrics.timings()['vrm.travel']).toEqual({ lastMs: 1, p95Ms: 1 })
   })
 
-  it('sorts each written stage once per diagnostics publication and not again until the next write', () => {
+  it('sorts a written stage only when its p95 left its rank, and not again until the next write', () => {
     const metrics = new MMDFrameMetrics()
     metrics.startMeasurement()
     for (let frame = 0; frame < 700; frame++) {
@@ -284,10 +285,20 @@ describe('mmd frame metrics rolling percentiles', () => {
     metrics.measurement()
     expect(sort).not.toHaveBeenCalled()
 
+    // A write that leaves 1 at the p95's rank is confirmed by a count over the window.
     metrics.recordStage('vrm.travel', 1)
     metrics.timings()
     metrics.measurement()
+    expect(sort).not.toHaveBeenCalled()
+    expect(metrics.timings()['vrm.travel'].p95Ms).toBe(1)
+
+    // 31 slow samples fill the top 5%: the p95 moves, and that stage alone is sorted once.
+    for (let sample = 0; sample < 31; sample++)
+      metrics.recordStage('vrm.travel', 10)
+    metrics.timings()
+    metrics.measurement()
     expect(sort).toHaveBeenCalledTimes(1)
+    expect(metrics.timings()['vrm.travel'].p95Ms).toBe(10)
   })
 })
 
