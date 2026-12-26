@@ -15,12 +15,14 @@ export interface RunOwnership {
 }
 
 const electronVitePattern = /\/electron-vite(?:\.js)?$/
+const helperPathPattern = /^--(?:user-data-dir|app-path)=(.+)$/
 const pnpmPattern = /(?:^|\/)pnpm(?:\.[cm]?js|\.exe)?$/
 
 /**
- * Whether a command line runs the desktop app of the worktree: its Electron binary or a helper beside it,
- * `electron-vite dev` or `preview`, or the pnpm launcher that `launchStageTamagotchi` starts. Only these positions
- * count, because a typecheck, a test run or a log `tail` also names `stage-tamagotchi`, and a worktree's own path can
+ * Whether a command line runs the desktop app of the worktree: its Electron binary or a helper beside it, a Chromium
+ * helper (`--type=<name>`) whose profile or app path lies in the worktree, `electron-vite dev` or `preview`, or the pnpm
+ * launcher that `launchStageTamagotchi` starts. The second form finds a Linux helper that outlived its main process,
+ * because it runs as `/proc/self/exe`. Only these positions count, because a typecheck, a test run or a log `tail` also names `stage-tamagotchi`, and a worktree's own path can
  * hold the word `electron`. Teardown kills what this matches.
  */
 function isWorktreeAppProcess(commandLine: string, repoRoot: string): boolean {
@@ -30,6 +32,9 @@ function isWorktreeAppProcess(commandLine: string, repoRoot: string): boolean {
 
   const executable = args[0] ?? ''
   if (isInside(executable) && executable.includes('/node_modules/electron/dist/'))
+    return true
+
+  if (args.some(arg => /^--type=./.test(arg)) && args.some(arg => isInside(helperPathPattern.exec(arg)?.[1] ?? '')))
     return true
 
   if (args.some((arg, index) => isInside(arg) && electronVitePattern.test(arg) && ['dev', 'preview'].includes(args[index + 1])))
