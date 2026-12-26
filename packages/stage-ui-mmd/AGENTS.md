@@ -1,5 +1,6 @@
 # Stage UI MMD
 
+- Assemble an MMD stage only through `MMDStageAssembly`. A host step around the frame pipeline is a slot in `MMD_STAGE_FRAME_ORDER`, not code in `renderLoop` or the runner.
 - `MMDBody` registers the performer's layers from `createPerformanceLayers`; do not construct or register layers anywhere else, so the headless runner and the scene perform the same body.
 - Every bone write happens in a pose stage registered on `MMDFramePipeline`, before `mmd.beforePhysics()`. The one exception is the physics service: between `beforePhysics` and `afterPhysics` it writes the physics-owned bones, and no pose stage writes those. Do not read Ammo internals (`physics.bodies`, btRigidBody).
 - Morph writers set channels on their morph-runtime layer; never write `morphTargetInfluences` directly.
