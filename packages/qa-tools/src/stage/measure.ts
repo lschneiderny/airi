@@ -1,6 +1,7 @@
 import type { Buffer } from 'node:buffer'
 
 import type { ProcessLister } from '../env/processes'
+import type { RunHandle } from '../evidence/run'
 import type { HostLoad } from '../host-quiet/wait'
 import type { AppSessionOpenOptions } from '../session/app-session'
 import type { LaunchedApp } from '../t3/launch'
@@ -11,9 +12,8 @@ import type { StageCollectionSource, StageRecordSource } from './source'
 import process, { platform } from 'node:process'
 
 import { execFile, spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
-import { loadavg, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { cpSync } from 'node:fs'
+import { loadavg } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -26,6 +26,7 @@ import { VRM_RENDERER_STAGES } from '@proj-airi/stage-ui-three/composables/vrm/f
 import { listLiveProcesses } from '../env/processes'
 import { formatHostLoad, formatHostWait, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
 import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
+import { addExistingArtifacts } from '../session/run-evidence'
 import { connectAppCpu } from './app-cpu'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
 import { readCollectionSource, stageModelDigest, withMountedModel } from './source'
@@ -92,6 +93,8 @@ export interface StageMeasureRecord {
   source: StageRecordSource
   mode: StageMode
   n?: number
+  /** The launch's run folder under `.temp/qa`; absent in an attached record. */
+  runId?: string
   target: string
   seconds: number
   result: StageFrameRun
@@ -118,8 +121,11 @@ export interface StagePairsRecord {
   /** With `--model`: the renderer the model was imported as. */
   format?: StageModelFormat
   runs: StageMeasureRecord[]
-  /** Runs that broke (launch, model mount, CDP). The gate judges the pairs that are complete and reports this count. */
-  failures: { mode: StageMode, n: number, error: string }[]
+  /**
+   * Runs that broke (launch, model mount, CDP). The gate judges the pairs that are complete and reports this count.
+   * `runId` names the launch's run folder under `.temp/qa`, null when the launch never got one.
+   */
+  failures: { mode: StageMode, n: number, error: string, runId: string | null }[]
 }
 
 function run(command: string, args: string[], timeoutMs = 5_000): Promise<string> {
@@ -158,7 +164,7 @@ export async function topCpu(os: NodeJS.Platform = platform, exec: typeof run = 
 export type MeasuredStage = Pick<CdpClient, 'evaluate' | 'send' | 'close'>
 
 /** The app session of one launch; `AppSessionCore` in production. */
-export type MeasuredSession = Pick<AppSessionCore<MeasuredStage>, 'profileDir' | 'start' | 'importModel' | 'whileRunning' | 'teardown'>
+export type MeasuredSession = Pick<AppSessionCore<MeasuredStage>, 'run' | 'profileDir' | 'start' | 'importModel' | 'whileRunning' | 'teardown'>
 
 /** The real pointer that circles over the character. */
 export interface StagePointerDriver {
@@ -930,34 +936,27 @@ export async function measurePairs(options: StagePairsSource & {
     runs: [],
     failures: [],
   }
-  const scratch = mkdtempSync(join(tmpdir(), 'airi-qa-stage-'))
-  try {
-    for (let n = 1; n <= options.pairs; n += 1) {
-      for (const mode of ['window', 'desktop'] as const) {
-        const host = await waitForHostQuiet({ waitSeconds: HOST_QUIET_WAIT_SECONDS, signal: options.signal, sample: () => deps.sampleHost({ signal: options.signal }), sleep: ms => deps.sleep(ms, options.signal) })
-        if (!host.quiet) {
-          const message = `the host stayed busy for ${host.waitedSeconds} s before the launch (${formatHostLoad(host.sample)})`
-          options.log(`qa-tools stage: ${mode} pair ${n} refused: ${message}`)
-          record.failures.push({ mode, n, error: message })
-          options.onRun(record)
-          return record
-        }
-        try {
-          // Read again for each launch: the dev app builds the checkout as it stands then.
-          const source = readCollectionSource(options.repoRoot, model)
-          record.runs.push(await launchAndMeasure({ ...options, source, mode, n, scratch }, deps))
-        }
-        catch (error) {
-          const message = errorMessageFrom(error) ?? 'unknown error'
-          options.log(`qa-tools stage: ${mode} pair ${n} failed: ${message}`)
-          record.failures.push({ mode, n, error: message })
-        }
+  for (let n = 1; n <= options.pairs; n += 1) {
+    for (const mode of ['window', 'desktop'] as const) {
+      const host = await waitForHostQuiet({ waitSeconds: HOST_QUIET_WAIT_SECONDS, signal: options.signal, sample: () => deps.sampleHost({ signal: options.signal }), sleep: ms => deps.sleep(ms, options.signal) })
+      if (!host.quiet) {
+        const message = `the host stayed busy for ${host.waitedSeconds} s before the launch (${formatHostLoad(host.sample)})`
+        options.log(`qa-tools stage: ${mode} pair ${n} refused: ${message}`)
+        record.failures.push({ mode, n, error: message, runId: null })
         options.onRun(record)
+        return record
       }
+      // The source is read again for each launch: the dev app builds the checkout as it stands then.
+      const outcome = await launchAndMeasure({ ...options, source: readCollectionSource(options.repoRoot, model), mode, n }, deps)
+      if ('measured' in outcome) {
+        record.runs.push(outcome.measured)
+      }
+      else {
+        options.log(`qa-tools stage: ${mode} pair ${n} failed: ${outcome.error}`)
+        record.failures.push({ mode, n, error: outcome.error, runId: outcome.runId })
+      }
+      options.onRun(record)
     }
-  }
-  finally {
-    rmSync(scratch, { recursive: true, force: true })
   }
   return record
 }
@@ -966,36 +965,68 @@ function modelFormatOf(model: string): StageModelFormat {
   return model.toLowerCase().endsWith('.vrm') ? 'vrm' : 'mmd'
 }
 
+/** What one launch gave: its run folder's id, null when the session did not open, and the measured run or why there is none. */
+type LaunchOutcome = { runId: string | null } & ({ measured: StageMeasureRecord } | { error: string })
+
 /**
  * One measured launch on a fresh copy of `profile` or with `model` imported, opened and torn down by `AppSessionCore`:
- * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch.
+ * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch. Its run
+ * folder keeps the app log and a manifest with the outcome; teardown removes its profile.
  */
-async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
-  const label = options.mode
-  options.log(`qa-tools stage: launching ${label} pair ${options.n}`)
-  const session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${label}-${options.n}`, outDir: join(options.scratch, `${label}-${options.n}`) }, selfPids: options.selfPids })
+async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, selfPids: readonly number[], log: (line: string) => void }, deps: StageMeasureDeps): Promise<LaunchOutcome> {
+  const { mode, n, log } = options
+  log(`qa-tools stage: launching ${mode} pair ${n}`)
+  let session: MeasuredSession
   try {
-    let started: { app: LaunchedApp, stage: MeasuredStage, targetUrl: string }
-    if (options.model !== undefined) {
-      const format = modelFormatOf(options.model)
-      started = await session.start({ stageHost: options.mode, stageRenderer: format, launch: {}, targetPattern: stageTargetPatterns[options.mode], bridge: { step: 'the bridge', timeoutMs: 300_000 } })
-      await session.importModel(options.model, format)
-    }
-    else {
-      cpSync(options.profile, session.profileDir, { recursive: true })
-      started = await session.start({ launch: { env: { AIRI_STAGE_HOST: options.mode } }, targetPattern: stageTargetPatterns[options.mode], onboarding: false })
-    }
-    const { app, stage, targetUrl } = started
-    await session.whileRunning('the model mount', stage.evaluate(mountedExpression(180_000), 190_000))
-    await session.whileRunning('the settle', deps.sleep(options.settleSeconds * 1_000))
-    return await session.whileRunning('the measurement', withAppCpu(app.port, deps, appCpu => measureStage(stage, appCpu, { ...options, target: targetUrl }, deps)))
+    session = await deps.openSession({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${mode}-${n}` }, selfPids: options.selfPids })
   }
-  finally {
-    const report = await session.teardown()
-    const waited = report.runGroupExit
-    if (waited)
-      options.log(`qa-tools stage: ${label} pair ${options.n}: waited ${waited.waitedMs} ms for the run's process group to exit${waited.remaining.length ? `; still present: ${waited.remaining.map(member => `${member.pid} (${member.state})`).join(', ')}` : ''}`)
-    if (!report.ok)
-      options.log(`qa-tools stage: teardown of ${label} pair ${options.n} left ${report.leftovers.length} processes${report.refused.length ? `; ${report.refused.join('; ')}` : ''}`)
+  catch (error) {
+    return { runId: null, error: errorMessageFrom(error) ?? 'the app session did not open' }
   }
+
+  const { runId } = session.run
+  let outcome: LaunchOutcome
+  try {
+    outcome = { runId, measured: { ...await measureSession(session, options, deps), runId } }
+  }
+  catch (error) {
+    outcome = { runId, error: errorMessageFrom(error) ?? 'unknown error' }
+  }
+  const report = await session.teardown()
+  const waited = report.runGroupExit
+  if (waited)
+    log(`qa-tools stage: ${mode} pair ${n}: waited ${waited.waitedMs} ms for the run's process group to exit${waited.remaining.length ? `; still present: ${waited.remaining.map(member => `${member.pid} (${member.state})`).join(', ')}` : ''}`)
+  if (!report.ok)
+    log(`qa-tools stage: teardown of ${mode} pair ${n} left ${report.leftovers.length} processes${report.refused.length ? `; ${report.refused.join('; ')}` : ''}`)
+  finishLaunch(session.run, outcome, report.ok)
+  return outcome
+}
+
+/** Closes the launch's manifest over its app log. */
+function finishLaunch(run: RunHandle, outcome: LaunchOutcome, teardownOk: boolean): void {
+  const problems = [
+    ...('error' in outcome ? [outcome.error] : []),
+    ...('measured' in outcome && !outcome.measured.valid ? ['every attempt was INVALID-CONCURRENT-LOAD'] : []),
+    ...(teardownOk ? [] : ['the teardown did not finish cleanly']),
+  ]
+  addExistingArtifacts(run, ['app.log'])
+  run.finish({ exitCode: problems.length > 0 ? 1 : 0, summary: problems.join('; ') || 'measured' })
+}
+
+/** Starts the app of an opened session, waits for the model to mount and settle, and measures it. */
+async function measureSession(session: MeasuredSession, options: StagePairsSource & { source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, log: (line: string) => void }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
+  let started: { app: LaunchedApp, stage: MeasuredStage, targetUrl: string }
+  if (options.model !== undefined) {
+    const format = modelFormatOf(options.model)
+    started = await session.start({ stageHost: options.mode, stageRenderer: format, launch: {}, targetPattern: stageTargetPatterns[options.mode], bridge: { step: 'the bridge', timeoutMs: 300_000 } })
+    await session.importModel(options.model, format)
+  }
+  else {
+    cpSync(options.profile, session.profileDir, { recursive: true })
+    started = await session.start({ launch: { env: { AIRI_STAGE_HOST: options.mode } }, targetPattern: stageTargetPatterns[options.mode], onboarding: false })
+  }
+  const { app, stage, targetUrl } = started
+  await session.whileRunning('the model mount', stage.evaluate(mountedExpression(180_000), 190_000))
+  await session.whileRunning('the settle', deps.sleep(options.settleSeconds * 1_000))
+  return await session.whileRunning('the measurement', withAppCpu(app.port, deps, appCpu => measureStage(stage, appCpu, { ...options, target: targetUrl }, deps)))
 }
