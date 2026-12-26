@@ -83,6 +83,23 @@ export function formatHostWait(wait: Pick<HostQuietResult, 'sample' | 'blockedBy
   return `${formatHostLoad(wait.sample)}${wait.blockedBy ? `; running: ${wait.blockedBy.replaceAll('\n', '; ')}` : ''}`
 }
 
+/** How often a host wait repeats its log line. */
+const WAIT_LOG_SECONDS = 60
+
+/**
+ * An `onBusy` for `waitForHostQuiet` that logs one line when the wait starts and then one a minute: what waits, the
+ * reading and the time left of `waitSeconds`. A host that is calm at the first reading starts no wait.
+ */
+export function logHostWait(what: string, waitSeconds: number, log: (line: string) => void): (wait: HostQuietResult) => void {
+  let nextSeconds = 0
+  return (wait) => {
+    if (wait.waitedSeconds < nextSeconds)
+      return
+    nextSeconds = wait.waitedSeconds + WAIT_LOG_SECONDS
+    log(`waiting for a calm host ${what}: ${formatHostWait(wait)}; ${Math.max(0, waitSeconds - wait.waitedSeconds)} s left`)
+  }
+}
+
 /**
  * Samples the host until `decideHostContended` calls it calm or `waitSeconds` has passed. `blocker` names what else
  * keeps the host from counting as quiet, or returns an empty value. `onBusy` receives each reading that prolongs the

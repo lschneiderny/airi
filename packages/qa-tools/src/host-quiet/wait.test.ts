@@ -2,7 +2,7 @@ import type { HostLoad } from './wait'
 
 import { describe, expect, it } from 'vitest'
 
-import { formatHostLoad, sampleHost, waitForHostQuiet } from './wait'
+import { formatHostLoad, logHostWait, sampleHost, waitForHostQuiet } from './wait'
 
 const calm: HostLoad = { load1: 1, cores: 8, externalCpuPct: 5, psiCpuSomeAvg10: 0.5 }
 const busy: HostLoad = { load1: 7, cores: 8, externalCpuPct: 60, psiCpuSomeAvg10: 25 }
@@ -52,6 +52,27 @@ describe('waitForHostQuiet', () => {
     const host = replay([{ load1: 6, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: null }])
 
     expect((await waitForHostQuiet({ ...host, waitSeconds: 0 })).quiet).toBe(false)
+  })
+})
+
+describe('logHostWait', () => {
+  it('logs the wait when it starts and once a minute, with the reading and the time left', async () => {
+    const lines: string[] = []
+
+    await waitForHostQuiet({ ...replay([busy]), waitSeconds: 150, pollMs: 2_000, onBusy: logHostWait('to launch window pair 1', 150, line => lines.push(line)) })
+
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toBe('waiting for a calm host to launch window pair 1: load 7.00 on 8 cores, CPU PSI some avg10 25.0, machine CPU 60% busy; 150 s left')
+    expect(lines[1]).toContain('; 90 s left')
+    expect(lines[2]).toContain('; 30 s left')
+  })
+
+  it('logs nothing on a calm host', async () => {
+    const lines: string[] = []
+
+    await waitForHostQuiet({ ...replay([calm]), waitSeconds: 150, onBusy: logHostWait('to capture', 150, line => lines.push(line)) })
+
+    expect(lines).toEqual([])
   })
 })
 

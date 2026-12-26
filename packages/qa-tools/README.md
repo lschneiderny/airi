@@ -333,7 +333,7 @@ Exit code 0 means the requested check passed, 1 means a check failed or a run br
 
 ## Linux host session guard
 
-`qa:bench` launches and launched `qa:stage measure` pairs need a calm host. Before each launch they wait up to 30 minutes for one, as `decideHostContended` in `@proj-airi/stage-shared/perf/usage` judges it from load per core, machine CPU use, and CPU pressure (`src/host-quiet/`).
+`qa:bench` launches and launched `qa:stage measure` pairs need a calm host. Before each launch they wait up to 30 minutes for one, as `decideHostContended` in `@proj-airi/stage-shared/perf/usage` judges it from load per core, machine CPU use, and CPU pressure (`src/host-quiet/`). `qa:stage` logs a host wait when it starts and once a minute, with what it waits for, the reading, and the time left.
 
 On Linux, `pnpm qa:smoke`, `pnpm qa:app run` (except `--dry-run`), `pnpm qa:host smoke`, `pnpm qa:stage handoff` and `measure`, and `pnpm qa:kwin-probe` (unless it gets an explicit `--bus`) start only inside a live `pnpm qa:display` session, so their windows and desktop sensors never reach the user's own desktop. Outside one they exit 2 before launching Electron, and the message names `pnpm qa:display run --`. The guard accepts a session only when `AIRI_QA_DISPLAY_SESSION` names it, its systemd unit is active, its env file exists, and the display, bus, and runtime variables match that env file, so a stale export from a stopped session or a hand-set marker is refused. `--allow-host-session` skips the guard for a person who deliberately tests on their own desktop; agents never pass it. Windows and macOS have no QA display and are not guarded. The shared check is `requireQaDisplaySession` in `scripts/dev-tools/qa-display-guard.ts`.
 

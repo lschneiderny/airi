@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { formatHostLoad, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
+import { formatHostLoad, logHostWait, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
 import { connectAppCpu } from './app-cpu'
 import { captureStage } from './capture'
 import { CaptureRefusal } from './capture-channel'
@@ -150,6 +150,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         preflight = await waitForHostQuiet({
           waitSeconds: allowBusy ? 0 : waitQuiet,
           signal: context.signal,
+          onBusy: logHostWait('to capture', waitQuiet, line => log(`qa-tools stage: ${line}`)),
           sample: context.sampleHost ?? (() => sampleHost({ signal: context.signal, appCpuSeconds: app?.readSeconds })),
         })
       }
