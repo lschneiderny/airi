@@ -61,6 +61,8 @@ describe('findWorktreeAppProcesses', () => {
     ['a test run', `node ${app}/node_modules/vitest/vitest.mjs run`],
     ['a pnpm typecheck', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt} -F @proj-airi/stage-tamagotchi typecheck`],
     ['a log tail', `tail -f ${wt}/.temp/dev/proj-airi-stage-tamagotchi-dev.log`],
+    ['a tail of the electron-vite script', `tail -f ${wt}/node_modules/electron-vite/bin/electron-vite.js dev`],
+    ['a process search for the pnpm launcher', `pgrep -f pnpm --dir ${wt} -F @proj-airi/stage-tamagotchi dev`],
     ['the esbuild service', `${wt}/node_modules/@esbuild/linux-x64/bin/esbuild --service`],
     ['an app build', `node ${app}/node_modules/electron-vite/bin/electron-vite.js build`],
     ['a command that reads the Electron folder', `ls ${electronDist}/electron`],
