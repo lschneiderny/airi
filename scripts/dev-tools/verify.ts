@@ -489,7 +489,8 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       continue
     }
     const labels = `${pending.length > 3 ? `${pending.length} commands` : pending.map(item => item.label).join('; ')}${skippedNote}`
-    if (workingTreeHash(root) !== tree) {
+    // No command failed here, so an unproven label is one whose command ran on another tree, even if it is restored now.
+    if (unprovenLabels.size || workingTreeHash(root) !== tree) {
       finish({ step, status: 'passed', detail: `${labels} (not recorded: files changed during the step)`, durationMs }, execution)
       continue
     }

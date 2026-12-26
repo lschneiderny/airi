@@ -33,7 +33,7 @@ describe('verify step execution', () => {
     writeFileSync(join(root, 'pkg/package.json'), '{"name":"pkg","scripts":{"test:run":"FIXTURE_FLAG=on vitest run --config vitest.config.ts"}}')
     writeFileSync(join(root, 'pkg/change.ts'), 'export const changed = true\n')
     const command = `
-      import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+      import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
       import { join, relative } from 'node:path'
       const fixtureRoot = ${JSON.stringify(root)}
       if (process.argv.includes('ls')) {
@@ -62,6 +62,13 @@ describe('verify step execution', () => {
       }
       if (action === 'mutate') {
         appendFileSync('change.ts', '// changed during command\\n')
+      }
+      // The build changes the file and the root projects' tests put it back.
+      if (action === 'mutate-restore') {
+        if (subject === 'build')
+          appendFileSync('change.ts', '// changed during command\\n')
+        else
+          writeFileSync('change.ts', readFileSync('change.ts', 'utf8').replace('// changed during command\\n', ''))
       }
     `
     for (const entry of ['turbo/bin/turbo', 'vitest/vitest.mjs']) {
@@ -233,7 +240,7 @@ describe('verify step execution', () => {
     expect(readLastPass(cache, syncBranch)).toEqual(record)
   }, 20_000)
 
-  it.each(['fail', 'mutate'])('never advances the record when a command does %s', async (action) => {
+  it.each(['fail', 'mutate', 'mutate-restore'])('never advances the record when a command does %s', async (action) => {
     await verify(['--gate', '--only', 'test'])
     const cache = join(root, '.git/airi-verify')
     const record = readLastPass(cache, syncBranch)
