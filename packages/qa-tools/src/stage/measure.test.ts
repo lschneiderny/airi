@@ -249,9 +249,9 @@ describe('measurePairs calm host after the launch', () => {
 
   it('waits for the host to calm down, and gives up after 300 s with the reading', async () => {
     mountStage()
-    // Before the launch, then three busy readings after it, then calm for the window run; busy after the desktop launch.
-    measureDeps.sampleHost = async options => !options?.appCpuSeconds || launched === 1 ? readings.shift()! : busy
-    readings = [calm, busy, busy, busy, calm, calm, calm, calm, calm]
+    // Calm before each launch, busy three times after the first and always after the second.
+    let busyReadings = 3
+    measureDeps.sampleHost = async options => options?.appCpuSeconds && (launched === 2 || busyReadings-- > 0) ? busy : calm
 
     const record = await measureOnePair()
 
@@ -267,6 +267,36 @@ describe('measurePairs calm host after the launch', () => {
 
     expect(record.runs).toEqual([])
     expect(record.failures[0].error).toContain('running: 42 vitest')
+  })
+})
+
+describe('measurePairs load during a window', () => {
+  /** Answers one contended reading in each of the first `count` windows, and a calm one otherwise. */
+  function contendWindows(count: number) {
+    let windows = 0
+    measureDeps.sampleHost = async options => options?.intervalMs === 5_000 && windows++ < count ? busy : calm
+  }
+
+  it('repeats an attempt with a contended reading where no process names are read, and stores its readings', async () => {
+    mountStage()
+    contendWindows(1)
+
+    const record = await measurePairs({ ...pairOptions(), attempts: 2, pairs: 1 }, measureDeps)
+
+    const [windowRun] = record.runs
+    expect(windowRun.valid).toBe(true)
+    expect(windowRun.discarded.map(attempt => [attempt.verdict, attempt.heavyweightHits])).toEqual([['INVALID-CONCURRENT-LOAD', 0]])
+    expect(windowRun.discarded[0].host[0]).toMatchObject({ ...busy, contended: true })
+    expect(windowRun.load.host[0]).toMatchObject({ ...calm, contended: false })
+  })
+
+  it('keeps the last attempt as an invalid run when every attempt was contended', async () => {
+    mountStage()
+    contendWindows(Number.POSITIVE_INFINITY)
+
+    const record = await measurePairs({ ...pairOptions(), attempts: 2, pairs: 1 }, measureDeps)
+
+    expect(record.runs.map(entry => [entry.valid, entry.discarded.length])).toEqual([[false, 1], [false, 1]])
   })
 })
 
