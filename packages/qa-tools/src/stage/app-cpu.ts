@@ -3,16 +3,15 @@ import { CdpClient, waitForRemoteDebug } from '@proj-airi/scenarios-stage-tamago
 import * as v from 'valibot'
 
 const processInfoResponse = v.object({
-  result: v.object({ processInfo: v.array(v.object({ cpuTime: v.number() })) }),
+  result: v.object({ processInfo: v.array(v.object({ id: v.number(), cpuTime: v.number() })) }),
 })
-
-/** Sums `cpuTime`, cumulative CPU seconds, over the processes of a `SystemInfo.getProcessInfo` response. */
-export function processInfoCpuSeconds(response: unknown): number {
-  return v.parse(processInfoResponse, response).result.processInfo.reduce((sum, process) => sum + process.cpuTime, 0)
-}
 
 /** An open connection that reads the cumulative CPU seconds of an app's own processes. */
 export interface AppCpuReader {
+  /**
+   * CPU seconds of every process seen so far. The value never falls: a process that exits keeps what it had added,
+   * and only the time it used after the last read is missed.
+   */
   readSeconds: () => Promise<number>
   close: () => void
 }
@@ -24,8 +23,17 @@ export interface AppCpuReader {
  */
 export async function connectAppCpu(port: number): Promise<AppCpuReader> {
   const client = await CdpClient.connect(await waitForRemoteDebug(port))
+  const lastCpuTimes = new Map<number, number>()
+  let totalSeconds = 0
   return {
-    readSeconds: async () => processInfoCpuSeconds(await client.send('SystemInfo.getProcessInfo')),
+    readSeconds: async () => {
+      const { processInfo } = v.parse(processInfoResponse, await client.send('SystemInfo.getProcessInfo')).result
+      for (const { id, cpuTime } of processInfo) {
+        totalSeconds += Math.max(0, cpuTime - (lastCpuTimes.get(id) ?? 0))
+        lastCpuTimes.set(id, cpuTime)
+      }
+      return totalSeconds
+    },
     close: () => client.close(),
   }
 }
