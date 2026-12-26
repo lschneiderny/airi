@@ -169,6 +169,15 @@ describe('verify step execution', () => {
       expect(await relatedDirectories(verify(['--only', 'test']))).toEqual(['', 'pkg', 'app'])
     }, 20_000)
 
+    it('runs every label again after a dependency change', async () => {
+      writeFileSync(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 1\n')
+      await verifyFails(['--only', 'test'], 'fail [pkg]')
+      expect(recordedLabels()).toEqual([rootLabel])
+
+      writeFileSync(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 2\n')
+      expect(await relatedDirectories(verify(['--only', 'test']))).toEqual(['', 'pkg'])
+    }, 20_000)
+
     it('does not record a label when one of its commands failed, and runs all of them again', async () => {
       // Enough path length to split the file list into two commands per label.
       for (let index = 0; index < 1_700; index++)
