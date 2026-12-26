@@ -3,11 +3,11 @@ import type { LastVerifyPass } from './verify-plan'
 
 import { describe, expect, it } from 'vitest'
 
-import { advanceLastPass, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, modelTestsOutcome, parseVerifyArgs, selectVerifyScope, typecheckFilters, verifySteps } from './verify-plan'
+import { advanceLastPass, advanceTestLabel, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, modelTestsOutcome, parseVerifyArgs, passedTestLabels, selectVerifyScope, typecheckFilters, verifySteps } from './verify-plan'
 
 const context = { branch: 'luke/feat/example', mergeBase: 'base', gate: false }
 const entry = { tree: 'verified-tree', head: 'verified-head', recordedAt: '2026-11-10T00:00:00.000Z' }
-const record: LastVerifyPass = { mergeBase: 'base', steps: { typecheck: entry, lint: entry, test: entry } }
+const record: LastVerifyPass = { mergeBase: 'base', steps: { typecheck: entry, lint: entry, test: entry }, testLabels: { pkg: entry } }
 
 describe.each(verifySteps)('%s scope', (step) => {
   it('uses its own verified tree even when HEAD has unverified commits', () => {
@@ -20,7 +20,7 @@ describe.each(verifySteps)('%s scope', (step) => {
 
   it.each([
     { name: 'missing record', record: null, treeExists: false, context },
-    { name: 'missing step entry', record: { mergeBase: 'base', steps: {} }, treeExists: false, context },
+    { name: 'missing step entry', record: { mergeBase: 'base', steps: {}, testLabels: {} }, treeExists: false, context },
     { name: 'merge base moved', record, treeExists: true, context: { ...context, mergeBase: 'new-base' } },
     { name: 'recorded tree missing', record, treeExists: false, context },
     { name: 'gate', record, treeExists: true, context: { ...context, gate: true } },
@@ -43,10 +43,12 @@ describe.each(verifySteps)('%s scope', (step) => {
     expect(advanceLastPass(null, context, { step, status, entry: next })).toEqual({
       mergeBase: context.mergeBase,
       steps: { [step]: next },
+      testLabels: {},
     })
     expect(advanceLastPass(record, context, { step, status, entry: next })).toEqual({
       mergeBase: context.mergeBase,
       steps: { ...record.steps, [step]: next },
+      testLabels: record.testLabels,
     })
   })
 
@@ -54,11 +56,34 @@ describe.each(verifySteps)('%s scope', (step) => {
     expect(advanceLastPass(record, { ...context, mergeBase: 'new-base' }, { step, status: 'passed', entry })).toEqual({
       mergeBase: 'new-base',
       steps: { [step]: entry },
+      testLabels: {},
     })
   })
 
   it('never records a detached HEAD pass', () => {
     expect(advanceLastPass(null, { ...context, branch: null }, { step, status: 'passed', entry })).toBeNull()
+  })
+})
+
+describe('test label passes', () => {
+  const reached = (labels: string[]) => () => new Set(labels)
+
+  it('skips a label only when no change since its tree reaches it', () => {
+    expect(passedTestLabels(['pkg', 'app'], context, record, reached(['app']))).toEqual(new Set(['pkg']))
+    expect(passedTestLabels(['pkg', 'app'], context, record, reached(['pkg']))).toEqual(new Set())
+  })
+
+  it.each([
+    { name: 'the merge base moved', context: { ...context, mergeBase: 'new-base' }, since: reached([]) },
+    { name: 'the gate runs', context: { ...context, gate: true }, since: reached([]) },
+    { name: 'the recorded tree is gone', context, since: () => null },
+  ])('skips nothing when $name', ({ context, since }) => {
+    expect(passedTestLabels(['pkg'], context, record, since)).toEqual(new Set())
+  })
+
+  it('drops the steps and labels of an old merge base when a label passes', () => {
+    expect(advanceTestLabel(record, { ...context, mergeBase: 'new-base' }, 'app', entry)).toEqual({ mergeBase: 'new-base', steps: {}, testLabels: { app: entry } })
+    expect(advanceTestLabel(record, context, 'app', entry)).toEqual({ ...record, testLabels: { pkg: entry, app: entry } })
   })
 })
 

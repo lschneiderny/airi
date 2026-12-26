@@ -21,6 +21,8 @@ export interface VerifiedTree {
 export interface LastVerifyPass {
   readonly mergeBase: string
   readonly steps: Partial<Record<VerifyStep, VerifiedTree>>
+  /** The last tree on which every related-test command of a label passed. A failed test step keeps these passes. */
+  readonly testLabels: Readonly<Partial<Record<string, VerifiedTree>>>
 }
 
 export interface VerifyContext {
@@ -58,10 +60,47 @@ export function selectVerifyScope(context: VerifyContext, previous: { record: La
 export function advanceLastPass(record: LastVerifyPass | null, context: VerifyContext, result: { step: VerifyStep, status: 'passed' | 'failed' | 'skipped', entry: VerifiedTree }): LastVerifyPass | null {
   if (!context.branch || result.status !== 'passed')
     return record
+  const current = record?.mergeBase === context.mergeBase ? record : null
   return {
     mergeBase: context.mergeBase,
-    steps: { ...(record?.mergeBase === context.mergeBase ? record.steps : {}), [result.step]: result.entry },
+    steps: { ...current?.steps, [result.step]: result.entry },
+    testLabels: current?.testLabels ?? {},
   }
+}
+
+/** Only call when every command of `label` passed on the unchanged tree of `entry`. */
+export function advanceTestLabel(record: LastVerifyPass | null, context: VerifyContext, label: string, entry: VerifiedTree): LastVerifyPass | null {
+  if (!context.branch)
+    return record
+  const current = record?.mergeBase === context.mergeBase ? record : null
+  return {
+    mergeBase: context.mergeBase,
+    steps: current?.steps ?? {},
+    testLabels: { ...current?.testLabels, [label]: entry },
+  }
+}
+
+/**
+ * The labels, of the planned `labels`, whose recorded pass still holds: no change since the recorded tree reaches the
+ * label. `labelsSince` plans the test step for the changes since a tree and returns its labels, or `null` when Git no
+ * longer has the tree.
+ */
+export function passedTestLabels(labels: readonly string[], context: VerifyContext, record: LastVerifyPass | null, labelsSince: (tree: string) => ReadonlySet<string> | null): Set<string> {
+  const passed = new Set<string>()
+  if (!context.branch || context.gate || record?.mergeBase !== context.mergeBase)
+    return passed
+  // Labels of one run share a tree, so each tree is planned once.
+  const planned = new Map<string, ReadonlySet<string> | null>()
+  for (const label of new Set(labels)) {
+    const tree = record.testLabels[label]?.tree
+    if (!tree)
+      continue
+    if (!planned.has(tree))
+      planned.set(tree, labelsSince(tree))
+    if (planned.get(tree)?.has(label) === false)
+      passed.add(label)
+  }
+  return passed
 }
 
 const upstreamSyncBranch = /^[^/]+\/chore\/upstream-sync$/
