@@ -33,19 +33,23 @@ import { findWorktreeAppProcesses, teardownRun, trackTree, waitForRunGroupExit }
 export class WorktreeBusyError extends Error {}
 
 /**
- * Throws `WorktreeBusyError` when this worktree already runs the app. The message lists each process and the command
- * that stops them: `env` names the QA display session whose processes `list` reads, if there is one.
+ * Throws `WorktreeBusyError` when this worktree already runs the app. The message lists each process and how to stop
+ * them: `env` names the QA display session whose processes `list` reads, if there is one.
  */
 export async function refuseIfWorktreeBusy(repoRoot: string, list: ProcessLister = listLiveProcesses, selfPids: readonly number[] = [process.pid, process.ppid], env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const running = findWorktreeAppProcesses(await list(), repoRoot, selfPids)
   if (running.length === 0)
     return
   const session = env.AIRI_QA_DISPLAY_SESSION
-  const cleanup = session ? `pnpm qa:display down --name ${session}` : `pnpm dev:top kill ${basename(repoRoot)} --yes`
+  const kill = `pnpm dev:top kill ${basename(repoRoot)}`
+  // Without `--orphans`, `dev:top kill` selects by process name and misses an orphaned macOS `Electron Helper`.
+  const cleanup = session
+    ? [`Stop it with: pnpm qa:display down --name ${session}`]
+    : [`Stop it with: ${kill} --yes`, `Stop a process whose parent has exited with: ${kill} --orphans --yes`]
   throw new WorktreeBusyError([
     'Refusing to launch while this worktree already runs the app:',
     ...running.map(entry => `  ${entry.pid} ${entry.commandLine}`),
-    `Stop it with: ${cleanup}`,
+    ...cleanup,
   ].join('\n'))
 }
 

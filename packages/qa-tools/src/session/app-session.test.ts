@@ -145,8 +145,8 @@ describe('appSessionCore.open', () => {
 
   it.each([
     ['inside a QA display session', { AIRI_QA_DISPLAY_SESSION: 'agent-2' }, (): string => 'pnpm qa:display down --name agent-2'],
-    ['elsewhere', {}, (): string => `pnpm dev:top kill ${basename(repoRoot)} --yes`],
-  ])('names each process and the cleanup command of a busy worktree %s', async (_, processEnv, cleanup) => {
+    ['elsewhere', {}, (): string => `pnpm dev:top kill ${basename(repoRoot)} --yes\nStop a process whose parent has exited with: pnpm dev:top kill ${basename(repoRoot)} --orphans --yes`],
+  ])('names each process and the cleanup of a busy worktree %s', async (_, processEnv, cleanup) => {
     const electron = `${repoRoot}/node_modules/electron/dist/electron .`
     const vite = `node ${repoRoot}/node_modules/electron-vite/bin/electron-vite.js dev`
     const deps = { ...fakeWorld().deps, list: async () => [{ pid: 900, parentPid: 1, commandLine: electron }, { pid: 901, parentPid: 1, commandLine: vite }, { pid: 902, parentPid: 1, commandLine: `tail -f ${repoRoot}/app.log` }] }
