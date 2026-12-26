@@ -102,9 +102,27 @@ describe('stage-arm-penetration', () => {
   })
 })
 
+/** What the synthetic frame runs were measured on; the plan's evidence predates the field. */
+const subject = { gitSha: 'c0ffee', dirty: false, platform: 'linux', arch: 'x64', cores: 16, model: 'sha256:a' }
+
+/** One pairs record with the todo 1 runs of a phase. */
+function fixturePairs(phase: 'c' | 'd') {
+  return { runs: pairFiles(phase).map(name => ({ ...JSON.parse(readFileSync(join(fixtureDir, name), 'utf8')), seconds: 60, source: subject })) }
+}
+
+/** One measured run inside every limit; without `n` it is a standalone attached record. */
+function frameRecord(mode: 'window' | 'desktop', n?: number, extra: Record<string, unknown> = {}) {
+  return { kind: 'stage-measure', ...n === undefined ? {} : { n }, seconds: 60, source: subject, valid: true, result: { mode, fps: 60, p95StageMs: 2, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...extra }
+}
+
+const bothModes = (n: number, extra?: Record<string, unknown>) => [frameRecord('window', n, extra), frameRecord('desktop', n, extra)]
+
+/** Judges the frame budget over evidence files given as `[name, record]`. */
+const frameBudget = (...files: [name: string, record: unknown][]) => gateFrameBudget(files.flatMap(([name, record]) => readStageEvidence(name, record)))
+
 describe('stage-frame-budget', () => {
   it('passes the todo 1 phase D pairs (DPR 1.0 stage cap)', () => {
-    const result = gateFrameBudget(load(...pairFiles('d')))
+    const result = frameBudget(['d.json', fixturePairs('d')])
 
     expect(result.verdict).toBe('PASS')
     expect(check(result, 'fps-ratio').detail).toContain('median desktop/window FPS 1.06 ')
@@ -112,7 +130,7 @@ describe('stage-frame-budget', () => {
   })
 
   it('fails the FPS ratio of the todo 1 phase C pairs at native DPR', () => {
-    const result = gateFrameBudget(load(...pairFiles('c')))
+    const result = frameBudget(['c.json', fixturePairs('c')])
 
     expect(result.verdict).toBe('FAIL')
     expect(check(result, 'fps-ratio')).toMatchObject({ pass: false, detail: expect.stringContaining('median desktop/window FPS 0.8686 (pairs 0.8485, 0.8686, 1.014') })
@@ -120,16 +138,75 @@ describe('stage-frame-budget', () => {
   })
 
   it('fails fewer than three pairs', () => {
-    const result = gateFrameBudget(load('task-1-d-classic-2.json', 'task-1-d-spike-2.json'))
+    const result = frameBudget(['one.json', { runs: bothModes(1) }])
 
     expect(check(result, 'pairs')).toMatchObject({ pass: false, detail: '1 window/desktop pairs (needs >= 3)' })
   })
 
   it('fails runs without hit-test readback', () => {
-    const run = (mode: string, n: number) => ({ n, result: { mode, fps: 50, p95StageMs: 1, readbackMs: null, frames: 3000 } })
-    const evidence = [1, 2, 3].flatMap(n => [...readStageEvidence(`w${n}`, run('window', n)), ...readStageEvidence(`d${n}`, run('desktop', n))])
+    const blind = { result: { mode: 'desktop', fps: 50, p95StageMs: 1, readbackMs: null, frames: 3000 } }
+    const result = frameBudget(['a.json', { runs: [1, 2, 3].flatMap(n => [frameRecord('window', n), frameRecord('desktop', n, blind)]) }])
 
-    expect(check(gateFrameBudget(evidence), 'readback').pass).toBe(false)
+    expect(check(result, 'readback').pass).toBe(false)
+  })
+
+  it('pairs each file on its own, so two collections with the same pair numbers gate together', () => {
+    const result = frameBudget(['a.json', { runs: [...bothModes(1), ...bothModes(2)] }], ['b.json', { runs: bothModes(1) }])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'pairs').detail).toBe('3 window/desktop pairs (needs >= 3)')
+  })
+
+  it('never pairs runs of the same number across files', () => {
+    const result = frameBudget(['a.json', { runs: [frameRecord('window', 1)] }], ['b.json', { runs: [frameRecord('desktop', 1)] }])
+
+    expect(check(result, 'pairs')).toMatchObject({ pass: false, detail: '0 window/desktop pairs (needs >= 3); unpaired: a.json window 1, b.json desktop 1' })
+  })
+
+  it('pairs standalone records in the order given, beside a numbered file', () => {
+    const result = frameBudget(['w.json', frameRecord('window')], ['pairs.json', { runs: [...bothModes(1), ...bothModes(2)] }], ['d.json', frameRecord('desktop')])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'pairs').detail).toBe('3 window/desktop pairs (needs >= 3)')
+  })
+
+  it('never pairs a standalone record with a numbered run', () => {
+    const result = frameBudget(['w.json', frameRecord('window')], ['pairs.json', { runs: [frameRecord('desktop', 1)] }])
+
+    expect(check(result, 'pairs').detail).toContain('0 window/desktop pairs (needs >= 3); unpaired: ')
+  })
+
+  it('judges the complete pairs of a file that lost one run, and names the unpaired run and the recorded failures', () => {
+    const slow = { result: { ...frameRecord('desktop').result, p95StageMs: 9 } }
+    const record = { runs: [...bothModes(1), ...bothModes(2), frameRecord('desktop', 3, slow), ...bothModes(4)], failures: [{ mode: 'window', n: 3, error: 'lost' }] }
+    const result = frameBudget(['a.json', record])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'pairs').detail).toBe('3 window/desktop pairs (needs >= 3); unpaired: a.json desktop 3; recorded failures: a.json 1')
+    expect(check(result, 'p95-stage-ms').detail).toContain('2, 2, 2 ms')
+  })
+
+  it('fails two runs of one mode and number in a file', () => {
+    const result = frameBudget(['a.json', { runs: [...bothModes(1), ...bothModes(2), ...bothModes(3), ...bothModes(4), frameRecord('desktop', 4)] }])
+
+    expect(check(result, 'pairs')).toMatchObject({ pass: false, detail: expect.stringContaining('measured twice: a.json desktop 4') })
+  })
+
+  it('fails a standalone record given twice instead of counting it as two pairs', () => {
+    const window: [string, unknown] = ['w.json', frameRecord('window')]
+    const desktop: [string, unknown] = ['d.json', frameRecord('desktop')]
+    const result = frameBudget(window, desktop, window, desktop, window, desktop)
+
+    expect(check(result, 'pairs')).toMatchObject({ pass: false, detail: expect.stringContaining('1 window/desktop pairs (needs >= 3); measured twice: w.json window') })
+  })
+
+  it('counts the failures of a file in which every launch failed, beside a good file', () => {
+    const lost = { runs: [], failures: [{ mode: 'window', n: 1, error: 'lost' }, { mode: 'desktop', n: 1, error: 'lost' }] }
+    const result = frameBudget(['lost.json', lost], ['a.json', { runs: [1, 2, 3].flatMap(n => bothModes(n)), failures: [] }])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'pairs').detail).toContain('recorded failures: lost.json 2, a.json 0')
+    expect(frameBudget(['lost.json', lost]).verdict).toBe('NO INPUT')
   })
 })
 
@@ -319,12 +396,6 @@ describe('scenario records', () => {
 })
 
 describe('readStageEvidence', () => {
-  it('reads every run of a pairs file', () => {
-    const runs = pairFiles('d').map(name => JSON.parse(readFileSync(join(fixtureDir, name), 'utf8')))
-
-    expect(gateFrameBudget(readStageEvidence('pairs', { runs })).verdict).toBe('PASS')
-  })
-
   it('refuses unknown and malformed evidence', () => {
     expect(() => readStageEvidence('empty', {})).toThrow('empty: no stage gate input')
     expect(() => readStageEvidence('bad', { result: { mode: 'spike', fps: 'fast' } })).toThrow('bad: result is not a measured run')

@@ -105,7 +105,7 @@ export interface StagePairsRecord {
   /** With `--model`: the renderer the model was imported as. */
   format?: StageModelFormat
   runs: StageMeasureRecord[]
-  /** Runs that broke (launch, model mount, CDP); a pairs file with failures does not pass the gate's pair count. */
+  /** Runs that broke (launch, model mount, CDP). The gate judges the pairs that are complete and reports this count. */
   failures: { mode: StageMode, n: number, error: string }[]
 }
 

@@ -117,7 +117,10 @@ export interface StageFrameRun {
 }
 
 export type StageEvidence
-  = | { kind: 'frame', source: string, pair: number | null, run: StageFrameRun }
+  /** `source` names the run and `file` the evidence file it is in; `pair` is the run's `n`, null in a standalone record. */
+  = | { kind: 'frame', source: string, file: string, pair: number | null, run: StageFrameRun }
+    /** How many launches a `measure --pairs` record lost. */
+    | { kind: 'launch-failures', source: string, count: number }
     /** `skateContact` is set on every frame when the timeline has that column, and on none otherwise. */
     | { kind: 'walk', source: string, frames: { mode: string, skate: number, feetMaxError: number, skateContact?: number }[] }
     | { kind: 'arms', source: string, model: string, spanMs: number | null, penetration: { left: number, right: number }, clothContact: { left: number, right: number } | null }
@@ -334,6 +337,11 @@ function readHandOff(source: string, json: Record<string, unknown>): StageEviden
  * for anything else.
  */
 export function readStageEvidence(source: string, json: unknown): StageEvidence[] {
+  return readEvidence(source, source, json)
+}
+
+/** Reads the evidence `source`, which is `file` or one of the runs in it. */
+function readEvidence(file: string, source: string, json: unknown): StageEvidence[] {
   if (!isRecord(json))
     throw new Error(`${source}: evidence must be a JSON object`)
   if (json.kind === 'stage-scenario')
@@ -344,17 +352,19 @@ export function readStageEvidence(source: string, json: unknown): StageEvidence[
 
   if (Array.isArray(json.runs)) {
     json.runs.forEach((entry, index) => {
-      const nested = readStageEvidence(`${source}#runs[${index}]`, entry)
+      const nested = readEvidence(file, `${source}#runs[${index}]`, entry)
       if (nested.length === 0)
         throw new Error(`${source}: runs[${index}] is not a measured run`)
       found.push(...nested)
     })
+    if (Array.isArray(json.failures))
+      found.push({ kind: 'launch-failures', source, count: json.failures.length })
   }
   if ('result' in json) {
     const run = readFrameRun(json.result)
     if (!run)
       throw new Error(`${source}: result is not a measured run (mode, fps, p95StageMs, readbackMs, frames)`)
-    found.push({ kind: 'frame', source, pair: isFiniteNumber(json.n) ? json.n : null, run })
+    found.push({ kind: 'frame', source, file, pair: isFiniteNumber(json.n) ? json.n : null, run })
   }
 
   const series = json.perFrameSeries ?? (isRecord(json.walk) ? json.walk.perFrameSeries : undefined)
@@ -460,69 +470,101 @@ export function gateArmPenetration(evidence: readonly StageEvidence[]): GateResu
   return verdictOf('stage-arm-penetration', checks)
 }
 
-/**
- * Pairs window and desktop runs by their pair index `n`. When any run lacks one, runs pair in the order given, so a
- * caller passes alternating files in run order.
- */
-function pairRuns(evidence: readonly StageEvidence[]): { pairs: { label: string, window: StageFrameRun, desktop: StageFrameRun }[], problem: string | null } {
-  const frames = evidence.filter((entry): entry is Extract<StageEvidence, { kind: 'frame' }> => entry.kind === 'frame')
-  const windows = frames.filter(entry => entry.run.mode === 'window')
-  const desktops = frames.filter(entry => entry.run.mode === 'desktop')
-  if (windows.length !== desktops.length)
-    return { pairs: [], problem: `${windows.length} window and ${desktops.length} desktop runs do not pair` }
-  if (frames.every(entry => entry.pair !== null)) {
-    const pairs = []
-    for (const desktop of desktops) {
-      const partners = windows.filter(window => window.pair === desktop.pair)
-      if (partners.length !== 1)
-        return { pairs: [], problem: `pair ${desktop.pair} has ${partners.length} window runs` }
-      pairs.push({ label: `pair ${desktop.pair}`, window: partners[0].run, desktop: desktop.run })
-    }
-    return { pairs, problem: null }
-  }
-  return { pairs: desktops.map((desktop, index) => ({ label: `pair ${index + 1}`, window: windows[index].run, desktop: desktop.run })), problem: null }
+type FrameEvidence = Extract<StageEvidence, { kind: 'frame' }>
+
+interface StagePair { label: string, window: FrameEvidence, desktop: FrameEvidence }
+
+/** `<file> <mode> <n>`, without the number for a standalone record. */
+function nameRun(entry: FrameEvidence): string {
+  return `${entry.file} ${entry.run.mode}${entry.pair === null ? '' : ` ${entry.pair}`}`
 }
 
-/** `stage-frame-budget`: the amended todo 1 criteria over at least three alternating window/desktop pairs. */
+/**
+ * Pairs window and desktop runs. A numbered run pairs with the run of the same `n` in its own file, because every
+ * collection numbers from 1. Standalone records carry no number and pair in the order given. `unpaired` are the runs
+ * without a partner, `repeated` the later runs of a file, mode and number, and a standalone record given again.
+ */
+function pairRuns(frames: readonly FrameEvidence[]): { pairs: StagePair[], unpaired: FrameEvidence[], repeated: FrameEvidence[] } {
+  const slots = new Map<string, Partial<Record<StageMode, FrameEvidence>>>()
+  const repeated: FrameEvidence[] = []
+  const standalone = new Set<string>()
+  const standaloneCount: Record<StageMode, number> = { window: 0, desktop: 0 }
+  for (const entry of frames) {
+    const { mode } = entry.run
+    if (entry.pair === null && standalone.has(entry.source)) {
+      repeated.push(entry)
+      continue
+    }
+    if (entry.pair === null) {
+      standalone.add(entry.source)
+      standaloneCount[mode] += 1
+    }
+    const label = entry.pair === null ? `pair ${standaloneCount[mode]} of the standalone records` : `${entry.file} pair ${entry.pair}`
+    const slot = slots.get(label) ?? {}
+    slots.set(label, slot)
+    if (slot[mode])
+      repeated.push(entry)
+    else
+      slot[mode] = entry
+  }
+  const pairs: StagePair[] = []
+  const unpaired: FrameEvidence[] = []
+  for (const [label, { window, desktop }] of slots) {
+    if (window && desktop)
+      pairs.push({ label, window, desktop })
+    else
+      unpaired.push(...[window, desktop].filter(entry => entry !== undefined))
+  }
+  return { pairs, unpaired, repeated }
+}
+
+/** `stage-frame-budget`: the amended todo 1 criteria over at least three complete window/desktop pairs. */
 export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult {
-  if (!evidence.some(entry => entry.kind === 'frame'))
+  const frames = evidence.filter((entry): entry is FrameEvidence => entry.kind === 'frame')
+  if (frames.length === 0)
     return verdictOf('stage-frame-budget', [])
   const limits = stageGateThresholds
-  const { pairs, problem } = pairRuns(evidence)
+  const { pairs, unpaired, repeated } = pairRuns(frames)
+  const failures = evidence.flatMap(entry => entry.kind === 'launch-failures' ? [`${entry.source} ${entry.count}`] : [])
   const checks: GateCheck[] = [{
     name: 'pairs',
-    pass: problem === null && pairs.length >= limits.minPairs,
-    detail: problem ?? `${pairs.length} window/desktop pairs (needs >= ${limits.minPairs})`,
+    pass: repeated.length === 0 && pairs.length >= limits.minPairs,
+    detail: [
+      `${pairs.length} window/desktop pairs (needs >= ${limits.minPairs})`,
+      ...repeated.length > 0 ? [`measured twice: ${repeated.map(nameRun).join(', ')}`] : [],
+      ...unpaired.length > 0 ? [`unpaired: ${unpaired.map(nameRun).join(', ')}`] : [],
+      ...failures.length > 0 ? [`recorded failures: ${failures.join(', ')}`] : [],
+    ].join('; '),
   }]
   if (pairs.length === 0)
     return verdictOf('stage-frame-budget', checks)
 
-  const p95 = pairs.map(pair => pair.desktop.p95StageMs)
+  const p95 = pairs.map(pair => pair.desktop.run.p95StageMs)
   checks.push({
     name: 'p95-stage-ms',
     pass: p95.every(value => value <= limits.p95StageMsMax),
     detail: `desktop p95 AIRI stages ${p95.map(format).join(', ')} ms (limit <= ${limits.p95StageMsMax})`,
   })
 
-  const ratios = pairs.map(pair => pair.desktop.fps / pair.window.fps)
+  const ratios = pairs.map(pair => pair.desktop.run.fps / pair.window.run.fps)
   checks.push({
     name: 'fps-ratio',
     pass: median(ratios) >= limits.fpsRatioMin,
     detail: `median desktop/window FPS ${format(median(ratios))} (pairs ${ratios.map(format).join(', ')}; limit >= ${limits.fpsRatioMin})`,
   })
 
-  const missing = pairs.filter(pair => !pair.desktop.readbackMs || !pair.window.readbackMs).map(pair => pair.label)
+  const missing = pairs.filter(pair => !pair.desktop.run.readbackMs || !pair.window.run.readbackMs).map(pair => pair.label)
   if (missing.length > 0) {
     checks.push({ name: 'readback', pass: false, detail: `no hit-test readback windows in ${missing.join(', ')}; move the cursor over her while measuring` })
     return verdictOf('stage-frame-budget', checks)
   }
-  const means = pairs.map(pair => pair.desktop.readbackMs!.mean)
+  const means = pairs.map(pair => pair.desktop.run.readbackMs!.mean)
   checks.push({
     name: 'readback-mean',
     pass: means.every(value => value <= limits.readbackMeanMsMax),
     detail: `desktop readback mean ${means.map(format).join(', ')} ms (limit <= ${limits.readbackMeanMsMax})`,
   })
-  const deltas = pairs.map(pair => pair.desktop.readbackMs!.max - pair.window.readbackMs!.max)
+  const deltas = pairs.map(pair => pair.desktop.run.readbackMs!.max - pair.window.run.readbackMs!.max)
   checks.push({
     name: 'readback-max-delta',
     pass: median(deltas) <= limits.readbackMaxDeltaMsMax,
