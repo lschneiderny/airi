@@ -1035,8 +1035,9 @@ refusal, and the exit code does not change),
 on the host-capability notice before screenshots),
 requested and actual shot times, and `parity.stageOrder` with the recorded
 stage lists. The scene must report exactly the pose and surface stages of
-`composeMMDStages` (`@proj-airi/stage-ui-mmd/composables/mmd/stage-composition`),
-which the headless runner composes from as well. Any other list, an extra,
+`composeMMDStages`, whose ids `capture` reads from
+`@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly`; the headless runner
+composes through the same assembly. Any other list, an extra,
 missing or reordered stage, refuses the capture with
 `stage-composition-mismatch` (exit 2) after the first recording, so
 `stageOrder` is always `match` in a written manifest.

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { Transformer } from '@napi-rs/image'
 import { MotionTraceRecorder } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { MMD_POSE_STAGE_IDS, MMD_SURFACE_STAGE_IDS } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
+import { MMD_POSE_STAGE_IDS, MMD_SURFACE_STAGE_IDS } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readTrace } from '../t2-3d/read-trace'
