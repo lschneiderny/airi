@@ -179,7 +179,7 @@ describe('measurePairs launch lifecycle', () => {
     const record = await measurePairs({ ...pairOptions(), pairs: 1 })
 
     expect(launched).toBe(1)
-    expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited', expect.stringContaining('already has an Electron session')])
+    expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited', expect.stringContaining('already runs the app')])
     expect(killed.every(pid => pid === 800_003)).toBe(true)
   })
 
@@ -199,7 +199,7 @@ describe('measurePairs busy worktree', () => {
   it('refuses before the first host wait while the worktree already runs an Electron session', async () => {
     live = [{ pid: 900, parentPid: 1, created: 1, commandLine: `${scratch}/node_modules/electron/dist/electron .` }]
 
-    await expect(measurePairs({ ...pairOptions(), pairs: 1 })).rejects.toThrow('already has an Electron session')
+    await expect(measurePairs({ ...pairOptions(), pairs: 1 })).rejects.toThrow('already runs the app')
     expect(hostQuiet.waitForHostQuiet).not.toHaveBeenCalled()
     expect(launched).toBe(0)
     expect(killed).toEqual([])
