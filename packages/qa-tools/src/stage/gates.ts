@@ -419,6 +419,8 @@ function readEvidence(file: string, source: string, json: unknown): StageEvidenc
     }
   }
 
+  if (found.length === 1 && found[0].kind === 'launch-failures')
+    throw new Error(`${source}: no measured run (${found[0].count} recorded failures)`)
   if (found.length === 0)
     throw new Error(`${source}: no stage gate input (measured run, walk perFrameSeries, arm perFrame or models)`)
   return found

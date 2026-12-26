@@ -250,13 +250,10 @@ describe('stage-frame-budget', () => {
     expect(check(result, 'same-subject')).toMatchObject({ pass: false, detail: 'measure again: no source or seconds in a.json desktop 3' })
   })
 
-  it('counts the failures of a file in which every launch failed, beside a good file', () => {
+  it('refuses a file in which every launch failed, so it cannot pass beside another gate that does', () => {
     const lost = { runs: [], failures: [{ mode: 'window', n: 1, error: 'lost' }, { mode: 'desktop', n: 1, error: 'lost' }] }
-    const result = frameBudget(['lost.json', lost], ['a.json', { runs: [1, 2, 3].flatMap(n => bothModes(n)), failures: [] }])
 
-    expect(result.verdict).toBe('PASS')
-    expect(check(result, 'pairs').detail).toContain('recorded failures: lost.json 2, a.json 0')
-    expect(frameBudget(['lost.json', lost]).verdict).toBe('NO INPUT')
+    expect(() => readStageEvidence('lost.json', lost)).toThrow('lost.json: no measured run (2 recorded failures)')
   })
 })
 
