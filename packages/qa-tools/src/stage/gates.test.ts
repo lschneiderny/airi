@@ -200,6 +200,55 @@ describe('stage-frame-budget', () => {
     expect(check(result, 'pairs')).toMatchObject({ pass: false, detail: expect.stringContaining('1 window/desktop pairs (needs >= 3); measured twice: w.json window') })
   })
 
+  const threePairs = (extra?: Record<string, unknown>) => [1, 2, 3].flatMap(n => bothModes(n, extra))
+
+  it('fails judged runs measured under load, and accepts runs that do not say', () => {
+    const invalid = frameBudget(['a.json', { runs: [...bothModes(1), ...bothModes(2), frameRecord('window', 3, { valid: false }), frameRecord('desktop', 3)] }])
+
+    expect(invalid.verdict).toBe('FAIL')
+    expect(check(invalid, 'load')).toMatchObject({ pass: false, detail: 'INVALID-CONCURRENT-LOAD: a.json window 3' })
+    expect(frameBudget(['a.json', { runs: threePairs({ valid: false }) }]).verdict).toBe('FAIL')
+    expect(frameBudget(['a.json', { runs: threePairs({ valid: undefined }) }]).verdict).toBe('PASS')
+  })
+
+  it('does not judge the load or the subject of an unpaired run', () => {
+    const stray = frameRecord('window', 4, { valid: false, source: undefined })
+
+    expect(frameBudget(['a.json', { runs: [...threePairs(), stray] }]).verdict).toBe('PASS')
+  })
+
+  it.each([
+    ['commit', { source: { ...subject, gitSha: 'decade' } }, 'gitSha: c0ffee, decade'],
+    ['platform', { source: { ...subject, platform: 'darwin' } }, 'platform: linux, darwin'],
+    ['model', { source: { ...subject, model: 'sha256:b' } }, 'model: sha256:a, sha256:b'],
+    ['window length', { seconds: 20 }, 'seconds: 60, 20'],
+  ])('fails runs that differ in %s', (_, change, detail) => {
+    const result = frameBudget(['a.json', { runs: [...bothModes(1), ...bothModes(2)] }], ['b.json', { runs: bothModes(1, change) }])
+
+    expect(result.verdict).toBe('FAIL')
+    expect(check(result, 'same-subject')).toMatchObject({ pass: false, detail: `the runs differ in ${detail}` })
+  })
+
+  it('accepts two imports of one model, whose loaded keys differ, and shows a dirty checkout', () => {
+    const imported = (key: string, dirty: boolean) => ({ detail: { loadedModelKey: key }, source: { ...subject, dirty } })
+    const result = frameBudget(['a.json', { runs: [...bothModes(1, imported('display-model-1', false)), ...bothModes(2, imported('display-model-2', false)), ...bothModes(3, imported('display-model-3', true))] }])
+
+    expect(result.verdict).toBe('PASS')
+    expect(check(result, 'same-subject').detail).toBe('commit c0ffee, linux, model sha256:a, 60 s; dirty checkout: a.json window 3, a.json desktop 3')
+  })
+
+  it.each([
+    ['no source', { source: undefined }],
+    ['the text source of an evidence copy', { source: 'evidence/run.json' }],
+    ['a source without a model', { source: { ...subject, model: null } }],
+    ['no window length', { seconds: undefined }],
+  ])('fails a run with %s and says to measure again', (_, change) => {
+    const result = frameBudget(['a.json', { runs: [...bothModes(1), ...bothModes(2), frameRecord('window', 3), frameRecord('desktop', 3, change)] }])
+
+    expect(result.verdict).toBe('FAIL')
+    expect(check(result, 'same-subject')).toMatchObject({ pass: false, detail: 'measure again: no source or seconds in a.json desktop 3' })
+  })
+
   it('counts the failures of a file in which every launch failed, beside a good file', () => {
     const lost = { runs: [], failures: [{ mode: 'window', n: 1, error: 'lost' }, { mode: 'desktop', n: 1, error: 'lost' }] }
     const result = frameBudget(['lost.json', lost], ['a.json', { runs: [1, 2, 3].flatMap(n => bothModes(n)), failures: [] }])

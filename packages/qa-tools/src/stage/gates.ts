@@ -6,6 +6,12 @@
  * to make a run pass, a failure is a finding.
  */
 
+import type { StageRecordSource } from './source'
+
+import { safeParse } from 'valibot'
+
+import { stageRecordSourceSchema } from './source'
+
 export const stageGateThresholds = {
   /**
    * Largest per-frame horizontal world movement of a planted foot's contact point (`skateContact`, owner decision O6), or
@@ -117,8 +123,12 @@ export interface StageFrameRun {
 }
 
 export type StageEvidence
-  /** `source` names the run and `file` the evidence file it is in; `pair` is the run's `n`, null in a standalone record. */
-  = | { kind: 'frame', source: string, file: string, pair: number | null, run: StageFrameRun }
+  /**
+   * `source` names the run and `file` the evidence file it is in; `pair` is the run's `n`, null in a standalone record.
+   * `subject` is the record's own `source`, null when it does not say what it measured. `valid` is false for a run
+   * measured under concurrent load.
+   */
+  = | { kind: 'frame', source: string, file: string, pair: number | null, run: StageFrameRun, subject: StageRecordSource | null, seconds: number | null, valid: boolean }
     /** How many launches a `measure --pairs` record lost. */
     | { kind: 'launch-failures', source: string, count: number }
     /** `skateContact` is set on every frame when the timeline has that column, and on none otherwise. */
@@ -364,7 +374,17 @@ function readEvidence(file: string, source: string, json: unknown): StageEvidenc
     const run = readFrameRun(json.result)
     if (!run)
       throw new Error(`${source}: result is not a measured run (mode, fps, p95StageMs, readbackMs, frames)`)
-    found.push({ kind: 'frame', source, file, pair: isFiniteNumber(json.n) ? json.n : null, run })
+    const subject = safeParse(stageRecordSourceSchema, json.source)
+    found.push({
+      kind: 'frame',
+      source,
+      file,
+      pair: isFiniteNumber(json.n) ? json.n : null,
+      run,
+      subject: subject.success ? subject.output : null,
+      seconds: isFiniteNumber(json.seconds) ? json.seconds : null,
+      valid: json.valid !== false,
+    })
   }
 
   const series = json.perFrameSeries ?? (isRecord(json.walk) ? json.walk.perFrameSeries : undefined)
@@ -518,7 +538,34 @@ function pairRuns(frames: readonly FrameEvidence[]): { pairs: StagePair[], unpai
   return { pairs, unpaired, repeated }
 }
 
-/** `stage-frame-budget`: the amended todo 1 criteria over at least three complete window/desktop pairs. */
+/**
+ * Whether the judged runs describe one subject: the same commit, platform, model and window length. The loaded model key
+ * is no identity, because each import of a model gets a new random one.
+ */
+function sameSubjectCheck(runs: readonly FrameEvidence[]): GateCheck {
+  const name = 'same-subject'
+  const unknown = runs.filter(entry => entry.subject === null || entry.seconds === null)
+  if (unknown.length > 0)
+    return { name, pass: false, detail: `measure again: no source or seconds in ${unknown.map(nameRun).join(', ')}` }
+  const values = {
+    gitSha: [...new Set(runs.map(entry => entry.subject!.gitSha))],
+    platform: [...new Set(runs.map(entry => entry.subject!.platform))],
+    model: [...new Set(runs.map(entry => entry.subject!.model))],
+    seconds: [...new Set(runs.map(entry => entry.seconds!))],
+  }
+  const mixed = Object.entries(values).filter(([, found]) => found.length > 1)
+  const dirty = runs.filter(entry => entry.subject!.dirty)
+  const subject = mixed.length > 0
+    ? `the runs differ in ${mixed.map(([field, found]) => `${field}: ${found.join(', ')}`).join('; ')}`
+    : `commit ${values.gitSha[0]}, ${values.platform[0]}, model ${values.model[0]}, ${values.seconds[0]} s`
+  return {
+    name,
+    pass: mixed.length === 0,
+    detail: dirty.length > 0 ? `${subject}; dirty checkout: ${dirty.map(nameRun).join(', ')}` : subject,
+  }
+}
+
+/** `stage-frame-budget`: the amended todo 1 criteria over at least three complete window/desktop pairs of one subject. */
 export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult {
   const frames = evidence.filter((entry): entry is FrameEvidence => entry.kind === 'frame')
   if (frames.length === 0)
@@ -538,6 +585,15 @@ export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult 
   }]
   if (pairs.length === 0)
     return verdictOf('stage-frame-budget', checks)
+
+  const judged = pairs.flatMap(pair => [pair.window, pair.desktop])
+  const loaded = judged.filter(entry => !entry.valid)
+  checks.push({
+    name: 'load',
+    pass: loaded.length === 0,
+    detail: loaded.length === 0 ? 'no judged run is marked invalid' : `INVALID-CONCURRENT-LOAD: ${loaded.map(nameRun).join(', ')}`,
+  })
+  checks.push(sameSubjectCheck(judged))
 
   const p95 = pairs.map(pair => pair.desktop.run.p95StageMs)
   checks.push({
