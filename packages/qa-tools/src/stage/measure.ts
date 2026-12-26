@@ -84,7 +84,9 @@ export interface StageMeasureAttempt {
   psBackground: string[] | null
   /** `os`: the macOS or Windows cursor; `kwin`: the QA display's pointer through KWin's EIS; `cdp`: page events, which never reach the hit test. */
   pointer: { method: 'os' | 'kwin' | 'cdp', moves: number }
-  verdict: 'VALID' | 'INVALID-CONCURRENT-LOAD'
+  /** `INCOMPLETE`: the window gave no complete frame run, for `reason`. */
+  verdict: 'VALID' | 'INVALID-CONCURRENT-LOAD' | 'INCOMPLETE'
+  reason?: string
 }
 
 export interface StageMeasureRecord {
@@ -478,8 +480,11 @@ function concurrentLoad(attempt: StageMeasureAttempt): string {
   return `${contended.length} of ${attempt.host.length} host readings contended${worst ? `, the last ${formatHostLoad(worst)}` : ''}, ${attempt.heavyweightHits} heavyweight hits`
 }
 
-/** Moves the pointer over the character while the page collects one measurement window. */
-async function collectWindow(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle }, attempt: StageMeasureAttempt, deps: StageMeasureDeps): Promise<Collected> {
+/**
+ * Moves the pointer over the character while the page collects one measurement window. `incomplete` says why the window
+ * holds no complete frame run of `modelKey`, or is null.
+ */
+async function collectWindow(client: MeasuredStage, options: { seconds: number, pointer: StagePointerCircle, modelKey: string }, attempt: StageMeasureAttempt, deps: StageMeasureDeps): Promise<{ collected: Collected, incomplete: string | null }> {
   const { seconds, pointer } = options
   const wiggle = deps.pointer.circle(pointer, seconds)
   let angle = 0
@@ -504,9 +509,16 @@ async function collectWindow(client: MeasuredStage, options: { seconds: number, 
       }, 50)
   try {
     const collected = await client.evaluate<Collected>(collectExpression(seconds), seconds * 1_000 + 30_000)
-    if (wiggle)
-      attempt.pointer = { method: wiggle.method, moves: await wiggle.moves }
-    return collected
+    if (wiggle) {
+      attempt.pointer = { method: wiggle.method, moves: 0 }
+      try {
+        attempt.pointer.moves = await wiggle.moves
+      }
+      catch (error) {
+        return { collected, incomplete: `the pointer did not play: ${errorMessageFrom(error) ?? 'unknown error'}` }
+      }
+    }
+    return { collected, incomplete: incompleteMeasurement(collected, options.modelKey, attempt.pointer) }
   }
   finally {
     clearInterval(pointerTimer)
@@ -543,33 +555,42 @@ export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | '
 }
 
 /**
- * Measures the stage on an already mounted model: up to `attempts` runs, repeating a run that saw concurrent load.
- * The record is `valid: false` when every attempt was invalid.
+ * Measures the stage on an already mounted model: up to `attempts` windows, repeating one that saw concurrent load or
+ * was incomplete. The record is `valid: false` when the last attempt still saw concurrent load; an incomplete last
+ * attempt throws.
  */
 async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options: { source: StageCollectionSource, mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void }, deps: StageMeasureDeps): Promise<StageMeasureRecord> {
-  const page = await client.evaluate<MountedPage>(mountedExpression(180_000), 190_000)
-  const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
   const discarded: StageMeasureAttempt[] = []
+  let modelKey: string | undefined
   for (let index = 1; ; index += 1) {
     await waitForCalmHost(`${options.mode}${options.n ? ` pair ${options.n}` : ''}`, appCpu, options.log, deps)
-    // Placed after the wait, so a window that moved during it or between attempts gets the circle where it stands now.
+    // Read after the wait, so the circle lies where she and the window stand now, also when the last attempt missed her.
+    const page = await client.evaluate<MountedPage>(mountedExpression(180_000), 190_000)
+    modelKey ??= page.loadedModelKey
+    const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
     const origin = await deps.pointer.locate(page)
     if (origin) {
       pointer.origin = origin
       options.log(`qa-tools stage: the ${options.mode} window stands at ${pointer.origin.x},${pointer.origin.y} in the QA display`)
     }
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
-    const { result: collected, attempt } = await withLoadWatch(options.seconds, appCpu, deps, attempt => collectWindow(client, { seconds: options.seconds, pointer }, attempt, deps))
-    const incomplete = incompleteMeasurement(collected, page.loadedModelKey, attempt.pointer)
-    if (incomplete !== null || !collected.measurement)
-      throw new Error(`the ${options.mode} measurement is incomplete: ${incomplete}`)
+    const window = { seconds: options.seconds, pointer, modelKey }
+    const { result: { collected, incomplete }, attempt } = await withLoadWatch(options.seconds, appCpu, deps, attempt => collectWindow(client, window, attempt, deps))
+    if (incomplete !== null || !collected.measurement) {
+      const reason = incomplete ?? 'no measurement arrived'
+      if (index >= options.attempts)
+        throw new Error(`the ${options.mode} measurement is incomplete: ${reason}`)
+      options.log(`qa-tools stage: attempt ${index} INCOMPLETE (${reason}), repeating`)
+      discarded.push({ ...attempt, verdict: 'INCOMPLETE', reason })
+      continue
+    }
     if (attempt.verdict === 'VALID' || index >= options.attempts) {
       const stages = collected.measurement.stages
       const p95StageMs = Object.entries(stages).filter(([id]) => !engineStages.has(id)).reduce((sum, [, timing]) => sum + timing.p95Ms, 0)
       return {
         kind: 'stage-measure',
         version: 1,
-        source: withMountedModel(options.source, page.loadedModelKey),
+        source: withMountedModel(options.source, modelKey),
         mode: options.mode,
         ...(options.n === undefined ? {} : { n: options.n }),
         target: options.target,
