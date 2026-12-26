@@ -91,7 +91,7 @@ The test step runs related tests per package, not each package's whole `test:run
 
 Each package's tests run in their own Vitest process. Do not gather the browser projects of several packages into one process: `@vitejs/plugin-vue` 6.0.8 keeps one descriptor cache per Node process, keyed by absolute file name, while it derives a component's scoped id from its path relative to each Vite server's root. With two roots in one process, one server can serve a component's scoped style under the other root's id, and the component renders unstyled for that whole run.
 
-A failed command stops the remaining commands in that step.
+A failed command stops the remaining commands of the lint and typecheck steps. The test step runs every command after one fails, then fails and names each failed command in the summary.
 
 Each step prints its scope. Plain verify uses that step's last passing tree on the current branch, including committed, staged, unstaged, and untracked changes since that tree. A commit without verification does not advance the baseline. Comparing working-tree snapshots also avoids repeatedly checking unchanged untracked files.
 

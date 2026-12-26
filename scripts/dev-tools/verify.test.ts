@@ -33,13 +33,15 @@ describe('verify step execution', () => {
     writeFileSync(join(root, 'pkg/package.json'), '{"name":"pkg","scripts":{"test:run":"FIXTURE_FLAG=on vitest run --config vitest.config.ts"}}')
     writeFileSync(join(root, 'pkg/change.ts'), 'export const changed = true\n')
     const command = `
-      import { appendFileSync } from 'node:fs'
+      import { appendFileSync, existsSync, readFileSync } from 'node:fs'
       import { join, relative } from 'node:path'
       const fixtureRoot = ${JSON.stringify(root)}
       if (process.argv.includes('ls')) {
-        const items = [{ name: 'pkg', path: 'pkg' }]
-        if (process.env.VERIFY_FIXTURE_ACTION === 'stale-build')
-          items.push({ name: 'lib', path: 'packages/lib' })
+        const packages = ['pkg', 'app', 'packages/lib'].filter(path => existsSync(join(fixtureRoot, path, 'package.json')))
+          .map(path => ({ path, manifest: JSON.parse(readFileSync(join(fixtureRoot, path, 'package.json'), 'utf8')) }))
+        const filtered = process.argv.filter(arg => arg.startsWith('--filter=...{./')).map(arg => arg.slice('--filter=...{./'.length, -1))
+        const selected = packages.filter(({ path, manifest }) => !filtered.length || filtered.includes(path) || filtered.some(name => manifest.dependencies?.[name]))
+        const items = selected.map(({ path, manifest }) => ({ name: manifest.name, path }))
         console.log(JSON.stringify({ packages: { items } }))
         process.exit(0)
       }
@@ -51,11 +53,14 @@ describe('verify step execution', () => {
         config: process.argv.includes('--config') ? process.argv[process.argv.indexOf('--config') + 1] : null,
         flag: process.env.FIXTURE_FLAG ?? null,
       }) + '\\n')
-      if (process.env.VERIFY_FIXTURE_ACTION === 'fail') {
+      const [action, failing] = (process.env.VERIFY_FIXTURE_ACTION ?? '').split(' ')
+      // 'fail' fails every command; 'fail <text>' fails the related tests whose directory or files hold the text.
+      const related = process.argv.includes('related') ? \`[\${relative(fixtureRoot, process.cwd())}] \${process.argv.join(' ')}\` : ''
+      if (action === 'fail' && (!failing || failing.split(',').some(text => related.includes(text)))) {
         console.log('All tests passed')
         process.exit(1)
       }
-      if (process.env.VERIFY_FIXTURE_ACTION === 'mutate') {
+      if (action === 'mutate') {
         appendFileSync('change.ts', '// changed during command\\n')
       }
     `
@@ -87,6 +92,13 @@ describe('verify step execution', () => {
     })
   }
 
+  /** A second package, `app`, that depends on `pkg`. */
+  function addDependent() {
+    mkdirSync(join(root, 'app'))
+    writeFileSync(join(root, 'app/package.json'), '{"name":"app","dependencies":{"pkg":"workspace:^"},"scripts":{"test:run":"vitest run"}}')
+    writeFileSync(join(root, 'app/main.ts'), 'export const app = true\n')
+  }
+
   function receipts(): { command: string, filters?: string[], directory: string, config: string | null, flag: string | null }[] {
     return JSON.parse(`[${readFileSync(join(root, 'receipts.jsonl'), 'utf8').trim().split('\n').join(',')}]`)
   }
@@ -100,6 +112,17 @@ describe('verify step execution', () => {
     ])
   }, 20_000)
 
+  it('runs every test command after one fails and names each failed one', async () => {
+    addDependent()
+    const failure = await verifyFails(['--only', 'test'], 'fail [],[pkg]')
+    expect(failure.code).toBe(1)
+    expect(receipts().map(({ command, directory }) => [command, directory])).toEqual([['build', ''], ['related', ''], ['related', 'pkg'], ['related', 'app']])
+    const summary = /verify summary\n(.*)/.exec(failure.stdout)?.[1]
+    expect(summary).toContain('tests related to changes (root projects) exited 1')
+    expect(summary).toContain('tests related to changes (pkg) exited 1')
+    expect(summary).not.toContain('(app)')
+  }, 20_000)
+
   it('force-rebuilds a package whose dist is older than its src after the build, before the related tests', async () => {
     mkdirSync(join(root, 'packages/lib/src'), { recursive: true })
     mkdirSync(join(root, 'packages/lib/dist'))
@@ -108,7 +131,7 @@ describe('verify step execution', () => {
     writeFileSync(join(root, 'packages/lib/dist/index.mjs'), 'export const lib = true\n')
     // The state a Turbo cache hit leaves after a rebase rewrote the source with content it built before.
     utimesSync(join(root, 'packages/lib/dist/index.mjs'), 0, 0)
-    await verify(['--only', 'test'], 'stale-build')
+    await verify(['--only', 'test'])
     expect(receipts().map(({ command, filters, directory }) => ({ command, filters, directory }))).toEqual([
       { command: 'build', directory: '' },
       { command: 'force-build', filters: ['-F=./packages/lib'], directory: '' },
