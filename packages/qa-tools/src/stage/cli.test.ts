@@ -6,7 +6,7 @@ import process from 'node:process'
 
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -266,6 +266,19 @@ describe('qa:stage measure --pairs records', () => {
     expect(await measure('--resume')).toBe(1)
     expect(await measure('--resume', '--seconds', '5')).toBe(2)
     expect(output.stderr()).toContain('seconds was 60, now 5')
+  })
+
+  it('resumes through a symlink into the record it points to', async () => {
+    const output = captureOutput()
+    expect(await measure()).toBe(1)
+    renameSync(join(dir, 'pairs.json'), join(dir, 'original.json'))
+    symlinkSync('original.json', join(dir, 'pairs.json'))
+
+    expect(await measure('--resume', '--pairs', '2')).toBe(1)
+
+    expect(lstatSync(join(dir, 'pairs.json')).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(readFileSync(join(dir, 'original.json'), 'utf8'))).toMatchObject({ pairs: 2 })
+    expect(output.stdout()).toContain(`to ${join(dir, 'pairs.json')}; 4 runs have no valid measurement`)
   })
 
   it('leaves the earlier record as it was when a checkpoint cannot be written', async () => {

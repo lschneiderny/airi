@@ -296,10 +296,12 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
       const outExists = () => new UsageError(`${values.out} exists; pass --resume to measure only the runs it misses, or name another file`)
       if (!values.resume && exists)
         throw outExists()
+      // A checkpoint's rename would replace a symlink and leave the record it points to stale.
+      const recordPath = values.resume ? realpathSync(out) : out
       let ownsOut = values.resume === true
       const checkpoint = (partial: StagePairsRecord) => {
         try {
-          writeCheckpoint(out, partial, !ownsOut)
+          writeCheckpoint(recordPath, partial, !ownsOut)
           ownsOut = true
         }
         catch (error) {
@@ -310,7 +312,7 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
       const record = await measurePairs({
         repoRoot: context.repoRoot,
         ...(values.profile ? { profile: resolve(context.cwd, values.profile) } : { model: resolve(context.cwd, values.model!) }),
-        ...(values.resume ? { resume: readPairsRecord(out) } : {}),
+        ...(values.resume ? { resume: readPairsRecord(recordPath) } : {}),
         pairs: positiveInteger('pairs', values.pairs, 3),
         seconds,
         settleSeconds: positiveInteger('settle', values.settle, 10),
