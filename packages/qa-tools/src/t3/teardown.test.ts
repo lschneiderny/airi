@@ -46,6 +46,8 @@ describe('findWorktreeAppProcesses', () => {
     ['a Linux Electron helper', `${electronDist}/electron --type=zygote`],
     ['the macOS Electron binary', `${electronDist}/Electron.app/Contents/MacOS/Electron .`],
     ['a macOS Electron helper', `${electronDist}/Electron.app/Contents/Frameworks/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer) --type=renderer`],
+    ['an orphaned Linux helper with its profile in the worktree', `/proc/self/exe --type=utility --user-data-dir=${wt}/.temp/qa-profiles/run-1`],
+    ['an orphaned Linux helper with its app in the worktree', `/proc/self/exe --type=renderer --user-data-dir=/home/user/.config/app --app-path=${app}`],
     ['electron-vite dev', `node ${app}/node_modules/.bin/../electron-vite/bin/electron-vite.js dev -- --ozone-platform=x11`],
     ['electron-vite preview', `node ${app}/node_modules/electron-vite/bin/electron-vite.js preview`],
     ['the pnpm launcher', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt} -F @proj-airi/stage-tamagotchi dev:xwayland --lang=en`],
@@ -63,6 +65,9 @@ describe('findWorktreeAppProcesses', () => {
     ['an app build', `node ${app}/node_modules/electron-vite/bin/electron-vite.js build`],
     ['a command that reads the Electron folder', `ls ${electronDist}/electron`],
     ['the Electron of a worktree whose name only starts the same', `${wt}-2/node_modules/electron/dist/electron .`],
+    ['a Linux helper of another worktree', `/proc/self/exe --type=utility --user-data-dir=${wt}-2/.temp/qa-profiles/run-1`],
+    ['a helper with its profile outside every worktree', '/proc/self/exe --type=utility --user-data-dir=/home/user/.config/app'],
+    ['a search that takes a --type argument', `rg --type=ts electron ${app}`],
     ['the pnpm launcher of another worktree', `node /opt/pnpm/dist/pnpm.mjs --dir ${wt}-2 -F @proj-airi/stage-tamagotchi dev`],
   ])('ignores %s', (_, commandLine) => {
     const entry: LiveProcess = { pid: 500, parentPid: 1, commandLine }
