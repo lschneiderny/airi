@@ -243,14 +243,14 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
     const mode: StageMode = values.mode
     const port = positiveInteger('port', values.port, 0)
     if (scenario !== undefined) {
-      const record = await measureScenario({ port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log })
+      const record = await measureScenario({ repoRoot: context.repoRoot, port, mode, scenario: scenario as StageScenario, clip: values.clip!, seconds, attempts, log })
       writeJson(out, record)
       console.info(JSON.stringify({ scenario: record.scenario, clip: record.clip, samples: record.series.rows.length, stopAtMs: record.stopAtMs, refusal: record.refusal, p95StageMs: record.measurement?.p95StageMs ?? null, valid: record.valid }))
       if (!record.valid)
         log(`qa-tools stage: every attempt was INVALID-CONCURRENT-LOAD; the record is kept with valid: false`)
       return record.valid ? 0 : 1
     }
-    const record = await measureAttached({ port, mode, seconds, attempts, log })
+    const record = await measureAttached({ repoRoot: context.repoRoot, port, mode, seconds, attempts, log })
     writeJson(out, record)
     console.info(JSON.stringify(record.result))
     if (!record.valid)

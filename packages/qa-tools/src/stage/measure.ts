@@ -1,6 +1,7 @@
 import type { Buffer } from 'node:buffer'
 
 import type { StageFrameRun, StageMode, StageScenario } from './gates'
+import type { StageCollectionSource, StageRecordSource } from './source'
 
 import process, { platform } from 'node:process'
 
@@ -19,6 +20,7 @@ import { listLiveProcesses } from '../env/processes'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
 import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
+import { readCollectionSource, stageModelDigest, withMountedModel } from './source'
 
 /**
  * The K6 measurement of todo 1, productised: it reads the MMD frame measurement through the motion diagnostics
@@ -74,6 +76,7 @@ export interface StageMeasureAttempt {
 export interface StageMeasureRecord {
   kind: 'stage-measure'
   version: 1
+  source: StageRecordSource
   mode: StageMode
   n?: number
   target: string
@@ -93,6 +96,8 @@ export interface StageMeasureRecord {
 export interface StagePairsRecord {
   kind: 'stage-measure-pairs'
   version: 1
+  /** Read when the collection starts. `model` is the digest of `--model`, or null with `--profile`; each run names its own. */
+  source: StageCollectionSource
   pairs: number
   seconds: number
   /** The `--profile` copied into each launch, or null when each launch imported `--model` itself. */
@@ -442,7 +447,7 @@ export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | '
  * Measures the stage on an already mounted model: up to `attempts` runs, repeating a run that saw concurrent load.
  * The record is `valid: false` when every attempt was invalid.
  */
-async function measureStage(client: CdpClient, options: { mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void }): Promise<StageMeasureRecord> {
+async function measureStage(client: CdpClient, options: { source: StageCollectionSource, mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void }): Promise<StageMeasureRecord> {
   const page = await client.evaluate<MountedPage>(mountedExpression(180_000), 190_000)
   const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
   const discarded: StageMeasureAttempt[] = []
@@ -464,6 +469,7 @@ async function measureStage(client: CdpClient, options: { mode: StageMode, targe
       return {
         kind: 'stage-measure',
         version: 1,
+        source: withMountedModel(options.source, page.loadedModelKey),
         mode: options.mode,
         ...(options.n === undefined ? {} : { n: options.n }),
         target: options.target,
@@ -483,10 +489,11 @@ async function measureStage(client: CdpClient, options: { mode: StageMode, targe
   }
 }
 
-export async function measureAttached(options: { port: number, mode: StageMode, seconds: number, attempts: number, log: (line: string) => void }): Promise<StageMeasureRecord> {
+export async function measureAttached(options: { repoRoot: string, port: number, mode: StageMode, seconds: number, attempts: number, log: (line: string) => void }): Promise<StageMeasureRecord> {
+  const source = readCollectionSource(options.repoRoot, null)
   const { client, url } = await connectTarget(options.port, options.mode)
   try {
-    return await measureStage(client, { ...options, target: url })
+    return await measureStage(client, { ...options, source, target: url })
   }
   finally {
     client.close()
@@ -496,6 +503,7 @@ export async function measureAttached(options: { port: number, mode: StageMode, 
 export interface StageScenarioRecord {
   kind: 'stage-scenario'
   version: 1
+  source: StageRecordSource
   scenario: StageScenario
   clip: string
   mode: StageMode
@@ -704,7 +712,8 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
  * Runs one stage scenario on an attached app with an MMD model mounted on the stage world: up to `attempts` runs,
  * repeating a run that saw concurrent load; the record is `valid: false` when every attempt was invalid.
  */
-export async function measureScenario(options: { port: number, mode: StageMode, scenario: StageScenario, clip: string, seconds: number, attempts: number, log: (line: string) => void }): Promise<StageScenarioRecord> {
+export async function measureScenario(options: { repoRoot: string, port: number, mode: StageMode, scenario: StageScenario, clip: string, seconds: number, attempts: number, log: (line: string) => void }): Promise<StageScenarioRecord> {
+  const source = readCollectionSource(options.repoRoot, null)
   const { client, url } = await connectTarget(options.port, options.mode)
   try {
     const discarded: StageMeasureAttempt[] = []
@@ -735,10 +744,13 @@ export async function measureScenario(options: { port: number, mode: StageMode, 
         continue
       }
       if (attempt.verdict === 'VALID' || index >= options.attempts) {
+        if (collected.loadedModelKey === null)
+          throw new Error('the model was unloaded during the scenario')
         const measurement = collected.measurement
         return {
           kind: 'stage-scenario',
           version: 1,
+          source: withMountedModel(source, collected.loadedModelKey),
           scenario: options.scenario,
           clip: options.clip,
           mode: options.mode,
@@ -805,9 +817,11 @@ export async function measurePairs(options: StagePairsSource & {
 }): Promise<StagePairsRecord> {
   // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
   await refuseIfWorktreeBusy(options.repoRoot, listLiveProcesses, options.selfPids)
+  const model = options.model === undefined ? null : stageModelDigest(options.model)
   const record: StagePairsRecord = {
     kind: 'stage-measure-pairs',
     version: 1,
+    source: readCollectionSource(options.repoRoot, model),
     pairs: options.pairs,
     seconds: options.seconds,
     profile: options.profile ?? null,
@@ -828,7 +842,9 @@ export async function measurePairs(options: StagePairsSource & {
           return record
         }
         try {
-          record.runs.push(await launchAndMeasure({ ...options, mode, n, scratch }))
+          // Read again for each launch: the dev app builds the checkout as it stands then.
+          const source = readCollectionSource(options.repoRoot, model)
+          record.runs.push(await launchAndMeasure({ ...options, source, mode, n, scratch }))
         }
         catch (error) {
           const message = errorMessageFrom(error) ?? 'unknown error'
@@ -853,7 +869,7 @@ function modelFormatOf(model: string): StageModelFormat {
  * One measured launch on a fresh copy of `profile` or with `model` imported, opened and torn down by `AppSessionCore`:
  * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch.
  */
-async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }): Promise<StageMeasureRecord> {
+async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, source: StageCollectionSource, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }): Promise<StageMeasureRecord> {
   const label = options.mode
   options.log(`qa-tools stage: launching ${label} pair ${options.n}`)
   const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${label}-${options.n}`, outDir: join(options.scratch, `${label}-${options.n}`) }, selfPids: options.selfPids })
