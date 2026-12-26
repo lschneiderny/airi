@@ -13,7 +13,7 @@ const vite: LiveProcess = { pid: 101, parentPid: 100, created: 1001, commandLine
 const electron: LiveProcess = { pid: 102, parentPid: 101, created: 1002, commandLine: 'C:\\wt\\qa-tooling-t11\\node_modules\\electron\\dist\\electron.exe .' }
 const renderer: LiveProcess = { pid: 103, parentPid: 102, created: 1003, commandLine: 'electron.exe --type=renderer --user-data-dir=C:\\wt\\qa-tooling-t11\\.temp\\qa\\run-1\\profile' }
 const esbuild: LiveProcess = { pid: 104, parentPid: 101, created: 1004, commandLine: 'C:\\wt\\qa-tooling-t11\\node_modules\\@esbuild\\esbuild.exe --service' }
-const self: LiveProcess = { pid: 7, parentPid: 6, created: 10, commandLine: 'node C:\\wt\\qa-tooling-t11\\node_modules\\tsx\\cli.mjs bin/motion.ts t3 --rig electron-ish' }
+const self: LiveProcess = { ...vite, pid: 7, parentPid: 6, created: 10 }
 const foreignElectron: LiveProcess = { pid: 200, parentPid: 1, created: 900, commandLine: 'C:\\wt\\situational-presence\\node_modules\\electron\\dist\\electron.exe .' }
 const foreignGodot: LiveProcess = { pid: 201, parentPid: 200, created: 901, commandLine: 'godot.exe --path C:\\wt\\situational-presence\\engines\\stage-tamagotchi-godot' }
 const siblingWorktree: LiveProcess = { pid: 202, parentPid: 1, created: 902, commandLine: 'C:\\wt\\qa-tooling\\node_modules\\electron\\dist\\electron.exe .' }
