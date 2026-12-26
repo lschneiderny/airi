@@ -1,4 +1,5 @@
 import type { Buffer } from 'node:buffer'
+import type { ChildProcess } from 'node:child_process'
 
 import process from 'node:process'
 
@@ -10,14 +11,15 @@ export function capture(command: string, args: string[], options: { cwd: string,
 
 /**
  * With `onOutput`, stdout and stderr are piped and handed to `onOutput`; they are also copied to this process's own
- * streams unless `echo` is false.
+ * streams unless `echo` is false. `onSpawn` receives the child, for a caller that signals it.
  */
-export function run(command: string, args: string[], options: { cwd: string, env?: NodeJS.ProcessEnv, onOutput?: (text: string) => void, echo?: boolean }): Promise<number> {
+export function run(command: string, args: string[], options: { cwd: string, env?: NodeJS.ProcessEnv, onOutput?: (text: string) => void, echo?: boolean, onSpawn?: (child: ChildProcess) => void }): Promise<number> {
   return new Promise((resolve, reject) => {
     const onOutput = options.onOutput
     const echo = options.echo ?? true
     const child = spawn(command, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: onOutput ? ['inherit', 'pipe', 'pipe'] : 'inherit', shell: false })
     child.once('error', reject)
+    options.onSpawn?.(child)
     if (onOutput) {
       child.stdout?.on('data', (chunk: Buffer) => {
         if (echo)
