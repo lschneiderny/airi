@@ -1,10 +1,12 @@
 /** Frame timing of the last window, read from the page's animation frames. */
 export interface FrameReading {
+  /** The window's real length in milliseconds. A window ends on the first frame past its nominal length. */
+  windowMs: number
   /** Frames per second over the window. */
   fps: number
-  /** The longest gap between two frames in the window, in milliseconds. */
+  /** The longest gap between two animation frames in the window, in milliseconds. */
   worstFrameMs: number
-  /** Frames in the window that took longer than two 60 Hz frames. */
+  /** Animation frames in the window that took longer than two 60 Hz frames. */
   longFrames: number
 }
 
@@ -41,7 +43,7 @@ export function createFrameMeter(windowMs: number) {
     if (elapsed < windowMs)
       return null
 
-    const reading: FrameReading = { fps: frames * 1000 / elapsed, worstFrameMs: worst, longFrames: long }
+    const reading: FrameReading = { windowMs: elapsed, fps: frames * 1000 / elapsed, worstFrameMs: worst, longFrames: long }
     windowStart = nowMs
     frames = 0
     worst = 0

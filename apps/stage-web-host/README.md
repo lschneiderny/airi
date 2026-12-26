@@ -18,9 +18,9 @@ Choose a model ZIP file on the page, or press "Stock model" for the sample model
 
 | Reading | Meaning |
 | --- | --- |
-| `fps` | Frames per second over the last two seconds |
-| `worst frame` | The longest gap between two frames in that time |
-| `long frames` | Frames that took longer than two 60 Hz frames |
+| `fps` | Frames per second over the last two seconds. While a model draws, these are the frames it was drawn in, which the scene caps at 60; before that, the page's animation frames. |
+| `worst frame` | The longest gap between two animation frames of the page in that time. It shows a stall of the page, not a frame the scene's cap skipped. |
+| `long frames` | Animation frames of the page that took longer than two 60 Hz frames |
 | `core ... ms per update` | Time the Cubism Core takes to deform the model for one frame, and its share of the two seconds |
 | `rig` | The model's drawables, vertices, and parameters. The core's time grows with these, not with the texture size. |
 

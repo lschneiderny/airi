@@ -7,7 +7,7 @@ import { summarize } from './summary'
 function reading(fps: number, worstFrameMs: number, updates: number, updateMs: number): BenchReading {
   return {
     atMs: 0,
-    frame: { fps, worstFrameMs, longFrames: worstFrameMs > 34 ? 1 : 0 },
+    frame: { windowMs: 2000, fps, worstFrameMs, longFrames: worstFrameMs > 34 ? 1 : 0 },
     core: { updates, updateMs, drawables: updates ? 780 : 0, vertices: updates ? 41701 : 0, parameters: updates ? 281 : 0 },
   }
 }
