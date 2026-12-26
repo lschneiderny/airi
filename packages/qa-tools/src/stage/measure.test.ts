@@ -112,6 +112,7 @@ beforeEach(() => {
   }
   measureDeps = {
     sampleHost: vi.fn(async () => readings.length > 1 ? readings.shift()! : readings[0]),
+    connectStage: async () => { throw new Error('not reached') },
     connectAppCpu: async () => ({ readSeconds: async () => 0, close: () => {} }),
     heavyweight: async () => null,
     topCpu: async () => null,

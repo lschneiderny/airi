@@ -1,4 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { StageMeasureDeps } from './measure'
+
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -154,6 +156,43 @@ describe('qa:stage measure arguments', () => {
 
     expect(await runStageCli(argv, context)).toBe(2)
     expect(output.stderr()).toContain(message)
+  })
+})
+
+/** The outside world of an attached measurement: a calm host and a stage page that answers each evaluation with `page`. */
+function attachedDeps(page: unknown): StageMeasureDeps {
+  return {
+    sampleHost: async () => ({ load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }),
+    connectStage: async () => ({ client: { evaluate: async <T>() => page as T, send: async () => ({}), close: () => {} }, url: 'http://localhost/#/stage' }),
+    connectAppCpu: async () => ({ readSeconds: async () => 0, close: () => {} }),
+    heavyweight: async () => null,
+    topCpu: async () => null,
+    pointer: { locate: async () => null, circle: () => null },
+    sleep: async () => {},
+    listProcesses: async () => [],
+    openSession: async () => { throw new Error('not reached') },
+  }
+}
+
+describe('qa:stage measure --scenario', () => {
+  const played = { loadedModelKey: 'mmd-a', goal: { fromX: 0, x: 1, dip: 600, unitsPerDip: 0.01 }, stopAtMs: 12_000, refusal: null, retryAfterMs: null, timedOut: false, resume: null, measurement: null, rows: [] }
+
+  it.each([
+    ['played', {}, 0],
+    ['was refused', { refusal: 'asleep' }, 1],
+    ['timed out', { timedOut: true }, 1],
+  ])('writes the record and exits by whether the scenario %s', async (_, change, code) => {
+    captureOutput()
+    const dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
+    try {
+      const out = join(dir, 'scenario.json')
+
+      expect(await runStageCli(['measure', '--mode', 'desktop', '--port', '9', '--scenario', 'gesture-walk', '--clip', 'arms-wave', '--out', out], { ...context, measureDeps: attachedDeps({ ...played, ...change }) })).toBe(code)
+      expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ kind: 'stage-scenario', ...change })
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
