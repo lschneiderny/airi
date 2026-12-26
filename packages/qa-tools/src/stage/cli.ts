@@ -63,12 +63,15 @@ function writeJson(path: string, value: unknown) {
 
 /**
  * Writes a collection's record through a temporary file beside it, so a write that fails, as on a full disk, leaves the
- * record of the earlier runs readable.
+ * record of the earlier runs readable. With `create`, it throws `EEXIST` instead of replacing a file.
  */
-function writeCheckpoint(path: string, record: StagePairsRecord) {
+function writeCheckpoint(path: string, record: StagePairsRecord, create: boolean) {
   const temporary = `${path}.${process.pid}.tmp`
   try {
     writeJson(temporary, record)
+    // A rename replaces any file, so an exclusive create claims the name first.
+    if (create)
+      writeFileSync(path, '', { flag: 'wx' })
     renameSync(temporary, path)
   }
   catch (error) {
@@ -290,8 +293,20 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
       const exists = existsSync(out)
       if (values.resume && !exists)
         throw new UsageError(`--resume needs an existing record, and ${values.out} does not exist`)
+      const outExists = () => new UsageError(`${values.out} exists; pass --resume to measure only the runs it misses, or name another file`)
       if (!values.resume && exists)
-        throw new UsageError(`${values.out} exists; pass --resume to measure only the runs it misses, or name another file`)
+        throw outExists()
+      let ownsOut = values.resume === true
+      const checkpoint = (partial: StagePairsRecord) => {
+        try {
+          writeCheckpoint(out, partial, !ownsOut)
+          ownsOut = true
+        }
+        catch (error) {
+          // Another collection can create the file after the check above, during a host wait of up to 30 minutes.
+          throw !ownsOut && error instanceof Error && 'code' in error && error.code === 'EEXIST' ? outExists() : error
+        }
+      }
       const record = await measurePairs({
         repoRoot: context.repoRoot,
         ...(values.profile ? { profile: resolve(context.cwd, values.profile) } : { model: resolve(context.cwd, values.model!) }),
@@ -302,7 +317,7 @@ async function runStageCommand(argv: readonly string[], context: StageCliContext
         attempts,
         selfPids: context.selfPids,
         log,
-        onRun: partial => writeCheckpoint(out, partial),
+        onRun: checkpoint,
         signal: context.signal,
       }, context.measureDeps)
       const missing = missingRuns(record).length

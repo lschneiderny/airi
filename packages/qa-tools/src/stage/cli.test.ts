@@ -212,11 +212,13 @@ function attachedDeps(page: unknown): StageMeasureDeps {
 
 describe('qa:stage measure --pairs records', () => {
   let dir: string
+  let measureDeps: StageMeasureDeps
   let measure: (...args: string[]) => Promise<number>
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
-    measure = (...args) => runStageCli(['measure', '--pairs', '1', '--profile', 'p', '--out', 'pairs.json', ...args], { ...context, cwd: dir, measureDeps: attachedDeps(null) })
+    measureDeps = attachedDeps(null)
+    measure = (...args) => runStageCli(['measure', '--pairs', '1', '--profile', 'p', '--out', 'pairs.json', ...args], { ...context, cwd: dir, measureDeps })
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
@@ -224,6 +226,18 @@ describe('qa:stage measure --pairs records', () => {
 
   it('refuses to overwrite an existing record', async () => {
     writeFileSync(join(dir, 'pairs.json'), 'an hour of measurements')
+    const output = captureOutput()
+
+    expect(await measure()).toBe(2)
+    expect(output.stderr()).toContain('pairs.json exists; pass --resume')
+    expect(readFileSync(join(dir, 'pairs.json'), 'utf8')).toBe('an hour of measurements')
+  })
+
+  it('refuses to overwrite a record that another collection wrote during the host wait', async () => {
+    measureDeps.sampleHost = async () => {
+      writeFileSync(join(dir, 'pairs.json'), 'an hour of measurements')
+      return { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
+    }
     const output = captureOutput()
 
     expect(await measure()).toBe(2)
