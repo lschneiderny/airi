@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSessionCore } from '../session/app-session'
-import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, kwinWindowOrigin, measurePairs, topCpu } from './measure'
+import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, kwinWindowOrigin, measureAttached, measurePairs, topCpu } from './measure'
 
 let scratch: string
 let live: LiveProcess[]
@@ -472,6 +472,50 @@ describe('measurePairs busy worktree', () => {
     expect(measureDeps.sampleHost).not.toHaveBeenCalled()
     expect(launched).toBe(0)
     expect(killed).toEqual([])
+  })
+})
+
+describe('measurePairs record writes', () => {
+  it('tears the app down when the record cannot be written', async () => {
+    mountStage()
+
+    await expect(measurePairs({ ...pairOptions(), pairs: 1, onRun: () => {
+      throw new Error('fake full disk')
+    } }, measureDeps)).rejects.toThrow('fake full disk')
+
+    expect(launched).toBe(1)
+    expect(live).toEqual([])
+  })
+})
+
+describe('measureAttached interruption', () => {
+  it('gives no record when the signal comes during the last host reading', async () => {
+    const interrupt = new AbortController()
+    let read: (load: HostLoad) => void = () => {}
+    measureDeps.connectStage = async () => ({
+      client: {
+        evaluate: async <T>(expression: string) => {
+          if (!expression.includes('startMeasurement'))
+            return { loadedModelKey: 'vrm-a', cx: 100, cy: 100, r: 10, origin: { x: 0, y: 0 }, width: 450, height: 600 } as T
+          setImmediate(() => {
+            interrupt.abort(new Error('interrupted'))
+            read(calm)
+          })
+          return finished as T
+        },
+        send: async () => ({}),
+        close: () => {},
+      },
+      url: 'http://localhost/#/',
+    })
+    measureDeps.sampleHost = options => options?.intervalMs
+      ? new Promise((resolve) => {
+          read = resolve
+        })
+      : Promise.resolve(calm)
+    vi.useRealTimers()
+
+    await expect(measureAttached({ repoRoot: scratch, port: 9, mode: 'window', seconds: 1, attempts: 1, log: () => {}, signal: interrupt.signal }, measureDeps)).rejects.toThrow('interrupted')
   })
 })
 
