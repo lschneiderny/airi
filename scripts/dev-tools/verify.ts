@@ -414,7 +414,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       continue
     }
     const started = Date.now()
-    let failed: string | null = null
+    const failures: string[] = []
     const executed: string[][] = []
     const execution = { ...history, commands: executed }
     let stepOutput = ''
@@ -430,8 +430,10 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
         const { exitCode, output } = await runLogged(out, `[${step}] ${item.label}`, process.execPath, args, { cwd: item.packagePath ? join(root, item.packagePath) : root, env: { ...env, ...item.env } })
         stepOutput += output
         if (exitCode !== 0) {
-          failed = `${item.label} exited ${exitCode}`
-          break
+          failures.push(`${item.label} exited ${exitCode}`)
+          // One failing package says nothing about the others, so the test step reports every failure in one run.
+          if (step !== 'test')
+            break
         }
       }
     }
@@ -440,8 +442,8 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       throw error
     }
     const durationMs = Date.now() - started
-    if (failed) {
-      finish({ step, status: 'failed', detail: failed, durationMs }, execution)
+    if (failures.length) {
+      finish({ step, status: 'failed', detail: failures.join('; '), durationMs }, execution)
       if (step === 'lint') {
         lintFailed = true
         if (lintAllFixable(stepOutput))
