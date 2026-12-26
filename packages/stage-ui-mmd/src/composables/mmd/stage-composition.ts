@@ -24,7 +24,7 @@ const inert: MMDFrameStage['run'] = () => {}
 const bodyStageIds: ReadonlySet<string> = new Set(MMD_BODY_POSE_STAGE_IDS)
 
 /**
- * The one ordered stage list of an MMD scene. The scene registers it, the headless runner composes from it, and
+ * The one ordered stage list of an MMD scene. `MMDStageAssembly` composes it for the scene and the headless runner, and
  * `qa:stage capture` refuses a scene whose reported ids differ from `MMD_POSE_STAGE_IDS` and `MMD_SURFACE_STAGE_IDS`.
  */
 export function composeMMDStages(parts: MMDStageParts): { pose: MMDFrameStage[], surface: MMDFrameStage[] } {

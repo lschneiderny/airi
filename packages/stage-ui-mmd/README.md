@@ -306,8 +306,8 @@ lazy 3D rule requires.
 `./composables/mmd/motion-trace` exports `createMMDMotionTraceSampler(mmd, rig, pose)`.
 It returns `{ recorder, stage, rig, inputs }`. Give `rig` a model key and asset
 hash, pass it in `recorder.start(header)`, and place `stage` last in the surface
-stages to read final bones after physics. `MMD.vue` registers it last, after
-`morphs`. It never writes bones or changes motion, and returns immediately
+stages to read final bones after physics. The stage assembly composes it last,
+after `morphs`. It never writes bones or changes motion, and returns immediately
 while idle.
 
 Set `inputs.channels` to the voice, speaking, trace-axis world target, locomotion
@@ -338,19 +338,20 @@ and grant when the touch classifier changes or touch turns off. As on Live2D,
 `MMD.vue` hands the performer the preview of the user's latest manual expression
 toggle (`setManualHold`, from `selectManualHold`), which outranks the mind's
 hold while the toggle stays on; a model load does not release it. Each frame the
-host calls `advanceNatural(dt, input, nowSeconds)` from its `natural` stage,
-which adds the held emotion, and, only with body declared, `direct(frame)` with
-its world, clip request, and drag. The frame step stamps the attend window and
+stage assembly calls `advanceNatural(dt, input, nowSeconds)` from its `natural`
+stage, which adds the held emotion, and, only with body declared, `direct(frame)`
+with the host's world, clip request, and drag. The frame step stamps the attend window and
 refractories on the frame's director clock, adds the body's half of the world
 (`MMDBody` `directorWorld`) and Natural's wander, runs the director, hands a
-requested look to Natural, and sends the locomotion goal to the body. After its
-own reports of the frame the host calls `answerErrands(directorMs)`, which
+requested look to Natural, and sends the locomotion goal to the body. After the
+host's reports of the frame the assembly calls `answerErrands(directorMs)`, which
 answers Natural's idle errands (an unasked clip through the host's realiser,
 which `MMD.vue` passes to the constructor); the scene's self report reads which
 clip is unasked before a new errand changes it. In `MMD.vue` the order is:
-`direct`, the base motion it returns (`setBaseMotion`), the clip action
-(`obeyAction`), the action port, the body report (`reportBody`),
-`answerErrands`, then the body tool port.
+`direct`, then the scene's `directed` step with the base motion it returns
+(`setBaseMotion`), the clip action (`obeyAction`), the action port and the body
+report (`reportBody`), then `answerErrands`, then the scene's `answered` step
+with the body tool port.
 
 For Node composition, import `MMDFramePipeline` from
 `./composables/mmd/frame-pipeline`, `MMDFrameMetrics` from
@@ -396,18 +397,17 @@ The order has one owner: `composeMMDStages({ body, host })`
 (`./composables/mmd/stage-composition`) returns both lists from
 `MMD_POSE_STAGE_IDS` and `MMD_SURFACE_STAGE_IDS`, taking the body stages
 from `MMDBody` and the rest from `host`. A host that does not run a stage
-leaves it out, and the stage keeps its id and slot and does nothing. `MMD.vue`
-registers the result, the headless runner of `@proj-airi/qa-tools` composes
-from it, and `qa:stage capture` refuses with `stage-composition-mismatch` when
+leaves it out, and the stage keeps its id and slot and does nothing. The stage
+assembly composes it for `MMD.vue` and for the headless runner of
+`@proj-airi/qa-tools`, and `qa:stage capture` refuses with `stage-composition-mismatch` when
 the scene reports any other list.
 
 `MMDStageAssembly` (`./composables/mmd/stage-assembly`) builds the motion parts
 of an MMD stage for one loaded model, in this order: the `MMDBody`, the library
 pose and rig, the trace sampler and its one body event listener, the composed
-stages, and last the host's pipeline through `animator.bind`. The headless
-runner constructs one; the MMD scene still builds the same parts itself in
-`MMD.vue`. It owns the
-bodies of the `natural` and `motion-trace` stages, which call the host's
+stages, and last the host's pipeline through `animator.bind`. The MMD scene
+(`mountStageAssembly` in `MMD.vue`) and the headless runner each construct one.
+It owns the bodies of the `natural` and `motion-trace` stages, which call the host's
 closures, the library acts (`attachLibrary`), and library travel
 (`syncLibraryTravel`, which reports each change through `walks`). A host, the
 caller that mounts the stage, keeps the stage performer with its `load()` and
@@ -590,8 +590,8 @@ shares. The adapter has six parts:
 When the performer finds no clear arm pose against the supplied bodies, that
 arm keeps its previous valid pose while the torso, head, eyes and legs move on;
 `performance.collision` counts it with the latest side, depth and tick, and the
-first one is logged. Body blinks and planned gaze shifts reach `body.onEvent`; the scene
-recorder and the stage assembly, which the headless runner runs on, pass them to the sampler's `bodyEvent`,
+first one is logged. Body blinks and planned gaze shifts reach `body.onEvent`; the stage
+assembly, which both hosts run on, passes them to the sampler's `bodyEvent`,
 which records them as trace `marker` events labelled `blink` and
 `gaze-shift:<amplitude>:<signed yaw>:<goal kind>` (degrees, the yaw positive toward
 the character's left), stamped with the time of the frame that raised them.

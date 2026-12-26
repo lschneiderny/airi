@@ -261,8 +261,8 @@ export class MMDStagePerformer {
 
   /**
    * Realises the unasked clips and wanders Natural's idle draw starts, and answers each once (idle agency ADR, amendment
-   * of 2026-11-14), from this frame's director decision. The scene calls it after its own reports of the frame, because
-   * realising an unasked clip changes which clip it reports as unasked.
+   * of 2026-11-14), from this frame's director decision. The stage assembly's `answer-errands` slot calls it after the
+   * host's `directed` step, because realising an unasked clip changes which clip the host reports as unasked.
    */
   answerErrands(directorMs: number): void {
     if (this.stance)

@@ -157,8 +157,8 @@ function libraryRigOf(pose: MMDBodyPose): LibraryRig | null {
 /**
  * The motion parts of an MMD stage for one loaded model: the body, the library pose and rig, the trace sampler and the
  * composed pipeline stages, with the `natural` and `motion-trace` stages. `frame` runs the slots of
- * `MMD_STAGE_FRAME_ORDER`: the director section and the pipeline step. The headless runner constructs one per model
- * and hands it its inputs; the MMD scene still builds the same parts itself in `MMD.vue`.
+ * `MMD_STAGE_FRAME_ORDER`: the director section and the pipeline step. The MMD scene and the headless runner each
+ * construct one per model and hand it their inputs.
  */
 export class MMDStageAssembly {
   readonly body: MMDBody

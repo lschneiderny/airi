@@ -866,7 +866,7 @@ A mounted renderer that the character mind's host attaches: the Live2D, MMD, or 
 
 ### Stage assembly
 
-The module that builds the motion parts of an MMD [stage](#stage) for one loaded model (the body, the library pose and rig, the trace sampler, the composed pipeline stages) and runs the shared section of each frame in the order of its [frame slots](#frame-slot). The headless runner constructs one and hands it its inputs; the MMD scene still builds the same parts itself in `MMD.vue`. A host builds its own frame pipeline, Natural adapter and stage performer.
+The module that builds the motion parts of an MMD [stage](#stage) for one loaded model (the body, the library pose and rig, the trace sampler, the composed pipeline stages) and runs the shared section of each frame in the order of its [frame slots](#frame-slot). The MMD scene and the headless runner each construct one and hand it their inputs. A host builds its own frame pipeline, Natural adapter and stage performer.
 
 **Code:** `packages/stage-ui-mmd/src/composables/mmd/stage-assembly.ts` `MMDStageAssembly`, `MMDStageAssemblyInputs`, `managedAnimator`.
 **Not to be confused with:** stage composition (`composeMMDStages`), which orders the stages inside one pipeline step; and the [performer](#performer) `MMDStagePerformer`, which steps the director, Natural and the body.
