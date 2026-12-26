@@ -16,12 +16,14 @@ export interface RunOwnership {
 
 const electronVitePattern = /\/electron-vite(?:\.js)?$/
 const helperPathPattern = /^--(?:user-data-dir|app-path)=(.+)$/
+const nodePattern = /(?:^|\/)node(?:\.exe)?$/
 const pnpmPattern = /(?:^|\/)pnpm(?:\.[cm]?js|\.exe)?$/
 
 /**
  * Whether a command line runs the desktop app of the worktree: its Electron binary or a helper beside it, a Chromium
  * helper (`--type=<name>`) whose profile or app path lies in the worktree, `electron-vite dev` or `preview`, or the pnpm
- * launcher that `launchStageTamagotchi` starts. The second form finds a Linux helper that outlived its main process,
+ * launcher that `launchStageTamagotchi` starts. `electron-vite` and `pnpm` count only as the program that runs: the
+ * executable, or the script that Node runs. The second form finds a Linux helper that outlived its main process,
  * because it runs as `/proc/self/exe`. Only these positions count, because a typecheck, a test run or a log `tail` also names `stage-tamagotchi`, and a worktree's own path can
  * hold the word `electron`. Teardown kills what this matches.
  */
@@ -37,15 +39,18 @@ function isWorktreeAppProcess(commandLine: string, repoRoot: string): boolean {
   if (args.some(arg => /^--type=./.test(arg)) && args.some(arg => isInside(helperPathPattern.exec(arg)?.[1] ?? '')))
     return true
 
-  if (args.some((arg, index) => isInside(arg) && electronVitePattern.test(arg) && ['dev', 'preview'].includes(args[index + 1])))
+  const programIndex = nodePattern.test(executable) ? args.findIndex((arg, index) => index > 0 && !arg.startsWith('-')) : 0
+  const program = args[programIndex] ?? ''
+  const programArgs = args.slice(programIndex + 1)
+  if (isInside(program) && electronVitePattern.test(program) && ['dev', 'preview'].includes(programArgs[0]))
     return true
 
   // `normalizePath` lowercased the arguments, so `-F` reads `-f`.
-  const filter = args.findIndex((arg, index) => arg === '-f' && args[index + 1] === '@proj-airi/stage-tamagotchi')
+  const filter = programArgs.findIndex((arg, index) => arg === '-f' && programArgs[index + 1] === '@proj-airi/stage-tamagotchi')
   return filter !== -1
-    && (args[filter + 2] ?? '').startsWith('dev')
-    && args.some(arg => pnpmPattern.test(arg))
-    && args.some((arg, index) => arg === '--dir' && args[index + 1]?.replace(/\/+$/, '') === root)
+    && (programArgs[filter + 2] ?? '').startsWith('dev')
+    && pnpmPattern.test(program)
+    && programArgs.some((arg, index) => arg === '--dir' && programArgs[index + 1]?.replace(/\/+$/, '') === root)
 }
 
 /**
