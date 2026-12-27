@@ -49,7 +49,7 @@
     "resend": "catalog:",
     "tsx": "catalog:",
     "valibot": "catalog:",
-    "zod": "^4.6.7"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@electric-sql/pglite": "catalog:",
