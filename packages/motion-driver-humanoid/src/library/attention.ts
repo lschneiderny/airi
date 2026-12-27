@@ -23,6 +23,10 @@ export const TRAVEL_ATTENTION: AttentionLimits = { eyeYaw: 25 * DEG, eyePitch: 1
 const EYE_TAU = 0.035
 /** The head's spring, radians a second: it settles in about half a second and never overshoots. */
 const HEAD_OMEGA = 9
+/** The longest interval advanced at once, seconds: the head's spring diverges on steps longer than about 90 ms. */
+const HEAD_MAX_STEP = 1 / 20
+/** The most time one step simulates, seconds: by then the head is within 0.01 degrees of its turn to a fixed goal, and the eyes settled before it. */
+const HEAD_SETTLE = 2
 /** Small shifts stay with the eyes; the head takes what lies beyond this much. */
 const EYE_ONLY = 7 * DEG
 
@@ -45,7 +49,7 @@ export function createAttention() {
   const head: GazeAngles = { yaw: 0, pitch: 0 }
   const speed: GazeAngles = { yaw: 0, pitch: 0 }
 
-  function step(dt: number, goal: GazeAngles | null, limits: AttentionLimits): { eyes: GazeAngles, head: GazeAngles } {
+  function advance(dt: number, goal: GazeAngles | null, limits: AttentionLimits): void {
     const want = goal ?? { yaw: 0, pitch: 0 }
     const reach = { yaw: clamp(want.yaw, limits.headYaw + limits.eyeYaw), pitch: clamp(want.pitch, limits.headPitch + limits.eyePitch) }
     const follow = 1 - Math.exp(-dt / EYE_TAU)
@@ -65,6 +69,14 @@ export function createAttention() {
     // The eyes hold the gaze while the head turns under them.
     eyes.yaw = clamp(gaze.yaw - head.yaw, limits.eyeYaw)
     eyes.pitch = clamp(gaze.pitch - head.pitch, limits.eyePitch)
+  }
+
+  /** Plays a long frame as equal short intervals toward the same goal, at most `HEAD_SETTLE` seconds of it, so it ends where that much time in short frames would. */
+  function step(dt: number, goal: GazeAngles | null, limits: AttentionLimits): { eyes: GazeAngles, head: GazeAngles } {
+    const seconds = Math.min(dt, HEAD_SETTLE)
+    const intervals = Math.max(1, Math.ceil(seconds / HEAD_MAX_STEP))
+    for (let i = 0; i < intervals; i++)
+      advance(seconds / intervals, goal, limits)
     return { eyes: { ...eyes }, head: { ...head } }
   }
 
