@@ -23,6 +23,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { CdpClient, findDebugTarget } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
 import { decideHostContended } from '@proj-airi/stage-shared/perf/usage'
+import { MMD_ENGINE_STAGES } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
 import { VRM_RENDERER_STAGES } from '@proj-airi/stage-ui-three/composables/vrm/frame-meter'
 
 import { listLiveProcesses } from '../env/processes'
@@ -54,7 +55,7 @@ export const diagnosticsChannel = 'airi-stores-stage-ui-mmd-motion-diagnostics'
 const heavyweightPattern = '[v]itest|[t]sc --noEmit|[v]ue-tsc'
 
 // three-mmd and three-vrm internals and the draw call; every other timed stage is an AIRI pose or surface stage.
-const engineStages: ReadonlySet<string> = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.update', 'updateAnimation', 'capture', 'beforePhysics', 'physics.reset', 'physics.update', 'afterPhysics', 'render', ...VRM_RENDERER_STAGES])
+const engineStages: ReadonlySet<string> = new Set([...MMD_ENGINE_STAGES, ...VRM_RENDERER_STAGES])
 
 const kwinPointerHelper = fileURLToPath(new URL('../../scripts/linux/kwin-pointer.py', import.meta.url))
 

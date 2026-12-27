@@ -6,7 +6,7 @@ import type { MMDSecondaryRigReport } from '@proj-airi/stage-ui-mmd/composables/
 import type { Motion3dClearance } from '../clearance/measure'
 import type { Motion3dSecondary } from '../secondary/measure'
 
-import { MMDFrameMetrics } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
+import { MMD_ENGINE_STAGES, MMDFrameMetrics } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
 
 /** The bone groups the MMD performer writes, as its diagnostics name them. */
 export type MMDBodyWriteGroup = keyof NonNullable<MMDBody['diagnostics']['performance']>['writeDeviationRad']
@@ -72,9 +72,6 @@ export interface Motion3dRunSummary {
 
 const OWNED_GROUPS: ClipMaskGroup[] = ['root', 'leftLegIk', 'rightLegIk', 'lowerBody', 'leftArm', 'rightArm', 'leftFingers', 'rightFingers', 'upperBody', 'head']
 const WRITE_GROUPS: MMDBodyWriteGroup[] = ['hips', 'torso', 'head', 'leftArm', 'rightArm', 'leftFingers', 'rightFingers']
-
-// Same engine set as src/stage/measure.ts. Headless timings remain separate from rendered gate input.
-const engineStages = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.update', 'updateAnimation', 'capture', 'beforePhysics', 'physics.reset', 'physics.update', 'afterPhysics', 'render'])
 
 /** Captures every scored stage sample; warm-up never contributes to percentiles. */
 export class Motion3dMeasurement extends MMDFrameMetrics {
@@ -148,7 +145,7 @@ export class Motion3dMeasurement extends MMDFrameMetrics {
         frames: this.rows.length,
         stages,
         poseStageP95Ms: input.poseStages.reduce((sum, id) => sum + (stages[id]?.p95Ms ?? 0), 0),
-        airiStageP95Ms: Object.entries(stages).reduce((sum, [id, stage]) => sum + (engineStages.has(id) ? 0 : stage.p95Ms), 0),
+        airiStageP95Ms: Object.entries(stages).reduce((sum, [id, stage]) => sum + (MMD_ENGINE_STAGES.has(id) ? 0 : stage.p95Ms), 0),
         wallMs: input.wallMs,
         realtime: input.simulatedSeconds * 1000 / input.wallMs,
       },

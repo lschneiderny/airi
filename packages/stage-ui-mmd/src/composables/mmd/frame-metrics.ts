@@ -25,6 +25,12 @@ export interface FrameMeasurement {
 /** The 60 fps frame budget in milliseconds; a frame interval above it missed the budget. */
 export const MMD_FRAME_BUDGET_MS = 1000 / 60
 
+/**
+ * The timed steps of an MMD frame that are three-mmd internals or the draw call. Every other timed step is AIRI work: a
+ * pose or surface stage. `VRM_RENDERER_STAGES` in stage-ui-three is the same split for a VRM frame.
+ */
+export const MMD_ENGINE_STAGES: ReadonlySet<string> = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.update', 'updateAnimation', 'capture', 'beforePhysics', 'physics.reset', 'physics.update', 'afterPhysics', 'render'])
+
 export interface MeasuredIntervals {
   overBudget: number
   p95Ms: number
