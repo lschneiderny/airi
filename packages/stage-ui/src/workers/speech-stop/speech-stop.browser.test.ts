@@ -34,7 +34,7 @@ function stopFromChat(target: VoiceStopTarget) {
 
 function host(turns: readonly TurnRef[]) {
   const listed = shallowRef(turns)
-  const interrupt = vi.fn(async (_turns: readonly TurnRef[], _cause: string) => ({ status: 'recorded' as const }))
+  const interrupt = vi.fn(async (_turns: readonly TurnRef[], _cause: string, _userStop: boolean) => ({ status: 'recorded' as const }))
   const speechStop = hostSpeechStop({ turns: listed, interrupt })
   cleanups.push(speechStop.stop)
   return { listed, interrupt, speechStop }
@@ -50,8 +50,8 @@ describe('speech stop host', () => {
     speechStop.openGate(alice, aliceGate.port)
     speechStop.openGate(bob, bobGate.port)
 
-    expect(await stopFromChat({ reason: 'manual-chat', sessionId: 'alice' })).toEqual({ status: 'recorded' })
-    expect(interrupt).toHaveBeenCalledExactlyOnceWith([alice], 'manual-chat')
+    expect(await stopFromChat({ reason: 'manual-chat', sessionId: 'alice', userStop: true })).toEqual({ status: 'recorded' })
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith([alice], 'manual-chat', true)
     await expect.poll(() => aliceGate.received).toEqual([{ type: 'withdraw' }])
 
     // A turn that opens after the stop answered is not touched by it.
@@ -60,7 +60,7 @@ describe('speech stop host', () => {
     listed.value = [bob, next]
     speechStop.openGate(next, nextGate.port)
     expect(await stopFromChat({ reason: 'manual-chat', sessionId: 'bob' })).toEqual({ status: 'recorded' })
-    expect(interrupt).toHaveBeenLastCalledWith([bob], 'manual-chat')
+    expect(interrupt).toHaveBeenLastCalledWith([bob], 'manual-chat', false)
     await expect.poll(() => bobGate.received).toEqual([{ type: 'withdraw' }])
     expect(nextGate.received).toEqual([])
     expect(aliceGate.received).toEqual([{ type: 'withdraw' }])
@@ -90,19 +90,19 @@ describe('speech stop host', () => {
     speechStop.openGate(next, nextGate.port)
 
     expect(await stopped).toEqual({ status: 'recorded' })
-    expect(interrupt).toHaveBeenCalledExactlyOnceWith([first], 'manual-chat')
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith([first], 'manual-chat', false)
     expect(firstGate.received).toEqual([{ type: 'withdraw' }])
     expect(nextGate.received).toEqual([])
   })
 
   it('answers a stop sent while the worker still loads', async () => {
     const alice = { sessionId: 'alice', turnId: 'a1' }
-    const interrupt = vi.fn(async (_turns: readonly TurnRef[], _cause: string) => ({ status: 'recorded' as const }))
+    const interrupt = vi.fn(async (_turns: readonly TurnRef[], _cause: string, _userStop: boolean) => ({ status: 'recorded' as const }))
     const speechStop = hostSpeechStop({ turns: shallowRef([alice]), interrupt })
     cleanups.push(speechStop.stop)
 
     expect(await stopFromChat({ reason: 'manual-chat', sessionId: 'alice' })).toEqual({ status: 'recorded' })
-    expect(interrupt).toHaveBeenCalledWith([alice], 'manual-chat')
+    expect(interrupt).toHaveBeenCalledWith([alice], 'manual-chat', false)
   })
 
   it('stops every listed turn for an all-sessions command', async () => {
@@ -110,6 +110,6 @@ describe('speech stop host', () => {
     const { interrupt } = host(turns)
 
     expect(await stopFromChat({ reason: 'manual-all' })).toEqual({ status: 'recorded' })
-    expect(interrupt).toHaveBeenCalledWith(turns, 'manual-all')
+    expect(interrupt).toHaveBeenCalledWith(turns, 'manual-all', false)
   })
 })

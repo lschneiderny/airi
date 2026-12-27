@@ -27,9 +27,9 @@ export function hostSpeechStop(options: {
   turns: Readonly<Ref<readonly TurnRef[]>>
   /**
    * Interrupts the chosen responses and resolves the host's receipt. It rejects when the host can no longer record
-   * the interruption, so the caller asks the next host.
+   * the interruption, so the caller asks the next host. `userStop` is true when the user pressed Stop.
    */
-  interrupt: (turns: readonly TurnRef[], cause: string) => Promise<{ status: 'recorded' | 'failed' }>
+  interrupt: (turns: readonly TurnRef[], cause: string, userStop: boolean) => Promise<{ status: 'recorded' | 'failed' }>
 }): SpeechStopHost {
   const stops: (() => void)[] = []
   let worker: Worker | undefined
@@ -57,7 +57,7 @@ export function hostSpeechStop(options: {
     return listed
   }
 
-  stops.push(defineInvokeHandler(getSpeechBusContext(), voiceInterrupt, async request => options.interrupt(await choose(request), request.reason)))
+  stops.push(defineInvokeHandler(getSpeechBusContext(), voiceInterrupt, async request => options.interrupt(await choose(request), request.reason, request.userStop ?? false)))
 
   try {
     worker = new Worker(new URL('./speech-stop.worker.ts', import.meta.url), { type: 'module' })

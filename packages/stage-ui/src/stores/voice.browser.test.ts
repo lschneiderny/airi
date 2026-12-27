@@ -2,13 +2,14 @@ import type { SpeechAudio, SpeechOutput } from '@proj-airi/core-agent'
 
 import type { VoiceHostSnapshot } from '../services/speech/bus'
 
+import { defineInvoke } from '@moeru/eventa'
 import { Playback } from '@proj-airi/pipelines-audio'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceInputLevel, voiceLevelMonitor, voiceSnapshotChanged } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceGenerationEnded, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceSnapshotChanged } from '../services/speech/bus'
 import { useLlmStreamingControlStore } from './ai/chat-llm/streaming-control'
 import { useChatStore } from './chat'
 import { useHearingStore } from './modules/hearing'
@@ -347,6 +348,47 @@ it('stops an older reply of the session when a newer turn starts, and keeps repl
   expect(recordInterruption).toHaveBeenCalledWith(expect.objectContaining({ turn: older, cause: 'newer-turn' }))
   expect(cancelChat).not.toHaveBeenCalledWith(otherSession)
   expect(cancelChat).not.toHaveBeenCalledWith(newer)
+})
+
+// The stop worker chooses the turns of a Stop before the page applies it, so a chosen turn can end in between.
+it('reports only the turns that a Stop ended, and records a Stop and a sent message alike', async () => {
+  const { voice } = mountVoice()
+  const context = getSpeechBusContext()
+  // The test has no chat session to cancel a turn or store an interruption in.
+  const chat = useChatStore()
+  vi.spyOn(chat, 'cancelTurn').mockResolvedValue(undefined)
+  const recordInterruption = vi.spyOn(chat, 'receiveInterruption').mockResolvedValue({ status: 'acknowledged' })
+  const output: SpeechOutput = {
+    playback: new Playback({ nowMs: () => 0, play: () => ({ done: new Promise<{ throughMs: number }>(() => {}), stop: async () => ({ throughMs: 0 }) }) }),
+    stream: async () => new ReadableStream(),
+  }
+  const userStopped: string[] = []
+  cleanups.push(voice.connectOutput((turn, userStop) => {
+    userStop.addEventListener('abort', () => userStopped.push(turn.turnId))
+    return output
+  }))
+  const ended = { sessionId: 'alice', turnId: 'ended' }
+  const stopped = { sessionId: 'bob', turnId: 'stopped' }
+  const replaced = { sessionId: 'carol', turnId: 'replaced' }
+  voice.startResponse(ended)
+  voice.startResponse(stopped)
+
+  // Runs after the host took the request and before it applies the choice.
+  let listed: typeof voice.activeTurns = []
+  const stopListening = context.on(voiceInterrupt.sendEvent, () => {
+    listed = voice.activeTurns
+    context.emit(voiceGenerationEnded, { ...ended, status: 'cancelled' })
+  })
+  await defineInvoke(context, voiceInterrupt)({ reason: 'manual-all', requestId: 'stop', userStop: true })
+  stopListening()
+  expect(listed).toEqual([ended, stopped])
+  expect(recordInterruption.mock.calls).toEqual([[{ eventId: expect.any(String), turn: stopped, cause: 'manual-all', playback: expect.any(Object) }]])
+  expect(userStopped).toEqual(['stopped'])
+
+  voice.startResponse(replaced)
+  await defineInvoke(context, voiceInterrupt)({ reason: 'manual-chat', sessionId: 'carol', requestId: 'send' })
+  expect(userStopped).toEqual(['stopped'])
+  expect(recordInterruption).toHaveBeenLastCalledWith({ eventId: expect.any(String), turn: replaced, cause: 'manual-chat', playback: expect.any(Object) })
 })
 
 // A notice of finished background work starts a reply in the owner's conversation. It does not answer the owner,
