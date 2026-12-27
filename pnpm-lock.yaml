@@ -2114,13 +2114,13 @@ importers:
         version: link:../../packages/stage-ui-live2d
       pinia:
         specifier: 'catalog:'
-        version: 4.0.3(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.46(typescript@6.0.3))
+        version: 4.0.3(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.48(typescript@6.0.3))
       valibot:
         specifier: 'catalog:'
         version: 1.5.0(typescript@6.0.3)
       vue:
         specifier: 'catalog:'
-        version: 3.5.46(typescript@6.0.3)
+        version: 3.5.48(typescript@6.0.3)
     devDependencies:
       '@proj-airi/unplugin-fetch':
         specifier: 'catalog:'
@@ -2136,7 +2136,7 @@ importers:
         version: 66.7.5
       '@vitejs/plugin-vue':
         specifier: 'catalog:'
-        version: 6.0.8(vite@8.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.0(supports-color@10.2.2))(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))(vue@3.5.46(typescript@6.0.3))
+        version: 6.0.8(vite@8.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(less@4.9.0(supports-color@10.2.2))(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
       playwright:
         specifier: 'catalog:'
         version: 1.65.1
