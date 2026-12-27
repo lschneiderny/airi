@@ -307,6 +307,37 @@ describe('coordinate provider', () => {
       expect(coordinates.readPrimaryDisplay().bounds).toEqual(primary)
     })
 
+    it('keeps a dragged native Wayland window under the compositor cursor', async () => {
+      const bridge = new FakeBridge('kwin')
+      const start = { x: 800, y: 300 }
+      const press = { x: 1000, y: 340 }
+      const window = new FakeWindow({ x: 0, y: 0, width: 300, height: 400 }, { ...start, width: 300, height: 400 }, bridge, 'w1')
+      attach(bridge, window)
+      verify('kwin')
+      await flush()
+
+      // What a native Wayland renderer reads: `window.screenX` is 0, and a pointer event counts from the window.
+      const grip = { x: press.x - start.x, y: press.y - start.y }
+      let origin = start
+      for (const cursor of [{ x: 1010, y: 345 }, { x: 1040, y: 360 }, { x: 1100, y: 400 }]) {
+        bridge.pushCursor(cursor)
+        const fromRenderer = { x: cursor.x - origin.x - grip.x, y: cursor.y - origin.y - grip.y }
+        origin = coordinates.readDraggedWindowOrigin(fromRenderer, grip)!
+        expect(origin).toEqual({ x: cursor.x - grip.x, y: cursor.y - grip.y })
+      }
+    })
+
+    it('keeps the renderer position of a dragged window where Electron owns the window rectangle', async () => {
+      session('linux-xwayland')
+      const bridge = new FakeBridge('sway')
+      const window = new FakeWindow({ x: 1, y: 2, width: 300, height: 400 }, { x: 50, y: 560, width: 300, height: 400 }, bridge, 'w1')
+      attach(bridge, window)
+      capabilities.reportLinuxDesktop({ backend: 'sway', bridge: 'ready', geometryVerified: true })
+      await flush()
+      // Sway reports no cursor, and the renderer's screen coordinates are global under XWayland.
+      expect(coordinates.readDraggedWindowOrigin({ x: 640, y: 480 }, { x: 20, y: 30 })).toEqual({ x: 640, y: 480 })
+    })
+
     it('never trusts geometry from an unbound window, even while the origin is live', async () => {
       const bridge = new FakeBridge('kwin')
       const bound = new FakeWindow({ x: 0, y: 0, width: 300, height: 400 }, { x: 50, y: 560, width: 300, height: 400 }, bridge, 'w1')
