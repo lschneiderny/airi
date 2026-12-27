@@ -74,6 +74,7 @@ describe('chat interruption controls', () => {
     sessionId.value = 'bob'
     await vi.waitFor(() => expect(interrupt).toHaveBeenCalledTimes(1))
     expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'alice' })
+    expect(interrupt.mock.calls[0]?.[0]).not.toHaveProperty('userStop')
     expect(sent).toEqual([])
     await controls.submitInterruptingResponse()
     expect(interrupt).toHaveBeenCalledTimes(1)
@@ -86,7 +87,7 @@ describe('chat interruption controls', () => {
     const { controls } = mountControls({ sessionId: ref('bob'), generating: ref(false), hasSubmission: ref(false), submit: vi.fn() })
     const interrupt = connectHost()
     await controls.stopActiveResponse()
-    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob' })
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob', userStop: true })
   })
 
   // https://github.com/moeru-ai/airi/issues/2699
@@ -95,7 +96,7 @@ describe('chat interruption controls', () => {
     const interrupt = connectHost()
     expect(controls.showStopAction.value).toBe(true)
     await controls.stopActiveResponse()
-    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob' })
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob', userStop: true })
     getSpeechBusContext().emit(voiceTurnsChanged, [])
     expect(controls.showStopAction.value).toBe(false)
   })
@@ -140,6 +141,6 @@ describe('chat interruption controls', () => {
     expect(output.speechMuted).toBe(true)
     expect(interrupt).not.toHaveBeenCalled()
     await speech.stopAllSpeaking()
-    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-all' })
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-all', userStop: true })
   })
 })

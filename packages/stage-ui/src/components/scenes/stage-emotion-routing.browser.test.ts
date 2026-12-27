@@ -11,8 +11,10 @@ import type { StagePerformanceScene } from '../../composables/performance/use-st
 import type { ChatTurnControls } from '../../test/chat-controls'
 
 import { loadSpeechGate } from '@proj-airi/audio/browser'
+import { turnKey } from '@proj-airi/core-agent'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural'
 import { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
+import { Playback } from '@proj-airi/pipelines-audio'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
 import { DEFAULT_CHARACTER_PROFILE, faceBaselineOf, initialCharacterState, NEUTRAL_FACE_BASELINE, readCharacter } from '@proj-airi/stage-shared/character-state'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
@@ -145,6 +147,31 @@ function pcmWav(sampleRate: number, samples: number, sample: (index: number) => 
   for (let index = 0; index < samples; index++)
     view.setInt16(44 + index * 2, sample(index), true)
   return pcm
+}
+
+/** Records a channel of the stage. `flush` resolves to its messages since the last flush. */
+function recordChannel(name: string) {
+  const receiver = new BroadcastChannel(name)
+  const sentinel = new BroadcastChannel(name)
+  onTestFinished(() => {
+    receiver.close()
+    sentinel.close()
+  })
+  const messages = shallowRef<Array<{ type: string, text?: string, turnKey?: string }>>([])
+  receiver.onmessage = (event: MessageEvent<{ type: string }>) => {
+    messages.value = [...messages.value, event.data]
+  }
+  return {
+    messages,
+    // The sentinel is delivered after everything the stage posted before it.
+    flush: async () => {
+      const delivered = until(() => messages.value, all => all.at(-1)?.type === 'sentinel')
+      sentinel.postMessage({ type: 'sentinel' })
+      const received = (await delivered).slice(0, -1)
+      messages.value = []
+      return received
+    },
+  }
 }
 
 /** The loader the chat history shows for an assistant reply that has no text yet. */
@@ -963,6 +990,119 @@ describe('stage emotion routing on Live2D', () => {
 
     expect(await faceCaptioned).toEqual(['That was fun!', ':3'])
     expect(synthesized).toEqual(['That was fun!'])
+  })
+
+  // Issue #644: the caption stayed until its own 10 s expiry after a Stop.
+  it('clears the caption of a turn that the user stops, and leaves a turn that ends or makes way as it is', async () => {
+    await renderStage('universal')
+    const { sessionId } = await holdProviderRequests()
+    await loadSpeechGate(useAudioContext().audioContext)
+    const clip = (samples: number) => new Blob([pcmWav(48_000, samples, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)], { type: 'audio/wav' })
+    // The short line ends by itself. The long ones still play when they are interrupted.
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async ({ text }) => clip(text === 'Short line.' ? 4800 : 480_000) }))
+    const captions = recordChannel('airi-caption-overlay')
+    const present = recordChannel('airi-chat-present')
+    const chat = useChatStore()
+    const voice = useVoiceStore()
+    const speech = useSpeechOutputControlStore()
+    const key = (turnId: string) => turnKey({ sessionId, turnId })
+    async function say(turnId: string, text: string) {
+      const context = { sessionId, turnId, message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+      const shown = until(() => captions.messages.value, all => all.some(message => message.text === text))
+      await chat.emitBeforeMessageComposedHooks('hello', context)
+      await chat.emitTokenLiteralHooks(text, context)
+      await chat.emitStreamEndHooks(context)
+      await shown
+    }
+    const reset = { type: 'caption-assistant', text: '' }
+
+    await say('ends', 'Short line.')
+    await until(() => voice.activeTurns, turns => turns.length === 0)
+    expect(await captions.flush()).toEqual([reset, { type: 'caption-assistant', text: 'Short line.', turnKey: key('ends') }])
+
+    await say('makes-way', 'Replaced line.')
+    await speech.requestStopSpeaking({ reason: 'manual-chat', sessionId })
+    expect(await captions.flush()).toEqual([reset, { type: 'caption-assistant', text: 'Replaced line.', turnKey: key('makes-way') }])
+
+    await say('stopped', 'Stopped line.')
+    await present.flush()
+    await speech.requestStopSpeaking({ reason: 'manual-chat', sessionId, userStop: true })
+    expect(await captions.flush()).toEqual([
+      reset,
+      { type: 'caption-assistant', text: 'Stopped line.', turnKey: key('stopped') },
+      { type: 'caption-assistant', text: '', turnKey: key('stopped') },
+    ])
+    // The Stop resets nothing else that another chat could still use.
+    expect(await present.flush()).toEqual([])
+  })
+
+  // A clip whose first sample was already audible announces its start while it stops. When another clip of the turn fails
+  // to stop, the playback reports the turn as failed before that announcement.
+  it.each([
+    ['its only clip', ['Late line.']],
+    ['a clip after one that failed to stop', ['Failing line.', 'Late line.']],
+  ])('keeps the caption clear after a Stop when %s announces its start late', async (_name, lines) => {
+    await renderStage('universal')
+    const { sessionId } = await holdProviderRequests()
+    const captions = recordChannel('airi-caption-overlay')
+    const chat = useChatStore()
+    const speaking = useSpeakingStore()
+    const playing = shallowRef<string[]>([])
+    const stops = Promise.withResolvers<void>()
+    onTestFinished(() => stops.resolve())
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({
+      ...output,
+      synthesize: async ({ text }) => new Blob([text]),
+      playback: new Playback({ nowMs: () => 0, play: (clip) => {
+        const text = (clip.audio as Blob).text()
+        void text.then((line) => {
+          if (line !== 'Late line.')
+            clip.onStart?.(0)
+          playing.value = [...playing.value, line]
+        })
+        return {
+          done: new Promise<{ throughMs: number }>(() => {}),
+          scheduled: Promise.resolve(1000),
+          stop: async () => {
+            const line = await text
+            if (line === 'Failing line.')
+              throw new Error('The device is gone')
+            await stops.promise
+            if (line === 'Late line.')
+              clip.onStart?.(0)
+            return { throughMs: 10 }
+          },
+        }
+      } }),
+    }))
+    async function say(turnId: string, texts: string[]) {
+      const context = { sessionId, turnId, message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+      const played = until(() => playing.value, all => texts.every(text => all.includes(text)))
+      await chat.emitBeforeMessageComposedHooks('hello', context)
+      await chat.emitTokenLiteralHooks(texts.join(' '), context)
+      await chat.emitStreamEndHooks(context)
+      await played
+    }
+    await say('stopped', lines)
+    await captions.flush()
+
+    const cleared = until(() => captions.messages.value, all => all.length > 0)
+    const stopped = useSpeechOutputControlStore().requestStopSpeaking({ reason: 'manual-chat', sessionId, userStop: true })
+    // The clear does not wait for the playback, which has not stopped yet.
+    const clear = { type: 'caption-assistant', text: '', turnKey: turnKey({ sessionId, turnId: 'stopped' }) }
+    expect(await cleared).toEqual([clear])
+
+    // The late clip still moves the mouth, from its start to its end.
+    await until(() => speaking.nowSpeaking, value => !value)
+    const started = until(() => speaking.nowSpeaking, value => value)
+    stops.resolve()
+    await started
+    await until(() => speaking.nowSpeaking, value => !value)
+    await stopped
+    expect(await captions.flush()).toEqual([clear])
+
+    await say('next', ['Next line.'])
+    expect((await captions.flush()).map(message => message.text)).toEqual(['', 'Next line.'])
   })
 
   it('uses global performance settings without warnings before cards initialize', async () => {

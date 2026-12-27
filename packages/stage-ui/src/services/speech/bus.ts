@@ -95,8 +95,12 @@ export const voiceGenerationEnded = defineEventa<TurnRef & { status: 'finished' 
 /**
  * Which responses a stop names: those of one chat session, or every response. The host resolves it against the
  * responses it holds when the request arrives, in the same message, so a stop reaches the playback in one delivery.
+ *
+ * `userStop` says that the user pressed Stop, which also clears the caption of the stopped turns. A message that the
+ * user sends over a reply interrupts it without this field. `reason` alone is stored with the interruption, and later
+ * voice prompts contain it, so it stays the same for both.
  */
-export type VoiceStopTarget = { reason: 'manual-chat', sessionId: string } | { reason: 'manual-all' }
+export type VoiceStopTarget = ({ reason: 'manual-chat', sessionId: string } | { reason: 'manual-all' }) & { userStop?: boolean }
 
 /** A stop on the bus. `requestId` lets a helper of the host that hears it first commit the responses it names. */
 export type VoiceStopRequest = VoiceStopTarget & { requestId: string }

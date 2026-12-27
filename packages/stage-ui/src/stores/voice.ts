@@ -101,9 +101,12 @@ export const useVoiceStore = defineStore('voice', () => {
   /** Each response until its playback drained. `notice` marks one that does not answer the owner; see {@link getResponse}. */
   const responses = new Map<string, { response: VoiceResponse, notice: boolean, speech?: SpeechStream }>()
   const audioContext = useAudioContext()
-  /** One trace per open response turn. It ends after the response drains, is cancelled, or fails to open. */
-  const speechTraces = new Map<string, ReturnType<typeof traceSpeechOutput>>()
-  let output: ((turn: TurnRef) => SpeechOutput) | undefined
+  /**
+   * The trace and the Stop signal of each open response turn. Both leave after the response drains, is cancelled, or
+   * fails to open.
+   */
+  const speechOutputs = new Map<string, { trace: ReturnType<typeof traceSpeechOutput>, userStop: AbortController }>()
+  let output: ((turn: TurnRef, userStop: AbortSignal) => SpeechOutput) | undefined
   /** Answers Stop speaking requests while an output host is connected. */
   let speechStop: SpeechStopHost | undefined
   /** Identifies the current output connection in snapshots; see {@link VoiceHostSnapshot.hostId}. */
@@ -132,8 +135,9 @@ export const useVoiceStore = defineStore('voice', () => {
       if (!output)
         throw new Error('Voice output host is not connected')
 
-      const trace = traceSpeechOutput(turn, LOCAL_AGENT_ACTOR, output(turn), async audio => audioContext.audioContext.decodeAudioData(await audio.arrayBuffer()))
-      speechTraces.set(turnKey(turn), trace)
+      const userStop = new AbortController()
+      const trace = traceSpeechOutput(turn, LOCAL_AGENT_ACTOR, output(turn, userStop.signal), async audio => audioContext.audioContext.decodeAudioData(await audio.arrayBuffer()))
+      speechOutputs.set(turnKey(turn), { trace, userStop })
       return trace.output
     },
     submit: async (submission, signal) => {
@@ -289,7 +293,7 @@ export const useVoiceStore = defineStore('voice', () => {
       response = controller.openResponse(turn, { ...(notice ? { after: older } : {}), ...(options.recorded === false ? { recorded: false } : {}) })
     }
     catch (error) {
-      endSpeechTrace(key)
+      endSpeechOutput(key)
       throw error
     }
 
@@ -301,7 +305,7 @@ export const useVoiceStore = defineStore('voice', () => {
       if (options.recorded !== false)
         void chat.cancelTurn(turn).catch(report)
       // A cancelled response still fades its playback. finish() shares that drain, so playback spans end first.
-      void response.finish().catch(report).finally(() => endSpeechTrace(key))
+      void response.finish().catch(report).finally(() => endSpeechOutput(key))
       updateActiveTurns()
     }, { once: true })
 
@@ -312,9 +316,9 @@ export const useVoiceStore = defineStore('voice', () => {
     return entry
   }
 
-  function endSpeechTrace(key: string) {
-    speechTraces.get(key)?.end()
-    speechTraces.delete(key)
+  function endSpeechOutput(key: string) {
+    speechOutputs.get(key)?.trace.end()
+    speechOutputs.delete(key)
   }
 
   /**
@@ -339,7 +343,7 @@ export const useVoiceStore = defineStore('voice', () => {
     const result = await entry.response.finish()
     streamingControl.completeTurn(turn.turnId)
     responses.delete(key)
-    endSpeechTrace(key)
+    endSpeechOutput(key)
     updateActiveTurns()
 
     return result
@@ -441,11 +445,15 @@ export const useVoiceStore = defineStore('voice', () => {
    *
    * `playback` is the playback that the outputs of `factory` use. Output plugins observe it and connect nodes to it.
    *
+   * The `userStop` signal that `factory` receives aborts when the host accepts a Stop of the user for that turn. It does
+   * not abort for a turn that ended by itself or that a newer message interrupted. The playback stops after it, and a
+   * clip that was already audible can still report its start then.
+   *
    * The host also detaches when its page hides, for example on a reload, so other windows learn at once that it is
    * gone and ask its successor instead. A host that ends without detaching, because its window crashed or was killed,
    * still releases the Web Lock that it holds while connected, and other windows watch that lock.
    */
-  function connectOutput(factory: (turn: TurnRef) => SpeechOutput, playback?: AudioPlayback<AudioNode>) {
+  function connectOutput(factory: (turn: TurnRef, userStop: AbortSignal) => SpeechOutput, playback?: AudioPlayback<AudioNode>) {
     if (output)
       throw new Error('Voice output host is already connected')
 
@@ -595,7 +603,15 @@ export const useVoiceStore = defineStore('voice', () => {
     ]
     speechStop = hostSpeechStop({
       turns: activeTurns,
-      interrupt: async (turns, cause) => {
+      interrupt: async (turns, cause, userStop) => {
+        if (userStop) {
+          for (const turn of turns) {
+            const key = turnKey(turn)
+            // The stop worker chose the turns earlier, so one of them can have ended since then.
+            if (responses.get(key)?.response.closed === false)
+              speechOutputs.get(key)?.userStop.abort()
+          }
+        }
         const { status } = await interrupt(turns, cause).done
         // A host that detached meanwhile stopped the responses itself, and on a page that unloads it could not record
         // the interruption. A failed receipt would fail the caller's send, so it rejects instead, and the caller asks

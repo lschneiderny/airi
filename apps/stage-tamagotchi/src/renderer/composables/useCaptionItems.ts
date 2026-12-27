@@ -9,6 +9,8 @@ export interface CaptionItem {
   type: CaptionChannelEvent['type']
   /** Text payload rendered by the overlay. */
   text: string
+  /** The turn that the text belongs to, which a clear can name. */
+  turnKey?: string
 }
 
 export interface UseCaptionItemsOptions {
@@ -29,7 +31,7 @@ const defaultCaptionItemsOptions = {
  *
  * Use when:
  * - Broadcast caption updates should age out independently.
- * - Empty caption events should clear only the matching caption source.
+ * - Empty caption events should clear only the matching caption source, or only the text of the turn that they name.
  *
  * Expects:
  * - Callers pass plain caption broadcast events.
@@ -58,12 +60,12 @@ export function useCaptionItems(options: UseCaptionItemsOptions = {}) {
     items.value = items.value.filter(item => item.id !== id)
   }
 
-  function clearType(type: CaptionChannelEvent['type']) {
-    const matchedItems = items.value.filter(item => item.type === type)
-    for (const item of matchedItems) {
+  /** Removes the text of a caption source, or only the text of one of its turns. */
+  function clearType(type: CaptionChannelEvent['type'], turnKey?: string) {
+    const matches = (item: CaptionItem) => item.type === type && (turnKey === undefined || item.turnKey === turnKey)
+    for (const item of items.value.filter(matches))
       clearTimer(item.id)
-    }
-    items.value = items.value.filter(item => item.type !== type)
+    items.value = items.value.filter(item => !matches(item))
   }
 
   function scheduleExpiry(item: CaptionItem) {
@@ -80,6 +82,7 @@ export function useCaptionItems(options: UseCaptionItemsOptions = {}) {
         id: nextId++,
         type: event.type,
         text: event.text,
+        turnKey: event.turnKey,
       }
       items.value = [...items.value, item]
       scheduleExpiry(item)
@@ -89,7 +92,7 @@ export function useCaptionItems(options: UseCaptionItemsOptions = {}) {
     for (const item of matchedItems)
       clearTimer(item.id)
 
-    const replacement = { ...currentItem, text: event.text }
+    const replacement = { ...currentItem, text: event.text, turnKey: event.turnKey }
     items.value = items.value
       .filter(item => item.type !== event.type || item.id === currentItem.id)
       .map(item => item.id === currentItem.id ? replacement : item)
@@ -98,7 +101,7 @@ export function useCaptionItems(options: UseCaptionItemsOptions = {}) {
 
   function add(event: CaptionChannelEvent) {
     if (!event.text.trim()) {
-      clearType(event.type)
+      clearType(event.type, event.turnKey)
       return
     }
 
@@ -111,6 +114,7 @@ export function useCaptionItems(options: UseCaptionItemsOptions = {}) {
       id: nextId++,
       type: event.type,
       text: event.text,
+      turnKey: event.turnKey,
     }
     items.value = [...items.value, item]
     scheduleExpiry(item)

@@ -27,7 +27,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom, sleep } from '@moeru/std'
 import { BrowserPlayback } from '@proj-airi/audio/browser'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
-import { SPEECH_LEAD_LIMIT_MS } from '@proj-airi/core-agent'
+import { SPEECH_LEAD_LIMIT_MS, turnKey } from '@proj-airi/core-agent'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import { isLibraryActLabel, LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
@@ -1030,10 +1030,10 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
 }
 
 /** Adds text of the reply being spoken to the caption overlay and the presentation channel. */
-function showSpeechText(text: string) {
+function showSpeechText(turn: TurnRef, text: string) {
   assistantCaption.value += ` ${text}`
   try {
-    postCaption({ type: 'caption-assistant', text })
+    postCaption({ type: 'caption-assistant', text, turnKey: turnKey(turn) })
     postPresent({ type: 'assistant-append', text })
   }
   catch (error) {
@@ -1158,12 +1158,26 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
   if (provider)
     await speechStore.loadVoicesForCharacter(provider, model || undefined)
 }, { immediate: true })
-const disconnectVoiceOutput = voice.connectOutput((turn) => {
+const disconnectVoiceOutput = voice.connectOutput((turn, userStop) => {
+  // A Stop clears the caption at once. A clip can still report its start while the playback stops, and that start must
+  // not bring the text back, but the mouth and the playback state follow it.
+  const showText = (text: string) => {
+    if (!userStop.aborted)
+      showSpeechText(turn, text)
+  }
+  userStop.addEventListener('abort', () => {
+    try {
+      postCaption({ type: 'caption-assistant', text: '', turnKey: turnKey(turn) })
+    }
+    catch (error) {
+      console.warn('[Stage] Failed to clear the caption of a stopped turn (channel may be closed)', { error })
+    }
+  }, { once: true })
   const output = {
     playback: responsePlayback(turn),
     onSpecial: (special: string) => void playSpecialToken(special, turn),
     // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
-    onDisplayText: showSpeechText,
+    onDisplayText: showText,
     onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => movesStage(turn.sessionId) ? speechActing.ready(id, audio) : undefined,
     onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
       if (movesStage(turn.sessionId)) {
@@ -1174,7 +1188,7 @@ const disconnectVoiceOutput = voice.connectOutput((turn) => {
       playingCount += 1
       nowSpeaking.value = true
       speechVoicing.value = true
-      showSpeechText(text)
+      showText(text)
     },
     onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
       speechActing.ended(id, end.status)

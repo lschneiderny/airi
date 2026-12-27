@@ -49,6 +49,46 @@ describe('useCaptionItems', () => {
     }
   })
 
+  it('removes only the text of a stopped turn', () => {
+    vi.useFakeTimers()
+
+    try {
+      const captions = useCaptionItems({ ttlMs: 1000 })
+      const texts = () => captions.items.value.map(item => item.text)
+      const say = (turnKey: string, text: string) => captions.add({ type: 'caption-assistant', text, turnKey })
+
+      // The stopped turn showed no text, so the finished turn before it stays readable.
+      say('ended', 'finished')
+      say('silent', '')
+      expect(texts()).toEqual(['finished'])
+
+      captions.add({ type: 'caption-assistant', text: '' })
+      expect(texts()).toEqual([])
+
+      // Two chats share the caption. The text of the chat that was not stopped stays for the rest of its time.
+      say('alice', 'from alice')
+      vi.advanceTimersByTime(500)
+      say('bob', 'from bob')
+      say('alice', '')
+      expect(texts()).toEqual(['from bob'])
+      vi.advanceTimersByTime(999)
+      expect(texts()).toEqual(['from bob'])
+      vi.advanceTimersByTime(1)
+      expect(texts()).toEqual([])
+
+      // A replaced text belongs to the turn that wrote it last.
+      captions.add({ operation: 'replace', type: 'caption-assistant', text: 'from alice', turnKey: 'alice' })
+      captions.add({ operation: 'replace', type: 'caption-assistant', text: 'from bob', turnKey: 'bob' })
+      say('alice', '')
+      expect(texts()).toEqual(['from bob'])
+      say('bob', '')
+      expect(texts()).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   // ROOT CAUSE:
   //
   // Streaming providers send a complete volatile sentence on each update.

@@ -24,15 +24,16 @@ export function useStopSpeakingButton(_options: {
   const showStopSpeakingButton = computed(() => speechOutputControlStore.activeTurns.some(turn => turn.sessionId === sessions.activeSessionId))
 
   function stopSpeakingFromChat(sessionId = sessions.activeSessionId) {
-    return speechOutputControlStore.requestStopSpeaking({ reason: 'manual-chat', sessionId })
+    return speechOutputControlStore.requestStopSpeaking({ reason: 'manual-chat', sessionId, userStop: true })
   }
 
+  /** Interrupts the reply because the user sends a message over it. */
   function interruptSpeakingFromChat(sessionId = sessions.activeSessionId) {
     return speechOutputControlStore.requestStopSpeaking({ reason: 'manual-chat', sessionId })
   }
 
   function stopAllSpeaking() {
-    return speechOutputControlStore.requestStopSpeaking({ reason: 'manual-all' })
+    return speechOutputControlStore.requestStopSpeaking({ reason: 'manual-all', userStop: true })
   }
 
   async function toggleSpeechMuted() {
