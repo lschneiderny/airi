@@ -7,7 +7,7 @@ import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../sto
 import type { VRMArmsMeasurement, VRMArmSprings } from './arms'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, emptyActReading, facingTurnPending, heldPivots, LIBRARY_ARM_HANG, readLibraryActs, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, emptyActReading, FACE_SETTLE_SECONDS, facingTurnPending, heldPivots, LIBRARY_ARM_HANG, readLibraryActs, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { LIBRARY_BONES, loadMotionLibrary, slerp } from '@proj-airi/motion-library'
 import { MathUtils, Quaternion, Vector3 } from 'three'
 
@@ -18,11 +18,8 @@ import { measureVRMSoleReserve } from './sole-reserve'
 
 /** How far along her gaze the look-at aims while her eyes lead toward a new goal, in leg lengths. */
 const EYE_LEAD_LEGS = 3
-/** Seconds over which the heading and pose a drag took her in give way to standing toward the viewer. */
-const GRAB_SECONDS = 0.5
-
-/** What a Natural frame draws: her heading on the stage and her pose relative to her root. */
-interface DrawnPose { yaw: number, pose: RigPose }
+/** Seconds over which the pose a placement took her in gives way to standing. */
+const LEAVE_SECONDS = 0.5
 
 export interface VRMMotionOptions {
   /** Loads the motion library for Natural. Tests pass a failing loader to stand in for an unavailable library. */
@@ -90,6 +87,10 @@ export class VRMMotion {
   private failure: VRMMotionFailure | null = null
   private travel: StageTravel | null = null
   private travelState: VRMTravelState | null = null
+  /** Where the travel's x 0 stands on the stage, in model units: a placement of her standing moves it, not her performer. */
+  private originX = 0
+  /** Seconds since a placement while she still stands from one; null once she has stepped, or before the first. */
+  private placedSeconds: number | null = null
   /** The goal and facing the next Natural frame walks to; the stage host sets it, the classic window never does. */
   private travelRequest: StageTravelRequest = NO_TRAVEL
   private safePose: RigPose | null = null
@@ -118,10 +119,10 @@ export class VRMMotion {
   private skatePeak = 0
   /** The performer's acting as of the last Natural frame; it keeps the last interruption between snapshots. */
   private readonly acts = emptyActReading()
-  /** What the last Natural frame drew. */
-  private drawn: DrawnPose | null = null
-  /** What she still turns from since a drag took her, `age` seconds ago, and where the drag last put her. */
-  private grabbed: { from: DrawnPose, age: number, x: number } | null = null
+  /** The pose the last Natural frame drew, relative to her root. */
+  private drawn: RigPose | null = null
+  /** The pose a placement took her in `age` seconds ago, which still eases out. */
+  private leaving: { pose: RigPose, age: number } | null = null
   private readonly arms: VRMArms
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
@@ -172,7 +173,8 @@ export class VRMMotion {
         if (request !== this.request)
           return
         // The performer refuses a library without its rest loop, which is the invalid case that matters here.
-        this.travel = createStageTravel({ library, rig: this.rig, seed: 1, start: this.travelState ? { x: this.travelState.rootX, yaw: 0 } : undefined, style: this.style })
+        this.travel = createStageTravel({ library, rig: this.rig, seed: 1, style: this.style })
+        this.originX = this.travelState?.rootX ?? 0
         this.ageSpeech()
       }
       else {
@@ -242,7 +244,8 @@ export class VRMMotion {
   toLibrary(point: Vector3): Vec3 | null {
     if (!this.rig)
       return null
-    // `vrm.scene` stands on her root, turned as drawn: turn and move its frame into the performer's.
+    // `vrm.scene` stands on her root, turned as drawn: turn and move its frame into the performer's, which `originX` does
+    // not shift.
     const [x, y, z] = vrmToLibrary(this.vrm, point, this.rig.legLength)
     const root = this.travel?.root ?? { x: 0, z: 0 }
     const cos = Math.cos(this.vrm.scene.rotation.y)
@@ -266,17 +269,23 @@ export class VRMMotion {
     if (this.state === 'ready' && this.travel) {
       const target = this.lookPoint && this.toLibrary(this.lookPoint)
       const request = this.travelRequest
-      const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, request)
+      const goal = request.goal && { ...request.goal, x: request.goal.x - this.originX }
+      // Placed, she settles before she turns to face, as after an arrival.
+      const settling = this.placedSeconds !== null && this.placedSeconds < FACE_SETTLE_SECONDS
+      const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, { ...request, goal, facing: settling ? null : request.facing })
       // The performer took the act on this frame; a performer a placement makes anew must not hear it again.
       this.act = null
       this.frame = frame
       this.restSeconds = request.goal === null && frame.mode === 'idle' ? this.restSeconds + delta : 0
-      this.drawn = this.easeGrab(delta, { yaw: frame.root.yaw, pose: frame.pose })
-      this.placeRoot({ ...frame.root, yaw: this.drawn.yaw })
-      this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
+      if (this.placedSeconds !== null)
+        this.placedSeconds = frame.mode === 'idle' ? this.placedSeconds + delta : null
+      this.drawn = this.easeLeaving(delta, frame.pose)
+      const root = this.stageRoot(this.travel)
+      this.placeRoot(root)
+      this.travelState = { rootX: root.x, mode: frame.mode, legLength: this.travel.legLength }
       this.returning = frame.performer.attention.returning
       readLibraryActs(this.acts, frame.performer)
-      applyVRMLibraryPose(this.vrm, this.drawn.pose)
+      applyVRMLibraryPose(this.vrm, this.drawn)
       return
     }
     // Loading or failed: a calm standing pose instead of the T-pose, so the model stays visible and usable.
@@ -286,10 +295,11 @@ export class VRMMotion {
 
   /**
    * Measures her planted feet on the final skeleton. Call once a frame after `vrm.humanoid.update()`, which moves the
-   * raw bones the renderer draws; outside Natural, or while she turns out of a grab, nothing is measured.
+   * raw bones the renderer draws; outside Natural, or while the pose a placement took her in eases out, it measures
+   * nothing.
    */
   measure(): void {
-    const contacts = this.state === 'ready' && !this.grabbed ? this.frame?.performer.pose.contacts : undefined
+    const contacts = this.state === 'ready' && !this.leaving ? this.frame?.performer.pose.contacts : undefined
     if (!contacts || this.feet.length === 0) {
       this.meter.clear()
       this.feetMeasure = null
@@ -304,9 +314,9 @@ export class VRMMotion {
 
   /**
    * Her matched travel as `measure` last read it, in model units, and starts a new window for its skate peak; null
-   * outside Natural, before a measured frame or while she turns out of a grab. Under Natural the travel supplies her
-   * whole pose, so `weight` is 1, and the mode reads `turning` while she rests short of the facing she still turns to, as
-   * MMD's does.
+   * outside Natural, before a measured frame or while the pose a placement took her in eases out. Under Natural
+   * the travel supplies her whole pose, so `weight` is 1, and the mode reads `turning` while she rests short of the facing
+   * she still turns to, as MMD's does.
    */
   takeMeasure(): StageTravelMeasure | null {
     const frame = this.frame
@@ -315,7 +325,7 @@ export class VRMMotion {
       return null
     const skatePeak = this.skatePeak
     this.skatePeak = 0
-    const root = this.travel.root
+    const root = this.stageRoot(this.travel)
     const attention = frame.performer.attention
     const turning = frame.mode === 'idle' && this.travelRequest.goal === null && facingTurnPending(root.yaw, this.travelRequest.facing, this.restSeconds)
     return {
@@ -393,23 +403,24 @@ export class VRMMotion {
   }
 
   /**
-   * Puts her root at `x` facing the viewer, as after a drag or a teleport; the foot anchors start over there. `eased`, as
-   * a drag asks, her root moves at once and she turns there from the heading and pose she was drawn in. The drag's later
-   * moves and its release, which places her where the last move did, leave that turn running; a placement elsewhere ends it.
+   * Puts her root at `x`, as a drag, its release and a teleport do. She keeps her heading, as MMD's `rebase` does, and
+   * turns afterwards, on her feet, once the travel request asks for a facing. The first placement ends her walk or turn:
+   * a new performer stands her there, and the pose she was drawn in eases out into its rest. Until she steps again,
+   * later placements carry that performer, so her rest, look and ease run on.
    */
-  place(x: number, options: { eased?: boolean } = {}): void {
-    if (options.eased && this.drawn)
-      this.grabbed = { from: this.drawn, age: 0, ...this.grabbed, x }
-    else if (this.grabbed?.x !== x)
-      this.grabbed = null
-    this.travel?.place(x, 0)
+  place(x: number): void {
     this.resetMeasure()
-    this.ageSpeech()
-    if (this.travel)
-      this.placeRoot({ ...this.travel.root, yaw: this.grabbed && this.drawn ? this.drawn.yaw : this.travel.root.yaw })
+    if (this.travel && this.placedSeconds === null) {
+      this.travel.place(0, this.travel.root.yaw)
+      this.leaving = this.drawn && { pose: this.drawn, age: 0 }
+      this.ageSpeech()
+    }
+    // Her rest sways her root about the travel's x 0, so the origin takes that up and she stands at `x` itself.
+    this.originX = x - (this.travel?.root.x ?? 0)
+    this.placedSeconds = this.travel && 0
+    const root = this.travel ? this.stageRoot(this.travel) : { x, z: 0, yaw: 0 }
+    this.placeRoot(root)
     this.travelState = { rootX: x, mode: 'idle', legLength: this.rig?.legLength ?? 1 }
-    if (!this.travel)
-      this.placeRoot({ x, z: 0, yaw: 0 })
   }
 
   dispose(): void {
@@ -425,7 +436,8 @@ export class VRMMotion {
     this.travelRequest = NO_TRAVEL
     this.resetMeasure()
     this.drawn = null
-    this.grabbed = null
+    this.leaving = null
+    this.placedSeconds = null
     this.act = null
     this.speech = null
     // The animation mode and the safe pose stand at the root's last place, which the stage host still reports, facing
@@ -474,26 +486,30 @@ export class VRMMotion {
     this.speechAt = this.clock
   }
 
-  /** `next` on the way out of the heading and pose a drag took her in; `next` itself once that is over. */
-  private easeGrab(delta: number, next: DrawnPose): DrawnPose {
-    if (!this.grabbed)
+  /** `next` on the way out of the pose a placement took her in; `next` itself once that is over. */
+  private easeLeaving(delta: number, next: RigPose): RigPose {
+    if (!this.leaving)
       return next
-    this.grabbed.age += delta
-    const share = MathUtils.smoothstep(this.grabbed.age, 0, GRAB_SECONDS)
+    this.leaving.age += delta
+    const share = MathUtils.smoothstep(this.leaving.age, 0, LEAVE_SECONDS)
     if (share >= 1) {
-      this.grabbed = null
+      this.leaving = null
       return next
     }
-    const { from } = this.grabbed
+    const from = this.leaving.pose
     const rotations: RigPose['rotations'] = {}
     for (const bone of LIBRARY_BONES) {
-      const [start, end] = [from.pose.rotations[bone], next.pose.rotations[bone]]
+      const [start, end] = [from.rotations[bone], next.rotations[bone]]
       if (start && end)
         rotations[bone] = slerp(start, end, share)
     }
-    const hip = (axis: 0 | 1 | 2) => MathUtils.lerp(from.pose.hips[axis], next.pose.hips[axis], share)
-    const turn = Math.atan2(Math.sin(next.yaw - from.yaw), Math.cos(next.yaw - from.yaw))
-    return { yaw: from.yaw + turn * share, pose: { hips: [hip(0), hip(1), hip(2)], rotations } }
+    const hip = (axis: 0 | 1 | 2) => MathUtils.lerp(from.hips[axis], next.hips[axis], share)
+    return { hips: [hip(0), hip(1), hip(2)], rotations }
+  }
+
+  /** Her root on the stage; the travel's own stands about `originX`. */
+  private stageRoot(travel: StageTravel): StageTravel['root'] {
+    return { ...travel.root, x: this.originX + travel.root.x }
   }
 
   /** Moves `vrm.scene` to the travel root; a rig that faces -Z is turned half a turn, as its pose is. */

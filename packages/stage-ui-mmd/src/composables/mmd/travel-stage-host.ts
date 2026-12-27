@@ -241,7 +241,8 @@ export class TravelStageHost {
 
   /**
    * One frame: Natural's idle schedule, the director from the stage and the mind's answers, and her travel request.
-   * Returns null when she must stand where she is, as before she is loaded or on a rig that cannot walk.
+   * Returns null when she must stand where she is, as before she is loaded or on a rig that cannot walk. While a drag
+   * holds her nothing turns her: no facing, and no turn to a wave, on any rig.
    */
   frame(state: TravelStageState, inputs: TravelStageInputs, nowMs: number): StageTravelRequest | null {
     const stance = this.stance
@@ -302,12 +303,14 @@ export class TravelStageHost {
       directorMs: clocks.directorMs,
       diagnostics: stance.diagnostics,
     })
+    const turnToWave = !inputs.dragging
     if (!state.walks)
-      return null
+      return turnToWave ? null : { goal: null, facing: null, turnToWave }
     const goal = this.goal
     return {
       goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null,
-      facing: goal ? goal.arriveFacing : null,
+      facing: goal && !inputs.dragging ? goal.arriveFacing : null,
+      turnToWave,
     }
   }
 

@@ -356,56 +356,118 @@ describe('vrm motion', () => {
 
   // Issue 648: a grab in mid-stride drew her facing the viewer on the next frame, 90 degrees round.
   it.each([
-    { side: 1, metaVersion: '1', released: 1 },
-    { side: -1, metaVersion: '0', released: 1 },
-    { side: 1, metaVersion: '1', released: 0.2 },
-  ] as const)('turns her to the viewer over several frames when a drag takes her in mid-stride: side $side, VRM $metaVersion, released after $released s', async ({ side, metaVersion, released }) => {
+    { side: 1, metaVersion: '1', released: 1, teleport: 0 },
+    { side: -1, metaVersion: '0', released: 1, teleport: 0 },
+    { side: 1, metaVersion: '1', released: 0.2, teleport: 0 },
+    // Placed once, elsewhere, as a teleport does.
+    { side: 1, metaVersion: '1', released: 1 / 60, teleport: 3 },
+  ] as const)('keeps her heading when a placement takes her in mid-stride and turns her on her feet after it: side $side, VRM $metaVersion, released after $released s, $teleport away', async ({ side, metaVersion, released, teleport }) => {
     const { motion, play, vrm } = setup({ metaVersion })
     await motion.setMode('natural')
     motion.setTravel({ goal: { x: side * 6 * motion.travelRoot.legLength, urgency: 0.6 }, facing: 0 })
     play(2.5)
     expect(motion.travelRoot.mode).toBe('walking')
-    expect(Math.abs(vrm.scene.rotation.y)).toBeGreaterThan(80 * Math.PI / 180)
-    motion.setTravel({ goal: null, facing: 0 })
+    const heading = vrm.scene.rotation.y
+    expect(Math.abs(heading)).toBeGreaterThan(80 * Math.PI / 180)
     const bones = ['hips', 'spine', 'head', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg'] as const
     const drawn = () => bones.map(name => vrm.humanoid.getNormalizedBoneNode(name)!.getWorldQuaternion(new Quaternion()))
-    const grabbedAt = motion.travelRoot.rootX
+    const grabbedAt = motion.travelRoot.rootX + teleport
+    const lastMove = Math.round(released * 60)
+    // The host asks for no facing while the drag holds her.
+    motion.setTravel({ goal: null, facing: null })
     let before = drawn()
     let fastest = 0
-    for (let frame = 1; frame <= 60; frame++) {
-      const x = grabbedAt + Math.min(frame, released * 60 - 1) * 0.01
-      // The pointer moves her on every frame until the release, which places her once more at its last place. Each keeps the heading
-      // she is drawn in, because a release resets her spring bones before the next frame.
-      if (frame <= released * 60) {
-        const heading = vrm.scene.rotation.y
-        motion.place(x, { eased: frame < released * 60 })
-        expect(vrm.scene.rotation.y).toBe(heading)
-      }
+    // Until 0.4 s after the release: she settles for 0.5 s before she turns.
+    for (let frame = 1; frame <= lastMove + 24; frame++) {
+      const x = grabbedAt + Math.min(frame, lastMove - 1) * 0.01
+      // The pointer moves her on every frame until the release, which places her once more at its last place.
+      if (frame <= lastMove)
+        motion.place(x)
+      if (frame === lastMove)
+        motion.setTravel({ goal: null, facing: 0 })
+      // A release resets her spring bones before the next frame, so the scene must stand as drawn already.
+      expect(vrm.scene.rotation.y).toBeCloseTo(heading, 9)
       play(1 / 60)
+      expect(vrm.scene.rotation.y).toBeCloseTo(heading, 9)
       // Her root stays with the pointer; standing, her hips sway a little about it.
       expect(Math.abs(motion.travelRoot.rootX - x)).toBeLessThan(0.02)
       const now = drawn()
       fastest = Math.max(fastest, ...now.map((turn, i) => turn.angleTo(before[i]!) * 180 / Math.PI))
       before = now
     }
-    // Her own turn on the spot reaches about 9 degrees a frame.
-    expect(fastest).toBeLessThan(8)
-    expect(vrm.scene.rotation.y).toBe(0)
+    // Her legs swing back from the stride over half a second, 1.4 degrees a frame at most. Any part of a snap or of an early turn exceeds twice that.
+    expect(fastest).toBeLessThan(3)
+    fastest = 0
+    for (let frame = 1; frame <= 240; frame++) {
+      play(1 / 60)
+      const now = drawn()
+      fastest = Math.max(fastest, ...now.map((turn, i) => turn.angleTo(before[i]!) * 180 / Math.PI))
+      before = now
+    }
+    // The library's own turn on the spot, as after an arrival, reaches about 10 degrees a frame.
+    expect(fastest).toBeLessThan(12)
+    expect(Math.abs(vrm.scene.rotation.y)).toBeLessThan(20 * Math.PI / 180)
   })
 
-  it('ends the turn out of a grab when a teleport takes her elsewhere', async () => {
+  // Each placement once stood her anew in the rest's opening pose, which a move or release late in the ease drew at once.
+  it('draws no step when a drag that held her still moves her again and lets her go', async () => {
     const { motion, play, vrm } = setup()
     await motion.setMode('natural')
     motion.setTravel({ goal: { x: 6 * motion.travelRoot.legLength, urgency: 0.6 }, facing: 0 })
     play(2.5)
-    motion.setTravel({ goal: null, facing: 0 })
-    motion.place(motion.travelRoot.rootX, { eased: true })
-    play(0.2)
-    expect(Math.abs(vrm.scene.rotation.y)).toBeGreaterThan(20 * Math.PI / 180)
-    motion.place(0)
-    expect(vrm.scene.rotation.y).toBe(0)
-    play(1 / 60)
-    expect(vrm.scene.rotation.y).toBe(0)
+    const heading = vrm.scene.rotation.y
+    const x = motion.travelRoot.rootX
+    // Held still, she also looks at something in front of the stage.
+    motion.look(new Vector3(x + 3, 1.4, 3))
+    motion.setTravel({ goal: null, facing: null })
+    const bones = ['hips', 'spine', 'head', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg'] as const
+    const drawn = () => bones.map(name => vrm.humanoid.getNormalizedBoneNode(name)!.getWorldQuaternion(new Quaternion()))
+    let before = drawn()
+    let fastest = 0
+    // Taken, held still for 2 s, moved, held still until just before an ease from that move would end, and released.
+    const placements = new Map([[0, x], [120, x + 0.1], [149, x + 0.1]])
+    for (let frame = 0; frame < 149 + 24; frame++) {
+      const place = placements.get(frame)
+      if (place !== undefined)
+        motion.place(place)
+      if (frame === 149)
+        motion.setTravel({ goal: null, facing: 0 })
+      play(1 / 60)
+      expect(Math.abs(vrm.scene.rotation.y - heading) * 180 / Math.PI).toBeLessThan(1)
+      const now = drawn()
+      fastest = Math.max(fastest, ...now.map((turn, i) => turn.angleTo(before[i]!) * 180 / Math.PI))
+      before = now
+    }
+    expect(fastest).toBeLessThan(3)
+  })
+
+  it.each(['before the grab', 'during the hold'] as const)('plays a wave asked for %s without turning to it until the release', async (asked) => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('natural')
+    motion.setTravel({ goal: { x: 6 * motion.travelRoot.legLength, urgency: 0.6 }, facing: 0 })
+    play(2.5)
+    const heading = vrm.scene.rotation.y
+    const turned = () => Math.abs(vrm.scene.rotation.y - heading) * 180 / Math.PI
+    /** At the camera, a quarter turn to her side. */
+    const wave = () => motion.perform({ kind: 'wave', target: motion.toLibrary(new Vector3(motion.travelRoot.rootX, 1.4, 5))! })
+    if (asked === 'before the grab')
+      wave()
+    motion.place(motion.travelRoot.rootX)
+    motion.setTravel({ goal: null, facing: null, turnToWave: false })
+    play(1)
+    if (asked === 'during the hold')
+      wave()
+    let waved = motion.library!.act?.startsWith('wave') === true
+    for (let frame = 0; frame < 180; frame++) {
+      play(1 / 60)
+      waved ||= motion.library!.act?.startsWith('wave') === true
+      expect(turned()).toBeLessThan(1)
+    }
+    expect(waved).toBe(true)
+    motion.setTravel({ goal: null, facing: null, turnToWave: true })
+    wave()
+    play(2)
+    expect(turned()).toBeGreaterThan(20)
   })
 
   it('ignores a load that a newer mode replaced', async () => {
@@ -490,11 +552,37 @@ describe('vrm motion', () => {
       measured(context, 0.2)
       expect(motion.takeMeasure()).not.toBeNull()
       motion.place(2)
+      expect(motion.travelRoot.rootX).toBe(2)
       expect(motion.takeMeasure()).toBeNull()
-      measured(context, 0.1)
+      /** Frames until her feet are measured again, and that first measurement. */
+      const firstMeasured = () => {
+        for (let frame = 1; frame <= 60; frame++) {
+          motion.update(1 / 60)
+          context.vrm.humanoid.update()
+          motion.measure()
+          const take = motion.takeMeasure()
+          if (take)
+            return { frame, errors: [take.feet.errorL, take.feet.errorR], skate: take.feet.skate }
+        }
+        return null
+      }
+      // Her feet slide while the pose she was placed in eases out, so they are measured afresh from its end.
+      const eased = firstMeasured()
+      expect(eased).toMatchObject({ errors: [0, 0], skate: 0 })
+      expect(eased!.frame).toBeGreaterThanOrEqual(30)
+      // Placed again as she stands, she keeps her stance and nothing eases: only the landings start over.
+      motion.place(3)
+      // Her rest has swayed her root by now; the drawn root still lands there, to rounding.
+      expect(motion.travelRoot.rootX).toBe(3)
+      expect(context.vrm.scene.position.x).toBeCloseTo(3, 12)
+      expect(motion.takeMeasure()).toBeNull()
+      expect(firstMeasured()).toEqual({ frame: 1, errors: [0, 0], skate: 0 })
+      measured(context, 0.3)
       const placed = motion.takeMeasure()!
-      expect(placed.root.x).toBeCloseTo(2, 2)
-      expect(Math.max(placed.feet.errorL, placed.feet.errorR)).toBeLessThan(1e-9)
+      // Standing, her hips sway a little about where she was placed.
+      expect(Math.abs(placed.root.x - 3)).toBeLessThan(0.02)
+      // The library's rounding moves a held foot by less than this.
+      expect(Math.max(placed.feet.errorL, placed.feet.errorR)).toBeLessThan(1e-5)
       await motion.setMode('animation')
       expect(motion.takeMeasure()).toBeNull()
 

@@ -53,7 +53,8 @@ deterministic motion algorithms for reusable character motion drivers.
   from where it left her. A wave to someone more than 50 degrees round her side first takes a step that turns her on the
   spot until they are 15 degrees off her front, so the waving hand stays off her face as they see it. Someone behind her
   takes a second turn, and the wave is chosen when it ends. A host that
-  keeps her feet and facing passes `turnToWave: false`. `cancel()` ends the act that plays from where it is, easing a
+  keeps her feet and facing passes `turnToWave: false`. One that holds
+  her for a while, as during a drag, passes it with those frames' travel request instead. `cancel()` ends the act that plays from where it is, easing a
   layered act out and blending a whole-body act back into her rest. The frame's `act` names the act
   that plays, its time, its weight and the body groups it holds; `readLibraryActs` folds frames into a
   `LibraryActReading` that also keeps the last interruption, which act cut which, for a host's diagnostics. Speech (`LibraryIntent.speech`)

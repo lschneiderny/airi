@@ -31,6 +31,8 @@ export interface StageTravelRequest {
   goal: { x: number, urgency: number } | null
   /** The heading she turns to at rest without a goal; null keeps hers. */
   facing: number | null
+  /** False while the host holds her: a wave plays without turning her to its target. Absent or true turns her. */
+  turnToWave?: boolean
 }
 
 export interface StageTravelFrame {
@@ -140,11 +142,11 @@ export function createStageTravel(options: StageTravelOptions) {
     root = { x, z, yaw }
   }
 
-  function step(dt: number, perform: Omit<LibraryIntent, 'goal' | 'facing'>, request: StageTravelRequest): StageTravelFrame {
+  function step(dt: number, perform: Omit<LibraryIntent, 'goal' | 'facing' | 'turnToWave'>, request: StageTravelRequest): StageTravelFrame {
     // Her depth changes as she steps, so the goal is marked as one on a line: a new depth alone is no new goal to
     // redirect a stride for.
     const goal = request.goal && rig.travel.available ? { x: request.goal.x / legLength, z: stageGoalDepth(root, request.goal.x, legLength) / legLength, urgency: request.goal.urgency, line: true } : null
-    const frame = performer.step(dt, { ...perform, goal, facing: request.facing })
+    const frame = performer.step(dt, { ...perform, goal, facing: request.facing, turnToWave: request.turnToWave })
     const solved = solver.solve(frame.pose, dt)
     const next = { x: frame.pose.root[0] * legLength, z: frame.pose.root[2] * legLength, yaw: yawOf(frame.pose.facing) }
     const speed = dt > 0 ? Math.hypot(next.x - root.x, next.z - root.z) / dt : 0

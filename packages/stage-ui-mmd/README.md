@@ -296,7 +296,9 @@ fails to load, keeps the generated gait. Window mode never uses it.
 
 `./composables/mmd/travel-stage-host` (`TravelStageHost`, `createTravelStageHost`) gives another renderer the same
 director, Natural idle schedule, body tool port and motion diagnostics on the desktop stage, without its own pose
-writer: the VRM stage uses it. It feeds Natural the cursor the renderer hands it in `TravelStageState.cursor`
+writer: the VRM stage uses it. While a drag holds her it asks for no facing and
+allows no turn to a wave, so she keeps her heading until the release.
+It feeds Natural the cursor the renderer hands it in `TravelStageState.cursor`
 while the `cursorAttention` source allows, forwards Natural's cursor reports through `reportCursor`, and reports
 `gazeOnCursor` so the renderer looks at the cursor only while Natural fixates it. Load it with a dynamic import, as the
 lazy 3D rule requires.

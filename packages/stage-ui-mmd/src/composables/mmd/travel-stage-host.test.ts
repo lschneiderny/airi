@@ -160,6 +160,16 @@ describe('travelStageHost', () => {
     expect(travelHost.frame({ ...walking, mode: 'idle' }, inputs, 60_000)?.goal).toBeNull()
   })
 
+  // Issue 648: a held VRM turned to the viewer under the grip.
+  it('lets nothing turn her while a drag holds her, and asks for the viewer again after the release', () => {
+    const travelHost = host()
+    const standing: TravelStageState = { rootX: 2, mode: 'idle', legLength: 0.8, walks: true }
+    expect(travelHost.frame(standing, { ...inputs, dragging: true }, 1_000)).toEqual({ goal: null, facing: null, turnToWave: false })
+    expect(travelHost.frame(standing, inputs, 1_100)).toEqual({ goal: null, facing: 0, turnToWave: true })
+    // A rig that cannot walk can still turn to a wave.
+    expect(travelHost.frame({ ...standing, walks: false }, { ...inputs, dragging: true }, 1_200)).toEqual({ goal: null, facing: null, turnToWave: false })
+  })
+
   it('settles her after a drag that ended between two frames', () => {
     const travelHost = host()
     const walking: TravelStageState = { rootX: 2, mode: 'walking', legLength: 0.8, walks: true }
