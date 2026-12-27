@@ -21,8 +21,6 @@ function check(result: GateResult, name: string) {
   return found
 }
 
-const pairFiles = (phase: 'c' | 'd') => [1, 2, 3].flatMap(n => [`task-1-${phase}-classic-${n}.json`, `task-1-${phase}-spike-${n}.json`])
-
 describe('stage-walk-skate', () => {
   it('passes the todo 10 Chisa walk', () => {
     const result = gateWalkSkate(load('task-10-chisa.json'))
@@ -51,7 +49,7 @@ describe('stage-walk-skate', () => {
   })
 
   describe('on the record of qa:stage measure --mode (criterion C003)', () => {
-    const result = { mode: 'desktop', fps: 60, p95StageMs: 3, readbackMs: null, frames: 3600 }
+    const result = { mode: 'desktop', fps: 60, p95StageMs: 3, p95FrameStageMs: 2, readbackMs: null, frames: 3600 }
     const measured = (rows: unknown[][] | null) => ({ kind: 'stage-measure', result, ...rows ? { perFrameSeries: { columns: [...stageMeasureColumns], rows } } : {} })
 
     it('reads no walk from a record without a series or in whose series she never walks: NO INPUT, not a pass', () => {
@@ -103,17 +101,12 @@ describe('stage-arm-penetration', () => {
   })
 })
 
-/** What the synthetic frame runs were measured on; the plan's evidence predates the field. */
+/** What the synthetic frame runs were measured on. */
 const subject = { gitSha: 'c0ffee', dirty: false, platform: 'linux', arch: 'x64', cores: 16, model: 'sha256:a' }
-
-/** One pairs record with the todo 1 runs of a phase. */
-function fixturePairs(phase: 'c' | 'd') {
-  return { runs: pairFiles(phase).map(name => ({ ...JSON.parse(readFileSync(join(fixtureDir, name), 'utf8')), seconds: 60, source: subject })) }
-}
 
 /** One measured run inside every limit; without `n` it is a standalone attached record. */
 function frameRecord(mode: 'window' | 'desktop', n?: number, extra: Record<string, unknown> = {}) {
-  return { kind: 'stage-measure', ...n === undefined ? {} : { n }, seconds: 60, source: subject, valid: true, result: { mode, fps: 60, p95StageMs: 2, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...extra }
+  return { kind: 'stage-measure', ...n === undefined ? {} : { n }, seconds: 60, source: subject, valid: true, result: { mode, fps: 60, p95StageMs: 2, p95FrameStageMs: 1.5, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...extra }
 }
 
 const bothModes = (n: number, extra?: Record<string, unknown>) => [frameRecord('window', n, extra), frameRecord('desktop', n, extra)]
@@ -122,28 +115,37 @@ const bothModes = (n: number, extra?: Record<string, unknown>) => [frameRecord('
 const frameBudget = (...files: [name: string, record: unknown][]) => gateFrameBudget(files.flatMap(([name, record]) => readStageEvidence(name, record)))
 
 describe('stage-frame-budget', () => {
-  it('passes the todo 1 phase D pairs (DPR 1.0 stage cap)', () => {
-    const result = frameBudget(['d.json', fixturePairs('d')])
+  /** Three pairs whose window and desktop results take the given figures, one entry per pair. */
+  const pairsWith = (window: Record<string, unknown>[], desktop: Record<string, unknown>[]) => frameBudget(['a.json', { runs: [0, 1, 2].flatMap(index => [
+    frameRecord('window', index + 1, { result: { ...frameRecord('window').result, ...window[index] } }),
+    frameRecord('desktop', index + 1, { result: { ...frameRecord('desktop').result, ...desktop[index] } }),
+  ]) }])
+
+  it('judges the FPS ratio and the readback max by their median over the pairs, so one slow pair passes', () => {
+    const readback = (max: number) => ({ readbackMs: { max, mean: 0.3, windows: 50 } })
+    const window = { fps: 50, ...readback(5) }
+    const result = pairsWith([window, window, window], [{ fps: 40, ...readback(4.8) }, { fps: 53, ...readback(4.9) }, { fps: 60, ...readback(9) }])
 
     expect(result.verdict).toBe('PASS')
-    expect(check(result, 'fps-ratio').detail).toContain('median desktop/window FPS 1.06 ')
+    expect(check(result, 'fps-ratio').detail).toContain('median desktop/window FPS 1.06 (pairs 0.8, 1.06, 1.2;')
     expect(check(result, 'readback-max-delta').detail).toContain('median (desktop max - window max) -0.1 ms')
   })
 
-  it('fails the FPS ratio of the todo 1 phase C pairs at native DPR', () => {
-    const result = frameBudget(['c.json', fixturePairs('c')])
+  it('fails a median FPS ratio under the limit', () => {
+    const result = pairsWith([{ fps: 100 }, { fps: 100 }, { fps: 100 }], [{ fps: 85 }, { fps: 87 }, { fps: 101 }])
 
     expect(result.verdict).toBe('FAIL')
-    expect(check(result, 'fps-ratio')).toMatchObject({ pass: false, detail: expect.stringContaining('median desktop/window FPS 0.8686 (pairs 0.8485, 0.8686, 1.014') })
-    expect(check(result, 'p95-stage-ms').pass).toBe(true)
+    expect(check(result, 'fps-ratio')).toMatchObject({ pass: false, detail: expect.stringContaining('median desktop/window FPS 0.87 (pairs 0.85, 0.87, 1.01;') })
+    expect(check(result, 'p95-frame-stage-ms').pass).toBe(true)
   })
 
-  it('judges the p95 sum alone and prints the per-frame p95 of the records that hold it', () => {
-    const measured = (figures: { p95StageMs: number, p95FrameStageMs?: number }) => frameBudget(['a.json', { runs: [1, 2, 3].flatMap(n => [frameRecord('window', n), frameRecord('desktop', n, { result: { ...frameRecord('desktop').result, ...figures } })]) }])
+  it('judges the per-frame p95 and prints the sum of the per-stage p95 for information', () => {
+    const measured = (figures: { p95StageMs: number, p95FrameStageMs: number }) => pairsWith([], [figures, figures, figures])
 
-    expect(check(measured({ p95StageMs: 4 }), 'p95-stage-ms')).toMatchObject({ pass: true, detail: 'desktop p95 AIRI stages 4, 4, 4 ms (limit <= 4)' })
-    expect(check(measured({ p95StageMs: 4, p95FrameStageMs: 9 }), 'p95-stage-ms')).toMatchObject({ pass: true, detail: 'desktop p95 AIRI stages 4, 4, 4 ms (limit <= 4); per-frame p95 9, 9, 9 ms (information only)' })
-    expect(check(measured({ p95StageMs: 4.5, p95FrameStageMs: 3 }), 'p95-stage-ms').pass).toBe(false)
+    const overSum = measured({ p95StageMs: 4.5, p95FrameStageMs: 4 })
+    expect(overSum.verdict).toBe('PASS')
+    expect(check(overSum, 'p95-frame-stage-ms').detail).toBe('desktop per-frame p95 of AIRI stage time 4, 4, 4 ms (limit <= 4); sum of per-stage p95 4.5, 4.5, 4.5 ms, information only')
+    expect(check(measured({ p95StageMs: 4.5, p95FrameStageMs: 4.1 }), 'p95-frame-stage-ms').pass).toBe(false)
   })
 
   it('fails fewer than three pairs', () => {
@@ -153,7 +155,7 @@ describe('stage-frame-budget', () => {
   })
 
   it('fails runs without hit-test readback', () => {
-    const blind = { result: { mode: 'desktop', fps: 50, p95StageMs: 1, readbackMs: null, frames: 3000 } }
+    const blind = { result: { mode: 'desktop', fps: 50, p95StageMs: 1, p95FrameStageMs: 1, readbackMs: null, frames: 3000 } }
     const result = frameBudget(['a.json', { runs: [1, 2, 3].flatMap(n => [frameRecord('window', n), frameRecord('desktop', n, blind)]) }])
 
     expect(check(result, 'readback').pass).toBe(false)
@@ -186,13 +188,13 @@ describe('stage-frame-budget', () => {
   })
 
   it('judges the complete pairs of a file that lost one run, and names the unpaired run and the recorded failures', () => {
-    const slow = { result: { ...frameRecord('desktop').result, p95StageMs: 9 } }
+    const slow = { result: { ...frameRecord('desktop').result, p95FrameStageMs: 9 } }
     const record = { runs: [...bothModes(1), ...bothModes(2), frameRecord('desktop', 3, slow), ...bothModes(4)], failures: [{ mode: 'window', n: 3, error: 'lost' }] }
     const result = frameBudget(['a.json', record])
 
     expect(result.verdict).toBe('PASS')
     expect(check(result, 'pairs').detail).toBe('3 window/desktop pairs (needs >= 3); unpaired: a.json desktop 3; recorded failures: a.json 1')
-    expect(check(result, 'p95-stage-ms').detail).toContain('2, 2, 2 ms')
+    expect(check(result, 'p95-frame-stage-ms').detail).toContain('1.5, 1.5, 1.5 ms (limit')
   })
 
   it('fails two runs of one mode and number in a file', () => {
@@ -287,7 +289,7 @@ function scenarioRecord(scenario: 'gesture-walk' | 'action-preempt', rows: reado
     clip: scenario === 'gesture-walk' ? 'arms-wave' : 'dance-long',
     seconds: 12,
     stopAtMs: (rows.at(-1)?.[0] ?? 13_000) as number,
-    measurement: { fps: 60, frames: 1200, p95StageMs: 2.1 },
+    measurement: { fps: 60, frames: 1200, p95StageMs: 2.1, p95FrameStageMs: 1.8 },
     valid: true,
     series: { columns: [...stageScenarioColumns], rows: rows.map(row => [...row, row[3]]) },
     ...extra,
@@ -433,7 +435,11 @@ describe('stage-action-preempt', () => {
   })
 
   it('fails the stage budget and a run in which the clip never played', () => {
-    expect(check(actionPreempt(preemptRows(), { measurement: { fps: 60, frames: 1200, p95StageMs: 4.5, p95FrameStageMs: 3 } }), 'ap p95-stage-ms')).toMatchObject({ pass: false, detail: 'p95 AIRI stages 4.5 ms (limit <= 4); per-frame p95 3 ms (information only)' })
+    const budget = (figures: Record<string, number>) => check(actionPreempt(preemptRows(), { measurement: { fps: 60, frames: 1200, ...figures } }), 'ap p95-frame-stage-ms')
+    expect(budget({ p95StageMs: 4.5, p95FrameStageMs: 4 }).pass).toBe(true)
+    expect(budget({ p95StageMs: 5, p95FrameStageMs: 4.5 })).toMatchObject({ pass: false, detail: 'per-frame p95 of AIRI stage time 4.5 ms (limit <= 4); sum of per-stage p95 5 ms, information only' })
+    expect(budget({ p95StageMs: 2 })).toMatchObject({ pass: false, detail: 'no p95FrameStageMs recorded; sum of per-stage p95 2 ms, information only' })
+    expect(check(actionPreempt(preemptRows(), { measurement: null }), 'ap p95-frame-stage-ms')).toMatchObject({ pass: false, detail: 'no p95FrameStageMs recorded' })
     const refused = actionPreempt(preemptRows({ edit: row => [...row.slice(0, 5), null, null, null, false, row[9]] as Row }))
     expect(check(refused, 'ap performance')).toMatchObject({ pass: false, detail: 'no sample performing dance-long on the full layer' })
   })
@@ -472,7 +478,8 @@ describe('scenario records', () => {
 describe('readStageEvidence', () => {
   it('refuses unknown and malformed evidence', () => {
     expect(() => readStageEvidence('empty', {})).toThrow('empty: no stage gate input')
-    expect(() => readStageEvidence('bad', { result: { mode: 'spike', fps: 'fast' } })).toThrow('bad: result is not a measured run')
+    expect(() => readStageEvidence('bad', { result: { mode: 'desktop', fps: 'fast' } })).toThrow('bad: result is not a measured run')
+    expect(() => readStageEvidence('old', { result: { ...frameRecord('desktop').result, p95FrameStageMs: undefined } })).toThrow('old: result is not a measured run (mode, fps, p95StageMs, p95FrameStageMs, readbackMs, frames); p95FrameStageMs is missing, measure again with a current build')
     expect(() => readStageEvidence('cols', { perFrameSeries: { columns: ['mode'], rows: [] } })).toThrow('needs the columns mode, skate and feetMaxError')
     expect(() => readStageEvidence('list', [])).toThrow('evidence must be a JSON object')
   })

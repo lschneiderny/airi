@@ -106,7 +106,7 @@ export interface StageMeasureRecord {
   target: string
   seconds: number
   result: StageFrameRun
-  detail: { snapshots: number, loadedModelKey: string | null, driver: string | null, state: string, durationMs: number, frameStageMs?: StageTiming, stages: Record<string, StageTiming> }
+  detail: { snapshots: number, loadedModelKey: string | null, driver: string | null, state: string, durationMs: number, frameStageMs: StageTiming, stages: Record<string, StageTiming> }
   physicsUpdate: StageTiming | null
   /** The pointer circle in page CSS pixels; `origin` is the window's screen position for the OS cursor. */
   pointer: { cx: number, cy: number, r: number, origin: { x: number, y: number } }
@@ -533,8 +533,8 @@ async function collectWindow(client: MeasuredStage, options: { seconds: number, 
 /**
  * Why a run's measurement cannot stand as a frame measurement of `modelKey`, or `null` when it can. A run is incomplete
  * when no finished measurement arrived, when no snapshot showed it running (a finished one left from an earlier run),
- * when the model changed during the run (a switched rig starts new metrics), when it holds no frames or no timed
- * stages, or when no hit-test readback was recorded.
+ * when the model changed during the run (a switched rig starts new metrics), when it holds no frames, no timed stages
+ * or no per-frame stage total, which the frame budget judges, or when no hit-test readback was recorded.
  */
 export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | 'modelKeys' | 'sawRunning' | 'measurement' | 'readbackMs'>, modelKey: string, pointer: StageMeasureAttempt['pointer']): string | null {
   const { measurement } = collected
@@ -551,6 +551,8 @@ export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | '
     return 'the measurement holds no frames'
   if (Object.keys(measurement.stages).length === 0)
     return 'the measurement holds no timed stages'
+  if (!Number.isFinite(measurement.frameStageMs?.p95Ms))
+    return 'the measurement holds no per-frame stage total; the app needs a current build'
   if (!collected.readbackMs) {
     return pointer.method === 'cdp'
       ? 'no hit-test readback: CDP pointer moves never reach the hit test; measure with a real pointer (macOS, Windows, or a pnpm qa:display session on Linux)'
@@ -582,7 +584,7 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
     const windowOptions = { seconds: options.seconds, pointer, modelKey, signal }
     const { result: { collected, incomplete }, attempt } = await withLoadWatch(windowOptions, appCpu, deps, attempt => collectWindow(client, windowOptions, attempt, deps))
-    if (incomplete !== null || !collected.measurement) {
+    if (incomplete !== null || !collected.measurement?.frameStageMs) {
       const reason = incomplete ?? 'no measurement arrived'
       if (index >= options.attempts)
         throw new Error(`the ${options.mode} measurement is incomplete: ${reason}`)
@@ -601,7 +603,7 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
         ...(options.n === undefined ? {} : { n: options.n }),
         target: options.target,
         seconds: options.seconds,
-        result: { mode: options.mode, fps: collected.measurement.fps, p95StageMs, p95FrameStageMs: collected.measurement.frameStageMs?.p95Ms, readbackMs: collected.readbackMs, frames: collected.measurement.frames },
+        result: { mode: options.mode, fps: collected.measurement.fps, p95StageMs, p95FrameStageMs: collected.measurement.frameStageMs.p95Ms, readbackMs: collected.readbackMs, frames: collected.measurement.frames },
         detail: { snapshots: collected.snapshots, loadedModelKey: collected.loadedModelKey, driver: collected.driver, state: collected.measurement.state, durationMs: collected.measurement.durationMs, frameStageMs: collected.measurement.frameStageMs, stages },
         physicsUpdate: stages['physics.update'] ?? null,
         pointer: { cx: pointer.cx, cy: pointer.cy, r: pointer.r, origin: pointer.origin },
@@ -665,6 +667,7 @@ export interface StageScenarioRecord {
    * not clear within 30 s); null without an issued goal.
    */
   resume: { heldX: number | null, goalX: number, fromX: number, end: { outcome: string, goalX: number, rootX: number } | null } | null
+  /** Null when no measurement arrived; without `p95FrameStageMs` when it held no per-frame stage total. */
   measurement: { fps: number, frames: number, durationMs: number, p95StageMs: number, p95FrameStageMs?: number, stages: Record<string, StageTiming> } | null
   series: { columns: string[], rows: unknown[][] }
   load: StageMeasureAttempt
@@ -904,7 +907,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
             frames: measurement.frames,
             durationMs: measurement.durationMs,
             p95StageMs: Object.entries(measurement.stages).filter(([id]) => !engineStages.has(id)).reduce((sum, [, timing]) => sum + timing.p95Ms, 0),
-            p95FrameStageMs: measurement.frameStageMs?.p95Ms,
+            ...(measurement.frameStageMs && Number.isFinite(measurement.frameStageMs.p95Ms) ? { p95FrameStageMs: measurement.frameStageMs.p95Ms } : {}),
             stages: measurement.stages,
           },
           series: { columns: [...stageScenarioColumns], rows: collected.rows },
