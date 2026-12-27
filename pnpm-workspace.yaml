@@ -312,7 +312,7 @@ catalog:
   electron-vite: ^6.0.0
   embla-carousel-autoplay: 9.0.0-rc01
   embla-carousel-vue: 9.0.0-rc02
-  es-toolkit: ^1.51.0
+  es-toolkit: ^1.53.1
   eslint: ^10.15.0
   eslint-plugin-format: ^2.0.1
   eslint-plugin-oxlint: ^1.94.0
@@ -401,7 +401,7 @@ catalog:
   replicate: ^1.4.0
   resend: ^6.22.0
   rollup: ^4.68.8
-  semver: ^7.8.5
+  semver: ^7.8.6
   shiki: ^4.4.3
   simple-git-hooks: ^2.14.0
   speech-rule-engine: 5.0.0-rc.4
@@ -463,7 +463,7 @@ catalog:
   whatwg-mimetype: ^5.0.0
   wheel-gestures: ^2.2.48
   wlipsync: ^1.3.1
-  ws: ^8.21.3
+  ws: ^8.23.0
   wxt: ^0.21.4
   xast-util-to-xml: ^4.0.0
   xastscript: ^4.0.0
