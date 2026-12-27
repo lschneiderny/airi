@@ -481,6 +481,23 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
 }
 
 /**
+ * Where a pointer drag puts the top left corner of a window.
+ *
+ * `fromRenderer` is the position that the renderer worked out from the screen coordinates of its pointer events. It
+ * holds where Electron owns the window rectangle. A native Wayland renderer counts those coordinates from its own
+ * window, so a window that follows them moves what it follows, and it swings between the pointer and the screen origin.
+ * There the compositor cursor places the window, so that `grip`, the point of the window that the pointer holds, stays
+ * under it. `null` while that cursor is not live.
+ */
+export function readDraggedWindowOrigin(fromRenderer: Point, grip: Point): Point | null {
+  if (owners().windowRect === 'electron')
+    return fromRenderer
+  const cursor = readCursor()
+  // Whole pixels, as a renderer sends them. The compositor cursor and the grip can hold fractions.
+  return cursor && { x: Math.round(cursor.x - grip.x), y: Math.round(cursor.y - grip.y) }
+}
+
+/**
  * Bounds for a renderer. While the origin is not live, renderers receive
  * Electron's bounds and use only the size, as they always have. While it is
  * live, a window without a readable rectangle reads `null`; the bounds loop

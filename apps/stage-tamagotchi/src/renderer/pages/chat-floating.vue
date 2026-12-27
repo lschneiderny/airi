@@ -563,6 +563,9 @@ interface HeldPointer {
   /** Window position when the press started. */
   windowX: number
   windowY: number
+  /** The pressed point, from the top left corner of the window. A drag keeps it under the pointer. */
+  gripX: number
+  gripY: number
   /** Pointer movement already sent as resize steps. */
   resizedX: number
   resizedY: number
@@ -582,6 +585,8 @@ function holdPointer(event: PointerEvent, direction?: ResizeDirection, element =
     pressY: event.screenY,
     windowX: window.screenX,
     windowY: window.screenY,
+    gripX: event.clientX,
+    gripY: event.clientY,
     resizedX: 0,
     resizedY: 0,
   }
@@ -610,6 +615,9 @@ function resizeWithHeldPointer(event: PointerEvent) {
  * gives. It is measured from the press, not from the window: a screen edge
  * can stop the window, and a drag that goes on must still reach the next
  * display.
+ *
+ * On native Wayland the screen coordinates here count from the window, and `window.screenX` reads 0. The main process
+ * then places the chat from the cursor and the grip.
  */
 function moveWithHeldPointer(event: PointerEvent) {
   const held = pointerStillHeld(event)
@@ -619,6 +627,7 @@ function moveWithHeldPointer(event: PointerEvent) {
   void moveTo({
     x: Math.round(held.windowX + event.screenX - held.pressX),
     y: Math.round(held.windowY + event.screenY - held.pressY),
+    grip: { x: held.gripX, y: held.gripY },
   })
 }
 

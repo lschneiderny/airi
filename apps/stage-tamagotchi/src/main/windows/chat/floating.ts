@@ -33,7 +33,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
-import { displayMatching, onCompositorWindowRect, readDisplays, readRendererWindowBounds, readWindowRect, requestKeepAbove, windowOriginTrusted } from '../../services/electron/coordinates'
+import { displayMatching, onCompositorWindowRect, readDisplays, readDraggedWindowOrigin, readRendererWindowBounds, readWindowRect, requestKeepAbove, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
@@ -824,9 +824,10 @@ export function setupFloatingChatWindow(params: {
       if (delta)
         resizeBy(target, delta)
     })
-    defineInvokeHandler(targetContext, electronChatFloatingMoveTo, (position) => {
+    defineInvokeHandler(targetContext, electronChatFloatingMoveTo, (step) => {
+      const position = step?.grip ? readDraggedWindowOrigin(step, step.grip) : step
       if (position)
-        moveTo(target, position)
+        moveTo(target, { x: position.x, y: position.y })
     })
     defineInvokeHandler(targetContext, electronChatFloatingMoveEnd, () => endMove(target))
 
