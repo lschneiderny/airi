@@ -69,7 +69,7 @@ interface Collected {
   /** Whether a snapshot showed this run's measurement running, so a finished one is not left over from an earlier run. */
   sawRunning: boolean
   driver: string | null
-  measurement: { state: string, fps: number, frames: number, durationMs: number, stages: Record<string, StageTiming> } | null
+  measurement: { state: string, fps: number, frames: number, durationMs: number, frameStageMs?: StageTiming, stages: Record<string, StageTiming> } | null
   readbackMs: { max: number, mean: number, windows: number } | null
   /** One row per snapshot in `stageMeasureColumns` order, `t` in ms since the measurement started. */
   rows: unknown[][]
@@ -106,7 +106,7 @@ export interface StageMeasureRecord {
   target: string
   seconds: number
   result: StageFrameRun
-  detail: { snapshots: number, loadedModelKey: string | null, driver: string | null, state: string, durationMs: number, stages: Record<string, StageTiming> }
+  detail: { snapshots: number, loadedModelKey: string | null, driver: string | null, state: string, durationMs: number, frameStageMs?: StageTiming, stages: Record<string, StageTiming> }
   physicsUpdate: StageTiming | null
   /** The pointer circle in page CSS pixels; `origin` is the window's screen position for the OS cursor. */
   pointer: { cx: number, cy: number, r: number, origin: { x: number, y: number } }
@@ -601,8 +601,8 @@ async function measureStage(client: MeasuredStage, appCpu: AppCpuReader, options
         ...(options.n === undefined ? {} : { n: options.n }),
         target: options.target,
         seconds: options.seconds,
-        result: { mode: options.mode, fps: collected.measurement.fps, p95StageMs, readbackMs: collected.readbackMs, frames: collected.measurement.frames },
-        detail: { snapshots: collected.snapshots, loadedModelKey: collected.loadedModelKey, driver: collected.driver, state: collected.measurement.state, durationMs: collected.measurement.durationMs, stages },
+        result: { mode: options.mode, fps: collected.measurement.fps, p95StageMs, p95FrameStageMs: collected.measurement.frameStageMs?.p95Ms, readbackMs: collected.readbackMs, frames: collected.measurement.frames },
+        detail: { snapshots: collected.snapshots, loadedModelKey: collected.loadedModelKey, driver: collected.driver, state: collected.measurement.state, durationMs: collected.measurement.durationMs, frameStageMs: collected.measurement.frameStageMs, stages },
         physicsUpdate: stages['physics.update'] ?? null,
         pointer: { cx: pointer.cx, cy: pointer.cy, r: pointer.r, origin: pointer.origin },
         load: attempt,
@@ -665,7 +665,7 @@ export interface StageScenarioRecord {
    * not clear within 30 s); null without an issued goal.
    */
   resume: { heldX: number | null, goalX: number, fromX: number, end: { outcome: string, goalX: number, rootX: number } | null } | null
-  measurement: { fps: number, frames: number, durationMs: number, p95StageMs: number, stages: Record<string, StageTiming> } | null
+  measurement: { fps: number, frames: number, durationMs: number, p95StageMs: number, p95FrameStageMs?: number, stages: Record<string, StageTiming> } | null
   series: { columns: string[], rows: unknown[][] }
   load: StageMeasureAttempt
   discarded: StageMeasureAttempt[]
@@ -681,7 +681,7 @@ interface ScenarioCollected {
   retryAfterMs: number | null
   timedOut: boolean
   resume: StageScenarioRecord['resume']
-  measurement: { fps: number, frames: number, durationMs: number, stages: Record<string, StageTiming> } | null
+  measurement: { fps: number, frames: number, durationMs: number, frameStageMs?: StageTiming, stages: Record<string, StageTiming> } | null
   rows: unknown[][]
 }
 
@@ -904,6 +904,7 @@ export async function measureScenario(options: { repoRoot: string, port: number,
             frames: measurement.frames,
             durationMs: measurement.durationMs,
             p95StageMs: Object.entries(measurement.stages).filter(([id]) => !engineStages.has(id)).reduce((sum, [, timing]) => sum + timing.p95Ms, 0),
+            p95FrameStageMs: measurement.frameStageMs?.p95Ms,
             stages: measurement.stages,
           },
           series: { columns: [...stageScenarioColumns], rows: collected.rows },

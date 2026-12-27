@@ -118,7 +118,10 @@ export interface HandOffRun {
 export interface StageFrameRun {
   mode: StageMode
   fps: number
+  /** Sum of the per-stage p95 of the AIRI stages. */
   p95StageMs: number
+  /** The p95 of each frame's summed AIRI stage time; absent in a record from before it was measured. No gate judges it. */
+  p95FrameStageMs?: number
   readbackMs: { max: number, mean: number, windows: number } | null
   frames: number
 }
@@ -135,7 +138,7 @@ export type StageEvidence
     /** `skateContact` is set on every frame when the timeline has that column, and on none otherwise. */
     | { kind: 'walk', source: string, frames: { mode: string, skate: number, feetMaxError: number, skateContact?: number }[] }
     | { kind: 'arms', source: string, model: string, spanMs: number | null, penetration: { left: number, right: number }, clothContact: { left: number, right: number } | null }
-    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, valid: boolean, refusal: string | null, timedOut: boolean, samples: ScenarioSample[], resume: ScenarioResume | null }
+    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, p95FrameStageMs?: number, valid: boolean, refusal: string | null, timedOut: boolean, samples: ScenarioSample[], resume: ScenarioResume | null }
     | { kind: 'handoff', source: string, run: HandOffRun }
 
 export interface GateCheck {
@@ -166,6 +169,10 @@ function numberArray(value: unknown): number[] | null {
 // window. Those evidence files stay the reference measurements, so both vocabularies are supported input.
 const modeNames: Record<string, StageMode> = { window: 'window', desktop: 'desktop', classic: 'window', spike: 'desktop' }
 
+function readFrameStageP95(value: Record<string, unknown>): number | undefined {
+  return isFiniteNumber(value.p95FrameStageMs) ? value.p95FrameStageMs : undefined
+}
+
 function readFrameRun(value: unknown): StageFrameRun | null {
   if (!isRecord(value) || typeof value.mode !== 'string' || !(value.mode in modeNames))
     return null
@@ -181,7 +188,7 @@ function readFrameRun(value: unknown): StageFrameRun | null {
   else if (readback !== null) {
     return null
   }
-  return { mode: modeNames[value.mode], fps: value.fps, p95StageMs: value.p95StageMs, readbackMs, frames: value.frames }
+  return { mode: modeNames[value.mode], fps: value.fps, p95StageMs: value.p95StageMs, p95FrameStageMs: readFrameStageP95(value), readbackMs, frames: value.frames }
 }
 
 function readWalk(source: string, value: unknown): StageEvidence | null {
@@ -283,6 +290,7 @@ function readScenario(source: string, json: Record<string, unknown>): StageEvide
     seconds: json.seconds,
     stopAtMs: isFiniteNumber(json.stopAtMs) ? json.stopAtMs : null,
     p95StageMs: isRecord(measurement) && isFiniteNumber(measurement.p95StageMs) ? measurement.p95StageMs : null,
+    p95FrameStageMs: isRecord(measurement) ? readFrameStageP95(measurement) : undefined,
     valid: json.valid,
     refusal: typeof json.refusal === 'string' ? json.refusal : null,
     timedOut: json.timedOut === true,
@@ -431,6 +439,13 @@ function median(values: readonly number[]): number {
 }
 
 const format = (value: number) => Number(value.toPrecision(4)).toString()
+
+/** The per-frame p95 behind a p95 sum, for the reader only; empty when no judged record holds it. */
+function frameStageNote(values: readonly (number | undefined)[]): string {
+  if (values.every(value => value === undefined))
+    return ''
+  return `; per-frame p95 ${values.map(value => value === undefined ? 'not recorded' : format(value)).join(', ')} ms (information only)`
+}
 
 function verdictOf(id: StageGateId, checks: GateCheck[]): GateResult {
   if (checks.length === 0)
@@ -604,7 +619,7 @@ export function gateFrameBudget(evidence: readonly StageEvidence[]): GateResult 
   checks.push({
     name: 'p95-stage-ms',
     pass: p95.every(value => value <= limits.p95StageMsMax),
-    detail: `desktop p95 AIRI stages ${p95.map(format).join(', ')} ms (limit <= ${limits.p95StageMsMax})`,
+    detail: `desktop p95 AIRI stages ${p95.map(format).join(', ')} ms (limit <= ${limits.p95StageMsMax})${frameStageNote(pairs.map(pair => pair.desktop.run.p95FrameStageMs))}`,
   })
 
   const ratios = pairs.map(pair => pair.desktop.run.fps / pair.window.run.fps)
@@ -835,7 +850,7 @@ export function gateActionPreempt(evidence: readonly StageEvidence[]): GateResul
     checks.push({
       name: `${source} p95-stage-ms`,
       pass: record.p95StageMs !== null && record.p95StageMs <= limits.p95StageMsMax,
-      detail: record.p95StageMs === null ? 'no frame measurement recorded' : `p95 AIRI stages ${format(record.p95StageMs)} ms (limit <= ${limits.p95StageMsMax})`,
+      detail: record.p95StageMs === null ? 'no frame measurement recorded' : `p95 AIRI stages ${format(record.p95StageMs)} ms (limit <= ${limits.p95StageMsMax})${frameStageNote([record.p95FrameStageMs])}`,
     })
   }
   return verdictOf('stage-action-preempt', checks)

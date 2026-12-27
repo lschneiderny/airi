@@ -42,7 +42,7 @@ const finished = {
   modelKeys: ['vrm-a'],
   sawRunning: true,
   driver: 'natural',
-  measurement: { state: 'done', fps: 60, frames: 3600, durationMs: 60_000, stages: { 'vrm.motion': { meanMs: 0.2, p95Ms: 0.4, maxMs: 1 } } },
+  measurement: { state: 'done', fps: 60, frames: 3600, durationMs: 60_000, frameStageMs: { meanMs: 0.25, p95Ms: 0.5, maxMs: 1 }, stages: { 'vrm.motion': { meanMs: 0.2, p95Ms: 0.4, maxMs: 1 }, 'vrm.blink': { meanMs: 0.05, p95Ms: 0.2, maxMs: 0.3 } } },
   readbackMs: { max: 0.8, mean: 0.3, windows: 590 },
   rows: [[0, 'idle', 0, 0, 0]],
 }
@@ -351,6 +351,8 @@ describe('measurePairs run folders', () => {
 
     const [measured] = record.runs
     const [failed] = record.failures
+    expect(measured.result).toMatchObject({ p95StageMs: expect.closeTo(0.6), p95FrameStageMs: 0.5 })
+    expect(measured.detail.frameStageMs).toEqual({ meanMs: 0.25, p95Ms: 0.5, maxMs: 1 })
     expect(measured.runId).toMatch(/-stage-pair-window-1$/)
     expect(failed.runId).toMatch(/-stage-pair-desktop-1$/)
     expect(manifest(measured.runId)).toMatchObject({ result: { exitCode: 0 }, artifacts: [{ path: 'app.log' }] })
