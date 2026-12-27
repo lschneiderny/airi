@@ -10,6 +10,8 @@ export interface SceneFrameMeterOptions {
    * does; on the desktop stage the travel host publishes, so the meter must not.
    */
   publishes: () => boolean
+  /** The scene's stage ids that are renderer internals and do not count as AIRI work, such as `VRM_RENDERER_STAGES`. */
+  engineStages: ReadonlySet<string>
   now?: () => number
 }
 
@@ -33,7 +35,7 @@ export class SceneFrameMeter {
     if (this.metrics === null || modelKey !== this.modelKey || instance !== this.instance) {
       this.modelKey = modelKey
       this.instance = instance
-      this.metrics = new MMDFrameMetrics()
+      this.metrics = new MMDFrameMetrics(this.options.engineStages)
       this.diagnostics.setMetrics(this.metrics)
       this.publish(true)
     }

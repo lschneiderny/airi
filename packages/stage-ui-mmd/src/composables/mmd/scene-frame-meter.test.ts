@@ -20,17 +20,18 @@ describe('scene frame meter', () => {
   afterEach(() => disposePinia(pinia))
 
   function meter() {
-    return new SceneFrameMeter(store, { publishes: () => publishes, now: () => nowMs })
+    return new SceneFrameMeter(store, { publishes: () => publishes, engineStages: new Set(['three-vrm.humanoid', 'render']), now: () => nowMs })
   }
 
   const instances = new Map<string, object>()
 
-  /** One frame of the model `key` (by default one instance per key): two steps and the interval, as the VRM model reports them. */
+  /** One frame of the model `key` (by default one instance per key): three steps and the interval, as the VRM model reports them. */
   function frame(scene: SceneFrameMeter, key: string, instance = instances.get(key) ?? instances.set(key, {}).get(key)!) {
     nowMs += 1000 / 60
     if (!scene.beginFrame(key, instance))
       return false
     scene.recordStage('vrm.motion', 0.5)
+    scene.recordStage('three-vrm.humanoid', 1)
     scene.recordStage('render', 2)
     scene.recordFrame(1 / 60)
     return true
@@ -55,7 +56,7 @@ describe('scene frame meter', () => {
     store.command({ type: 'command', name: 'stopMeasurement' })
     expect(frame(scene, 'model-a')).toBe(false)
     store.publish()
-    expect(store.snapshot.measurement).toMatchObject({ state: 'done', frames: 2, stages: { 'vrm.motion': { meanMs: 0.5 }, 'render': { meanMs: 2 } } })
+    expect(store.snapshot.measurement).toMatchObject({ state: 'done', frames: 2, frameStageMs: { meanMs: 0.5, p95Ms: 0.5, maxMs: 0.5 }, stages: { 'vrm.motion': { meanMs: 0.5 }, 'render': { meanMs: 2 } } })
   })
 
   it('ends a running measurement without a result when another model shows', () => {
@@ -122,7 +123,7 @@ describe('scene frame meter', () => {
     const ended = createPinia()
     setActivePinia(ended)
     disposePinia(ended)
-    const scene = createSceneFrameMeter({ publishes: () => true })
+    const scene = createSceneFrameMeter({ publishes: () => true, engineStages: new Set() })
     expect(() => scene.unload()).not.toThrow()
   })
 })

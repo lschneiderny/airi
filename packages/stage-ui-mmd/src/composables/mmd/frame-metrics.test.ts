@@ -99,6 +99,25 @@ describe('mmd frame metrics', () => {
     expect(metrics.measurement()?.stages.pose.p95Ms).toBe(10)
   })
 
+  it('reports the p95 of each frame\'s AIRI time below the sum of the stage p95 when the slow samples fall in different frames', () => {
+    const metrics = new MMDFrameMetrics()
+    metrics.recordStage('pose', 50)
+    metrics.startMeasurement()
+    for (let frame = 0; frame < 100; frame++) {
+      metrics.recordStage('pose', frame < 10 ? 5 : 1)
+      metrics.recordStage('physics.update', 20)
+      metrics.recordStage('eyes', frame >= 90 ? 5 : 1)
+      metrics.recordFrame(1 / 60)
+    }
+    expect(metrics.measurement()).not.toHaveProperty('frameStageMs')
+    metrics.stopMeasurement()
+    const measurement = metrics.measurement()
+    expect(measurement?.stages.pose.p95Ms).toBe(5)
+    expect(measurement?.stages.eyes.p95Ms).toBe(5)
+    // 20 frames cost 5 + 1 ms and 80 cost 1 + 1 ms; physics and the sample from before the start are not counted.
+    expect(measurement?.frameStageMs).toEqual({ meanMs: 2.8, p95Ms: 6, maxMs: 6 })
+  })
+
   it('reports the alpha readback mean and max over the last second, and omits the field without samples', () => {
     const metrics = new MMDFrameMetrics()
     metrics.startMeasurement()

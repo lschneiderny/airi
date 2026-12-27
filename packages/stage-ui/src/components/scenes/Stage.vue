@@ -848,8 +848,11 @@ const vrmFrameMeter = shallowRef<SceneFrameMeter>()
 watch(() => stageModelRenderer.value === 'vrm', async (on) => {
   if (!on || vrmFrameMeter.value)
     return
-  const { createSceneFrameMeter } = await import('@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter')
-  vrmFrameMeter.value ??= createSceneFrameMeter({ publishes: () => !vrmOnStage.value })
+  const [{ createSceneFrameMeter }, { VRM_RENDERER_STAGES }] = await Promise.all([
+    import('@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter'),
+    import('@proj-airi/stage-ui-three/composables/vrm/frame-meter'),
+  ])
+  vrmFrameMeter.value ??= createSceneFrameMeter({ publishes: () => !vrmOnStage.value, engineStages: VRM_RENDERER_STAGES })
 }, { immediate: true })
 // A measurement of a model that is no longer shown ends without a result.
 watch([() => stageModelRenderer.value === 'vrm' && componentState.value === 'mounted', vrmFrameMeter], ([shown, meter]) => {
