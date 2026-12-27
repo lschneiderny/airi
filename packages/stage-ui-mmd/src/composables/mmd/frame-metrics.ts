@@ -20,6 +20,12 @@ export interface FrameMeasurement {
    * longest. Absent while running.
    */
   intervals?: MeasuredIntervals
+  /**
+   * Once stopped, the summed AIRI stage time of each frame of the run, without the engine stages. Its p95 is the real
+   * per-frame figure; the sum of the stages' own `p95Ms` is not, because their slow samples rarely share a frame.
+   * Absent while running.
+   */
+  frameStageMs?: { meanMs: number, p95Ms: number, maxMs: number }
 }
 
 /** The 60 fps frame budget in milliseconds; a frame interval above it missed the budget. */
@@ -173,7 +179,7 @@ export class MMDFrameRing {
  * unchanged.
  */
 interface StageRing { samples: Float64Array, count: number, cursor: number, lastMs: number, usageIndex: number, p95Ms: number | undefined }
-interface MeasuredStage { samples: number[], sumMs: number, maxMs: number, fullP95Ms?: number }
+interface MeasuredStage { samples: number[], sumMs: number, maxMs: number, engine: boolean, fullP95Ms?: number }
 
 /**
  * Rolling readouts and full-run captures have independent storage and lifetimes. Diagnostics read both at 10 Hz, so a
@@ -194,11 +200,18 @@ export class MMDFrameMetrics {
   private readonly readbacks: { atMs: number, ms: number }[] = []
   private physicsResets = 0
   private measuredSummary: MeasuredIntervals | undefined
+  /** The AIRI stage time of the current frame of a running measurement. */
+  private measuredFrameStageMs = 0
+  private readonly measuredFrameStages: number[] = []
+  private measuredFrameStageSummary: FrameMeasurement['frameStageMs']
   private readonly usage = new MMDUsageTotals()
   private readonly frameRing = new MMDFrameRing()
   private frameStageMs = 0
   private frameSlowestMs = -1
   private frameSlowestStage = MMDFrameRing.noStage
+
+  /** `engineStages` are the stage ids that do not count as AIRI work in a measurement's `frameStageMs`. */
+  constructor(private readonly engineStages: ReadonlySet<string> = MMD_ENGINE_STAGES) {}
 
   measure(id: string, run: () => void): void {
     const start = performance.now()
@@ -228,12 +241,14 @@ export class MMDFrameMetrics {
     if (this.state === 'running') {
       let measured = this.measuredStages.get(id)
       if (!measured) {
-        measured = { samples: [], sumMs: 0, maxMs: 0 }
+        measured = { samples: [], sumMs: 0, maxMs: 0, engine: this.engineStages.has(id) }
         this.measuredStages.set(id, measured)
       }
       measured.samples.push(ms)
       measured.sumMs += ms
       measured.maxMs = Math.max(measured.maxMs, ms)
+      if (!measured.engine)
+        this.measuredFrameStageMs += ms
     }
   }
 
@@ -261,6 +276,8 @@ export class MMDFrameMetrics {
     this.frameSlowestStage = MMDFrameRing.noStage
     if (this.state === 'running') {
       this.measuredIntervals.push(delta)
+      this.measuredFrameStages.push(this.measuredFrameStageMs)
+      this.measuredFrameStageMs = 0
       this.durationMs += delta * 1000
     }
   }
@@ -320,6 +337,9 @@ export class MMDFrameMetrics {
     this.durationMs = 0
     this.physicsResets = 0
     this.measuredSummary = undefined
+    this.measuredFrameStageMs = 0
+    this.measuredFrameStages.length = 0
+    this.measuredFrameStageSummary = undefined
     // A readback taken before the start would otherwise stand in for one the run never made.
     this.readbacks.length = 0
     this.state = 'running'
@@ -339,6 +359,13 @@ export class MMDFrameMetrics {
     const sorted = Float64Array.from(this.measuredIntervals, seconds => seconds * 1000)
     const p95Ms = sortedPercentile95(sorted)
     return { overBudget: sorted.filter(ms => ms > MMD_FRAME_BUDGET_MS).length, p95Ms, maxMs: sorted.at(-1) ?? 0 }
+  }
+
+  private summarizeFrameStages(): NonNullable<FrameMeasurement['frameStageMs']> {
+    const sorted = Float64Array.from(this.measuredFrameStages)
+    const p95Ms = sortedPercentile95(sorted)
+    const totalMs = sorted.reduce((sum, ms) => sum + ms, 0)
+    return { meanMs: sorted.length > 0 ? totalMs / sorted.length : 0, p95Ms, maxMs: sorted.at(-1) ?? 0 }
   }
 
   /** While running, a stage's `p95Ms` covers its last 600 frames; once stopped, it covers the whole run. */
@@ -361,7 +388,12 @@ export class MMDFrameMetrics {
       frames,
       fps: this.durationMs > 0 ? frames / (this.durationMs / 1000) : 0,
       physicsResets: this.physicsResets,
-      ...(this.state === 'done' ? { intervals: this.measuredSummary ??= this.summarizeIntervals() } : {}),
+      ...(this.state === 'done'
+        ? {
+            intervals: this.measuredSummary ??= this.summarizeIntervals(),
+            frameStageMs: this.measuredFrameStageSummary ??= this.summarizeFrameStages(),
+          }
+        : {}),
       stages,
       ...(this.readbacks.length > 0
         ? {
