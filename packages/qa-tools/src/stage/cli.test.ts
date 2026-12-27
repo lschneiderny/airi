@@ -300,7 +300,7 @@ describe('qa:stage measure --pairs records', () => {
 })
 
 describe('qa:stage measure --scenario', () => {
-  const played = { loadedModelKey: 'mmd-a', goal: { fromX: 0, x: 1, dip: 600, unitsPerDip: 0.01 }, stopAtMs: 12_000, refusal: null, retryAfterMs: null, timedOut: false, resume: null, measurement: null, rows: [] }
+  const played = { loadedModelKey: 'mmd-a', goal: { fromX: 0, x: 1, dip: 600, unitsPerDip: 0.01 }, stopAtMs: 12_000, refusal: null, retryAfterMs: null, timedOut: false, resume: null, measurement: { state: 'done', fps: 60, frames: 1200, durationMs: 20_000, frameStageMs: { meanMs: 1, p95Ms: 1.5, maxMs: 3 }, stages: { 'pose': { meanMs: 1, p95Ms: 2, maxMs: 3 }, 'physics.update': { meanMs: 8, p95Ms: 9, maxMs: 9 } } }, rows: [] }
 
   it.each([
     ['played', {}, 0],
@@ -313,7 +313,7 @@ describe('qa:stage measure --scenario', () => {
       const out = join(dir, 'scenario.json')
 
       expect(await runStageCli(['measure', '--mode', 'desktop', '--port', '9', '--scenario', 'gesture-walk', '--clip', 'arms-wave', '--out', out], { ...context, measureDeps: attachedDeps({ ...played, ...change }) })).toBe(code)
-      expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ kind: 'stage-scenario', ...change })
+      expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ kind: 'stage-scenario', measurement: { p95StageMs: 2, p95FrameStageMs: 1.5 }, ...change })
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

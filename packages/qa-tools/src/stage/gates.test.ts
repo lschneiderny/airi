@@ -138,6 +138,14 @@ describe('stage-frame-budget', () => {
     expect(check(result, 'p95-stage-ms').pass).toBe(true)
   })
 
+  it('judges the p95 sum alone and prints the per-frame p95 of the records that hold it', () => {
+    const measured = (figures: { p95StageMs: number, p95FrameStageMs?: number }) => frameBudget(['a.json', { runs: [1, 2, 3].flatMap(n => [frameRecord('window', n), frameRecord('desktop', n, { result: { ...frameRecord('desktop').result, ...figures } })]) }])
+
+    expect(check(measured({ p95StageMs: 4 }), 'p95-stage-ms')).toMatchObject({ pass: true, detail: 'desktop p95 AIRI stages 4, 4, 4 ms (limit <= 4)' })
+    expect(check(measured({ p95StageMs: 4, p95FrameStageMs: 9 }), 'p95-stage-ms')).toMatchObject({ pass: true, detail: 'desktop p95 AIRI stages 4, 4, 4 ms (limit <= 4); per-frame p95 9, 9, 9 ms (information only)' })
+    expect(check(measured({ p95StageMs: 4.5, p95FrameStageMs: 3 }), 'p95-stage-ms').pass).toBe(false)
+  })
+
   it('fails fewer than three pairs', () => {
     const result = frameBudget(['one.json', { runs: bothModes(1) }])
 
@@ -425,7 +433,7 @@ describe('stage-action-preempt', () => {
   })
 
   it('fails the stage budget and a run in which the clip never played', () => {
-    expect(check(actionPreempt(preemptRows(), { measurement: { fps: 60, frames: 1200, p95StageMs: 4.5 } }), 'ap p95-stage-ms').pass).toBe(false)
+    expect(check(actionPreempt(preemptRows(), { measurement: { fps: 60, frames: 1200, p95StageMs: 4.5, p95FrameStageMs: 3 } }), 'ap p95-stage-ms')).toMatchObject({ pass: false, detail: 'p95 AIRI stages 4.5 ms (limit <= 4); per-frame p95 3 ms (information only)' })
     const refused = actionPreempt(preemptRows({ edit: row => [...row.slice(0, 5), null, null, null, false, row[9]] as Row }))
     expect(check(refused, 'ap performance')).toMatchObject({ pass: false, detail: 'no sample performing dance-long on the full layer' })
   })
