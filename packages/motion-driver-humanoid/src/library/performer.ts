@@ -91,6 +91,8 @@ export interface LibraryIntent {
    * arrives. Null or absent keeps the heading she has.
    */
   facing?: number | null
+  /** False keeps her from turning on the spot to a wave's target, as while a host holds her; the wave itself still plays. */
+  turnToWave?: boolean
   /**
    * Her speech, while she speaks. Null or absent once it ends: beats not yet started are dropped and one that plays
    * finishes. A host that stops speech early also calls `cancelSpeech`, which ends a playing beat from where it is.
@@ -895,10 +897,10 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return { entry, track, steer, delay: entry.turn.end, left: Math.abs(off) - Math.abs(steer) }
   }
 
-  function chooseActNow(events: LibraryEvent[], request: LibraryActRequest, pose: LibraryPose): void {
+  function chooseActNow(events: LibraryEvent[], request: LibraryActRequest, pose: LibraryPose, turnToWave = true): void {
     deferredWave = null
     const world = worldOf(pose)
-    const facing = request.kind === 'wave' ? faceWave(request.target, pose) : null
+    const facing = request.kind === 'wave' && turnToWave ? faceWave(request.target, pose) : null
     if (facing && facing.left > WAVE_FACING) {
       // Someone behind her is out of one turn's reach: turn as far as it goes and choose the wave when it ends.
       turnToFace(events, facing, pose)
@@ -1306,10 +1308,10 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     pose = { ...pose, armRest, armCarry: style.armCarry }
     if (intent.act && intent.act.seq > lastActSeq) {
       lastActSeq = intent.act.seq
-      chooseActNow(events, intent.act, pose)
+      chooseActNow(events, intent.act, pose, intent.turnToWave)
     }
     else if (deferredWave && !travelling()) {
-      chooseActNow(events, deferredWave, pose)
+      chooseActNow(events, deferredWave, pose, intent.turnToWave)
     }
     hear(events, intent.speech)
     placeBeats(events, pose, dt)
