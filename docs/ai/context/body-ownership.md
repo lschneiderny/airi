@@ -310,6 +310,20 @@ Slot names resolve to model morph names through `createMorphController` (`packag
 - **Base clips.** A stance or idle change cross-fades the base with three.js `fadeIn` and `fadeOut` over `BASE_CROSSFADE` (0.6 s).
 - **Body yield.** Ownership reads the layer's nominal weight each frame, so the performer yields a group in step with the clip's fade. The performer's own layers ease in and out on their own ramps, and `setPerformanceLayer` turns one on or off.
 
+### Known limit: arm overlap during clip fades
+
+While a full-body clip fades in or out on an MMD rig, the clip owns part of an arm, and Natural motion and gestures own the rest. During that time the arm can overlap the body deeper than the clip's own share of the pose does. That share is the rest pose blended toward the clip's pose by the clip weight. On 2026-12-27 the owner accepted this as a known limit ([issue 515](https://github.com/lschneiderny/airi/issues/515)).
+
+- **Size.** On `main`, across seven MMD models, the arm was deeper than the clip's own share in 20,192 of 88,036 arm-frames, by up to 1.60 units. It jumped by 1 degree or more over the clip weight 91 times, by up to 14.5 degrees.
+- **Where it stops.** The overlap needs mixed ownership. In a separate replay, the arm was clear in all 7,336 samples with the clip at zero share, and the standing arm check passes.
+- **What was tried.** Three candidate fixes were refuted. The last two met the depth limit only by falling to the clip's own share, which passes through the rest pose, so the arm had to leave its current pose faster than the clip arrived. Both failed the limit on new one-frame snaps. The third added 165 snaps on 80 of 1,102 arms, up to 11.4 degrees, and in ordinary fades it swung the arms outward before they reached the clip's pose.
+- **Limits of the evidence.** Every clip in the comparison was synthetic and held one pose, and 494 of the 1,102 arm-cases used one synthetic body. Nobody watched the clips at normal speed, and the comparison had no independent review.
+
+Two design questions are open, and another candidate needs the owner's answer to both:
+
+1. May a gesture keep an arm that a clip owns at full weight? A package test asks for it. The comparison's limit that full-weight joints stay on the clip's keys forbids it.
+2. Should depth be judged against the clip's own share of the pose? That share starts from the rest pose, with the arms held away from the body, and this drives the outward swing.
+
 ## Other renderers
 
 Live2D under Universal and MAGIC and MMD classic keep upstream's chains of writers (decision 14 of the [character mind ADR](../adr/2026-11-17-character-mind-direction.md)). On VRM, the writers are those that [Library performer](#library-performer) states. Spine and tachie declare no capabilities.
