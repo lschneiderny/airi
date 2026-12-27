@@ -72,7 +72,7 @@ describe('qa:stage gate on pairs records', () => {
   /** Writes a pairs record of runs inside every limit. */
   function writePairs(name: string, numbers: readonly number[], change: Record<string, unknown> = {}) {
     const source = { gitSha: 'c0ffee', dirty: false, platform: 'linux', arch: 'x64', cores: 16, model: 'sha256:a' }
-    const runs = numbers.flatMap(n => ['window', 'desktop'].map(mode => ({ kind: 'stage-measure', mode, n, seconds: 60, source, valid: true, result: { mode, fps: 60, p95StageMs: 2, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...change })))
+    const runs = numbers.flatMap(n => ['window', 'desktop'].map(mode => ({ kind: 'stage-measure', mode, n, seconds: 60, source, valid: true, result: { mode, fps: 60, p95StageMs: 2, p95FrameStageMs: 1.5, readbackMs: { max: 1, mean: 0.3, windows: 50 }, frames: 3600 }, ...change })))
     writeFileSync(join(dir, name), JSON.stringify({ kind: 'stage-measure-pairs', runs, failures: [] }))
   }
 
@@ -120,7 +120,7 @@ describe('qa:stage gate on scenario records', () => {
   it('judges a gesture-walk and an action-preempt record and exits 1 for the gait-on playing frame', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
     try {
-      const record = (scenario: string, clip: string, rows: unknown[][], stopAtMs = 2_000) => ({ kind: 'stage-scenario', version: 1, scenario, clip, seconds: 1, stopAtMs, measurement: { fps: 60, frames: 120, p95StageMs: 1 }, valid: true, series: { columns: [...stageScenarioColumns], rows: rows.map(row => [...row, row[3]]) } })
+      const record = (scenario: string, clip: string, rows: unknown[][], stopAtMs = 2_000) => ({ kind: 'stage-scenario', version: 1, scenario, clip, seconds: 1, stopAtMs, measurement: { fps: 60, frames: 120, p95StageMs: 1, p95FrameStageMs: 1 }, valid: true, series: { columns: [...stageScenarioColumns], rows: rows.map(row => [...row, row[3]]) } })
       const walk = join(dir, 'walk.json')
       const preempt = join(dir, 'preempt.json')
       writeFileSync(walk, JSON.stringify(record('gesture-walk', 'arms-wave', Array.from({ length: 120 }, (_, index) => [(index + 1) * 100, 'walking', true, 0.001, 0.001, 'arms-wave', 'upper', 'playing', false, 5]), 12_000)))
@@ -314,6 +314,24 @@ describe('qa:stage measure --scenario', () => {
 
       expect(await runStageCli(['measure', '--mode', 'desktop', '--port', '9', '--scenario', 'gesture-walk', '--clip', 'arms-wave', '--out', out], { ...context, measureDeps: attachedDeps({ ...played, ...change }) })).toBe(code)
       expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ kind: 'stage-scenario', measurement: { p95StageMs: 2, p95FrameStageMs: 1.5 }, ...change })
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a measurement without a per-frame stage total, whose budget the gate then fails', async () => {
+    const output = captureOutput()
+    const dir = mkdtempSync(join(tmpdir(), 'qa-stage-cli-'))
+    try {
+      const out = join(dir, 'scenario.json')
+      const partial = { ...played, measurement: { ...played.measurement, frameStageMs: undefined } }
+
+      expect(await runStageCli(['measure', '--mode', 'desktop', '--port', '9', '--scenario', 'action-preempt', '--clip', 'dance-long', '--out', out], { ...context, measureDeps: attachedDeps(partial) })).toBe(0)
+      const { measurement } = JSON.parse(readFileSync(out, 'utf8'))
+      expect(measurement).toEqual({ fps: 60, frames: 1200, durationMs: 20_000, p95StageMs: 2, stages: played.measurement.stages })
+      expect(await runStageCli(['gate', out], context)).toBe(1)
+      expect(output.stdout()).toMatch(/FAIL.*p95-frame-stage-ms.*no p95FrameStageMs recorded; sum of per-stage p95 2 ms, information only/)
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

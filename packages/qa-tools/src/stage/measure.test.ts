@@ -691,6 +691,7 @@ describe('incomplete stage measurements', () => {
     ['a publisher that stopped mid-run', { measurement: { ...finished.measurement, state: 'running' } }, 'did not finish (state running)'],
     ['no frames', { measurement: { ...finished.measurement, frames: 0 } }, 'holds no frames'],
     ['no stages', { measurement: { ...finished.measurement, stages: {} } }, 'holds no timed stages'],
+    ['no per-frame stage total', { measurement: { ...finished.measurement, frameStageMs: undefined } }, 'holds no per-frame stage total'],
     ['no readback', { readbackMs: null }, 'no hit-test readback after 3000 kwin pointer moves'],
   ])('rejects %s', (_, change, reason) => {
     expect(incompleteMeasurement({ ...finished, ...change }, 'vrm-a', kwin)).toContain(reason)
