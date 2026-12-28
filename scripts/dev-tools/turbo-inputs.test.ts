@@ -145,6 +145,11 @@ describe('uncoveredTestReads', () => {
     expect(problems(`${fs}const file = ${path}\nconst load = (file: string) => readFileSync(file)`)).toEqual([])
     expect(problems(`${fs}let file = ${path}\nfile = 'other'\nreadFileSync(file)`)).toEqual([])
     expect(problems(`${fs}const file = file\nconst first = join(second, 'a')\nconst second = join(first, 'b')\nreadFileSync(file)\nreadFileSync(first)`)).toEqual([])
+    // Node throws for a URL with an encoded slash, and reads a string that holds a URL as a relative path.
+    const malformed = `new URL('../../stranger/data%2Fa.json', import.meta.url)`
+    expect(problems(`${fs}try { readFileSync(${malformed}) } catch {}`)).toEqual([])
+    expect(problems(`${fs}import { fileURLToPath } from 'node:url'\ntry { readFileSync(fileURLToPath(${malformed})) } catch {}`)).toEqual([])
+    expect(problems(`${fs}readFileSync(new URL('../../stranger/data/a.json', import.meta.url).href)`)).toEqual([])
     // Four levels leave the repository.
     expect(problems(`${fs}readFileSync(join(import.meta.dirname, '../../../../packages/stranger/data/a.json'))`)).toEqual([])
   })
