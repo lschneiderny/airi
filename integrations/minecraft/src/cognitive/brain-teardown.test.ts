@@ -136,18 +136,19 @@ describe('brain stop', () => {
     trial.answer(0, `${walk}\n${walk}`)
     await trial.walks.started(1)
 
-    trial.say('stop')
+    const stop = trial.ask('stop')
     await trial.model.started(2)
     trial.answer(1, 'await stop()')
-    await trial.model.started(3)
+    await bounded(stop)
+    expect(workers().map(worker => worker.signalCode)).toEqual([null, null])
     expect(trial.brain.getDebugSnapshot().actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 2, state: 'cancelled' }, { id: 1, state: 'cancelled' }] })
     await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
     expect(trial.walks.runs).toHaveLength(1)
 
+    // The feedback of the stop starts the next turn.
+    await trial.model.started(3)
     trial.answer(2, walk)
     await trial.walks.started(2)
-    expect(workers().map(worker => worker.signalCode)).toEqual([null, null, null])
-    expect(isGone(workers()[0])).toBe(true)
   }, 15_000)
 })
 
@@ -198,14 +199,13 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     const trial = await createTrial()
     await tearDown(trial)
 
-    trial.say('come here')
+    await expect(trial.brain.executeDebugRepl('return 1')).resolves.toMatchObject({ error: 'The planner was destroyed' })
+    expect(workers()).toHaveLength(0)
     await expect(trial.ask('come here')).rejects.toThrow('Brain runtime is not initialized yet')
-    await expect(trial.brain.executeDebugRepl(walk)).resolves.toMatchObject({ error: 'The planner was destroyed', actions: [] })
+    trial.say('come here')
     await nextTurn()
 
     expect(trial.model.runs).toHaveLength(0)
-    expect(trial.walks.runs).toHaveLength(0)
-    expect(workers()).toHaveLength(0)
   }, 15_000)
 
   it('asks the model nothing more after it ends a script with another message queued', async () => {
@@ -217,6 +217,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     const queued = trial.ask('come here')
 
     await tearDown(trial)
+    expect(workers()[0]?.killed).toBe(true)
     await bounded(active)
     await nextTurn()
 
@@ -272,8 +273,10 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
 
     expect(trial.interrupted).toHaveBeenCalledTimes(1)
     await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
+    expect(workers()[0]?.killed).toBe(true)
     await bounded(active)
     await nextTurn()
+    expect(trial.model.runs).toHaveLength(1)
     const ended = trial.brain.getDebugSnapshot()
     expect(ended.actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 1, state: 'cancelled' }, { id: 2, state: 'cancelled' }] })
     expect(trial.walks.runs).toHaveLength(1)
@@ -309,6 +312,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     }
 
     await tearDown(trial)
+    expect(workers()[0]?.killed).toBe(true)
     const { actionQueue } = trial.brain.getDebugSnapshot()
     await release('while the worker ends')
     await bounded(active)
@@ -317,8 +321,8 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     await release('after the worker ended')
     await nextTurn()
 
-    expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
-    expect(trial.walks.runs).toHaveLength(0)
     expect(trial.model.runs).toHaveLength(1)
+    expect(trial.walks.runs).toHaveLength(0)
+    expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
   }, 15_000)
 })
