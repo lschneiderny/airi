@@ -1,6 +1,10 @@
 import type { Client } from '@proj-airi/server-sdk'
 import type { Bot } from 'mineflayer'
 
+import type { ClientCommand, DebugMessage, ServerEvent } from '../debug/types'
+
+import http from 'node:http'
+
 import { EventEmitter, once } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 
@@ -9,9 +13,11 @@ import mineflayer from 'mineflayer'
 
 import { Vec3 } from 'vec3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WebSocket } from 'ws'
 
 import { StageRegistrations } from '../airi/stage-registrations'
 import { config } from '../composables/config'
+import { DebugService } from '../debug'
 import { DebugServer } from '../debug/server'
 import { Mineflayer } from '../libs/mineflayer'
 import { TaskExecutor } from './action/task-executor'
@@ -39,7 +45,7 @@ afterEach(async () => {
 const walk = `await goToPlayer({ player_name: 'Alex', closeness: 2 })`
 
 /** The bot of the production engine, with a synthetic connection and a model that answers when the test says so. */
-async function createTrial() {
+async function createTrial({ reconnect = false } = {}) {
   // A brain keeps the address it started with, so a request of an earlier trial cannot count in this one.
   const baseUrl = `https://example.com/${++trials}/`
   config.openai = { apiKey: 'synthetic', baseUrl, model: 'synthetic', reasoningModel: 'synthetic' }
@@ -48,6 +54,8 @@ async function createTrial() {
   const model = createActionControl()
   const walks = createActionControl()
   const held = createActionControl()
+  /** The connections on which the engine is ready. */
+  const connections = createActionControl(() => undefined)
   vi.stubGlobal('fetch', async ({ url, signal }: Request) => {
     if (!url.startsWith(baseUrl))
       throw new Error('This request belongs to an earlier trial')
@@ -92,8 +100,11 @@ async function createTrial() {
   const airiClient = Object.assign({} as Client, { isReady: false, onEvent: () => {}, offEvent: () => {}, onConnectionStateChange: () => {}, send: () => {} })
   const runtime = await Mineflayer.asyncBuild({
     botConfig: { username: 'airi-bot' },
-    plugins: [CognitiveEngine({ airiClient, stageRegistrations: new StageRegistrations(airiClient) })],
-    reconnect: { enabled: false },
+    plugins: [
+      CognitiveEngine({ airiClient, stageRegistrations: new StageRegistrations(airiClient) }),
+      { created: async () => void await connections.execute({ tool: 'connect', params: {} }) },
+    ],
+    reconnect: { enabled: reconnect },
   })
   const brain = init.mock.contexts[0] as Brain
   const interrupt = vi.spyOn(runtime, 'interrupt')
@@ -113,6 +124,8 @@ async function createTrial() {
     model,
     walks,
     held,
+    connections,
+    disconnect: () => bot.emit('end', 'synthetic'),
     execute,
     interrupt,
     /** What a turn leaves behind: the records of the brain, and the events for the debug dashboard. An idle brain may say so. */
@@ -401,5 +414,62 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.walks.runs).toHaveLength(0)
     expect(ended.turnCounter).toBe(1)
     expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
+  }, 15_000)
+})
+
+/** A client of the debug server. It keeps the answers to the three commands of the engine, in order. */
+async function connectDebugClient() {
+  const createServer = vi.spyOn(http, 'createServer')
+  const service = DebugService.getInstance()
+  service.start(0)
+  cleanups.push(() => service.stop())
+  const [server] = createServer.mock.results.map(result => result.value as http.Server)
+  await bounded(once(server!, 'listening'))
+  const address = server!.address()
+  if (!address || typeof address === 'string')
+    throw new Error('The debug server has no port')
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`)
+  await bounded(once(client, 'open'))
+
+  const answers: string[] = []
+  const received = new EventEmitter()
+  client.on('message', (message) => {
+    const { data }: DebugMessage<ServerEvent> = JSON.parse(String(message))
+    if (data.type === 'debug:repl_result')
+      answers.push(data.payload.returnValue ?? `error: ${data.payload.error}`)
+    else if (data.type === 'debug:repl_state' || data.type === 'conversation_update')
+      answers.push(data.type)
+    received.emit(data.type)
+  })
+  return {
+    answers,
+    /** Sends `command`, and resolves when an event of type `answer` arrives. */
+    async send(command: ClientCommand, answer?: ServerEvent['type']) {
+      const answered = answer && once(received, answer)
+      client.send(JSON.stringify({ id: 'synthetic', data: command, timestamp: 0 }))
+      if (answered)
+        await bounded(answered)
+    },
+  }
+}
+
+describe('debug commands', () => {
+  it('get one answer after a reconnect, and none from the connection before it', async () => {
+    const client = await connectDebugClient()
+    const trial = await createTrial({ reconnect: true })
+    const execute = vi.spyOn(trial.brain, 'executeDebugRepl')
+    await client.send({ type: 'execute_repl', payload: { code: `await equip({ item_name: 'stick' })` } })
+    await trial.held.started(1)
+
+    trial.disconnect()
+    await trial.connections.started(2)
+    await expect(bounded(execute.mock.results[0]?.value)).resolves.toMatchObject({ error: 'The operation was aborted' })
+    await client.send({ type: 'request_repl_state' }, 'debug:repl_state')
+    await client.send({ type: 'request_conversation' }, 'conversation_update')
+    await client.send({ type: 'execute_repl', payload: { code: 'return 6 * 7' } }, 'debug:repl_result')
+    // The server answers a ping at once, so every earlier answer is in.
+    await client.send({ type: 'ping', payload: { timestamp: 0 } }, 'pong')
+
+    expect(client.answers).toEqual(['debug:repl_state', 'conversation_update', '42'])
   }, 15_000)
 })
