@@ -4,6 +4,7 @@ import type { SandboxWorkerRequest } from './js-planner-sandbox-protocol'
 
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
+import { setImmediate } from 'node:timers/promises'
 
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -360,5 +361,71 @@ describe('planner limits', () => {
     finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+/** What a script sees of the run before it, as one line for each action. */
+const previousActions = `prevRun.actions.map(({ action, ok, result, error }) => [action.params.message, ok, result ?? error].join())`
+
+describe('planner evaluation ownership', () => {
+  it.each((['succeeds', 'fails'] as const).flatMap(outcome => (['before', 'during', 'after'] as const).map(when => [outcome, when] as const)))('ignores a timed-out action that %s %s the next evaluation', async (outcome, when) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl()
+    const release = async (moment: typeof when) => {
+      if (moment !== when)
+        return
+      if (outcome === 'succeeds')
+        control.runs[0]?.succeed('late result')
+      else
+        control.runs[0]?.fail(new Error('late failure'))
+      // The planner handles the outcome in microtasks, and all of them run before this resolves.
+      await setImmediate()
+    }
+
+    const first = evaluate(`await attempt(() => chat('late'))`, control)
+    await control.started(1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    const timedOut = await bounded(first)
+
+    await release('before')
+    const next = evaluate(`log(${previousActions}, lastAction); await chat('own'); await chat('refused'); return 'next'`, control)
+    await control.started(2)
+    await release('during')
+    control.runs[1]?.succeed('own result')
+    await control.started(3)
+    control.runs[2]?.fail(new Error('own failure'))
+    const result = await bounded(next)
+    await release('after')
+    const history = await bounded(evaluate(`log(${previousActions}, prevRun.logs, prevRun.returnRaw, lastAction.action.params.message)`))
+
+    expect(timedOut).toEqual({ actions: [], logs: [`'Sandbox bridge timed out after 30000ms for tool'`] })
+    expect(result).toEqual({
+      actions: [
+        { action: { tool: 'chat', params: { message: 'own' } }, ok: true, result: 'own result' },
+        { action: { tool: 'chat', params: { message: 'refused' } }, ok: false, error: 'own failure' },
+      ],
+      logs: ['[] null'],
+      returnValue: `'next'`,
+    })
+    expect(history.logs).toEqual([`[ 'own,true,own result', 'refused,false,own failure' ] [ '[] null' ] 'next' 'refused'`])
+    expect(control.runs.map(run => run.action.params.message)).toEqual(['late', 'own', 'refused'])
+  }, 15_000)
+
+  // The debug REPL and a turn share a planner, and a turn can start while the REPL still evaluates.
+  it('keeps the actions of two overlapping evaluations apart', async () => {
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl()
+
+    const first = evaluate(`await chat('first')`, control)
+    await control.started(1)
+    const second = evaluate(`await chat('second')`, control).catch((error: unknown) => error)
+    await control.started(2)
+    control.runs[0]?.succeed('first result')
+    const firstResult = await bounded(first)
+    control.runs[1]?.succeed('second result')
+
+    expect(await bounded(second)).toMatchObject({ actions: [{ action: { params: { message: 'second' } }, result: 'second result' }] })
+    expect(firstResult.actions).toMatchObject([{ action: { params: { message: 'first' } }, result: 'first result' }])
   })
 })
