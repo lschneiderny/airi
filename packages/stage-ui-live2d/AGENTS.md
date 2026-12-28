@@ -18,7 +18,6 @@
 ## ANTI-PATTERNS
 
 - Do not retain pooled textures in filter uniforms after release.
-- Keep `outputFrame` precision aligned with the vertex shader.
 - Destroy cached model textures and renderer resources during replacement or unmount.
 - Do not confuse padded canvas bounds with measured character bounds.
 - Do not treat `__MACOSX`, `._` entries, or `items_pinned_to_model.json` as model settings.

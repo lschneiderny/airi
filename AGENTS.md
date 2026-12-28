@@ -9,7 +9,7 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 - A doc this file routes to is guidance: it holds current rules and usage. Results, status and handoffs go where [Results and handoffs](docs/agents/issue-tracker.md#results-and-handoffs) says.
 - Do not repeat a README, a skill, a policy doc, or a parent `AGENTS.md`. Link to one only as required reading before a specific task.
 - Do not write overviews, directory trees, "where to look" tables, code maps, symbol or reference counts, line numbers, or generated headers. They go stale and the agent can read the code.
-- Do not list commands that follow the standard `pnpm -F <package> typecheck | build | test | test:run` shape. List only commands with special flags, projects, or ordering.
+- List only commands with special flags, projects, or ordering.
 - Edit guidance by hand. Do not regenerate it with init-deep, `/init`, or another generator. Add a rule after an agent gets something wrong, and remove rules that stop applying.
 - Put a rule in the nested file closest to the code it governs. Put it here only when it applies across packages.
 - Keep each nested `AGENTS.md` short. When one has no package-specific rules left, delete it and its `CLAUDE.md`.
@@ -42,7 +42,7 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 - Keep documentation with its code in the same commit/PR. Put agent configuration changes (`AGENTS.md`, `CLAUDE.md`, skills) in a commit of their own. When they describe the code of a PR, that commit belongs in the same PR.
 - Keep structured `README.md` files in each `packages/` and `apps/` entry: purpose, usage, when to use, and when not to use.
 - Put translations in `packages/i18n`. Edit only English source and your own locale unless asked. The other locales are frozen copies of upstream's Crowdin exports; this fork does not sync them. Add only implemented locales. Do not insert English placeholders into other locales.
-- When adding nested `AGENTS.md`, add adjacent `CLAUDE.md` containing only `@AGENTS.md`. Root Claude guidance otherwise blocks nested discovery.
+- A nested `AGENTS.md` needs its `CLAUDE.md` pair, because root Claude guidance otherwise blocks nested discovery.
 
 ### Dependencies
 - Prefer `es-toolkit` for general utilities. Ask before adding another general utility library, including `unjs` or `tinylib` packages.
@@ -82,7 +82,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 | The retired 3D character roadmap stays a pointer, and the lab-tools README stays short | `scripts/dev-tools/policy-docs.test.ts`, which `pnpm verify` runs when either changes |
 | Pull request bodies carry evidence | `pnpm evidence status` |
 | `pnpm verify --gate` runs only on upstream syncs | `pnpm verify` refuses it elsewhere |
-| Tests wait for the async signal they assert on | Prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). Six browser test fixes repeat it; no check exists yet. |
+| Tests wait for the async signal they assert on | `pnpm verify` rejects a common one-line fixed sleep added to a browser test. Other waits are prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). |
 
 ## UNIQUE STYLES
 - Write clear, complete sentences. Use consistent terms and remove filler.

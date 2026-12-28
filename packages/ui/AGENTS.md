@@ -6,7 +6,6 @@
 - `AnimatedContent` requires `data-state="open"` or `"closed"` and a retained element during the closing animation.
 
 ## ANTI-PATTERNS
-- A missing or disabled explicit default action must not select another action.
 - Commit swipe actions only after committed motion completes.
 - Use actual travel, not projected velocity, to arm actions.
 
