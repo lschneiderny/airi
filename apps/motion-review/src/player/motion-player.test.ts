@@ -4,7 +4,7 @@ import type { PlayerModel } from './motion-player'
 
 import { parsePoseRecording, PoseRecorder } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import { Bone, BufferGeometry, Skeleton, SkinnedMesh, Vector3 } from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import { MotionPlayer } from './motion-player'
 
@@ -93,6 +93,8 @@ function loaded() {
 const jump = (from: number, to: number) => [{ reset: from }, { reset: to }, { update: to, deltaSeconds: 1 / 65 }]
 
 describe('motion player', () => {
+  expectTypeOf<keyof MotionPlayer>().toEqualTypeOf<'load' | 'pose'>()
+
   it('shows the recorded pose of a time: the mesh, the posed bones, and the bones solved after physics', () => {
     const { player, mesh, bones } = loaded()
 
