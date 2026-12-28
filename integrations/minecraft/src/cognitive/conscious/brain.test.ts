@@ -1,4 +1,4 @@
-import type { MineflayerWithAgents } from '../types'
+import type { BotEvent, MineflayerWithAgents } from '../types'
 
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { config } from '../../composables/config'
 import { ActionError } from '../../utils/errors'
 import { Brain } from './brain'
-import { trackSandboxWorkers } from './js-planner-worker-test-support'
+import { bounded, createActionControl, trackSandboxWorkers } from './js-planner-worker-test-support'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>()
@@ -747,6 +747,43 @@ describe('brain control action queue', () => {
       await processing
     }
     expect(completionOrder).toEqual(['turn', 'action'])
+  }, 15_000)
+
+  it('holds five control actions and never runs one that it refused', async () => {
+    const control = createActionControl()
+    const deps: ConstructorParameters<typeof Brain>[0] = createDeps('')
+    deps.taskExecutor.getAvailableActions = vi.fn(() => [createAsyncControlAction('goToPlayer')])
+    deps.taskExecutor.executeActionWithResult = vi.fn(control.execute)
+    const drained = Promise.withResolvers<BotEvent>()
+    const brain = new Brain(deps)
+    brain[enqueueEventKey] = vi.fn(async (_bot, event) => drained.resolve(event))
+    /** Asks for one action per name in a turn of its own, and returns what each request was told. */
+    const turn = async (names: string[]) => {
+      const script = names.map(name => `await goToPlayer({ player_name: '${name}', closeness: 2 })`).join('\n')
+      deps.llmAgent.callLLM = vi.fn(async () => ({ text: script, reasoning: '', usage: {} }))
+      await brain[processEventKey]({} as MineflayerWithAgents, createPerceptionEvent())
+      const outcome = brain.getDebugSnapshot().llmLogEntries.findLast(entry => entry.kind.startsWith('repl_'))
+      return outcome?.metadata?.actions ?? outcome?.text
+    }
+    const receipt = { tool: 'goToPlayer', ok: true, error: undefined }
+
+    expect(await turn(['1', '2', '3', '4', '5'])).toEqual(Array.from({ length: 5 }).fill(receipt))
+    await control.started(1)
+    expect(await turn(['refused'])).toEqual([{ ...receipt, ok: false, error: 'Action queue full (5/5). Use stop() or wait for completion.' }])
+    // Six requests were answered, and only the first action has started.
+    expect(control.runs).toHaveLength(1)
+
+    control.runs[0].succeed('done')
+    await control.started(2)
+    expect(await turn(['6'])).toEqual([receipt])
+    for (let index = 1; index <= 5; index++) {
+      await control.started(index + 1)
+      control.runs[index].succeed('done')
+    }
+
+    expect((await bounded(drained.promise)).payload).toMatchObject({ status: 'success', summary: { queueDrained: true, completedCount: 6 } })
+    expect(control.runs.map(run => run.action.params.player_name)).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(brain.getDebugSnapshot().actionQueue.counts.total).toBe(0)
   }, 15_000)
 
   it('executes readonly tools immediately without consuming control queue', async () => {
