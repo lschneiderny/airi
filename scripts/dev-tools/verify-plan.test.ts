@@ -189,6 +189,16 @@ describe('planVerify', () => {
     expect(planVerify([file('packages/server-runtime/src/server.test.ts')], workspaces).testFiles).not.toContain(service)
   })
 
+  it('runs the Stage test of the Minecraft service, which loads the status sender by path, when that sender changes', () => {
+    const service = 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts'
+    const workspaces = [...packages, 'integrations/minecraft']
+    for (const path of ['airi/airi-bridge.ts', 'airi/minecraft-context-service.ts', 'airi/stage-registrations.ts', 'cognitive/event-bus.ts']) {
+      for (const deleted of [false, true])
+        expect(planVerify([file(`integrations/minecraft/src/${path}`, deleted)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining([service]), testPackagePaths: expect.arrayContaining(['packages/stage-ui']) })
+    }
+    expect(planVerify([file('integrations/minecraft/src/airi/start-background-client.ts')], workspaces).testFiles).not.toContain(service)
+  })
+
   it.each([
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/actuator-scripts.ts',
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/sway/bridge-script.js',
