@@ -26,6 +26,7 @@ The `node` project runs one file at a time. Use `dev:xwayland` to force X11 on L
 - Do not gate VRM transparency sampling on Auto Hide.
 - Do not detect Wayland or Linux to answer a capability question; read `useHostCapabilitiesStore` or the main host capability service.
 - Do not use uncertain native cursor state to disable Wayland window interaction.
+- Do not work out window geometry from a renderer's `window.screenX`/`screenY` or from the `screenX`/`screenY` of pointer events. Send the pressed point and let the main process read the pointer (`readHeldPoint`).
 - Do not move the desktop stage window from the renderer or with `setBounds`. Only `bindStageWindowToDisplay` moves it, and the stage page changes its camera only on a `stageDisplayId` that main confirmed. See the [display hand-off ADR](../../docs/ai/adr/2026-11-10-display-hand-off.md).
 - Do not remove main-owned shortcuts during renderer shortcut resets.
 - Floating chat uses the default pin level to preserve input-method candidate visibility.
