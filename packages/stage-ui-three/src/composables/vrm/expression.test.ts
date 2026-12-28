@@ -23,6 +23,7 @@ function createMockVRMCore() {
         relaxed: {},
         // Not owned by any emotion state; driven by the blink controller.
         blink: {},
+        animated: {},
       },
       getValue: vi.fn((name: string) => values.get(name) ?? 0),
       setValue: vi.fn((name: string, val: number) => {
@@ -61,14 +62,10 @@ describe('useVRMEmote', () => {
     expect(vrm.expressionManager?.setValue).toHaveBeenCalledWith('happy', 0.7)
     expect(vrm.expressionManager?.setValue).toHaveBeenCalledWith('aa', 0.2)
 
-    // ROOT CAUSE:
-    //
-    // Previously the emote captured every entry of expressionMap with a
-    // default target of 0, so the hold branch overwrote blink and other
-    // animation-driven expressions on every frame after the first emotion.
-    //
-    // We fixed this by capturing only morphs owned by the emotion states.
-    expect(vrm.expressionManager?.setValue).not.toHaveBeenCalledWith('blink', expect.anything())
+    emote.setEmotion('neutral', 1)
+    emote.update(1)
+    for (const channel of ['blink', 'animated'])
+      expect(vrm.expressionManager?.setValue).not.toHaveBeenCalledWith(channel, expect.anything())
   })
 
   it('does not mark the emote active for a mouth-only (viseme-only) custom state', () => {
