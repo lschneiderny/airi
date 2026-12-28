@@ -308,7 +308,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|utility-groups|private-data(?:-plan)?|lib\/(?:git|vue-attributes))\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
-  { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts' },
+  { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
 ]
 
 /**
