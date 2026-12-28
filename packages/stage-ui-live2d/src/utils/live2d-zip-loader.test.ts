@@ -239,9 +239,9 @@ describe('live2d zip loader settings sanitization', () => {
     const { ZipLoader } = await import('pixi-live2d-display/cubism4')
 
     const zip = new JSZip()
-    zip.file('__MACOSX/ignored.model3.json', 'invalid')
-    zip.file('302301_shisihangshi/._avatar.model3.json', appleDoubleHeader)
-    zip.file('302301_shisihangshi/items_pinned_to_model.json', 'invalid')
+    zip.file('__MACOSX/ignored.model3.json', createShisihangshiSettingsText())
+    zip.file('302301_shisihangshi/._avatar.model3.json', createShisihangshiSettingsText())
+    zip.file('302301_shisihangshi/items_pinned_to_model.json', createShisihangshiSettingsText())
     zip.file('__MACOSX/302301_shisihangshi/._302301_shisihangshi.model3.json', appleDoubleHeader)
     zip.file('302301_shisihangshi/302301_shisihangshi.model3.json', createShisihangshiSettingsText())
     zip.file('302301_shisihangshi/302301_shisihangshi.moc3', new Uint8Array([77, 79, 67, 51]))
