@@ -410,7 +410,7 @@ export function planVerify(
   /** The sources of a package, by its directory, that `fixtureReaders` searches. */
   packageSources: (packagePath: string) => readonly { path: string, text: string }[] = () => [],
 ): VerifyPlan {
-  const present = changed.filter(file => !file.deleted).map(file => file.path)
+  const present = changed.filter(file => file.status !== 'deleted').map(file => file.path)
   const typed = changed.filter(file => !docFile.test(file.path))
   const globalFile = typed.find(file => typecheckGlobalFile.test(file.path))
   let typecheck: TypecheckScope = { kind: 'none' }

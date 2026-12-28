@@ -112,7 +112,7 @@ describe('verify gate and typecheck planning', () => {
     ['apps/component-calling/src/main.ts', false],
     ['packages/stage-shared/src/index.test.ts', false],
   ])('classifies gate smoke coverage for %s', (path, expected) => {
-    expect(followUpChecks([{ path, deleted: true }]).some(line => line.includes('qa:smoke'))).toBe(expected)
+    expect(followUpChecks([{ path, status: 'deleted' }]).some(line => line.includes('qa:smoke'))).toBe(expected)
   })
 
   it.each([
@@ -123,13 +123,13 @@ describe('verify gate and typecheck planning', () => {
     ['packages/lab-tools/src/t2-3d/reports/idle-acts.ts', ['inject']],
     ['docs/ai/context/testing.md', []],
   ])('names the follow-up checks for %s in rule order', (path, expected) => {
-    const lines = followUpChecks([{ path, deleted: false }])
+    const lines = followUpChecks([{ path, status: 'modified' as const }])
     expect(lines).toHaveLength(expected.length)
     expected.forEach((check, index) => expect(lines[index]).toContain(check))
   })
 
   it('drops a rule once the gate met all of its needs, and keeps a rule whose needs are only partly met', () => {
-    const changed = [{ path: 'packages/stage-ui-mmd/src/index.ts', deleted: false }]
+    const changed = [{ path: 'packages/stage-ui-mmd/src/index.ts', status: 'modified' as const }]
     expect(gateQaFor(changed)).toEqual(['smoke', 'model-tests', 'motion-affected'])
     const partly = followUpChecks(changed, new Set(['smoke', 'AIRI_QA_MMD_MODEL']))
     expect(partly).toHaveLength(2)
@@ -140,7 +140,7 @@ describe('verify gate and typecheck planning', () => {
   })
 
   it('keeps the Live2D rule when the model tests that passed did not include the rig', () => {
-    const changed = [{ path: 'packages/motion-driver-natural/src/index.ts', deleted: false }]
+    const changed = [{ path: 'packages/motion-driver-natural/src/index.ts', status: 'modified' as const }]
     expect(gateQaFor(changed)).toEqual(['model-tests'])
     expect(followUpChecks(changed, new Set(['AIRI_QA_MMD_MODEL']))).toHaveLength(2)
     const met = followUpChecks(changed, new Set(['AIRI_QA_MMD_MODEL', 'AIRI_QA_RIG_FORBOOTH']))
@@ -149,7 +149,7 @@ describe('verify gate and typecheck planning', () => {
   })
 
   it('never meets a rule that the gate cannot run', () => {
-    const changed = [{ path: 'packages/lab-tools/src/t2-3d/reports/idle-acts.ts', deleted: false }]
+    const changed = [{ path: 'packages/lab-tools/src/t2-3d/reports/idle-acts.ts', status: 'modified' as const }]
     expect(gateQaFor(changed)).toEqual([])
     expect(followUpChecks(changed, new Set(['smoke', 'AIRI_QA_MMD_MODEL', 'motion-affected']))).toHaveLength(1)
   })

@@ -37,9 +37,9 @@ describe('changedFiles with a recorded working tree', () => {
     const index = readFileSync(join(root, '.git/index'))
 
     expect(changedFiles(root, base)).toEqual([
-      { path: 'new.ts', deleted: false },
-      { path: 'staged.ts', deleted: false },
-      { path: 'tracked.ts', deleted: true },
+      { path: 'new.ts', status: 'added' },
+      { path: 'staged.ts', status: 'added' },
+      { path: 'tracked.ts', status: 'deleted' },
     ])
     expect(readFileSync(join(root, '.git/index'))).toEqual(index)
   })
@@ -49,7 +49,7 @@ describe('changedFiles with a recorded working tree', () => {
     const base = workingTreeHash(root)
     expect(changedFiles(root, base)).toEqual([])
     writeFileSync(join(root, 'untracked.ts'), 'changed after verify\n')
-    expect(changedFiles(root, base)).toEqual([{ path: 'untracked.ts', deleted: false }])
+    expect(changedFiles(root, base)).toEqual([{ path: 'untracked.ts', status: 'modified' }])
   })
 })
 
