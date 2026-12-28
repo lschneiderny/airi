@@ -99,6 +99,10 @@ export const canvasFrame = {
       drawTyped('page: HTMLCanvasElement, buffer?: OffscreenCanvas', `const canvas = buffer ?? page.transferControlToOffscreen()\n${context}`),
       drawTyped('page: HTMLCanvasElement, canvas = page.transferControlToOffscreen()', context),
       drawTyped('page: HTMLCanvasElement, canvas: OffscreenCanvas = page.transferControlToOffscreen()', context),
+      // The page canvas replaces the buffer that a parameter had.
+      drawTyped('page: HTMLCanvasElement, canvas = new OffscreenCanvas(8, 8)', `canvas = page.transferControlToOffscreen()\n${context}`),
+      drawTyped('page: HTMLCanvasElement, canvas: OffscreenCanvas = new OffscreenCanvas(8, 8)', `canvas = page.transferControlToOffscreen()\n${context}`),
+      drawTyped('page: HTMLCanvasElement, canvas?: OffscreenCanvas', `canvas ??= page.transferControlToOffscreen()\n${context}`),
       drawTyped('page: HTMLCanvasElement', 'const canvas: OffscreenCanvas = page.transferControlToOffscreen()\nconst ctx = canvas.getContext(\'2d\')!'),
     ],
     accepted: [
@@ -147,6 +151,10 @@ export const canvasFrame = {
       drawTyped('canvas = new OffscreenCanvas(8, 8)', context),
       drawTyped('canvas: OffscreenCanvas = new OffscreenCanvas(8, 8)', context),
       drawTyped('ctx = new OffscreenCanvas(8, 8).getContext(\'2d\')!'),
+      // A new buffer replaces the one that the parameter had, or may keep it.
+      drawTyped('canvas = new OffscreenCanvas(8, 8)', `canvas = new OffscreenCanvas(4, 4)\n${context}`),
+      drawTyped('canvas: OffscreenCanvas = new OffscreenCanvas(8, 8)', `canvas = resized(canvas)\n${context}`),
+      drawTyped('canvas = new OffscreenCanvas(8, 8)', `canvas = canvas ?? new OffscreenCanvas(4, 4)\n${context}`),
       // A WebGL canvas next to a 2D label.
       draw(`const gl = view.getContext('webgl2')!\nview.width = 8\nawait load()\ngl.drawArrays(gl.TRIANGLES, 0, 3)\nctx.fillText('ready', 0, 0)`),
       // Clears and sizes of other things.
