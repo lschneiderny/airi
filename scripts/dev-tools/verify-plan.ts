@@ -278,11 +278,13 @@ const testDataFile = /\.(?:json5?|jsonc|ya?ml)$/
 export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/
 /**
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
- * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads.
+ * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads, and
+ * the CLIs that the verify test starts as processes.
  */
 export const fileGuards: readonly { files: RegExp, test: string }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
+  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts' },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
 
