@@ -239,6 +239,10 @@ describe('minecraft status replay to a joining Stage', () => {
 
     const reconnected = server.createStage('stage-1')
     await reconnected.client.connect()
+    await settle(reconnected)
+    expect(reconnected.registry().filter(id => id === 'stage-1')).toHaveLength(2)
+    expect(reconnected.statuses).toEqual([OFFLINE])
+
     old.drop()
     await settle(reconnected)
     expect(reconnected.registry().filter(id => id === 'stage-1')).toHaveLength(1)
@@ -342,14 +346,19 @@ describe('minecraft status replay to a joining Stage', () => {
 
     stop()
     const second = server.createStage('stage-2')
+    const departed = server.createStage('stage-3')
     await second.client.connect()
+    await departed.client.connect()
+    departed.drop()
     await settle(first, second)
     expect(second.registry()).toContain('stage-2')
+    expect(second.registry()).not.toContain('stage-3')
     expect(second.statuses).toEqual([])
 
     minecraft.start()
     await settle(first, second)
     expect(first.statuses).toEqual([OFFLINE])
     expect(second.statuses).toEqual([OFFLINE])
+    expect(minecraft.sent).toEqual([['instance:stage-1'], ['instance:stage-2']])
   })
 })
