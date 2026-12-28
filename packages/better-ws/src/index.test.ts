@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createServer, toCrossWsHooks } from './server'
 
 import * as betterWs from './index'
+import * as betterWsServer from './server'
+import * as betterWsServerH3 from './server/h3'
 
 function errorText(error: unknown) {
   if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
@@ -93,7 +95,16 @@ function createFakeSocketClient() {
 describe('better-ws package exports', () => {
   it('keeps server APIs behind the server subpath', () => {
     expect('createClient' in betterWs).toBe(true)
-    expect('createServer' in betterWs).toBe(false)
+    const serverApis = { ...betterWsServer, ...betterWsServerH3 }
+    expect(serverApis).toMatchObject({
+      createServer: expect.any(Function),
+      toCrossWsHooks: expect.any(Function),
+      toH3Handler: expect.any(Function),
+    })
+    // Names catch a wrapper under a server API name. Values catch a renamed re-export.
+    const serverValues = new Set<unknown>(Object.values(serverApis))
+    const leaked = Object.entries(betterWs).filter(([name, value]) => Object.hasOwn(serverApis, name) || serverValues.has(value))
+    expect(leaked.map(([name]) => name)).toEqual([])
   })
 })
 
