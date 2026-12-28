@@ -5,11 +5,12 @@ import { defineConfig } from '@moeru/eslint-config'
 
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
+import { vueState } from './scripts/dev-tools/lint/vue-state'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '5' },
-  rules: { 'no-dynamic-i18n-key': noDynamicI18nKey, 'single-feature-switch': singleFeatureSwitch },
+  meta: { name: 'airi', version: '6' },
+  rules: { 'no-dynamic-i18n-key': noDynamicI18nKey, 'single-feature-switch': singleFeatureSwitch, 'vue-state': vueState },
 }
 
 /** `no-restricted-imports` does not see `import()`, so a boundary that a run-time import can cross adds this selector. */
@@ -559,18 +560,10 @@ export default defineConfig({
 }, {
   name: 'airi/transient-model-state',
   files: ['packages/stage-ui-spine/src/stores/spine.ts', 'packages/stage-ui-three/src/components/Model/VRMModel.vue'],
+  plugins: { airi: airiPlugin },
   rules: {
-    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, {
-      // An allowed constructor, not a list of forbidden ones, so an import alias of a storage helper is caught too.
-      selector: 'VariableDeclarator[id.name="isModelLoaded"]:not([init.callee.name=/^(ref|shallowRef)$/])',
-      message: 'Create isModelLoaded with ref. The live model flag stays in memory.',
-    }, {
-      selector: 'VariableDeclarator[id.name="vrmEmote"]:not([init.callee.name="shallowRef"])',
-      message: 'Create vrmEmote with shallowRef, which retains the nested emote refs.',
-    }, {
-      selector: 'ImportSpecifier[local.name="ref"][imported.name!="ref"], ImportSpecifier[local.name="shallowRef"][imported.name!="shallowRef"]',
-      message: 'Keep the names ref and shallowRef for the Vue functions. The checks of this file read them.',
-    }],
+    // The live model flag stays in memory. A deep ref would unwrap the nested emote refs.
+    'airi/vue-state': ['error', { isModelLoaded: ['ref', 'shallowRef'], vrmEmote: ['shallowRef'] }],
   },
 }, {
   name: 'airi/expression-deciders',
