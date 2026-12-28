@@ -1,0 +1,288 @@
+import type { Rule, Scope } from 'eslint'
+
+type Node = Parameters<Rule.RuleContext['sourceCode']['getAncestors']>[0]
+type Identifier = Extract<Node, { type: 'Identifier' }>
+type MemberExpression = Extract<Node, { type: 'MemberExpression' }>
+type Property = Extract<Node, { type: 'Property' }>
+
+/** The parts of the Vue parser's template nodes that the rule reads. */
+interface TemplateDirective {
+  key: { name: { name: string } }
+  value: { expression: Node | null } | null
+}
+interface TemplateListener {
+  'VAttribute[directive=true]': (directive: TemplateDirective) => void
+}
+interface TemplateExpression {
+  type: 'VExpressionContainer'
+  /** The names that the expression does not declare. `variable` is set for one from `v-for` or a slot. */
+  references: readonly { id: unknown, variable: unknown }[]
+}
+
+interface VueParserServices {
+  defineTemplateBodyVisitor?: (template: TemplateListener, script: Rule.RuleListener) => Rule.RuleListener
+}
+
+interface Selection {
+  /** The state that holds the selected provider, model, and voice. */
+  state: ReadonlySet<string>
+  /** The actions that commit a selection. */
+  commands: ReadonlySet<string>
+}
+
+/** The stores that hold a selection, by the name of the function that returns them. */
+const selections = new Map<string, Selection>([
+  ['useSpeechStore', {
+    state: new Set(['activeSpeechProvider', 'activeSpeechModel', 'activeSpeechVoiceId', 'activeSpeechVoice']),
+    commands: new Set(['selectSource', 'selectProviderModel']),
+  }],
+  ['useHearingStore', {
+    state: new Set(['activeTranscriptionProvider', 'activeTranscriptionModel', 'activeCustomModelName']),
+    commands: new Set(),
+  }],
+])
+
+/** What an expression stands for, as far as the file tells. */
+type Meaning
+  = | { type: 'module' }
+    /** Something imported under this exported name. */
+    | { type: 'import', name: string }
+    | { type: 'store', selection: Selection }
+    /** The result of `storeToRefs`. */
+    | { type: 'refs', selection: Selection }
+    | { type: 'ref', name: string }
+    /** A selected value in the store, or a part of the selected voice object. */
+    | { type: 'state', name: string }
+    | { type: 'command', name: string }
+
+/** Drops the TypeScript and optional-chaining nodes around an expression. ESTree has no types for the TypeScript ones. */
+function unwrap(node: Node): Node {
+  let inner = node
+  while ((inner.type.startsWith('TS') || inner.type === 'ChainExpression') && 'expression' in inner && typeof inner.expression === 'object')
+    inner = inner.expression
+  return inner
+}
+
+function keyOf(node: Property | MemberExpression): string | undefined {
+  const key = node.type === 'Property' ? node.key : node.property
+  if (key.type === 'Literal')
+    return String(key.value)
+  return key.type === 'Identifier' && !node.computed ? key.name : undefined
+}
+
+/** The names and properties that an assignment to this pattern writes. */
+function targetsOf(pattern: Node): Node[] {
+  const node = unwrap(pattern)
+  switch (node.type) {
+    case 'ObjectPattern':
+      return node.properties.flatMap(property => targetsOf(property.type === 'Property' ? property.value : property.argument))
+    case 'ArrayPattern':
+      return node.elements.flatMap(element => element ? targetsOf(element) : [])
+    case 'AssignmentPattern':
+      return targetsOf(node.left)
+    case 'RestElement':
+      return targetsOf(node.argument)
+    default:
+      return [node]
+  }
+}
+
+/**
+ * A preview on a provider page plays or transcribes with the inputs of that page. Writing the active provider, model, or
+ * voice would change what she speaks with or how she hears. The rule follows the speech and hearing stores through
+ * imports, aliases, and refs of one file. It does not see a write inside a helper that gets the store or a ref.
+ */
+export const previewSelection: Rule.RuleModule = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Keep provider previews from changing the active provider, model, or voice' },
+    schema: [],
+    messages: {
+      write: 'A provider preview must not change {{name}}. Keep the choice in a local ref, or in the provider configuration.',
+      command: 'A provider preview must not call {{name}}, which commits a selection. Pass the provider, model, and voice to the preview request.',
+    },
+  },
+  create(context) {
+    const { sourceCode } = context
+    // Guards against a variable that names itself.
+    const following = new Set<Scope.Variable>()
+
+    /** The template expression around a node, or `undefined` in the script. */
+    function templateOf(node: Node): TemplateExpression | undefined {
+      let around: unknown = node
+      while (around && typeof around === 'object') {
+        if ('type' in around && around.type === 'VExpressionContainer')
+          return around as TemplateExpression
+        around = 'parent' in around ? around.parent : undefined
+      }
+      return undefined
+    }
+
+    function variableOf(node: Identifier): Scope.Variable | undefined {
+      const template = templateOf(node)
+      if (template) {
+        const reference = template.references.find(({ id }) => id === node)
+        return reference && !reference.variable
+          ? sourceCode.scopeManager.scopes.find(scope => scope.type === 'module')?.set.get(node.name)
+          : undefined
+      }
+      for (let scope: Scope.Scope | null = sourceCode.getScope(node); scope; scope = scope.upper) {
+        const variable = scope.set.get(node.name)
+        if (variable)
+          return variable
+      }
+      return undefined
+    }
+
+    function memberOf(object: Meaning | undefined, key: string | undefined): Meaning | undefined {
+      if (object?.type === 'state')
+        return object
+      if (!object || key === undefined)
+        return undefined
+      if (object.type === 'module')
+        return { type: 'import', name: key }
+      if (object.type === 'store') {
+        if (key === '$state')
+          return object
+        if (object.selection.commands.has(key))
+          return { type: 'command', name: key }
+        return object.selection.state.has(key) ? { type: 'state', name: key } : undefined
+      }
+      if (object.type === 'refs')
+        return object.selection.state.has(key) ? { type: 'ref', name: key } : undefined
+      return object.type === 'ref' && key === 'value' ? { type: 'state', name: object.name } : undefined
+    }
+
+    function meaningOfVariable(variable: Scope.Variable): Meaning | undefined {
+      const definition = variable.defs[0]
+      if (definition?.type === 'ImportBinding') {
+        if (definition.node.type === 'ImportNamespaceSpecifier')
+          return { type: 'module' }
+        if (definition.node.type !== 'ImportSpecifier')
+          return undefined
+        const { imported } = definition.node
+        return { type: 'import', name: imported.type === 'Identifier' ? imported.name : String(imported.value) }
+      }
+      // `store.$patch(state => ...)` gives the store's state to its callback.
+      if (definition?.type === 'Parameter') {
+        const call = sourceCode.getAncestors(definition.node).at(-1)
+        return call?.type === 'CallExpression' && call.arguments[0] === definition.node && definition.node.params[0] === definition.name
+          ? patchedStore(call)
+          : undefined
+      }
+      if (definition?.type !== 'Variable')
+        return undefined
+
+      const { id, init } = definition.node
+      if (id.type === 'ObjectPattern' && init) {
+        const property = id.properties.find(property => targetsOf(property.type === 'Property' ? property.value : property)[0] === definition.name)
+        const object = meaningOf(init)
+        return property?.type === 'Property' ? memberOf(object, keyOf(property)) : property && object
+      }
+      if (id.type !== 'Identifier')
+        return undefined
+      // A `let` can get the store later. A selected value counts only in a constant, because a `let` can hold a copy.
+      const isConstant = definition.parent.kind === 'const'
+      return variable.references
+        .flatMap(({ writeExpr }) => writeExpr ? [meaningOf(writeExpr)] : [])
+        .find(meaning => meaning && (isConstant || meaning.type !== 'state'))
+    }
+
+    function meaningOf(start: Node): Meaning | undefined {
+      const node = unwrap(start)
+      if (node.type === 'MemberExpression')
+        return memberOf(meaningOf(node.object), keyOf(node))
+      if (node.type === 'Identifier') {
+        const variable = variableOf(node)
+        if (!variable || following.has(variable))
+          return undefined
+        following.add(variable)
+        try {
+          const meaning = meaningOfVariable(variable)
+          // A template unwraps a ref, so its name reads and writes the value.
+          return meaning?.type === 'ref' && templateOf(node) ? { type: 'state', name: meaning.name } : meaning
+        }
+        finally {
+          following.delete(variable)
+        }
+      }
+      if (node.type !== 'CallExpression')
+        return undefined
+      const callee = meaningOf(node.callee)
+      if (callee?.type !== 'import')
+        return undefined
+      const selection = selections.get(callee.name)
+      if (selection)
+        return { type: 'store', selection }
+      const [argument, key] = node.arguments
+      const store = argument && ['storeToRefs', 'toRefs', 'toRef'].includes(callee.name) ? meaningOf(argument) : undefined
+      if (store?.type !== 'store')
+        return undefined
+      const refs: Meaning = { type: 'refs', selection: store.selection }
+      if (callee.name !== 'toRef')
+        return refs
+      return key?.type === 'Literal' ? memberOf(refs, String(key.value)) : undefined
+    }
+
+    function patchedStore(call: Extract<Node, { type: 'CallExpression' }>): Meaning | undefined {
+      const callee = unwrap(call.callee)
+      const object = callee.type === 'MemberExpression' && keyOf(callee) === '$patch' ? meaningOf(callee.object) : undefined
+      return object?.type === 'store' ? object : undefined
+    }
+
+    /** Reports a selected value that an assignment to this pattern changes. */
+    function checkWrite(pattern: Node) {
+      for (const target of targetsOf(pattern)) {
+        const written = meaningOf(target)
+        // In the script, an assignment to a bare name changes a variable of the file.
+        if (written?.type === 'state' && (target.type === 'MemberExpression' || templateOf(target)))
+          context.report({ node: target, messageId: 'write', data: { name: written.name } })
+      }
+    }
+
+    /** Reports the selected values that an object literal brings into the store. */
+    function checkMerge(store: Meaning | undefined, values: Node | undefined) {
+      if (store?.type !== 'store' || values?.type !== 'ObjectExpression')
+        return
+      for (const property of values.properties) {
+        const name = property.type === 'Property' ? keyOf(property) : undefined
+        if (name !== undefined && store.selection.state.has(name))
+          context.report({ node: property, messageId: 'write', data: { name } })
+      }
+    }
+
+    function checkCommand(node: Node, callee: Node) {
+      const command = meaningOf(callee)
+      if (command?.type === 'command')
+        context.report({ node, messageId: 'command', data: { name: command.name } })
+    }
+
+    const visitor: Rule.RuleListener = {
+      AssignmentExpression: node => checkWrite(node.left),
+      UpdateExpression: node => checkWrite(node.argument),
+      ForOfStatement: node => checkWrite(node.left),
+      CallExpression(node) {
+        checkCommand(node, node.callee)
+        checkMerge(patchedStore(node), node.arguments[0])
+        const callee = unwrap(node.callee)
+        const [target, ...sources] = node.arguments
+        if (target && callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.object.name === 'Object' && keyOf(callee) === 'assign')
+          sources.forEach(source => checkMerge(meaningOf(target), source))
+      },
+    }
+    const template: TemplateListener = {
+      ...visitor,
+      'VAttribute[directive=true]': ({ key, value }) => {
+        if (!value?.expression)
+          return
+        if (key.name.name === 'model')
+          checkWrite(value.expression)
+        // `@select="store.selectSource"` calls the command with the event.
+        else if (key.name.name === 'on')
+          checkCommand(value.expression, value.expression)
+      },
+    }
+    const services = sourceCode.parserServices as VueParserServices | undefined
+    return services?.defineTemplateBodyVisitor ? services.defineTemplateBodyVisitor(template, visitor) : visitor
+  },
+}

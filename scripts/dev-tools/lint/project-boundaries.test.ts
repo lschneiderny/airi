@@ -1,13 +1,16 @@
+import { globSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
 import { canvasFrame } from './cases/canvas-frame'
+import { previewSelection } from './cases/preview-selection'
 import { syncedPersistence } from './cases/synced-persistence'
 
 // The repository's own config on production file names, so a later config block that replaces a rule entry fails here.
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../..', import.meta.url)) })
+const root = fileURLToPath(new URL('../../..', import.meta.url))
+const eslint = new ESLint({ cwd: root })
 const boundaryRule = /^(?:test\/|airi\/)|no-restricted-(?:imports|syntax|properties|globals)$/
 
 /** The boundary rules that report `code`, one entry per diagnostic. */
@@ -35,6 +38,7 @@ const joined = writeFeatures('enabledFeatures.join(\',\')')
 // A rule with many cases keeps them in `cases/`, one file for each rule.
 const boundaries: Record<string, Boundary> = {
   ...canvasFrame,
+  ...previewSelection,
   ...syncedPersistence,
   'one combined Chromium feature write, in main/index.ts': {
     path: `${app}/main/index.ts`,
@@ -372,6 +376,36 @@ describe('rules that leave upstream code alone', () => {
     ['popup/App.vue', canvasFrame['a visible canvas keeps its frame in a component'].rejected[0]],
   ])('airi/canvas-frame covers the extension entrypoint %s', async (entrypoint, code) => {
     expect(await reported(`plugins/airi-plugin-web-extension/entrypoints/${entrypoint}`, code)).toEqual(['airi/canvas-frame'])
+  }, 60_000)
+})
+
+describe('surfaces that preview a provider', () => {
+  const [selects] = previewSelection['a provider preview keeps the selection in its script'].rejected
+  const [binds] = previewSelection['a provider preview keeps the selection in its template'].rejected
+  const providers = 'packages/stage-pages/src/pages/settings/providers'
+  const shared = 'packages/stage-ui/src/components/scenarios/providers'
+  const pages = globSync(`${providers}/{speech,transcription}/**/*.vue`, { cwd: root })
+
+  it.each([
+    ...pages,
+    ...['speech-playground', 'speech-playground-openai-compatible', 'transcription-playground', 'voicevox-family-settings'].map(name => `${shared}/${name}.vue`),
+  ])('keep the selection in %s', async (path) => {
+    expect(await reported(path, selects)).toEqual(['airi/preview-selection'])
+    expect(await reported(path, binds)).toEqual(['airi/preview-selection'])
+  }, 60_000)
+
+  it('include the pages of both kinds', () => {
+    expect(pages).toContain(`${providers}/speech/openai-compatible-audio-speech.vue`)
+    expect(pages).toContain(`${providers}/transcription/browser-web-speech-api.vue`)
+  })
+
+  it.each([
+    'packages/stage-pages/src/pages/settings/modules/speech.vue',
+    'packages/stage-pages/src/pages/settings/modules/hearing/transcriber.vue',
+    `${providers}/chat/[providerId].vue`,
+  ])('leave the explicit selection to %s', async (path) => {
+    expect(await reported(path, selects)).toEqual([])
+    expect(await reported(path, binds)).toEqual([])
   }, 60_000)
 })
 

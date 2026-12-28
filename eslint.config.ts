@@ -7,6 +7,7 @@ import { defineConfig } from '@moeru/eslint-config'
 
 import { canvasFrame } from './scripts/dev-tools/lint/canvas-frame'
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
+import { previewSelection } from './scripts/dev-tools/lint/preview-selection'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
 import { syncedPersistence } from './scripts/dev-tools/lint/synced-persistence'
 import { vueState } from './scripts/dev-tools/lint/vue-state'
@@ -14,10 +15,11 @@ import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '24' },
+  meta: { name: 'airi', version: '25' },
   rules: {
     'canvas-frame': canvasFrame,
     'no-dynamic-i18n-key': noDynamicI18nKey,
+    'preview-selection': previewSelection,
     'single-feature-switch': singleFeatureSwitch,
     'synced-persistence': syncedPersistence,
     'vue-state': vueState,
@@ -588,6 +590,18 @@ export default defineConfig({
   plugins: { airi: airiPlugin },
   rules: {
     'airi/canvas-frame': 'error',
+  },
+}, {
+  // A provider page previews with its own inputs. The module pages, which select, are outside this list.
+  name: 'airi/preview-selection',
+  files: [
+    'packages/stage-pages/src/pages/settings/providers/{speech,transcription}/**/*.{ts,vue}',
+    'packages/stage-ui/src/components/scenarios/providers/{speech-playground,speech-playground-openai-compatible,transcription-playground,voicevox-family-settings}.vue',
+  ],
+  ignores: ['**/*.{test,spec,story}.{ts,vue}'],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/preview-selection': 'error',
   },
 }, {
   name: 'airi/transient-model-state',
