@@ -7,6 +7,7 @@ import { renderLoopPaths, testFile } from '../../packages/qa-tools/src/track/pat
 import { policyDocsGuarded } from './lib/policy-docs'
 import { recordedMotionGuarded } from './lib/recorded-motion'
 import { storageWritesScanned } from './lib/storage-writes'
+import { turboInputsGuarded } from './lib/turbo-inputs'
 import { parseStatsArgs } from './verify-history'
 
 /** Lint runs first: it is the cheapest step, and a lint failure stops verify before the slower steps start. */
@@ -297,8 +298,9 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 /**
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
- * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, and the
- * root README whose support table both of those tests read. `deletions` also runs the test when a guarded file is deleted.
+ * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
+ * README whose support table both of those tests read, and the package tests and Turbo tasks that the Turbo input check
+ * compares. `deletions` also runs the test when a guarded file is deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
@@ -306,6 +308,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|utility-groups|private-data(?:-plan)?|lib\/(?:git|vue-attributes))\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
+  { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts' },
 ]
 
 /**

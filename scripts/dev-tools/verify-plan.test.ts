@@ -98,6 +98,14 @@ describe('planVerify', () => {
     expect(planVerify([file('apps/stage-tamagotchi/src/main/index.ts')], packages).testFiles).toEqual(['apps/stage-tamagotchi/src/main/index.ts', 'scripts/dev-tools/recorded-motion.test.ts'])
   })
 
+  it('runs the Turbo input check when a package test or a file that decides what Turbo hashes changes', () => {
+    const check = 'scripts/dev-tools/turbo-inputs.test.ts'
+    for (const path of ['packages/stage-ui/src/a.browser.test.ts', 'turbo.json', 'packages/stage-ui/package.json', 'pnpm-workspace.yaml'])
+      expect(planVerify([file(path)], packages).testFiles).toContain(check)
+    for (const path of ['packages/stage-ui/src/a.ts', 'scripts/dev-tools/wt-plan.test.ts', 'packages/stage-ui/README.md'])
+      expect(planVerify([file(path)], packages).testFiles).not.toContain(check)
+  })
+
   it('runs the policy doc guard when a context doc changes', () => {
     const plan = planVerify([file('docs/ai/context/glossary.md'), file('docs/ai/adr/2026-01-01-example.md')], packages)
     expect(plan.testFiles).toEqual(['scripts/dev-tools/policy-docs.test.ts'])
@@ -121,8 +129,8 @@ describe('planVerify', () => {
       file('packages/stage-ui/package.json'),
       file('apps/stage-tamagotchi/tsconfig.node.json'),
     ], packages)
-    // A manifest runs no related test, only the recorded-motion check, which reads every package's dependencies.
-    expect(plan.testFiles).toEqual(['packages/stage-ui/src/fixtures/bands.json', 'packages/stage-ui/locales/en.yaml', 'scripts/dev-tools/recorded-motion.test.ts'])
+    // A manifest runs no related test, only the recorded-motion and Turbo input checks, which reads every package's dependencies.
+    expect(plan.testFiles).toEqual(['packages/stage-ui/src/fixtures/bands.json', 'packages/stage-ui/locales/en.yaml', 'scripts/dev-tools/recorded-motion.test.ts', 'scripts/dev-tools/turbo-inputs.test.ts'])
     expect(plan.testPackagePaths).toEqual(['packages/stage-ui'])
   })
 

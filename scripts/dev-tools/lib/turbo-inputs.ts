@@ -1,0 +1,236 @@
+import { posix } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import ts from 'typescript'
+
+import { testFile } from '../../../packages/qa-tools/src/track/paths'
+
+/** A task of `turbo run --dry=json`. Turbo resolves `inputs` to the files it hashes, relative to `directory`. */
+export interface TurboTask {
+  taskId: string
+  task: string
+  directory: string
+  dependencies: readonly string[]
+  inputs: Readonly<Record<string, string>>
+}
+
+export interface UncoveredRead {
+  test: string
+  line: number
+  /** The file that Turbo does not hash for the test, as a repository path. */
+  path: string
+}
+
+/**
+ * The files `pnpm verify` runs the check for (`fileGuards` in `verify-plan.ts`): the tests it reads, and the task
+ * and workspace definitions that decide what Turbo hashes for them.
+ */
+export const turboInputsGuarded = /^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:turbo|package)\.json$|^pnpm-workspace\.yaml$/
+
+/** `fs` functions that read their first argument, without the `Sync` suffix. */
+const readers = new Set(['access', 'copyFile', 'cp', 'createReadStream', 'exists', 'lstat', 'open', 'opendir', 'readFile', 'readdir', 'stat'])
+const directoryReaders = new Set(['opendir', 'readdir'])
+
+/** What a relative import may leave out of a file name. */
+const moduleSuffixes = ['', '.ts', '.tsx', '.mts', '.js', '.mjs', '.vue', '/index.ts', '/index.js']
+
+/** A stand-in for the checkout, so that `..` can leave the repository instead of stopping at the file system root. */
+const root = '/checkout/repository'
+
+/** Whether a test can hold a read that the scan sees, so that TypeScript parses only those. */
+function mayReadOutside(test: string, directory: string, text: string): boolean {
+  return /['"](?:node:)?fs(?:\/promises)?['"]/.test(text)
+    || [...text.matchAll(/['"`](\.{1,2}\/[^'"`]*)/g)].some(([, path]) => !posix.join(posix.dirname(test), path).startsWith(`${directory}/`))
+}
+
+interface ExternalRead {
+  test: string
+  line: number
+  /** An absolute path below `root` when it is in the repository. */
+  target: string
+  kind: 'file' | 'directory' | 'tree' | 'module'
+}
+
+/** The Node module and export that an expression names, such as `node:fs` and `readFileSync` for `fs.readFileSync`. */
+function nodeExport(node: ts.Expression, checker: ts.TypeChecker): { module: string, name: string } | undefined {
+  if (ts.isPropertyAccessExpression(node)) {
+    const owner = nodeExport(node.expression, checker)
+    return owner && { module: owner.module, name: node.name.text }
+  }
+  if (!ts.isIdentifier(node))
+    return undefined
+  const declaration = checker.getSymbolAtLocation(node)?.declarations?.[0]
+  const imported = declaration && (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) || ts.isNamespaceImport(declaration))
+  if (!imported)
+    return undefined
+  const source = ts.findAncestor(declaration, ts.isImportDeclaration)?.moduleSpecifier
+  if (!source || !ts.isStringLiteral(source))
+    return undefined
+  return { module: source.text.replace(/^node:/, ''), name: ts.isImportSpecifier(declaration) ? (declaration.propertyName ?? declaration.name).text : 'default' }
+}
+
+/** The value of a path or URL expression that the file alone decides. File URLs stay strings. */
+function pathValue(node: ts.Expression, test: string, directory: string, checker: ts.TypeChecker): string | undefined {
+  const value = (child: ts.Expression) => pathValue(child, test, directory, checker)
+  const file = `${root}/${test}`
+
+  if (ts.isStringLiteralLike(node))
+    return node.text
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
+    return value(node.expression)
+  if (ts.isTemplateExpression(node)) {
+    const parts = node.templateSpans.map(span => [value(span.expression), span.literal.text])
+    return parts.some(([part]) => part === undefined) ? undefined : node.head.text + parts.flat().join('')
+  }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const [left, right] = [value(node.left), value(node.right)]
+    return left === undefined || right === undefined ? undefined : left + right
+  }
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration
+    if (!declaration)
+      return { __dirname: posix.dirname(file), __filename: file }[node.text]
+    const constant = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)
+    return constant && declaration.initializer ? value(declaration.initializer) : undefined
+  }
+  if (ts.isPropertyAccessExpression(node)) {
+    if (ts.isMetaProperty(node.expression))
+      return { dirname: posix.dirname(file), filename: file, url: pathToFileURL(file).href }[node.name.text]
+    const url = value(node.expression)
+    if (!url?.startsWith('file:'))
+      return undefined
+    return { href: url, pathname: new URL(url).pathname }[node.name.text]
+  }
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL') {
+    const [input, base] = (node.arguments ?? []).map(value)
+    return input !== undefined && URL.canParse(input, base) ? new URL(input, base).href : undefined
+  }
+  if (ts.isCallExpression(node)) {
+    if (node.expression.getText() === 'process.cwd')
+      return `${root}/${directory}`
+    const called = nodeExport(node.expression, checker)
+    const args = node.arguments.map(value)
+    if (!called || !args.every(arg => arg !== undefined))
+      return undefined
+    if (called.module === 'url' && called.name === 'fileURLToPath' && args[0]?.startsWith('file:'))
+      return fileURLToPath(args[0])
+    if (called.module === 'path' && called.name === 'join')
+      return posix.join(...args)
+    // Vitest starts in the package, so a relative path begins there.
+    if (called.module === 'path' && called.name === 'resolve')
+      return posix.resolve(root, directory, ...args)
+    if (called.module === 'path' && called.name === 'dirname' && args.length === 1)
+      return posix.dirname(args[0])
+  }
+  return undefined
+}
+
+/** The relative imports and `fs` reads whose path the test file alone decides. `packages` holds the package directory of each test. */
+function externalReads(packages: ReadonlyMap<string, string>, read: (path: string) => string): ExternalRead[] {
+  const tests = new Map([...packages].flatMap(([test, directory]) => {
+    const text = read(test)
+    return mayReadOutside(test, directory, text) ? [[test, { directory, text }] as const] : []
+  }))
+  const options: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Force }
+  const program = ts.createProgram({
+    rootNames: [...tests.keys()].map(test => `${root}/${test}`),
+    options,
+    host: {
+      ...ts.createCompilerHost(options),
+      getCurrentDirectory: () => root,
+      fileExists: path => tests.has(path.slice(root.length + 1)),
+      getSourceFile: (path, target) => ts.createSourceFile(path, tests.get(path.slice(root.length + 1))!.text, target, true),
+    },
+  })
+  const checker = program.getTypeChecker()
+  const reads: ExternalRead[] = []
+
+  for (const [test, { directory }] of tests) {
+    const source = program.getSourceFile(`${root}/${test}`)!
+    const add = (node: ts.Node, kind: ExternalRead['kind'], value: string | undefined, from: string) => {
+      if (value === undefined)
+        return
+      const target = posix.resolve(from, value.startsWith('file:') ? fileURLToPath(value) : value)
+      if (!target.startsWith(`${root}/${directory}/`))
+        reads.push({ test, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1, target, kind })
+    }
+    const visit = (node: ts.Node) => {
+      const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword : ts.isExportDeclaration(node) && node.isTypeOnly
+      let specifier: ts.Expression | undefined
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && !typeOnly)
+        specifier = node.moduleSpecifier
+      else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+        specifier = node.arguments[0]
+
+      if (specifier && ts.isStringLiteralLike(specifier) && specifier.text.startsWith('.')) {
+        add(node, 'module', specifier.text.replace(/\?.*$/, ''), posix.dirname(source.fileName))
+      }
+      else if (ts.isCallExpression(node) && node.arguments.length > 0) {
+        const called = nodeExport(node.expression, checker)
+        const name = called?.name.replace(/Sync$/, '')
+        if (called && name && /^fs(?:\/promises)?$/.test(called.module) && readers.has(name)) {
+          const recursive = node.arguments[1]?.getText().includes('recursive')
+          const kind = directoryReaders.has(name) ? recursive ? 'tree' : 'directory' : 'file'
+          add(node, kind, pathValue(node.arguments[0], test, directory, checker), `${root}/${directory}`)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  return reads
+}
+
+/**
+ * Finds the repository files outside its package that a package test reads and Turbo does not hash for its `test:run`,
+ * so that a change to one of them replays the cached result. A file counts as hashed when it is an input of the task
+ * itself or of a task it depends on, directly or not: a changed dependency hash changes the task's hash. A declared
+ * dependency whose task does not hash the file is not enough.
+ *
+ * `files` are the repository paths that Git does not ignore, and `read` returns the text of one.
+ *
+ * It sees relative imports and `fs` calls in the test file whose path that file alone decides. It does not see a read
+ * inside a helper or another module, a path from a loop, parameter, or imported constant, `import.meta.glob`, a URL
+ * that a browser test fetches, or an ignored file, which Turbo does not hash unless `turbo.json` names it.
+ */
+export function uncoveredTestReads(tasks: readonly TurboTask[], files: readonly string[], read: (path: string) => string): UncoveredRead[] {
+  const byId = new Map(tasks.map(task => [task.taskId, task]))
+  const testTasks = tasks.filter(task => task.task === 'test:run')
+  const owners = new Map<string, TurboTask>()
+  for (const file of files.filter(path => testFile.test(path))) {
+    // Packages nest, so the deepest directory owns the file. A test outside every package has no cached result.
+    const owner = testTasks.filter(task => file.startsWith(`${task.directory}/`)).sort((a, b) => b.directory.length - a.directory.length)[0]
+    if (owner)
+      owners.set(file, owner)
+  }
+
+  const hashedFiles = new Map<string, ReadonlySet<string>>()
+  function hashedFor(task: TurboTask): ReadonlySet<string> {
+    const known = hashedFiles.get(task.taskId)
+    if (known)
+      return known
+    const closure = new Set([task])
+    for (const { dependencies } of closure)
+      dependencies.forEach(id => byId.has(id) && closure.add(byId.get(id)!))
+    const hashed = new Set([...closure].flatMap(({ directory, inputs }) => Object.keys(inputs).map(path => posix.join(directory, path))))
+    hashedFiles.set(task.taskId, hashed)
+    return hashed
+  }
+
+  const present = new Set(files)
+  const reads = externalReads(new Map([...owners].map(([file, task]) => [file, task.directory])), read)
+  return reads.flatMap(({ test, line, target, kind }) => {
+    if (!`${target}/`.startsWith(`${root}/`))
+      return []
+    const path = target.slice(root.length + 1)
+    let needed: string[]
+    if (kind === 'module')
+      needed = moduleSuffixes.map(suffix => path + suffix).filter(candidate => present.has(candidate)).slice(0, 1)
+    else if (kind === 'file')
+      needed = present.has(path) ? [path] : []
+    else
+      needed = files.filter(file => kind === 'tree' ? path === '' || file.startsWith(`${path}/`) : posix.dirname(file) === (path || '.'))
+    const hashed = hashedFor(owners.get(test)!)
+    return needed.filter(file => !hashed.has(file)).map(file => ({ test, line, path: file }))
+  })
+}
