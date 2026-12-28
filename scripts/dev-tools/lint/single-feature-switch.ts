@@ -40,6 +40,17 @@ function isJoinedList(node: Expression | undefined): boolean {
     && propertyName(node.callee) === 'join'
 }
 
+/** Whether a loop repeats the call. A function between the two is not followed, because it runs when it is called. */
+function repeatsInLoop(call: Rule.Node): boolean {
+  for (let node = call; node.parent && !node.type.includes('Function'); node = node.parent) {
+    const { parent } = node
+    const runsOnce = parent.type === 'ForStatement' ? parent.init : parent.type === 'ForOfStatement' || parent.type === 'ForInStatement' ? parent.right : undefined
+    if (/^(?:For|While|DoWhile)/.test(parent.type) && node !== runsOnce)
+      return true
+  }
+  return false
+}
+
 /**
  * Chromium keeps one value per switch, so a second `enable-features` write drops the features of the first. The owner
  * file, marked with `{ owner: true }`, writes the switch once from a joined list. Every other file writes it never.
@@ -53,6 +64,7 @@ export const singleFeatureSwitch: Rule.RuleModule = {
       elsewhere: 'Add the Chromium feature to enabledFeatures in main/index.ts. A second enable-features write replaces the first.',
       separate: 'Add the feature to the list that the one enable-features write joins. A separate write replaces the others.',
       repeated: 'The enable-features switch is already written in this file, and this write replaces it. Keep one combined write.',
+      looped: 'Each pass of the loop replaces the enable-features switch. Write the combined list once, outside the loop.',
     },
   },
   create(context) {
@@ -70,6 +82,8 @@ export const singleFeatureSwitch: Rule.RuleModule = {
           context.report({ node, messageId: 'separate' })
         else if (written)
           context.report({ node, messageId: 'repeated' })
+        else if (repeatsInLoop(node))
+          context.report({ node, messageId: 'looped' })
         written = true
       },
     }

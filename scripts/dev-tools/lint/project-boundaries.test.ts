@@ -24,7 +24,8 @@ interface Boundary {
 
 const app = 'apps/stage-tamagotchi/src'
 const vue = (code: string) => `<script setup lang="ts">\n${code}\n</script>\n`
-const joined = 'app.commandLine.appendSwitch(\'enable-features\', enabledFeatures.join(\',\'))'
+const writeFeatures = (list: string) => `app.commandLine.appendSwitch('enable-features', ${list})`
+const joined = writeFeatures('enabledFeatures.join(\',\')')
 
 const boundaries: Record<string, Boundary> = {
   'one combined Chromium feature write, in main/index.ts': {
@@ -37,9 +38,13 @@ const boundaries: Record<string, Boundary> = {
       `const { appendSwitch } = app.commandLine\n${joined}\nappendSwitch(\`enable-features\`, enabledFeatures.join(','))`,
       'app.commandLine.appendSwitch(\'enable-features\', \'A\')',
       'for (const feature of enabledFeatures)\n  app.commandLine.appendSwitch(\'enable-features\', feature)',
+      `for (const feature of enabledFeatures) {\n  if (feature)\n    ${joined}\n}`,
+      `while (${joined}) {}`,
     ],
     accepted: [
       joined,
+      `for (const feature of enabledFeatures) {\n  app.on(feature, () => ${joined})\n}`,
+      `for (${joined}; ready; next()) {}`,
       `app.commandLine.appendSwitch('enable-unsafe-webgpu')\n${joined}\napp.commandLine.appendSwitch('ozone-platform-hint', 'auto')`,
       `${joined}\nconst flags = { 'enable-features': 'A' }`,
     ],
