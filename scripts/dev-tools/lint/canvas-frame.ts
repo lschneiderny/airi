@@ -134,10 +134,20 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     return object !== undefined && key !== undefined ? `${object}.${key}` : undefined
   }
 
-  /** The value of a name that gets one value in the file. */
-  function valueOf(node: Node, path: string): Node | undefined {
-    const values = node.type === 'Identifier' ? valuesOfVariable(variableOf(node)) : memberValues.get(path)
-    return values?.length === 1 ? values[0] : undefined
+  /** The values that a name gets in the file. */
+  function valuesOf(node: Node, path: string): Node[] {
+    return (node.type === 'Identifier' ? valuesOfVariable(variableOf(node)) : memberValues.get(path)) ?? []
+  }
+
+  /** Whether a name, or the object that holds it, stands for more than one value. */
+  function isReassigned(start: Node): boolean {
+    const node = unwrap(start)
+    if (node.type === 'MemberExpression')
+      return (memberValues.get(ownPath(node) ?? '')?.length ?? 0) > 1 || isReassigned(node.object)
+    const variable = node.type === 'Identifier' ? variableOf(node) : undefined
+    const isParameter = variable?.defs[0]?.type === 'Parameter'
+    const writes = variable?.references.filter(({ init, writeExpr }) => writeExpr && !isEmpty(writeExpr) && (!isParameter || !init)) ?? []
+    return writes.length > (isParameter ? 0 : 1)
   }
 
   function valuesOfVariable(variable: Scope.Variable | undefined): Node[] | undefined {
@@ -185,8 +195,9 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     if (node.type === 'AssignmentExpression')
       return trace(node.right)
     const path = ownPath(node)
-    const value = path === undefined || following.has(path) ? undefined : valueOf(node, path)
-    if (path === undefined || !value)
+    const values = path === undefined || following.has(path) ? [] : valuesOf(node, path)
+    const [value] = values
+    if (path === undefined || values.length !== 1)
       return { path, value: node }
     following.add(path)
     const target = trace(value)
@@ -213,13 +224,15 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
       memberValues.set(path, [...memberValues.get(path) ?? [], value])
   }
 
-  return { isOffscreenParameter, ownPath, pathOfVariable, trace, variableOf }
+  return { isOffscreenParameter, isReassigned, ownPath, pathOfVariable, trace, valuesOf, variableOf }
 }
 
 /** Finds the canvas behind an expression. */
 function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
   const names = createNames(sourceCode, nodes)
   const { trace } = names
+  const sharedContexts = new Map<string, Node | undefined>()
+  const resolving = new Set<Node>()
 
   interface Canvas {
     key: string
@@ -235,16 +248,42 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
     return path === undefined ? undefined : { key: path, value }
   }
 
+  /** One value of a context that the file sets more than once, if every value belongs to the same canvas. */
+  function sharedContext({ path, value }: ReturnType<typeof trace>): Node | undefined {
+    const values = path === undefined ? [] : names.valuesOf(value, path)
+    if (path === undefined || values.length < 2)
+      return undefined
+    if (!sharedContexts.has(path)) {
+      // A value that leads back to this name finds no shared context yet, which ends the cycle.
+      sharedContexts.set(path, undefined)
+      const contexts = values
+        .map(unwrap)
+        .flatMap(option => option.type === 'LogicalExpression' ? [option.left, option.right] : [option])
+        .map(option => ({ option, canvas: contextOf(option) }))
+        .filter(({ canvas }) => canvas?.key !== `${path}.canvas`)
+      const [first] = contexts
+      if (first?.canvas && !names.isReassigned(first.canvas.value) && contexts.every(({ canvas }) => canvas?.key === first.canvas?.key))
+        sharedContexts.set(path, first.option)
+    }
+    return sharedContexts.get(path)
+  }
+
   function contextOf(node: Node): Canvas | undefined {
     const { path, value } = trace(node)
+    const shared = sharedContext({ path, value })
+    if (shared)
+      return contextOf(shared)
     const own = path === undefined ? undefined : `${path}.canvas`
-    if (value.type !== 'CallExpression' || calleeName(value) !== 'getContext' || value.callee.type === 'Super')
+    if (value.type !== 'CallExpression' || calleeName(value) !== 'getContext' || value.callee.type === 'Super' || resolving.has(value))
       return own === undefined ? undefined : { key: own, value }
     const [type] = value.arguments
     const callee = unwrap(value.callee)
     if (type?.type !== 'Literal' || type.value !== '2d' || callee.type !== 'MemberExpression')
       return undefined
+    // `pen = pen.canvas.getContext('2d')` leads back to the same call.
+    resolving.add(value)
     const canvas = canvasOf(callee.object)
+    resolving.delete(value)
     if (canvas)
       return canvas
     return own === undefined ? undefined : { key: own, value: trace(callee.object).value }
@@ -252,7 +291,10 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
 
   /** Whether an expression is a 2D context for sure. Other objects have a `reset` method too. */
   function is2dContext(node: Node): boolean {
-    const { value } = trace(node)
+    const { path, value } = trace(node)
+    const shared = sharedContext({ path, value })
+    if (shared)
+      return is2dContext(shared)
     if (value.type === 'LogicalExpression')
       return is2dContext(value.left)
     if (value.type === 'CallExpression')
