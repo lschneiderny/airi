@@ -463,6 +463,7 @@ describe('debug commands', () => {
 
     trial.disconnect()
     await trial.connections.started(2)
+    expect(workers()[0]?.killed).toBe(true)
     await expect(bounded(execute.mock.results[0]?.value)).resolves.toMatchObject({ error: 'The operation was aborted' })
     await client.send({ type: 'request_repl_state' }, 'debug:repl_state')
     await client.send({ type: 'request_conversation' }, 'conversation_update')
