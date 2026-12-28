@@ -86,12 +86,14 @@ function buildOfflineStatusText(serverHost: string, serverPort: number, masterUs
  * - The AIRI bridge is initialized before status updates are published.
  *
  * Returns:
- * - Replace-self status context that describes relay availability and the existing generic relay tool.
+ * - Replace-self status context that describes relay availability and the existing generic relay tool. It goes to the
+ *   registered Stages only, by address.
  */
 export class MinecraftContextService {
   private runtimeBot: MinecraftContextBot | null = null
   private currentSnapshot: MinecraftStatusSnapshot | null = null
-  private lastBroadcastText = ''
+  /** The status that every registered Stage has, except the ones that `stageRegistrations` still has to hand over. */
+  private lastText: string
   private refreshTimer: ReturnType<typeof setInterval> | null = null
   private unsubscribeStages: (() => void) | null = null
   private readonly serverHost: string
@@ -101,7 +103,7 @@ export class MinecraftContextService {
 
   constructor(private readonly deps: {
     airiBridge: MinecraftContextBridge
-    stageRegistrations: Pick<StageRegistrations, 'onRegistered'>
+    stageRegistrations: Pick<StageRegistrations, 'instanceIds' | 'onRegistered'>
     serverHost: string
     serverPort: number
     masterUsername?: string
@@ -110,6 +112,7 @@ export class MinecraftContextService {
     this.serverHost = deps.serverHost
     this.serverPort = deps.serverPort
     this.masterUsername = deps.masterUsername
+    this.lastText = this.buildStatus()
   }
 
   init() {
@@ -117,14 +120,13 @@ export class MinecraftContextService {
       return
     }
 
-    this.unsubscribeStages = this.deps.stageRegistrations.onRegistered(instanceIds => this.replayStatus(instanceIds))
+    this.unsubscribeStages = this.deps.stageRegistrations.onRegistered(instanceIds => this.publishStatus(instanceIds))
   }
 
   bindBot(bot: MinecraftContextBot) {
     this.runtimeBot = bot
     this.deps.airiBridge.setCommandAvailable(true)
-    this.refreshStatusSnapshot()
-    this.publishStatus({ force: true })
+    this.publishStatus()
 
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer)
@@ -136,8 +138,6 @@ export class MinecraftContextService {
   }
 
   unbindBot() {
-    const wasBound = this.runtimeBot !== null
-
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer)
       this.refreshTimer = null
@@ -147,20 +147,24 @@ export class MinecraftContextService {
     this.runtimeBot = null
     this.currentSnapshot = null
 
-    if (wasBound)
-      this.publishStatus({ force: true })
+    this.publishStatus()
   }
 
-  publishStatus(options: { force?: boolean, destinations?: string[] } = {}) {
-    const snapshot = this.refreshStatusSnapshot()
-    const text = snapshot
-      ? buildStatusText(snapshot)
-      : buildOfflineStatusText(this.serverHost, this.serverPort, this.masterUsername)
-    if (!options.force && text === this.lastBroadcastText) {
+  /**
+   * Sends a changed status to every registered Stage, and an unchanged one only to `joined`.
+   *
+   * It is never a broadcast. A Stage that is connected but not registered yet would receive that too, and then get the
+   * same status again when it registers.
+   */
+  publishStatus(joined: string[] = []) {
+    const text = this.buildStatus()
+    const instanceIds = text === this.lastText ? joined : this.deps.stageRegistrations.instanceIds
+    this.lastText = text
+    if (instanceIds.length === 0)
       return
-    }
 
-    const update: ContextUpdate = {
+    const snapshot = this.currentSnapshot
+    this.deps.airiBridge.sendContextUpdate({
       id: nanoid(),
       contextId: STATUS_CONTEXT_ID,
       lane: STATUS_LANE,
@@ -171,16 +175,8 @@ export class MinecraftContextService {
         ...(snapshot ? [snapshot.botUsername] : []),
       ],
       strategy: ContextUpdateStrategy.ReplaceSelf,
-    }
-
-    if (options.destinations?.length) {
-      update.destinations = options.destinations
-    }
-    else {
-      this.lastBroadcastText = text
-    }
-
-    this.deps.airiBridge.sendContextUpdate(update)
+      destinations: instanceIds.map(id => `instance:${id}`),
+    })
   }
 
   getStatusSnapshot() {
@@ -193,14 +189,11 @@ export class MinecraftContextService {
     this.unsubscribeStages = null
   }
 
-  private replayStatus(instanceIds: string[]) {
-    const lastBroadcastText = this.lastBroadcastText
-    if (lastBroadcastText)
-      this.publishStatus()
-
-    // A status that changed since the last broadcast just went to every Stage, these included.
-    if (this.lastBroadcastText === lastBroadcastText)
-      this.publishStatus({ force: true, destinations: instanceIds.map(id => `instance:${id}`) })
+  private buildStatus() {
+    const snapshot = this.refreshStatusSnapshot()
+    return snapshot
+      ? buildStatusText(snapshot)
+      : buildOfflineStatusText(this.serverHost, this.serverPort, this.masterUsername)
   }
 
   private refreshStatusSnapshot() {

@@ -23,6 +23,15 @@ afterEach(() => {
     cleanup()
 })
 
+/** Returns a reader of the ids that the last registry snapshot of `client` listed. */
+function followRegistry(client: Client) {
+  let registry: string[] = []
+  client.onEvent('registry:modules:sync', ({ data }) => {
+    registry = data.modules.map(module => module.identity.id)
+  })
+  return () => registry
+}
+
 /** The real server runtime behind an in-memory transport that keeps the order of messages. */
 async function createServer(token = '') {
   const runtime = setupApp({ auth: { token }, logger: { app: { level: LogLevelString.Error }, websocket: { level: LogLevelString.Error } } })
@@ -59,7 +68,7 @@ async function createServer(token = '') {
     return { connector: createTextProtocolConnector(text), drop: () => drop() }
   }
 
-  /** A synthetic Stage: the real SDK client, the ids of the last registry it saw, and the Minecraft statuses it got. */
+  /** A synthetic Stage: the real SDK client, the ids of the last registry it saw, and the context updates it got. */
   function createStage(id: string, options: Partial<ClientOptions> = {}) {
     const { connector, drop } = link()
     const client = new Client({
@@ -73,15 +82,14 @@ async function createServer(token = '') {
     })
     cleanups.push(() => client.close())
     const statuses: string[] = []
+    const otherUpdates: string[] = []
     client.onEvent('context:update', ({ data }) => {
       if (data.lane === 'minecraft:status')
         statuses.push(summary(data.text))
+      else
+        otherUpdates.push(data.text)
     })
-    let registry: string[] = []
-    client.onEvent('registry:modules:sync', ({ data }) => {
-      registry = data.modules.map(module => module.identity.id)
-    })
-    return { client, drop, statuses, registry: () => registry }
+    return { client, drop, statuses, otherUpdates, registry: followRegistry(client) }
   }
 
   return { link, createStage }
@@ -122,13 +130,13 @@ function createMinecraft(server: Server, token = '') {
       airiBridge.destroy()
     }
     cleanups.push(stop)
-    return { service, stop }
+    return { airiBridge, service, stop }
   }
 
   /** Authenticates again, which makes the server send its registry again. */
   const resync = () => client.send({ type: 'module:authenticate', data: { token } })
 
-  return { client, drop, lost, sent, start, resync }
+  return { client, drop, lost, sent, registry: followRegistry(client), start, resync }
 }
 
 /** Waits for an answer from Minecraft to each Stage. Messages keep their order, so every earlier status has arrived. */
@@ -184,11 +192,11 @@ describe('minecraft status replay to a joining Stage', () => {
     expect(minecraft.sent).toEqual([['instance:stage-1', 'instance:stage-2']])
   })
 
-  it('sends nothing for a rejected registration, a request or an observer', async () => {
+  it('sends no status for a rejected registration, a request or an observer', async () => {
     const server = await createServer(TOKEN)
     const minecraft = createMinecraft(server, TOKEN)
     await minecraft.client.connect()
-    minecraft.start()
+    const { airiBridge, service } = minecraft.start()
 
     const observer = server.createStage('observer', { handshake: 'manual' })
     await observer.client.connect()
@@ -204,8 +212,13 @@ describe('minecraft status replay to a joining Stage', () => {
     await stage.client.connect()
     await settle(stage, observer)
     expect(observer.registry().filter(id => id !== 'stage-1')).toHaveLength(1)
-    expect(stage.statuses).toEqual([OFFLINE])
+    service.bindBot(bot())
+    airiBridge.sendContextUpdate('A creeper is near.')
+    await settle(stage, observer)
+    expect(stage.statuses).toEqual([OFFLINE, online(20)])
     expect(observer.statuses).toEqual([])
+    expect(stage.otherUpdates).toEqual(['A creeper is near.'])
+    expect(observer.otherUpdates).toEqual(['A creeper is near.'])
   })
 
   it.each(['', TOKEN])('replays once to a Stage that reconnects with the same id (token: "%s")', async (token) => {
@@ -232,21 +245,26 @@ describe('minecraft status replay to a joining Stage', () => {
     const server = await createServer()
     const minecraft = createMinecraft(server)
     await minecraft.client.connect()
-    minecraft.start()
+    const { service } = minecraft.start()
     const old = server.createStage('stage-1')
+    const other = server.createStage('stage-2')
     await old.client.connect()
-    await settle(old)
+    await other.client.connect()
+    await settle(old, other)
 
     const reconnected = server.createStage('stage-1')
     await reconnected.client.connect()
-    await settle(reconnected)
+    await settle(reconnected, other)
     expect(reconnected.registry().filter(id => id === 'stage-1')).toHaveLength(2)
     expect(reconnected.statuses).toEqual([OFFLINE])
+    expect(other.statuses).toEqual([OFFLINE])
 
+    service.bindBot(bot())
     old.drop()
-    await settle(reconnected)
+    await settle(reconnected, other)
     expect(reconnected.registry().filter(id => id === 'stage-1')).toHaveLength(1)
-    expect(reconnected.statuses).toEqual([OFFLINE])
+    expect(reconnected.statuses).toEqual([OFFLINE, online(20)])
+    expect(other.statuses).toEqual([OFFLINE, online(20)])
   })
 
   it.each(['', TOKEN])('replays once to each Stage after Minecraft reconnects (token: "%s")', async (token) => {
@@ -312,6 +330,40 @@ describe('minecraft status replay to a joining Stage', () => {
     minecraft.resync()
     await settle(stage)
     expect(stage.statuses).toEqual([OFFLINE, OFFLINE])
+  })
+
+  it.each([
+    ['', 'while it is connected but not registered'],
+    ['', 'once it is registered but before Minecraft knows'],
+    [TOKEN, 'while it is connected but not registered'],
+    [TOKEN, 'once it is registered but before Minecraft knows'],
+  ])('gives a joining Stage a status once that changes meanwhile (token: "%s", %s)', async (token, moment) => {
+    const server = await createServer(token)
+    const first = server.createStage('stage-1')
+    // The server tells its peers in the order they connected, so this Stage learns of a registration before Minecraft.
+    await first.client.connect()
+    const minecraft = createMinecraft(server, token)
+    await minecraft.client.connect()
+    const { service } = minecraft.start()
+    await settle(first)
+
+    const joining = server.createStage('stage-2')
+    const connected = moment === 'while it is connected but not registered'
+    let known: { byServer: boolean, byMinecraft: boolean } | undefined
+    const witness = connected ? joining : first
+    witness.client.onEvent('registry:modules:sync', () => {
+      const byServer = witness.registry().includes('stage-2')
+      if (known || (!connected && !byServer))
+        return
+      known = { byServer, byMinecraft: minecraft.registry().includes('stage-2') }
+      service.bindBot(bot())
+    })
+    await joining.client.connect()
+    await settle(first, joining)
+    expect(known).toEqual({ byServer: !connected, byMinecraft: false })
+    expect(minecraft.registry()).toContain('stage-2')
+    expect(first.statuses).toEqual([OFFLINE, online(20)])
+    expect(joining.statuses).toEqual([online(20)])
   })
 
   it('gives every Stage a changed status once when one joins before the next refresh', async () => {

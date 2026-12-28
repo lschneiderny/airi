@@ -29,7 +29,7 @@ function makeService(masterUsername?: string) {
   }
   const service = new MinecraftContextService({
     airiBridge,
-    stageRegistrations: { onRegistered: () => () => {} },
+    stageRegistrations: { instanceIds: ['stage-1'], onRegistered: () => () => {} },
     serverHost: '127.0.0.1',
     serverPort: 25565,
     masterUsername,
