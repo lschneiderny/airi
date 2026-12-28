@@ -267,11 +267,11 @@ describe('setupApp event forwarding', () => {
     // Without the bypass, the decision targets the guest by id. With it, the runtime broadcasts.
     const middleware = vi.fn(() => ({ type: 'targets' as const, targetIds: new Set(['observer', 'guest']) }))
     const runtime = setupApp({ auth: { token: 'fixture' }, routing: { middleware: [middleware] } })
-    const handler = wsHandler()
-    const sender = createPeer('sender')
-    const observer = createPeer('observer')
-    const guest = createPeer('guest')
     try {
+      const handler = wsHandler()
+      const sender = createPeer('sender')
+      const observer = createPeer('observer')
+      const guest = createPeer('guest')
       for (const { peer } of [sender, observer, guest])
         handler.open?.(peer)
       for (const { peer } of [sender, observer])
