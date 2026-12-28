@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
+import { syncedPersistence } from './cases/synced-persistence'
+
 // The repository's own config on production file names, so a later config block that replaces a rule entry fails here.
 const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../..', import.meta.url)) })
 const boundaryRule = /^(?:test\/|airi\/)|no-restricted-(?:imports|syntax|properties|globals)$/
@@ -29,7 +31,9 @@ const vue = (code: string) => `<script setup lang="ts">\n${code}\n</script>\n`
 const writeFeatures = (list: string) => `app.commandLine.appendSwitch('enable-features', ${list})`
 const joined = writeFeatures('enabledFeatures.join(\',\')')
 
+// A rule with many cases keeps them in `cases/`, one file for each rule.
 const boundaries: Record<string, Boundary> = {
+  ...syncedPersistence,
   'one combined Chromium feature write, in main/index.ts': {
     path: `${app}/main/index.ts`,
     rule: 'airi/single-feature-switch',
