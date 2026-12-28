@@ -24,30 +24,44 @@ function isSettingsPage(path: string): boolean {
 }
 
 const pnpmValueFlags = new Set(['-C', '--dir', '--loglevel', '--reporter', '--workspace-concurrency'])
+/** Words before the program a command starts: a variable, a flag, or a wrapper that starts the program after it. */
+const commandPrefix = /^(?:\w+=.*|-.*|\/c|cross-env(?:-shell)?|env|exec|time|npx|pnpx|corepack|call|cmd(?:\.exe)?)$/is
+
+/** The words of each command in a script, without their quotes. A separator inside quotes stays in its word. */
+function commandWords(script: string): string[][] {
+  const commands: string[][] = [[]]
+  for (const [token] of script.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'&|;()])+|[&|;()\n]/g)) {
+    if (/^[&|;()\n]$/.test(token))
+      commands.push([])
+    else
+      commands.at(-1)?.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, '$1$2'))
+  }
+  return commands
+}
 
 /**
- * Whether a root script starts a `.cmd` shim or filters workspace packages through pnpm. Only pnpm's own flags count: a
- * `--filter` after the script or command name belongs to that command.
+ * Whether a command starts a `.cmd` shim or filters workspace packages through pnpm. Only the program counts, so an
+ * argument may name a `.cmd` file or quote a command. Only pnpm's own flags count: a `--filter` after the script or
+ * command name belongs to that command.
  */
-function startsThroughShim(script: string): boolean {
-  if (/\.cmd\b/i.test(script))
-    return true
-  return script.split(/&&|[|;]/).some((command) => {
-    const words = command.trim().split(/\s+/)
-    const pnpm = words.indexOf('pnpm')
-    if (pnpm === -1)
-      return false
-    for (let index = pnpm + 1; index < words.length; index++) {
-      const word = words[index]
-      if (/^(?:--filter(?:-prod)?(?:=|$)|-F)/.test(word))
-        return true
-      if (pnpmValueFlags.has(word))
-        index++
-      else if (!word.startsWith('-') && !['run', 'exec', 'recursive'].includes(word))
-        return false
-    }
+function startsThroughShim(words: readonly string[]): boolean {
+  const start = words.findIndex(word => !commandPrefix.test(word))
+  if (start === -1)
     return false
-  })
+  if (/\.cmd(?:\s|$)/i.test(words[start]))
+    return true
+  if (words[start] !== 'pnpm')
+    return false
+  for (let index = start + 1; index < words.length; index++) {
+    const word = words[index]
+    if (/^(?:--filter(?:-prod)?(?:=|$)|-F)/.test(word))
+      return true
+    if (pnpmValueFlags.has(word))
+      index++
+    else if (!word.startsWith('-') && !['run', 'exec', 'recursive'].includes(word))
+      return startsThroughShim(words.slice(index))
+  }
+  return false
 }
 
 function componentProblems(path: string, text: string): string[] {
@@ -83,7 +97,7 @@ export function projectProblems(changes: readonly ChangedFile[], read: (path: st
     if (path === 'package.json') {
       const manifest: { scripts?: Record<string, string> } = JSON.parse(read(path) ?? '{}')
       for (const [key, value] of Object.entries(manifest.scripts ?? {})) {
-        if (/^dev(?::|$)/.test(key) && startsThroughShim(value))
+        if (/^dev(?::|$)/.test(key) && commandWords(value).some(startsThroughShim))
           problems.push(`${key} must launch the workspace script through scripts/dev.mjs.`)
       }
     }

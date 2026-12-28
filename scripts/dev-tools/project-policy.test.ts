@@ -56,6 +56,10 @@ describe('branch policy', () => {
     'pnpm run -F demo dev',
     'pnpm build && pnpm -r -F demo dev',
     'node_modules/.bin/vite.cmd --host',
+    '"node_modules/.bin/vite.cmd" --host',
+    'pnpm exec vite.cmd --host',
+    'cross-env MODE="a b" pnpm --filter "demo" dev',
+    'node scripts/prepare.mjs & pnpm --filter demo dev',
   ])('rejects a root dev script that goes through a shim: %s', (script) => {
     expect(check('package.json', JSON.stringify({ scripts: { 'dev:demo': script } }))).toEqual([expect.stringContaining('dev:demo')])
   })
@@ -65,6 +69,10 @@ describe('branch policy', () => {
     ['dev:demo', 'docker compose -f compose.yaml up'],
     ['dev:demo', 'pnpm run codegen --filter fixtures'],
     ['dev:demo', 'pnpm exec turbo run dev --filter=demo'],
+    ['dev:demo', 'node scripts/dev.mjs apps/demo dev --fixture windows.cmd.json'],
+    ['dev:demo', 'node scripts/check.mjs --fixture vite.cmd'],
+    ['dev:demo', 'node scripts/check.mjs "Do not run; pnpm --filter demo dev"'],
+    ['dev:demo', 'node scripts/check.mjs \'Do not run && vite.cmd\''],
     ['build:demo', 'pnpm --silent --filter demo build'],
   ])('accepts %s as %s', (name, script) => {
     expect(check('package.json', JSON.stringify({ scripts: { [name]: script } }))).toEqual([])
