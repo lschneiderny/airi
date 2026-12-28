@@ -52,13 +52,23 @@ export const syncedPersistence = {
       // Pinia replicates each of these wrappers.
       store(`${listening}\nreturn { theme: readonly(theme) }`),
       store(`${listening}\nreturn { theme: toRef(() => theme.value) }`),
+      store(`${listening}\nreturn { theme: toRef(() => { return theme.value }) }`),
+      store(`${listening}\nconst state = { theme }\nreturn { shown: toRef(state, 'theme') }`),
+      store(`${listening}\nconst state = reactive({ theme })\nreturn { shown: toRef(state, 'theme') }`),
       store(`${listening}\nreturn { theme: ref(theme) }`),
       store(`${listening}\nconst settings = reactive({ theme })\nreturn { settings: readonly(settings) }`),
+      // Everything inside state is state, at any depth.
+      store(`${listening}\nreturn { panel: reactive({ preferences: { theme } }) }`),
+      store(`${listening}\nreturn { panel: ref({ themes: [theme] }) }`),
+      `export const useThemeStore = defineStore('theme', { state: () => ({ preferences: { theme: useProfileSetting('theme', '') } }), synced: {} })${imports}`,
+      store(`${listening}\nconst state = reactive({ preferences: { themes: [...[theme]] } })\nreturn { preferences: toRef(state, 'preferences') }`),
       // Storage listeners, whether or not the store returns what they write.
       store('window.addEventListener(\'storage\', reload)\nreturn { theme: ref(\'\') }'),
       store('const event = \'storage\'\nfunction start() { addEventListener(event, reload) }\nreturn { start }'),
       store('useEventListener([\'focus\', \'storage\'], reload)\nreturn {}'),
       store('const target = globalThis\nuseEventListener(target, \'storage\', reload)\nreturn {}'),
+      store('globalThis.window?.addEventListener(\'storage\', reload)\nreturn {}'),
+      store('const target = globalThis.window\ntarget?.addEventListener(\'storage\', reload)\nreturn {}'),
       store('window.onstorage = reload\nreturn {}'),
       store('window.onstorage = enabled ? reload : null\nreturn {}'),
       // An incomplete edit can leave a constant that names itself. The rule still reads the rest of the file.
@@ -82,6 +92,10 @@ export const syncedPersistence = {
       store(`${listening}\nconst shown = ref('')\nfunction read() { return { theme } }\nreturn { shown, read }`),
       store(`${listening}\nreturn { theme: computed(() => theme.value), initial: ref(theme.value), draft: refManualReset(theme), resetTheme: theme.reset }`),
       store(`${listening}\nreturn { ...{ theme }, theme: ref('') }`),
+      store(`${listening}\nconst state = { theme, size: ref(1) }\nreturn { size: toRef(state, 'size') }`),
+      store(`${listening}\nreturn { size: toRef(() => {\nfunction read() { return theme.value }\nreturn 1\n}) }`),
+      // A plain object or array that a setup store returns is not state.
+      store(`${listening}\nreturn { plain: { preferences: { theme } }, list: [theme], view: readonly({ theme }) }`),
       // An ordinary ref replaces the listening one before the store reads the variable.
       store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(\'\')\nreturn { theme }'),
       store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(theme.value)\nconst shown = theme\nif (preview)\n  return { shown: readonly(shown) }\nreturn { shown: toRef(() => theme.value) }'),
@@ -93,6 +107,7 @@ export const syncedPersistence = {
       store('const theme = useProfileSetting(\'theme\')\nreturn { theme }').replace(', useProfileSetting }', ' }').replace('export', 'function useProfileSetting(key) { return key }\nexport'),
       `import { useProfileSetting } from './preview-settings'\n${store(`${listening}\nreturn { theme }`).replace(', useProfileSetting }', ' }')}`,
       `import * as local from './pinia'\nconst p = local\n${store(`${listening}\nreturn { theme }`).replace('defineStore(', 'p.defineStore(')}`,
+      store('const frame = { window: bus }\nframe.window.addEventListener(\'storage\', reload)\nfunction attach(globalThis) { globalThis.window.addEventListener(\'storage\', reload) }\nreturn { attach }'),
       store('document.addEventListener(\'visibilitychange\', reload)\nbus.addEventListener(\'storage\', reload)\nuseEventListener(bus, \'storage\', reload)\nreturn {}'),
       `window.addEventListener('storage', reload)\n${store('return { theme: ref(\'\') }')}`,
     ],
