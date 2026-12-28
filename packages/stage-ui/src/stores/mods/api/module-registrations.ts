@@ -11,6 +11,8 @@ export interface ModuleRegistration extends RegisteredModule {
   key: string
   /** 0 when the module left. Above 1 when it reconnected before the server noticed that its old connection ended. */
   connections: number
+  /** False from an unhealthy event until a healthy one, a new registration or a change of `connections`. */
+  healthy: boolean
 }
 
 /** The source key of a module that the server names in its registry, an announcement, a withdrawal or a health event. */
@@ -23,6 +25,8 @@ export function moduleKey({ name, identity }: RegisteredModule): string {
  *
  * A snapshot is the full registry and replaces everything here. The server sends one after it authenticates this window
  * and with every change. Announcements and withdrawals change the count only while the snapshot of that change is missing.
+ *
+ * Health belongs to a registration: a health event never registers a module, and the health ends with the registration.
  *
  * The channel owns one registry, so a listener that starts late gets the changes that followed the last snapshot too.
  */
@@ -54,6 +58,12 @@ export class ModuleRegistry {
       case 'extension:module:de-announced':
         this.set(event.data, this.connectionsOf(moduleKey(event.data)) - 1)
         break
+      case 'registry:modules:health:healthy':
+        this.setHealthy(event.data, true)
+        break
+      case 'registry:modules:health:unhealthy':
+        this.setHealthy(event.data, false)
+        break
     }
   }
 
@@ -78,27 +88,39 @@ export class ModuleRegistry {
     else if (!removed && !afterWithdrawal)
       this.counted = new Set(listed.keys())
 
-    this.registrations.clear()
-    for (const [module, ...others] of listed.values())
-      this.set(module, others.length + 1)
+    const previous = this.registrations
+    this.registrations = new Map()
+    for (const [key, [module, ...others]] of listed) {
+      const connections = others.length + 1
+      const known = previous.get(key)
+      // A snapshot has no health. The same number of connections is the same registration, which keeps its health.
+      this.set(module, connections, known?.connections === connections ? known.healthy : true)
+    }
   }
 
   private connectionsOf(key: string) {
     return this.registrations.get(key)?.connections ?? 0
   }
 
-  private set({ name, identity }: RegisteredModule, connections: number) {
+  private set({ name, identity }: RegisteredModule, connections: number, healthy = true) {
     const key = moduleKey({ name, identity })
     if (connections > 0)
-      this.registrations.set(key, { key, name, identity, connections })
+      this.registrations.set(key, { key, name, identity, connections, healthy })
     else
       this.registrations.delete(key)
+  }
+
+  private setHealthy(module: RegisteredModule, healthy: boolean) {
+    const known = this.registrations.get(moduleKey(module))
+    // A health event names no connection. With two, the silent one is the old connection of a module that reconnected.
+    if (known && (healthy || known.connections === 1))
+      this.set(known, known.connections, healthy)
   }
 }
 
 /**
  * Follows which modules the AIRI server has registered. Calls `onChange` for each registered module at the start, and
- * then when a module registers or a connection of it ends.
+ * then when a module registers, a connection of it ends or its health changes.
  *
  * The server sends a withdrawal for each connection that ends, also when the module already has a new connection under
  * the same id. So a withdrawal alone does not mean that the module left: `connections` does.
@@ -111,14 +133,15 @@ export function followModuleRegistrations(
 ): { stop: () => void, forget: () => void } {
   const reported = new Map<string, ModuleRegistration>()
 
-  function report(announced?: string) {
+  function report() {
     const current = channel.getModuleRegistrations()
     for (const module of [...reported.values()].filter(({ key }) => !current.has(key))) {
       reported.delete(module.key)
       onChange({ ...module, connections: 0 })
     }
     for (const module of current.values()) {
-      if (module.key === announced || module.connections !== reported.get(module.key)?.connections) {
+      const last = reported.get(module.key)
+      if (module.connections !== last?.connections || module.healthy !== last.healthy) {
         reported.set(module.key, module)
         onChange(module)
       }
@@ -126,10 +149,11 @@ export function followModuleRegistrations(
   }
 
   const stops = [
-    channel.onEvent('registry:modules:sync', () => report()),
-    // An announcement is a new registration, also when the number of connections stays the same.
-    channel.onEvent('extension:module:announced', ({ data }) => report(moduleKey(data))),
-    channel.onEvent('extension:module:de-announced', () => report()),
+    channel.onEvent('registry:modules:sync', report),
+    channel.onEvent('extension:module:announced', report),
+    channel.onEvent('extension:module:de-announced', report),
+    channel.onEvent('registry:modules:health:healthy', report),
+    channel.onEvent('registry:modules:health:unhealthy', report),
   ]
   report()
 

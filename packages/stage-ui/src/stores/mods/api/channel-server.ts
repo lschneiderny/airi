@@ -17,7 +17,7 @@ import { defineStore, getActivePinia } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { useWebSocketInspectorStore } from '../../devtools/websocket-inspector'
-import { moduleKey, ModuleRegistry } from './module-registrations'
+import { ModuleRegistry } from './module-registrations'
 
 // The settings that this module reads and writes.
 defineDeviceSetting('connection', 'websocket-url')
@@ -50,12 +50,6 @@ function hasReconnectableWebSocketScheme(url: string | undefined) {
   }
 }
 
-/** The last event of each of these types goes to a listener that registers later. */
-const REPLAYABLE_EVENT_TYPES = new Set<keyof WebSocketEvents>([
-  'registry:modules:health:healthy',
-  'registry:modules:health:unhealthy',
-])
-
 export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:server', () => {
   // A watcher or an await runs outside the setup of this store. The active
   // Pinia can then be another one, so keep the Pinia that owns this store.
@@ -75,7 +69,6 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
   const websocketUrl = useDeviceSetting('connection.websocket-url', defaultWebSocketUrl)
   const websocketAuthToken = useDeviceSetting('connection.websocket-auth-token', '')
   const registeredListeners: ChannelListenerEntry[] = []
-  const replayableEvents = new Map<keyof WebSocketEvents, WebSocketBaseEvent<any, any>>()
   const moduleRegistry = new ModuleRegistry()
 
   const basePossibleEvents: Array<keyof WebSocketEvents> = [
@@ -102,24 +95,6 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     'ui:configure',
     'asset:get:request',
   ]
-
-  function rememberForReplay(event: WebSocketEvent) {
-    switch (event.type) {
-      // Each of these ends the health that the server reported before for the same module.
-      case 'registry:modules:health:healthy':
-      case 'registry:modules:health:unhealthy':
-      case 'extension:module:announced':
-      case 'extension:module:de-announced':
-        for (const type of ['registry:modules:health:healthy', 'registry:modules:health:unhealthy'] as const) {
-          const health = replayableEvents.get(type)
-          if (health && moduleKey(health.data) === moduleKey(event.data))
-            replayableEvents.delete(type)
-        }
-    }
-
-    if (REPLAYABLE_EVENT_TYPES.has(event.type))
-      replayableEvents.set(event.type, event)
-  }
 
   async function initialize(options?: {
     token?: string
@@ -169,7 +144,6 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
         },
         possibleEvents,
         onAnyMessage: (event) => {
-          rememberForReplay(event)
           moduleRegistry.receive(event)
           useWebSocketInspectorStore(pinia).add('incoming', event)
         },
@@ -181,7 +155,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
             return
 
           connected.value = false
-          // Do not clear listeners or replay cache here.
+          // Do not clear the listeners or the module registry here.
           // onError may be recoverable while the SDK is reconnecting.
           if (import.meta.env.DEV) {
             console.info('WebSocket server connection error:', {
@@ -300,10 +274,6 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     registeredListeners.push(entry)
     initializeListeners()
 
-    const replayableEvent = replayableEvents.get(type)
-    if (replayableEvent)
-      void Promise.resolve(callback(replayableEvent as WebSocketBaseEvent<E, WebSocketEvents[E]>))
-
     return () => {
       const index = registeredListeners.indexOf(entry)
       if (index >= 0)
@@ -395,7 +365,6 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     connected.value = false
     initializing.value = null
     clearListeners()
-    replayableEvents.clear()
     moduleRegistry.clear()
 
     if (client.value) {
@@ -436,7 +405,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     onContextUpdate,
     onEvent,
     onReady,
-    /** The modules that the server has registered, by source key. `followModuleRegistrations` reports their changes. */
+    /** The registered modules and their health, by source key. `followModuleRegistrations` reports their changes. */
     getModuleRegistrations: () => moduleRegistry.current,
     getPendingSendSnapshot: () => [...pendingSend.value],
     dispose,
