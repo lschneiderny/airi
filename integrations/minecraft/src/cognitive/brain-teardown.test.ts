@@ -128,11 +128,16 @@ async function createTrial({ reconnect = false } = {}) {
     disconnect: () => bot.emit('end', 'synthetic'),
     execute,
     interrupt,
-    /** What a turn leaves behind: the records of the brain, and the events for the debug dashboard. An idle brain may say so. */
+    /** What a turn leaves behind: the records of the brain, and the events for the debug dashboard, with the state they show. */
     traces() {
       const { conversationHistory, llmLogEntries } = brain.getDebugSnapshot()
-      const events = broadcast.mock.calls.map(([event]) => event.type === 'brain_state' ? event.payload.status : event.type)
-        .filter(name => !['log', 'reflex', 'idle'].includes(name))
+      const events = broadcast.mock.calls.map(([event]) => {
+        if (event.type === 'brain_state')
+          return `brain ${event.payload.status}`
+        if (event.type === 'conversation_update')
+          return `conversation ${event.payload.isProcessing ? 'processing' : 'idle'}`
+        return event.type
+      }).filter(name => !['log', 'reflex'].includes(name))
       return { conversationHistory, llmLogEntries, events }
     },
     say: (message: string) => bot.emit('chat', 'Alex', message, null, null as never, null),
@@ -163,6 +168,7 @@ describe('brain stop', () => {
     await trial.model.started(2)
     trial.answer(1, 'await stop()')
     await bounded(stop)
+    expect(trial.traces().events.at(-1)).toBe('brain idle')
     expect(workers().map(worker => worker.signalCode)).toEqual([null, null])
     expect(trial.brain.getDebugSnapshot().actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 2, state: 'cancelled' }, { id: 1, state: 'cancelled' }] })
     await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
@@ -185,6 +191,58 @@ async function nextTurn() {
 const overloaded = () => new Response('synthetic', { status: 503 })
 
 type Trial = Awaited<ReturnType<typeof createTrial>>
+
+/** What the debug dashboard gets when a turn starts, and when a teardown ends it. */
+const turnStart = ['brain processing', 'conversation processing']
+const turnEnd = ['conversation idle', 'brain idle']
+
+/** Starts a turn whose second model request failed too. The brain then waits 150 ms, on fake timers, for the last one. */
+async function waitForLastAttempt(trial: Trial) {
+  const active = trial.ask('wait')
+  await trial.model.started(1)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  trial.model.runs[0]?.succeed(overloaded())
+  await nextTurn()
+  await vi.advanceTimersByTimeAsync(150)
+  expect(trial.model.runs).toHaveLength(2)
+  trial.model.runs[1]?.succeed(overloaded())
+  await nextTurn()
+  return { active }
+}
+
+describe('brain retry', () => {
+  it('asks again after the backoff, and is idle after the turn', async () => {
+    const trial = await createTrial()
+    const { active } = await waitForLastAttempt(trial)
+
+    await vi.advanceTimersByTimeAsync(150)
+    await trial.model.started(3)
+    trial.answer(2, 'await skip()')
+    await bounded(active)
+
+    expect(trial.brain.getLlmLogs().at(-1)).toMatchObject({ kind: 'repl_result' })
+    expect(trial.traces().events.at(-1)).toBe('brain idle')
+  }, 15_000)
+
+  it('ends the turn after the backoff while paused, and takes the next message once resumed', async () => {
+    const trial = await createTrial()
+    const { active } = await waitForLastAttempt(trial)
+
+    trial.brain.setPaused(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await bounded(active)
+    expect(trial.model.runs).toHaveLength(2)
+    expect(trial.brain.getLlmLogs().at(-1)).toMatchObject({ text: 'Interrupted after retry backoff (attempt 2/3) while paused' })
+    expect(trial.traces().events.at(-1)).toBe('brain idle')
+
+    trial.brain.setPaused(false)
+    const next = trial.ask('come here')
+    await trial.model.started(3)
+    trial.answer(2, 'await skip()')
+    await bounded(next)
+    expect(trial.traces().events.at(-1)).toBe('brain idle')
+  }, 15_000)
+})
 
 /** `destroy` alone leaves the executor and the event bus running. The bot ends in the order of the production engine. */
 describe.each<[string, (trial: Trial) => void | Promise<void>]>([
@@ -249,6 +307,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     await nextTurn()
 
     expect(trial.model.runs).toHaveLength(0)
+    expect(trial.traces()).toEqual({ conversationHistory: [], llmLogEntries: [], events: [] })
   }, 15_000)
 
   it('asks the model nothing more after it ends a script with another message queued', async () => {
@@ -287,6 +346,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     await bounded(queued)
     expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
     expect(trial.traces()).toEqual(ended)
+    expect(ended.events).toEqual([...turnStart, ...turnEnd])
   }, 15_000)
 
   // The model and the planner can settle just before the teardown, while the brain still waits to hear of it.
@@ -323,30 +383,30 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     await expect(bounded(active)).resolves.toBeUndefined()
     await nextTurn()
 
-    expect(ended?.events).not.toEqual([])
     expect(trial.traces()).toEqual(ended)
+    expect(ended?.events.slice(0, 2)).toEqual(turnStart)
+    expect(ended?.events.slice(-2)).toEqual(turnEnd)
     expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
     expect(workers()).toHaveLength(what.endsWith('model') ? 0 : 1)
   }, 15_000)
 
-  it('does not repeat a model request that failed before the teardown', async () => {
+  it.each([['', false], [' while paused', true]])('does not repeat a model request that failed before the teardown%s', async (_when, paused) => {
     const trial = await createTrial()
-    const active = trial.ask('wait')
-    await trial.model.started(1)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    trial.model.runs[0]?.succeed(overloaded())
-    await nextTurn()
-    await vi.advanceTimersByTimeAsync(150)
-    expect(trial.model.runs).toHaveLength(2)
+    const { active } = await waitForLastAttempt(trial)
+    if (paused)
+      trial.brain.setPaused(true)
 
-    trial.model.runs[1]?.succeed(overloaded())
-    await nextTurn()
+    await tearDown(trial)
+    const ended = trial.traces()
+    // The turn still waits for its backoff, so a repeated teardown meets it too.
     await tearDown(trial)
     await vi.advanceTimersByTimeAsync(150)
     await nextTurn()
 
     expect(trial.model.runs).toHaveLength(2)
     await bounded(active)
+    expect(trial.traces()).toEqual(ended)
+    expect(ended.events).toEqual([...turnStart, ...turnEnd])
   }, 15_000)
 
   it('interrupts the running action, cancels the queued one, and is safe to repeat', async () => {
@@ -366,6 +426,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     await nextTurn()
     expect(trial.model.runs).toHaveLength(1)
     const ended = trial.brain.getDebugSnapshot()
+    const { events } = trial.traces()
     expect(ended.turnCounter).toBe(1)
     expect(ended.actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 1, state: 'cancelled' }, { id: 2, state: 'cancelled' }] })
     expect(trial.walks.runs).toHaveLength(1)
@@ -375,6 +436,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
 
     expect(trial.interrupt).toHaveBeenCalledTimes(1)
     expect(trial.brain.getDebugSnapshot()).toEqual(ended)
+    expect(trial.traces().events).toEqual(events)
   }, 15_000)
 
   it.each([
