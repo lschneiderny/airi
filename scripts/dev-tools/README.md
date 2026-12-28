@@ -124,7 +124,7 @@ The lint step checks these rules (`project-policy.ts`, and two in `verify-plan.t
 - **Root `dev` and `dev:*` scripts**: no `.cmd` shim, and no pnpm `--filter` or `-F`, also after other pnpm flags. It does not follow a script that calls another script.
 - **Added lines**: no standard package command in an `AGENTS.md`, inline or alone on a line of a fenced block; no `=====` divider comment, also in a Vue template; four comment lines after a bare `// NOTICE:`; no `24 * 60 * 60 * 1000`; no `@fontsource` dependency, `@font-face`, Google Fonts URL, or literal `font-family` outside the shared preset; no analyser node created in a `.vue` file; and no one-line fixed sleep in a browser test.
 
-These checks match common spellings. They cannot tell whether a NOTICE explains its workaround, and they do not see a divider of other characters, a reordered day constant, or a sleep behind a helper.
+These checks match common spellings. They cannot tell whether a NOTICE explains its workaround, and they do not see a divider of other characters, a reordered day constant, or a sleep behind a helper. They read only what Git would commit, so an edit to ignored WXT output passes unseen.
 
 ### Output, run logs, and waiting
 
