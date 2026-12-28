@@ -29,19 +29,30 @@ export interface ReleaseStep {
   env?: Record<string, string>
 }
 
+/** On Linux the smoke runs inside a `pnpm qa:display` session, so its app window stays off the user's desktop. */
+export function smokeStep(platform: NodeJS.Platform): ReleaseStep {
+  return { title: 'clean-start smoke', command: 'pnpm', args: platform === 'linux' ? ['qa:display', 'run', '--', 'pnpm', 'qa:smoke'] : ['qa:smoke'] }
+}
+
+/** The app build and the check that reads its output in `apps/stage-tamagotchi/out`. */
+export function appBuildSteps(root: string): ReleaseStep[] {
+  return [
+    { title: 'app build', command: 'pnpm', args: ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], cwd: root },
+    { title: 'bundle check', command: 'pnpm', args: ['exec', 'tsx', 'scripts/dev-tools/bundle-check.ts'], cwd: root },
+  ]
+}
+
 /**
  * Whole-repository checks that run before anything is built, on whatever commit is released. `pnpm verify --gate`
  * checks only the diff against origin/main, which a released main matches, so release runs the full checks instead.
- * On Linux the smoke runs inside a `pnpm qa:display` session, so its app window stays off the user's desktop.
  */
 export function releaseChecks(platform: NodeJS.Platform): ReleaseStep[] {
-  const smoke = platform === 'linux' ? ['qa:display', 'run', '--', 'pnpm', 'qa:smoke'] : ['qa:smoke']
   return [
     { title: 'lint', command: 'pnpm', args: ['lint'] },
     { title: 'typecheck', command: 'pnpm', args: ['typecheck'] },
     { title: 'package tests', command: 'pnpm', args: ['test:run'] },
     { title: 'root tests', command: 'pnpm', args: ['test:root'] },
-    { title: 'clean-start smoke', command: 'pnpm', args: smoke },
+    smokeStep(platform),
   ]
 }
 
@@ -75,9 +86,7 @@ export function releaseBuildSteps({ platform, target, version, godot, root }: Re
     packagingEnv.TMPDIR = releasePackagingTmpDir(root)
   return [
     { title: 'Godot sidecar export', command: godot, args: ['--headless', '--path', engineDir, '--export-release', target.godotPreset, join(engineDir, 'out', target.godotOutDir, target.godotFile)], cwd: engineDir },
-    { title: 'app build', command: 'pnpm', args: ['-F', '@proj-airi/stage-tamagotchi', 'run', 'build'], cwd: root },
-    // After the app build, because it reads the renderer output in `apps/stage-tamagotchi/out`.
-    { title: 'bundle check', command: 'pnpm', args: ['exec', 'tsx', 'scripts/dev-tools/bundle-check.ts'], cwd: root },
+    ...appBuildSteps(root),
     {
       title: 'installer packaging',
       command: 'pnpm',
