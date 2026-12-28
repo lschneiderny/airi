@@ -119,14 +119,21 @@ describe('speechInput writes', () => {
     expect(trace).toEqual([])
   })
 
-  it('changes nothing for speaker evidence with a negative duration', () => {
+  it.each<[string, Partial<typeof alice>]>([
+    ['a negative duration', { voicedMs: -1 }],
+    ['a duration that is not finite', { voicedMs: Number.NaN }],
+    ['a score that is not finite', { candidates: [{ speakerId: 'alice', score: Number.NaN }] }],
+    ['an empty speaker ID', { candidates: [{ speakerId: '', score: 0.9 }] }],
+  ])('changes nothing for speaker evidence with %s', (_, change) => {
     const { input, trace } = openInput()
     const before = visible(input)
 
-    expect(() => input.updateSpeakers({ ...alice, voicedMs: -1 })).toThrow('Invalid speaker evidence')
+    expect(() => input.updateSpeakers({ ...alice, ...change })).toThrow('Invalid speaker evidence')
 
     expect(visible(input)).toEqual(before)
     expect(trace).toEqual([])
+    // The same input still takes valid evidence, so only the changed field can cause the refusal.
+    expect(input.updateSpeakers(alice)).toEqual({ status: 'applied' })
   })
 
   it('completes only at the final raw revision, and adds no raw revision', () => {
