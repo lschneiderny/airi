@@ -365,6 +365,14 @@ describe('rules that leave upstream code alone', () => {
     expect(await reported(kept, code)).toEqual([])
     expect(await reported(kept, constEnum)).toEqual(['no-restricted-syntax'])
   }, 60_000)
+
+  // WXT loads the extension from `entrypoints/`, outside `src/`.
+  it.each([
+    ['content.ts', gap],
+    ['popup/App.vue', canvasFrame['a visible canvas keeps its frame in a component'].rejected[0]],
+  ])('airi/canvas-frame covers the extension entrypoint %s', async (entrypoint, code) => {
+    expect(await reported(`plugins/airi-plugin-web-extension/entrypoints/${entrypoint}`, code)).toEqual(['airi/canvas-frame'])
+  }, 60_000)
 })
 
 // A flat config rule entry replaces an earlier one, so each block that narrows a rule must restate what it replaces.
