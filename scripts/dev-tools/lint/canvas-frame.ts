@@ -98,6 +98,7 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
   const variableIds = new Map<Scope.Variable, string>()
   const memberValues = new Map<string, Node[]>()
   const following = new Set<string>()
+  const checking = new Set<Node>()
 
   function variableOf(node: Extract<Node, { type: 'Identifier' }>): Scope.Variable | undefined {
     for (let scope: Scope.Scope | null = sourceCode.getScope(node); scope; scope = scope.upper) {
@@ -171,15 +172,47 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
 
   /**
    * Whether a parameter is an offscreen canvas, or its 2D context, by its declared type. A union with a visible type is
-   * not. A caller may pass a canvas that `transferControlToOffscreen` tied to the page, which the type does not tell.
+   * not. Without a type, the default value tells it. A caller may pass a canvas that `transferControlToOffscreen` tied to
+   * the page, which the type does not tell.
    */
   function isOffscreenParameter(node: Node): boolean {
     const definition = node.type === 'Identifier' ? variableOf(node)?.defs[0] : undefined
     if (definition?.type !== 'Parameter')
       return false
-    const [, ...annotation] = sourceCode.getText(definition.name as Node).split(':')
+    const name = definition.name as Node
+    const [owner, pattern] = sourceCode.getAncestors(name).slice(-2)
+    const fallback = pattern?.type === 'AssignmentPattern' && (isFunction(owner) || isParameterProperty(owner)) ? pattern.right : undefined
+    const [, ...annotation] = sourceCode.getText(name).split(':')
+    if (fallback && (!annotation.length || isTransferred(fallback)))
+      return isOffscreen(fallback)
     const types = annotation.join(':').split('|').map(type => type.trim()).filter(type => type !== 'null' && type !== 'undefined')
     return types.length > 0 && types.every(type => type === 'OffscreenCanvas' || type === 'OffscreenCanvasRenderingContext2D')
+  }
+
+  /** The canvas of a `getContext` call, or the value itself. */
+  function sourceOf(value: Node): Node {
+    const callee = value.type === 'CallExpression' && calleeName(value) === 'getContext' ? unwrap(value.callee) : undefined
+    return callee?.type === 'MemberExpression' ? trace(callee.object).value : value
+  }
+
+  /** Whether an expression is an offscreen canvas that draws to the page. */
+  function isTransferred(node: Node): boolean {
+    const source = sourceOf(trace(node).value)
+    return source.type === 'CallExpression' && calleeName(source) === 'transferControlToOffscreen'
+  }
+
+  /** Whether every value of an expression is an offscreen canvas, or its 2D context, for sure. */
+  function isOffscreen(node: Node): boolean {
+    const source = sourceOf(trace(node).value)
+    // A value that leads back to itself proves nothing.
+    if (checking.has(source))
+      return false
+    checking.add(source)
+    const offscreen = source.type === 'ConditionalExpression'
+      ? [source.consequent, source.alternate].every(isOffscreen)
+      : isOffscreenCreation(source) || isOffscreenParameter(source)
+    checking.delete(source)
+    return offscreen
   }
 
   /** Follows a name to its value: the path that names it, and the last expression that the file tells. */
@@ -187,10 +220,9 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     const node = unwrap(start)
     if (node.type === 'LogicalExpression') {
       const left = trace(node.left)
-      const callee = left.value.type === 'CallExpression' && calleeName(left.value) === 'getContext' ? unwrap(left.value.callee) : undefined
-      const source = callee?.type === 'MemberExpression' ? trace(callee.object).value : left.value
       // In `buffer ?? page`, with or without `getContext`, the right side may be a visible canvas.
-      return isOffscreenParameter(source) && !isEmpty(node.right) ? { path: left.path, value: node } : left
+      const mayBeVisible = isOffscreenParameter(sourceOf(left.value)) && !isEmpty(node.right) && !isOffscreen(node.right)
+      return mayBeVisible ? { path: left.path, value: node } : left
     }
     if (node.type === 'AssignmentExpression')
       return trace(node.right)
@@ -224,7 +256,7 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
       memberValues.set(path, [...memberValues.get(path) ?? [], value])
   }
 
-  return { isOffscreenParameter, isReassigned, ownPath, pathOfVariable, trace, valuesOf, variableOf }
+  return { isOffscreen, isReassigned, ownPath, pathOfVariable, trace, valuesOf, variableOf }
 }
 
 /** Finds the canvas behind an expression. */
@@ -330,7 +362,7 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
 
   /** Whether nobody can see a canvas: never, or not before the function that made it attaches it. */
   function hiddenIn(code: Node, { key, value }: Canvas): 'always' | 'until-attached' | undefined {
-    if (isOffscreenCreation(value) || names.isOffscreenParameter(value))
+    if (names.isOffscreen(value))
       return 'always'
     if (!isCanvasCreation(value))
       return undefined

@@ -73,7 +73,13 @@ export const canvasFrame = {
       `export async function draw(page: CanvasRenderingContext2D, buffer?: OffscreenCanvasRenderingContext2D) {\nconst ctx = buffer ?? page\nctx.reset()\n${decode}\n${show}\n}`,
       drawTyped('page: HTMLCanvasElement, buffer: OffscreenCanvas | null', 'const ctx = (buffer ?? page).getContext(\'2d\')!'),
       drawTyped('page: HTMLCanvasElement, buffer?: OffscreenCanvas', 'const ctx = (buffer?.getContext(\'2d\') ?? page.getContext(\'2d\'))!'),
-      // This offscreen canvas draws to the page.
+      drawTyped('page: HTMLCanvasElement, buffer = new OffscreenCanvas(8, 8)', 'const ctx = (buffer ?? page).getContext(\'2d\')!'),
+      drawTyped('page: HTMLCanvasElement, buffer?: OffscreenCanvas', 'const ctx = (buffer ? buffer : page).getContext(\'2d\')!'),
+      drawTyped('canvas: HTMLCanvasElement | OffscreenCanvas = new OffscreenCanvas(8, 8)', context),
+      // These offscreen canvases draw to the page.
+      drawTyped('page: HTMLCanvasElement, buffer?: OffscreenCanvas', `const canvas = buffer ?? page.transferControlToOffscreen()\n${context}`),
+      drawTyped('page: HTMLCanvasElement, canvas = page.transferControlToOffscreen()', context),
+      drawTyped('page: HTMLCanvasElement, canvas: OffscreenCanvas = page.transferControlToOffscreen()', context),
       drawTyped('page: HTMLCanvasElement', 'const canvas: OffscreenCanvas = page.transferControlToOffscreen()\nconst ctx = canvas.getContext(\'2d\')!'),
     ],
     accepted: [
@@ -108,6 +114,13 @@ export const canvasFrame = {
       drawTyped('canvas: OffscreenCanvas', context),
       drawTyped('buffer: OffscreenCanvas | null', 'const canvas = buffer\nconst ctx = canvas!.getContext(\'2d\')!\nctx.canvas.width = 8'),
       `export class Painter {\n  constructor(private readonly ctx?: OffscreenCanvasRenderingContext2D) {}\n\n  async draw() {\n    this.ctx?.reset()\n    ${decode}\n    this.ctx?.drawImage(image, 0, 0)\n  }\n}`,
+      // A buffer or a new one, and a buffer that a parameter makes by default.
+      drawTyped('buffer?: OffscreenCanvas', `const canvas = buffer ?? new OffscreenCanvas(8, 8)\n${context}`),
+      drawTyped('buffer?: OffscreenCanvas', `const canvas = buffer ? buffer : new OffscreenCanvas(8, 8)\n${context}`),
+      drawTyped('buffer?: OffscreenCanvas', 'const ctx = (buffer?.getContext(\'2d\') ?? new OffscreenCanvas(8, 8).getContext(\'2d\'))!'),
+      drawTyped('canvas = new OffscreenCanvas(8, 8)', context),
+      drawTyped('canvas: OffscreenCanvas = new OffscreenCanvas(8, 8)', context),
+      drawTyped('ctx = new OffscreenCanvas(8, 8).getContext(\'2d\')!'),
       // A WebGL canvas next to a 2D label.
       draw(`const gl = view.getContext('webgl2')!\nview.width = 8\nawait load()\ngl.drawArrays(gl.TRIANGLES, 0, 3)\nctx.fillText('ready', 0, 0)`),
       // Clears and sizes of other things.
