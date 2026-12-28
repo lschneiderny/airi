@@ -616,8 +616,8 @@ function resizeWithHeldPointer(event: PointerEvent) {
  * can stop the window, and a drag that goes on must still reach the next
  * display.
  *
- * On native Wayland the screen coordinates here count from the window, and `window.screenX` reads 0. The main process
- * then places the chat from the cursor and the grip.
+ * On native Wayland the screen coordinates here count from the window, and `window.screenX` reads 0. Under KWin
+ * the main process then places the chat from the compositor cursor and the grip.
  */
 function moveWithHeldPointer(event: PointerEvent) {
   const held = pointerStillHeld(event)

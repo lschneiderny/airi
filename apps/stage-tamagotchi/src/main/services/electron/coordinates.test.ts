@@ -307,35 +307,45 @@ describe('coordinate provider', () => {
       expect(coordinates.readPrimaryDisplay().bounds).toEqual(primary)
     })
 
-    it('keeps a dragged native Wayland window under the compositor cursor', async () => {
+    it('keeps the held point of a KWin window under the compositor cursor', async () => {
       const bridge = new FakeBridge('kwin')
       const start = { x: 800, y: 300 }
-      const press = { x: 1000, y: 340 }
       const window = new FakeWindow({ x: 0, y: 0, width: 300, height: 400 }, { ...start, width: 300, height: 400 }, bridge, 'w1')
       attach(bridge, window)
       verify('kwin')
       await flush()
 
-      // What a native Wayland renderer reads: `window.screenX` is 0, and a pointer event counts from the window.
-      const grip = { x: press.x - start.x, y: press.y - start.y }
+      const grip = { x: 200, y: 40 }
       let origin = start
-      for (const cursor of [{ x: 1010, y: 345 }, { x: 1040, y: 360 }, { x: 1100, y: 400 }]) {
+      for (const [cursor, expected] of [
+        [{ x: 1010, y: 345 }, { x: 810, y: 305 }],
+        [{ x: 1040.4, y: 359.7 }, { x: 840, y: 320 }],
+        [{ x: 1100, y: 400 }, { x: 900, y: 360 }],
+      ] as const) {
         bridge.pushCursor(cursor)
+        // What a native Wayland renderer reads: `window.screenX` is 0, and a pointer event counts from the window.
         const fromRenderer = { x: cursor.x - origin.x - grip.x, y: cursor.y - origin.y - grip.y }
-        origin = coordinates.readDraggedWindowOrigin(fromRenderer, grip)!
-        expect(origin).toEqual({ x: cursor.x - grip.x, y: cursor.y - grip.y })
+        origin = coordinates.readHeldPoint(window, grip) ?? fromRenderer
+        expect(origin).toEqual(expected)
       }
+
+      bridge.pushCursor(null)
+      expect(coordinates.readHeldPoint(window, grip)).toBeNull()
     })
 
-    it('keeps the renderer position of a dragged window where Electron owns the window rectangle', async () => {
-      session('linux-xwayland')
-      const bridge = new FakeBridge('sway')
+    it.each([
+      ['linux-wayland', 'sway'],
+      ['linux-wayland', 'hyprland'],
+      ['linux-xwayland', 'kwin'],
+    ] as const)('leaves a held point to the renderer on %s with %s', async (name, backend) => {
+      session(name)
+      const bridge = new FakeBridge(backend)
+      bridge.point = { x: 900, y: 500 }
       const window = new FakeWindow({ x: 1, y: 2, width: 300, height: 400 }, { x: 50, y: 560, width: 300, height: 400 }, bridge, 'w1')
       attach(bridge, window)
-      capabilities.reportLinuxDesktop({ backend: 'sway', bridge: 'ready', geometryVerified: true })
+      verify(backend)
       await flush()
-      // Sway reports no cursor, and the renderer's screen coordinates are global under XWayland.
-      expect(coordinates.readDraggedWindowOrigin({ x: 640, y: 480 }, { x: 20, y: 30 })).toEqual({ x: 640, y: 480 })
+      expect(coordinates.readHeldPoint(window, { x: 20, y: 30 })).toBeUndefined()
     })
 
     it('never trusts geometry from an unbound window, even while the origin is live', async () => {
