@@ -101,6 +101,10 @@ describe('branch policy', () => {
     expect(checkLine('@font-face {')).toHaveLength(1)
     expect(checkLine('font-family: system-ui')).toHaveLength(1)
     expect(checkLine('font-family: var(--font)')).toEqual([])
+    for (const reproduction of ['packages/ui/src/window.story.vue', 'packages/scenarios-demo/src/window.vue']) {
+      expect(checkLine('@font-face {', reproduction)).toEqual([])
+      expect(checkLine('font-family: "Example OS"', reproduction)).toEqual([])
+    }
     expect(checkLine('"@fontsource/example": "catalog:"', 'packages/ui/package.json')).toHaveLength(1)
     expect(checkLine('const day = 24 * 60 * 60 * 1_000')).toHaveLength(1)
     expect(checkLine('const label = "24 * 60 * 60 * 1000"')).toEqual([])

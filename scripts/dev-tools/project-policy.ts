@@ -132,6 +132,9 @@ export function projectProblems(changes: readonly ChangedFile[], read: (path: st
 const standardCommand = /pnpm (?:run )?(?:-F|--filter)[ =][\w@/.-]+ (?:run )?(?:typecheck|build|test|test:run)/.source
 const listedCommand = new RegExp(`\`${standardCommand}\`|^\\s*(?:\\$ )?${standardCommand}\\s*(?:#.*)?$`)
 
+/** A story or scenario that reproduces an operating system's look may declare and use that system's fonts. */
+const reproduction = /\.story\.vue$|\/scenarios-/
+
 /** Only additions count. Existing UI and older comments stay outside an unrelated change. */
 export function addedSourceProblems(lines: readonly ScannedLine[], read: (path: string) => string | undefined): string[] {
   const problems: string[] = []
@@ -153,12 +156,11 @@ export function addedSourceProblems(lines: readonly ScannedLine[], read: (path: 
       problems.push(`${at} use date-fns or millisecondsInDay from date-fns/constants.`)
     if (script && /^\s*(?:\/\/|\/\*+|\*|<!--)\s*={5,}/.test(text))
       problems.push(`${at} remove the divider comment.`)
-    if (/\.(?:vue|css|scss)$/.test(path) && /(?:^|[;{"])\s*font-family\s*:\s*(?:['"]|(?!var\(|inherit\b|unset\b|initial\b|revert\b)[a-z])/i.test(text))
+    const styled = /\.(?:vue|css|scss)$/.test(path) && !reproduction.test(path)
+    if (styled && /(?:^|[;{"])\s*font-family\s*:\s*(?:['"]|(?!var\(|inherit\b|unset\b|initial\b|revert\b)[a-z])/i.test(text))
       problems.push(`${at} set font families with the shared font utilities.`)
-    if (/\.(?:vue|css|scss)$/.test(path) && !/\.story\.vue$|\/scenarios-/.test(path)
-      && /^\s*@font-face\b|fonts\.(?:googleapis|gstatic)\.com\//i.test(text)) {
+    if (styled && /^\s*@font-face\b|fonts\.(?:googleapis|gstatic)\.com\//i.test(text))
       problems.push(`${at} use the bundled fonts or configure an approved family in the shared preset.`)
-    }
     if (path.endsWith('.vue') && !path.endsWith('.story.vue') && !/^\s*(?:\/\/|\*)/.test(text) && /\.createAnalyser\s*\(|new\s+AnalyserNode\s*\(/.test(text))
       problems.push(`${at} consume spectrum data from the audio pipeline.`)
   }
