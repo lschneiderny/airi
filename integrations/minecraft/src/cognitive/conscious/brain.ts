@@ -460,6 +460,12 @@ export class Brain {
       this.deps.logger.withError(err as Error).warn('Brain: Failed to interrupt mineflayer during teardown')
     }
     this.runtimeMineflayer = null
+    // The debug dashboard outlives the brain. The turn that ends here is reported once, before a new brain can report.
+    if (this.isProcessing) {
+      this.isProcessing = false
+      this.emitConversationUpdate(false)
+      this.emitIdleState()
+    }
   }
 
   public getReplState(options: { includeBuiltins?: boolean } = {}): { variables: PlannerGlobalDescriptor[], updatedAt: number, paused: boolean } {
@@ -1774,11 +1780,9 @@ export class Brain {
     }
     finally {
       this.isProcessing = false
-      this.debugService.emitBrainState({
-        status: 'idle',
-        queueLength: this.queue.length,
-        lastContextView: this.lastContextView,
-      })
+      // `destroy` has reported the end of its turn.
+      if (!this.destroyed)
+        this.emitIdleState()
 
       if (this.queue.length === 0)
         this.consecutiveHighPriorityTurns = 0
@@ -1787,6 +1791,14 @@ export class Brain {
         setImmediate(() => this.processQueue(bot))
       }
     }
+  }
+
+  private emitIdleState(): void {
+    this.debugService.emitBrainState({
+      status: 'idle',
+      queueLength: this.queue.length,
+      lastContextView: this.lastContextView,
+    })
   }
 
   // --- Cognitive Cycle ---
@@ -1874,7 +1886,7 @@ export class Brain {
     let capturedReasoning: string | undefined
     let lastError: unknown
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      // A teardown during the backoff ends the turn. Nothing can abort a request that starts after it.
+      // No request may follow a teardown. Nothing can abort a request that starts after it.
       if (this.destroyed)
         return
 
@@ -2047,6 +2059,9 @@ export class Brain {
           ? Math.min(5000, 1000 * attempt) + Math.floor(Math.random() * 200)
           : 150
         await sleep(backoffMs)
+        // A teardown during the backoff ends the turn, also while paused.
+        if (this.destroyed)
+          return
 
         // Check pause after backoff sleep (before next retry)
         if (this.paused) {
