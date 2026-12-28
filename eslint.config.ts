@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import oxlint from 'eslint-plugin-oxlint'
 import slop from 'eslint-plugin-slop'
 
@@ -8,10 +10,11 @@ import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
 import { syncedPersistence } from './scripts/dev-tools/lint/synced-persistence'
 import { vueState } from './scripts/dev-tools/lint/vue-state'
+import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '15' },
+  meta: { name: 'airi', version: '16' },
   rules: {
     'canvas-frame': canvasFrame,
     'no-dynamic-i18n-key': noDynamicI18nKey,
@@ -20,6 +23,9 @@ const airiPlugin = {
     'vue-state': vueState,
   },
 }
+
+/** The files and folders that the root README's support table keeps from upstream. */
+const keptFromUpstream = upstreamPaths(readFileSync(new URL('README.md', import.meta.url), 'utf8')).flatMap(path => [path, `${path}/**`])
 
 /** `no-restricted-imports` does not see `import()`, so a boundary that a run-time import can cross adds this selector. */
 function restrictDynamicImport({ regex, message }: { regex: string, message: string }) {
@@ -569,7 +575,7 @@ export default defineConfig({
   // Two-way persistence of replicated state gives it a second writer. See docs/ai/context/state-persistence.md.
   name: 'airi/synced-persistence',
   files: ['{apps,packages}/*/src/**/*.{ts,vue}'],
-  ignores: ['**/*.{test,spec,story}.{ts,vue}'],
+  ignores: ['**/*.{test,spec,story}.{ts,vue}', ...keptFromUpstream],
   plugins: { airi: airiPlugin },
   rules: {
     'airi/synced-persistence': 'error',
@@ -578,7 +584,7 @@ export default defineConfig({
   // A wait between clearing a visible canvas and drawing it shows an empty frame.
   name: 'airi/canvas-frame',
   files: ['{apps,packages,plugins}/*/src/**/*.{ts,vue}'],
-  ignores: ['**/*.{test,spec,story}.{ts,vue}'],
+  ignores: ['**/*.{test,spec,story}.{ts,vue}', ...keptFromUpstream],
   plugins: { airi: airiPlugin },
   rules: {
     'airi/canvas-frame': 'error',
