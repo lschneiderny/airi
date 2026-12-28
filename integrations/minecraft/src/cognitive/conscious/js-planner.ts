@@ -27,9 +27,11 @@ interface JavaScriptPlannerOptions {
   memoryLimitMb?: number
 }
 
-interface ActivePlannerRun {
+interface PlannerRun {
   actionCount: number
   actionsByName: Map<string, Action>
+  /** Set when the evaluation settles. Its results are final then, and a later action outcome belongs to no run. */
+  ended: boolean
   executeAction: (action: ActionInstruction) => Promise<unknown>
   executed: ActionRuntimeResult[]
   logs: string[]
@@ -692,7 +694,6 @@ function isSyntacticallyValidScript(candidate: string): boolean {
 }
 
 export class JavaScriptPlanner {
-  private activeRun: ActivePlannerRun | null = null
   private readonly bridgeTimeoutMs: number
   private readonly maxActionsPerTurn: number
   private readonly maxBridgeCalls: number
@@ -729,16 +730,16 @@ export class JavaScriptPlanner {
       )
     }
 
-    const run: ActivePlannerRun = {
+    const run: PlannerRun = {
       actionCount: 0,
       actionsByName: new Map(availableActions.map(action => [action.name, action])),
+      ended: false,
       executeAction,
       executed: [],
       logs: [],
       sawSkip: false,
     }
 
-    this.activeRun = run
     let result: unknown
     let state: SandboxWorkerState = { logs: [], mem: this.persistedMem }
 
@@ -748,7 +749,7 @@ export class JavaScriptPlanner {
         {
           bridgeTimeoutMs: this.bridgeTimeoutMs,
           maxBridgeCalls: this.maxBridgeCalls,
-          onBridgeRequest: (method, args) => this.handleBridgeRequest(method, args, globals),
+          onBridgeRequest: (method, args) => this.handleBridgeRequest(run, method, args, globals),
         },
       )
       state = { logs: workerResult.logs, mem: workerResult.mem }
@@ -789,7 +790,7 @@ export class JavaScriptPlanner {
       this.persistedLastAction = run.executed.at(-1)
         ? cloneStructured(run.executed.at(-1) as ActionRuntimeResult)
         : null
-      this.activeRun = null
+      run.ended = true
     }
   }
 
@@ -822,13 +823,13 @@ export class JavaScriptPlanner {
     }
   }
 
-  private async handleBridgeRequest(method: string, args: unknown[], globals: RuntimeGlobals): Promise<unknown> {
+  private async handleBridgeRequest(run: PlannerRun, method: string, args: unknown[], globals: RuntimeGlobals): Promise<unknown> {
     switch (method) {
       case 'tool': {
         const [tool, toolArgs] = args
         if (typeof tool !== 'string' || !Array.isArray(toolArgs))
           throw new Error('Sandbox tool bridge received invalid arguments')
-        return await this.runActionFromSandbox(tool, toolArgs)
+        return await this.runActionFromSandbox(run, tool, toolArgs)
       }
 
       case 'query.blockAt': {
@@ -1353,22 +1354,19 @@ delete globalThis.__plannerLog
 `
   }
 
-  private mapToolArgs(tool: string, args: unknown[]): Record<string, unknown> {
-    if (!this.activeRun)
-      throw new Error('Tool calls are only allowed during REPL evaluation')
-
+  private mapToolArgs(run: PlannerRun, tool: string, args: unknown[]): Record<string, unknown> {
     if (tool === 'skip')
       return {}
 
-    const action = this.activeRun.actionsByName.get(tool)
+    const action = run.actionsByName.get(tool)
     if (!action)
       throw new Error(`Unknown tool: ${tool}`)
 
     return this.mapArgsToParams(action, args)
   }
 
-  private async runActionFromSandbox(tool: string, args: unknown[]): Promise<ActionRuntimeResult> {
-    return this.runAction(tool, this.mapToolArgs(tool, args))
+  private async runActionFromSandbox(run: PlannerRun, tool: string, args: unknown[]): Promise<ActionRuntimeResult> {
+    return this.runAction(run, tool, this.mapToolArgs(run, tool, args))
   }
 
   private mapArgsToParams(action: Action, args: unknown[]): Record<string, unknown> {
@@ -1397,20 +1395,17 @@ delete globalThis.__plannerLog
     return params
   }
 
-  private async runAction(tool: string, params: Record<string, unknown>): Promise<ActionRuntimeResult> {
-    if (!this.activeRun)
-      throw new Error('Tool calls are only allowed during REPL evaluation')
-
-    if (this.activeRun.sawSkip && tool !== 'skip')
+  private async runAction(run: PlannerRun, tool: string, params: Record<string, unknown>): Promise<ActionRuntimeResult> {
+    if (run.sawSkip && tool !== 'skip')
       throw new Error('skip() cannot be mixed with other tool calls in the same script')
 
-    if (this.activeRun.actionCount >= this.maxActionsPerTurn)
+    if (run.actionCount >= this.maxActionsPerTurn)
       throw new Error(`Action limit exceeded: max ${this.maxActionsPerTurn} actions per turn`)
 
     if (tool === 'skip')
-      this.activeRun.sawSkip = true
+      run.sawSkip = true
 
-    this.activeRun.actionCount++
+    run.actionCount++
 
     if (tool === 'skip') {
       const action: ActionInstruction = { tool: 'skip', params: {} }
@@ -1419,60 +1414,38 @@ delete globalThis.__plannerLog
         ok: true,
         result: 'Skipped turn',
       }
-      this.activeRun.executed.push(runtimeResult)
+      run.executed.push(runtimeResult)
       return runtimeResult
     }
 
-    const validation = this.validateAction(tool, params)
+    const validation = this.validateAction(run, tool, params)
     if (!validation.action) {
       const runtimeResult: ActionRuntimeResult = {
         action: { tool, params },
         ok: false,
         error: validation.error ?? `Invalid tool parameters for ${tool}`,
       }
-      this.activeRun.executed.push(runtimeResult)
+      run.executed.push(runtimeResult)
       return runtimeResult
     }
 
     const action = validation.action
+    let runtimeResult: ActionRuntimeResult
 
     try {
-      const result = await this.activeRun.executeAction(action)
-
-      // Check if activeRun is still available after async operation
-      if (!this.activeRun) {
-        throw new Error('Tool calls are only allowed during REPL evaluation')
-      }
-
-      const runtimeResult: ActionRuntimeResult = {
-        action,
-        ok: true,
-        result,
-      }
-      this.activeRun.executed.push(runtimeResult)
-      return runtimeResult
+      runtimeResult = { action, ok: true, result: await run.executeAction(action) }
     }
     catch (error) {
-      // Check if activeRun is still available after async operation
-      if (!this.activeRun) {
-        throw new Error('Tool calls are only allowed during REPL evaluation')
-      }
-
-      const runtimeResult: ActionRuntimeResult = {
-        action,
-        ok: false,
-        error: errorMessageFrom(error) ?? 'Unknown action error',
-      }
-      this.activeRun.executed.push(runtimeResult)
-      return runtimeResult
+      runtimeResult = { action, ok: false, error: errorMessageFrom(error) ?? 'Unknown action error' }
     }
+
+    if (!run.ended)
+      run.executed.push(runtimeResult)
+    return runtimeResult
   }
 
-  private validateAction(tool: string, params: Record<string, unknown>): ValidationResult {
-    if (!this.activeRun)
-      throw new Error('Tool calls are only allowed during REPL evaluation')
-
-    const action = this.activeRun.actionsByName.get(tool)
+  private validateAction(run: PlannerRun, tool: string, params: Record<string, unknown>): ValidationResult {
+    const action = run.actionsByName.get(tool)
     if (!action)
       throw new Error(`Unknown tool: ${tool}`)
 
