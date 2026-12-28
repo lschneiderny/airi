@@ -157,7 +157,7 @@ describe('planVerify', () => {
   it.each([
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
-    ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts']],
+    ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts', 'integrations/minecraft/src/cognitive/brain-teardown.test.ts']],
   ])('runs the tests of %s, which Vitest does not link to it, when the file changes or is deleted', (path, tests) => {
     const workspaces = [...packages, 'integrations/minecraft']
     const testPackage = workspaces.filter(workspace => path.startsWith(`${workspace}/`))
