@@ -189,6 +189,16 @@ describe('planVerify', () => {
     expect(planVerify([file('packages/server-runtime/src/server.test.ts')], workspaces).testFiles).not.toContain(service)
   })
 
+  it('runs both Minecraft status tests, which load the server SDK from its build, when the source of that SDK changes', () => {
+    const tests = ['integrations/minecraft/src/airi/status-replay.test.ts', 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts']
+    const workspaces = [...packages, 'packages/server-sdk', 'integrations/minecraft']
+    for (const path of ['client.ts', 'codec.ts', 'extension-peer.ts']) {
+      for (const deleted of [false, true])
+        expect(planVerify([file(`packages/server-sdk/src/${path}`, deleted)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining(tests), testPackagePaths: expect.arrayContaining(['integrations/minecraft', 'packages/stage-ui']) })
+    }
+    expect(planVerify([file('packages/server-sdk/src/client.test.ts')], workspaces).testFiles).not.toEqual(expect.arrayContaining([expect.stringMatching(/status-replay|gaming-minecraft/)]))
+  })
+
   it('runs the Stage test of the Minecraft service, which loads the status sender by path, when that sender changes', () => {
     const service = 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts'
     const workspaces = [...packages, 'integrations/minecraft']
