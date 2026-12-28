@@ -14,6 +14,11 @@ function resize(body: string) {
   return `export async function draw(canvas: HTMLCanvasElement) {\n${context}\n${body}\n}`
 }
 
+/** The same gap on the 2D context or canvas that `params` declares. */
+function drawTyped(params: string, body = '') {
+  return `export async function draw(${params}) {\n${body}\n${clear}\n${decode}\n${show}\n}`
+}
+
 const vue = (code: string) => `<script setup lang="ts">\n${code}\n</script>\n`
 
 /** Cases of `airi/canvas-frame` for `project-boundaries.test.ts`. */
@@ -47,6 +52,15 @@ export const canvasFrame = {
       `export async function draw() {\n${made}\ndocument.body.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n}`,
       // A helper that draws after the wait comes too late.
       draw(`${clear}\n${decode}\npaint(ctx)\n${show}`),
+      // A buffer type that also allows a visible canvas, and a buffer that a visible canvas can replace.
+      drawTyped('ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D'),
+      drawTyped('canvas: HTMLCanvasElement | OffscreenCanvas', context),
+      drawTyped('page: CanvasRenderingContext2D, buffer?: OffscreenCanvasRenderingContext2D', 'const ctx = buffer ?? page'),
+      `export async function draw(page: CanvasRenderingContext2D, buffer?: OffscreenCanvasRenderingContext2D) {\nconst ctx = buffer ?? page\nctx.reset()\n${decode}\n${show}\n}`,
+      drawTyped('page: HTMLCanvasElement, buffer: OffscreenCanvas | null', 'const ctx = (buffer ?? page).getContext(\'2d\')!'),
+      drawTyped('page: HTMLCanvasElement, buffer?: OffscreenCanvas', 'const ctx = (buffer?.getContext(\'2d\') ?? page.getContext(\'2d\'))!'),
+      // This offscreen canvas draws to the page.
+      drawTyped('page: HTMLCanvasElement', 'const canvas: OffscreenCanvas = page.transferControlToOffscreen()\nconst ctx = canvas.getContext(\'2d\')!'),
     ],
     accepted: [
       draw(`${decode}\n${clear}\n${show}`),
@@ -71,6 +85,13 @@ export const canvasFrame = {
       `export async function draw() {\nconst figure = document.createElement('figure')\n${made}\nfigure.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nreturn figure\n}`,
       `const ctx = new OffscreenCanvas(8, 8).getContext('2d')!\nexport async function draw() {\n${clear}\n${decode}\n${show}\n}`,
       `${made}\nexport async function draw(ctx: CanvasRenderingContext2D) {\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nctx.drawImage(tile, 0, 0)\n}`,
+      // Buffers that a parameter declares, also through an alias, a field, and the canvas of a context.
+      drawTyped('ctx: OffscreenCanvasRenderingContext2D'),
+      drawTyped('canvas: OffscreenCanvas', context),
+      drawTyped('buffer: OffscreenCanvas | null', 'const canvas = buffer\nconst ctx = canvas!.getContext(\'2d\')!\nctx.canvas.width = 8'),
+      `export class Painter {\n  constructor(private readonly ctx?: OffscreenCanvasRenderingContext2D) {}\n\n  async draw() {\n    this.ctx?.reset()\n    ${decode}\n    this.ctx?.drawImage(image, 0, 0)\n  }\n}`,
+      // A WebGL canvas next to a 2D label.
+      draw(`const gl = view.getContext('webgl2')!\nview.width = 8\nawait load()\ngl.drawArrays(gl.TRIANGLES, 0, 3)\nctx.fillText('ready', 0, 0)`),
       // Clears and sizes of other things.
       draw(`cache.clear()\nform.reset()\nbox.width = 8\n${decode}\n${show}`),
       'export async function draw(graphics: Graphics) {\ngraphics.reset()\ngraphics.width = 8\nawait load()\ngraphics.fill()\n}',

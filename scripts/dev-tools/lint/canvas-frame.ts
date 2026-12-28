@@ -152,11 +152,29 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     return values
   }
 
+  /**
+   * Whether a parameter is an offscreen canvas, or its 2D context, by its declared type. A union with a visible type is
+   * not. A caller may pass a canvas that `transferControlToOffscreen` tied to the page, which the type does not tell.
+   */
+  function isOffscreenParameter(node: Node): boolean {
+    const definition = node.type === 'Identifier' ? variableOf(node)?.defs[0] : undefined
+    if (definition?.type !== 'Parameter')
+      return false
+    const [, ...annotation] = sourceCode.getText(definition.name as Node).split(':')
+    const types = annotation.join(':').split('|').map(type => type.trim()).filter(type => type !== 'null' && type !== 'undefined')
+    return types.length > 0 && types.every(type => type === 'OffscreenCanvas' || type === 'OffscreenCanvasRenderingContext2D')
+  }
+
   /** Follows a name to its value: the path that names it, and the last expression that the file tells. */
   function trace(start: Node): { path: string | undefined, value: Node } {
     const node = unwrap(start)
-    if (node.type === 'LogicalExpression')
-      return trace(node.left)
+    if (node.type === 'LogicalExpression') {
+      const left = trace(node.left)
+      const callee = left.value.type === 'CallExpression' && calleeName(left.value) === 'getContext' ? unwrap(left.value.callee) : undefined
+      const source = callee?.type === 'MemberExpression' ? trace(callee.object).value : left.value
+      // In `buffer ?? page`, with or without `getContext`, the right side may be a visible canvas.
+      return isOffscreenParameter(source) && !isEmpty(node.right) ? { path: left.path, value: node } : left
+    }
     if (node.type === 'AssignmentExpression')
       return trace(node.right)
     const path = ownPath(node)
@@ -188,7 +206,7 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
       memberValues.set(path, [...memberValues.get(path) ?? [], value])
   }
 
-  return { ownPath, pathOfVariable, trace, variableOf }
+  return { isOffscreenParameter, ownPath, pathOfVariable, trace, variableOf }
 }
 
 /** Finds the canvas behind an expression. */
@@ -228,6 +246,8 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
   /** Whether an expression is a 2D context for sure. Other objects have a `reset` method too. */
   function is2dContext(node: Node): boolean {
     const { value } = trace(node)
+    if (value.type === 'LogicalExpression')
+      return is2dContext(value.left)
     if (value.type === 'CallExpression')
       return calleeName(value) === 'getContext' && contextOf(value) !== undefined
     const name = value.type === 'Identifier' ? names.variableOf(value)?.defs[0]?.name : undefined
@@ -261,7 +281,7 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
 
   /** Whether nobody can see a canvas: never, or not before the function that made it attaches it. */
   function hiddenIn(code: Node, { key, value }: Canvas): 'always' | 'until-attached' | undefined {
-    if (isOffscreenCreation(value))
+    if (isOffscreenCreation(value) || names.isOffscreenParameter(value))
       return 'always'
     if (!isCanvasCreation(value))
       return undefined
@@ -277,8 +297,8 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
 /**
  * A canvas shows its last frame until something clears it. An `await` between the clear and the next draw lets the
  * empty canvas reach the screen. The rule follows the code paths of one function and the 2D canvases that it can name.
- * It leaves out a clear or draw inside a helper or callback, other renderers, and a frame that is only partly drawn
- * before the wait.
+ * It leaves out a clear or draw inside a helper or callback, other renderers, a frame that is only partly drawn before
+ * the wait, and a new canvas that reaches the page inside another new element.
  */
 export const canvasFrame: Rule.RuleModule = {
   meta: {
