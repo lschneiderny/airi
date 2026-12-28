@@ -93,7 +93,7 @@ function aliasNames(program: ts.Program, path: string, alias: string): ReadonlyS
   if (parts.some(part => part.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never) || checker.getIndexInfosOfType(part).length))
     return undefined
   const names = parts.flatMap(part => checker.getPropertiesOfType(part).map(property => camelize(property.name)))
-  return names.length && !names.includes(hiddenProp) ? new Set(names) : undefined
+  return names.length ? new Set(names) : undefined
 }
 
 export interface NativeAttributes {
@@ -132,8 +132,11 @@ export interface ComponentUse {
   tag: string
 }
 
-/** Declared and forwarded prop names. `undefined` when the tag has no component that TypeScript can read. */
-export type ComponentProps = (use: ComponentUse) => ReadonlySet<string> | undefined
+/**
+ * Whether the component declares the prop, or can pass it on where the types do not say. `undefined` when the tag has
+ * no component that TypeScript can read.
+ */
+export type ComponentProps = (use: ComponentUse, name: string) => boolean | undefined
 
 /**
  * Finds the props of component tags with the types that `vue-tsc` checks them with. A tag resolves through the owner's
@@ -190,7 +193,10 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
       }
     }
   }
-  return use => props.get(`${key(use)}\0${use.tag}`)
+  return (use, name) => {
+    const names = props.get(`${key(use)}\0${use.tag}`)
+    return names && (names.has(hiddenProp) || names.has(camelize(name)))
+  }
 }
 
 /** The script names that Vue tries for a tag, in its order. */
