@@ -194,8 +194,8 @@ export function setupFloatingChatWindow(params: {
     return rect && { x: rect.x, y: rect.y, ...size }
   }
 
-  /** Puts the chat at `x`, `y` in the size it is meant to have. */
-  function placeAt(target: BrowserWindow, x: number, y: number) {
+  /** Puts the chat at `x`, `y` in the size it is meant to have. `always` also places a chat that reads as there already. */
+  function placeAt(target: BrowserWindow, x: number, y: number, always: boolean) {
     const current = readWindowRect(target)
     if (!current) {
       target.setSize(size.width, size.height)
@@ -207,7 +207,7 @@ export function setupFloatingChatWindow(params: {
     // these up, so a drag made the chat wide. Moves set `size` instead.
     // Source: https://github.com/electron/electron/issues/13043
     // Removal: Electron keeps the size of a moved non-resizable window.
-    if (current.x !== x || current.y !== y || current.width !== size.width || current.height !== size.height)
+    if (always || current.x !== x || current.y !== y || current.width !== size.width || current.height !== size.height)
       placeWindow(target, { x, y, ...size })
   }
 
@@ -320,12 +320,12 @@ export function setupFloatingChatWindow(params: {
   }
 
   /** Moves the window to its place plus the glide, and reports the magnet. */
-  function settle(target: BrowserWindow) {
+  function settle(target: BrowserWindow, always = false) {
     if (target.isDestroyed() || covered)
       return
     const { x, y, ...pull } = place()
     const bounds = { x: wholePixels(x + glide.x), y: wholePixels(y + glide.y), ...size }
-    placeAt(target, bounds.x, bounds.y)
+    placeAt(target, bounds.x, bounds.y, always)
     emitMagnet(bounds, pull)
   }
 
@@ -690,13 +690,17 @@ export function setupFloatingChatWindow(params: {
     params.saveBounds({ ...size, ...position })
   }
 
-  function resizeBy(target: BrowserWindow, delta: { deltaX: number, deltaY: number, direction: ResizeDirection }) {
+  /**
+   * Moves the edges of `direction`. `from` is the rectangle to start from when the caller already keeps the held edges
+   * inside the work area. Otherwise the chat starts from where it reads, and the work area can move it.
+   */
+  function resizeBy(target: BrowserWindow, delta: { deltaX: number, deltaY: number, direction: ResizeDirection }, from?: Rectangle) {
     // An edge that the chat shares with the main window stays in place.
     if (!resizeEdges.includes(delta.direction))
       return
 
     stopGlide()
-    const bounds = boundsOf(target)
+    const bounds = from ?? boundsOf(target)
     const resized = resizeBoundsByDelta(bounds ?? { x: 0, y: 0, ...size }, {
       ...delta,
       minWidth: minimumSize.width,
@@ -711,15 +715,34 @@ export function setupFloatingChatWindow(params: {
     }
     // The chat stops growing at the edges of the work area, so the edge under
     // the cursor stays in reach.
-    const placed = keepChatOnDisplay(resized, readDisplays())
+    const placed = from ? resized : keepChatOnDisplay(resized, readDisplays())
     size = { width: placed.width, height: placed.height }
     const anchored = attachableMain()
     if (params.getPlacement() === 'attached' && anchored)
       attachAt(anchored, placed)
     freePosition = { x: placed.x, y: placed.y }
-    settle(target)
+    // The compositor can still report the place of an earlier step, so a held chat is placed also when it reads as there.
+    settle(target, from !== undefined)
 
     persistBounds()
+  }
+
+  /**
+   * Puts the held edges of a chat that KWin places at `heldEdge`, or at the edge of the work area before it. It starts
+   * from the place that the chat is meant to have: the compositor reports late, and the edges across must stay in place.
+   */
+  function resizeToHeldEdge(target: BrowserWindow, direction: ResizeDirection, heldEdge: Point) {
+    const { x, y } = place()
+    // A place on an arc has fractions, and a window takes whole pixels.
+    const meant = { x: wholePixels(x), y: wholePixels(y), ...size }
+    const { workArea } = displayMatching(meant)
+    const left = direction.includes('w') ? meant.x : meant.x + meant.width
+    const top = direction.includes('n') ? meant.y : meant.y + meant.height
+    resizeBy(target, {
+      deltaX: clamp(heldEdge.x, workArea.x, workArea.x + workArea.width) - left,
+      deltaY: clamp(heldEdge.y, workArea.y, workArea.y + workArea.height) - top,
+      direction,
+    }, meant)
   }
 
   async function createWindow() {
@@ -790,7 +813,14 @@ export function setupFloatingChatWindow(params: {
     target.on('hide', params.onWindowChange)
     // Electron emits no `move` for a native Wayland window. KWin reports its rectangle there, the first one only after
     // the shown window binds, so the stage would not see an opened chat until something else moved.
-    onCompositorWindowRect(target, params.onWindowChange)
+    onCompositorWindowRect(target, () => {
+      // KWin chooses the first place of a chat without a saved one, and the user can move the chat with KWin's own
+      // gestures. A resize starts from this place. A report in another size belongs to an earlier step of a resize.
+      const rect = readWindowRect(target)
+      if (!move && !glideAnimation && rect && rect.width === size.width && rect.height === size.height)
+        freePosition = { x: rect.x, y: rect.y }
+      params.onWindowChange()
+    })
     target.on('always-on-top-changed', (_, isAlwaysOnTop) => {
       pinned = isAlwaysOnTop
       emitState()
@@ -821,9 +851,17 @@ export function setupFloatingChatWindow(params: {
         target.hide()
     })
     defineInvokeHandler(targetContext, electronChatFloatingFold, () => fold(target))
-    defineInvokeHandler(targetContext, electronChatFloatingResizeBy, (delta) => {
-      if (delta)
-        resizeBy(target, delta)
+    defineInvokeHandler(targetContext, electronChatFloatingResizeBy, (step) => {
+      if (!step)
+        return
+      const heldEdge = step.grip && readHeldPoint(target, step.grip)
+      if (heldEdge === null)
+        return
+      // Without an origin only the size changes, and the renderer's own movement gives it.
+      if (heldEdge && boundsOf(target))
+        resizeToHeldEdge(target, step.direction, heldEdge)
+      else if (step.deltaX !== 0 || step.deltaY !== 0)
+        resizeBy(target, step)
     })
     defineInvokeHandler(targetContext, electronChatFloatingMoveTo, (step) => {
       const held = step?.grip && readHeldPoint(target, step.grip)
