@@ -309,24 +309,19 @@ describe('coordinate provider', () => {
 
     it('keeps the held point of a KWin window under the compositor cursor', async () => {
       const bridge = new FakeBridge('kwin')
-      const start = { x: 800, y: 300 }
-      const window = new FakeWindow({ x: 0, y: 0, width: 300, height: 400 }, { ...start, width: 300, height: 400 }, bridge, 'w1')
+      const window = new FakeWindow({ x: 0, y: 0, width: 300, height: 400 }, { x: 800, y: 300, width: 300, height: 400 }, bridge, 'w1')
       attach(bridge, window)
       verify('kwin')
       await flush()
 
       const grip = { x: 200, y: 40 }
-      let origin = start
       for (const [cursor, expected] of [
         [{ x: 1010, y: 345 }, { x: 810, y: 305 }],
         [{ x: 1040.4, y: 359.7 }, { x: 840, y: 320 }],
         [{ x: 1100, y: 400 }, { x: 900, y: 360 }],
       ] as const) {
         bridge.pushCursor(cursor)
-        // What a native Wayland renderer reads: `window.screenX` is 0, and a pointer event counts from the window.
-        const fromRenderer = { x: cursor.x - origin.x - grip.x, y: cursor.y - origin.y - grip.y }
-        origin = coordinates.readHeldPoint(window, grip) ?? fromRenderer
-        expect(origin).toEqual(expected)
+        expect(coordinates.readHeldPoint(window, grip)).toEqual(expected)
       }
 
       bridge.pushCursor(null)

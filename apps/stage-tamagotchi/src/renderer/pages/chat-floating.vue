@@ -563,9 +563,8 @@ interface HeldPointer {
   /** Window position when the press started. */
   windowX: number
   windowY: number
-  /** The pressed point, from the top left corner of the window. A drag keeps it under the pointer. */
-  gripX: number
-  gripY: number
+  /** The point that a mouse pressed, from the top left corner of the window. A drag keeps it under the pointer. */
+  grip?: { x: number, y: number }
   /** Pointer movement already sent as resize steps. */
   resizedX: number
   resizedY: number
@@ -585,8 +584,8 @@ function holdPointer(event: PointerEvent, direction?: ResizeDirection, element =
     pressY: event.screenY,
     windowX: window.screenX,
     windowY: window.screenY,
-    gripX: event.clientX,
-    gripY: event.clientY,
+    // KWin's cursor follows the pointer, not a touch point.
+    grip: event.pointerType === 'mouse' ? { x: event.clientX, y: event.clientY } : undefined,
     resizedX: 0,
     resizedY: 0,
   }
@@ -617,7 +616,7 @@ function resizeWithHeldPointer(event: PointerEvent) {
  * display.
  *
  * On native Wayland the screen coordinates here count from the window, and `window.screenX` reads 0. Under KWin
- * the main process then places the chat from the compositor cursor and the grip.
+ * the main process then places a chat that the mouse drags from the compositor cursor and the grip.
  */
 function moveWithHeldPointer(event: PointerEvent) {
   const held = pointerStillHeld(event)
@@ -627,7 +626,7 @@ function moveWithHeldPointer(event: PointerEvent) {
   void moveTo({
     x: Math.round(held.windowX + event.screenX - held.pressX),
     y: Math.round(held.windowY + event.screenY - held.pressY),
-    grip: { x: held.gripX, y: held.gripY },
+    grip: held.grip,
   })
 }
 
