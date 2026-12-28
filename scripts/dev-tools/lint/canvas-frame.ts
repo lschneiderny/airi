@@ -19,7 +19,7 @@ type Step
     | { type: 'draw', key: string }
     | { type: 'attach', key: string }
     /** Code that the rule does not order, such as a helper or a loop, may have drawn these canvases. */
-    | { type: 'maybe-drawn', keys: Set<string> }
+    | { type: 'maybe-drawn', keys: Set<string>, loop?: Node }
     /** The name now stands for another value. */
     | { type: 'rebind', path: string }
 
@@ -44,6 +44,13 @@ function isFunction(node: Node) {
 
 function isLoop(node: Node) {
   return /^(?:For|While|DoWhile)/.test(node.type)
+}
+
+/** The part of a loop that runs once, before the first round. */
+function loopStart(node: Node | undefined) {
+  if (node?.type === 'ForStatement')
+    return node.init
+  return node?.type === 'ForOfStatement' || node?.type === 'ForInStatement' ? node.right : undefined
 }
 
 /** Drops the TypeScript and optional-chaining nodes around an expression. ESTree has no types for the TypeScript ones. */
@@ -325,6 +332,12 @@ export const canvasFrame: Rule.RuleModule = {
       path?.current.forEach(segment => path.segments.get(segment)?.push(node))
     }
 
+    function isInside(node: Node, outer: Node): boolean {
+      const [start, end] = sourceCode.getRange(outer)
+      const range = sourceCode.getRange(node)
+      return range[0] >= start && range[1] <= end
+    }
+
     /** An `await`, or the left side of `for await`, which waits before each round. */
     function isWait(node: Node): boolean {
       const parent = sourceCode.getAncestors(node).at(-1)
@@ -341,12 +354,7 @@ export const canvasFrame: Rule.RuleModule = {
         if (visited.has(outer))
           return new Set()
         visited.add(outer)
-        const [start, end] = sourceCode.getRange(outer)
-        const inside = nodes.filter((node) => {
-          const range = sourceCode.getRange(node)
-          return node.type === 'CallExpression' && range[0] >= start && range[1] <= end
-        })
-        return new Set(inside.flatMap(node => node.type === 'CallExpression' ? drawnBy(node, visited) : []))
+        return new Set(nodes.flatMap(node => node.type === 'CallExpression' && isInside(node, outer) ? drawnBy(node, visited) : []))
       }
 
       function functionOf(node: Node): Node | undefined {
@@ -414,7 +422,7 @@ export const canvasFrame: Rule.RuleModule = {
       function stepsOf(node: Node, code: Node): Step[] {
         if (isLoop(node)) {
           // A loop over nothing leaves nothing to draw, so a loop that draws counts as a drawn frame.
-          return [{ type: 'maybe-drawn', keys: drawnIn(node) }]
+          return [{ type: 'maybe-drawn', keys: drawnIn(node), loop: node }]
         }
         if (node.type === 'CallExpression')
           return stepsOfCall(node, code)
@@ -491,7 +499,15 @@ export const canvasFrame: Rule.RuleModule = {
             frameOf(step.key).attached = true
           }
           else if (step.type === 'maybe-drawn') {
-            step.keys.forEach(key => frames.get(key)?.cleared.clear())
+            // The paths through a loop already order the clears of its rounds. Only the clears before them are open.
+            const start = loopStart(step.loop)
+            for (const key of step.keys) {
+              const cleared = frames.get(key)?.cleared
+              cleared?.forEach((node) => {
+                if (!step.loop || !isInside(node, step.loop) || (start && isInside(node, start)))
+                  cleared.delete(node)
+              })
+            }
           }
           else {
             for (const key of frames.keys()) {
