@@ -156,7 +156,9 @@ function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof pla
   if (step === 'lint') {
     if (!plan.lintFiles.length)
       return 'no lintable file changed'
-    const eslint: Command[] = chunkByLength(plan.lintFiles, shimCommandChunkLimits).map((files, index, all) => ({
+    // A tracked link such as .claude/skills would make ESLint walk a directory outside the changed files.
+    const lintFiles = plan.lintFiles.filter(path => lstatSync(join(root, path)).isFile())
+    const eslint: Command[] = chunkByLength(lintFiles, shimCommandChunkLimits).map((files, index, all) => ({
       label: `${files.length} changed file(s)${all.length > 1 ? ` [batch ${index + 1}/${all.length}]` : ''}`,
       args: node('node_modules/@moeru/eslint-config/src/moeru-lint.js', files),
     }))

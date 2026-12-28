@@ -1,7 +1,7 @@
 import process from 'node:process'
 
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -269,6 +269,7 @@ describe('verify step execution', () => {
   describe('project policy', () => {
     const branch = 'user/feat/demo'
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    const lintArgs = () => readFileSync(join(root, 'node_modules/lint-args.json'), 'utf8')
 
     function write(path: string, text: string) {
       mkdirSync(join(root, path, '..'), { recursive: true })
@@ -286,7 +287,7 @@ describe('verify step execution', () => {
 
     beforeEach(() => {
       // Every tool of the lint step passes, so only the policy can fail it.
-      write('node_modules/@moeru/eslint-config/src/moeru-lint.js', '')
+      write('node_modules/@moeru/eslint-config/src/moeru-lint.js', `import { writeFileSync } from 'node:fs'\nwriteFileSync('node_modules/lint-args.json', JSON.stringify(process.argv.slice(2)))\n`)
       write('node_modules/@x18n/cli/bin.mjs', '')
       write('node_modules/tsx/package.json', '{"name":"tsx","type":"module","exports":"./index.js"}')
       write('node_modules/tsx/index.js', '')
@@ -349,6 +350,13 @@ describe('verify step execution', () => {
       git('switch', '--quiet', syncBranch)
       write('scripts/package.json', '{}')
       expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+    }, 20_000)
+
+    it('leaves a tracked link out of ESLint, which would walk the directory behind it', async () => {
+      symlinkSync('packages', join(root, 'linked'))
+      write('notes.md', 'notes\n')
+      await verify(['--only', 'lint'])
+      expect(JSON.parse(lintArgs())).toEqual(['notes.md'])
     }, 20_000)
   })
 
