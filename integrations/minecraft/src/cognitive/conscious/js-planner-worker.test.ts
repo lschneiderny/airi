@@ -1,12 +1,16 @@
+import type { Mineflayer } from '../../libs/mineflayer/core'
+import type { RuntimeGlobals } from './js-planner'
 import type { SandboxWorkerRequest } from './js-planner-sandbox-protocol'
 
-import { spawnSync } from 'node:child_process'
+import { fork } from 'node:child_process'
 import { once } from 'node:events'
 
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 
+import { JavaScriptPlanner } from './js-planner'
 import { executeSandboxWorker } from './js-planner-sandbox-runner'
-import { bounded, trackSandboxWorkers } from './js-planner-worker-test-support'
+import { bounded, createActionControl, isGone, trackSandboxWorkers } from './js-planner-worker-test-support'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>()
@@ -132,8 +136,7 @@ describe('planner worker lifecycle', () => {
     const [child] = workers()
 
     expect(await bounded(result)).toMatchObject({ returnRaw: 42, mem: { answer: 42 } })
-    expect(child?.pid).toBeTypeOf('number')
-    expect(spawnSync('kill', ['-0', String(child?.pid)]).status).toBe(1)
+    expect(isGone(child)).toBe(true)
   })
 
   it('rejects malformed script input and still reaps the worker', async () => {
@@ -179,4 +182,183 @@ describe('planner worker lifecycle', () => {
       onBridgeRequest: async () => undefined,
     }))).resolves.toMatchObject({ returnRaw: 42 })
   }, 15_000)
+})
+
+const deniedBotMethods = ['end', 'quit', 'on', 'once', 'off', 'addListener', 'removeListener', 'removeAllListeners', 'emit']
+/** Lets a script go on after a rejection, and logs what the planner answered. */
+const attempt = `const attempt = async (call) => { try { await call(); log('accepted') } catch (error) { log(error.message) } }`
+const accepted = `'accepted'`
+
+/** The planner with its own limits, as the brain creates it, a bot that only records calls, and one benign action. */
+function createLimitTrial() {
+  const botCalls: string[] = []
+  const record = (method: string, result?: unknown) => [method, () => {
+    botCalls.push(method)
+    return result
+  }]
+  const bot = Object.fromEntries([
+    ...deniedBotMethods.map(method => record(method)),
+    record('lookAt'),
+    record('blockAt', { name: 'stone' }),
+  ])
+  const globals: RuntimeGlobals = {
+    event: { type: 'system_alert', payload: {}, source: { type: 'system', id: 'test' }, timestamp: 0 },
+    snapshot: {},
+    mineflayer: Object.assign({} as Mineflayer, { bot }),
+  }
+  const chat = {
+    name: 'chat',
+    description: 'Benign action',
+    schema: z.object({ message: z.string() }),
+    perform: () => () => undefined,
+  }
+  const planner = new JavaScriptPlanner()
+  return {
+    botCalls,
+    evaluate: (script: string, control = createActionControl(() => 'sent')) =>
+      planner.evaluate(`${attempt}\n${script}`, [chat], globals, control.execute),
+  }
+}
+
+describe('planner limits', () => {
+  it('keeps denied methods from the bot when a script catches each rejection', async () => {
+    const { botCalls, evaluate } = createLimitTrial()
+
+    const denied = await evaluate(`for (const method of ${JSON.stringify(deniedBotMethods)}) await attempt(() => botCall(method, []))`)
+
+    expect(denied.logs).toEqual(deniedBotMethods.map(method => `'botCall: method "${method}" is not allowed'`))
+    expect(botCalls).toEqual([])
+
+    const permitted = await evaluate(`await botCall('lookAt', [{ x: 1, y: 2, z: 3 }]); return (await botCall('blockAt', [{ x: 1, y: 2, z: 3 }])).name`)
+
+    expect(permitted.returnValue).toBe(`'stone'`)
+    expect(botCalls).toEqual(['lookAt', 'blockAt'])
+  })
+
+  it('runs five actions per turn when a script asks for eight', async () => {
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl(() => 'sent')
+    const script = 'for (let message = 1; message <= 8; message++) await attempt(() => chat(String(message)))'
+
+    const first = await evaluate(script, control)
+
+    expect(control.runs.map(run => run.action.params.message)).toEqual(['1', '2', '3', '4', '5'])
+    expect(first.logs).toEqual([...Array.from({ length: 5 }).fill(accepted), ...Array.from({ length: 3 }).fill(`'Action limit exceeded: max 5 actions per turn'`)])
+    expect(isGone(workers().at(-1))).toBe(true)
+
+    await evaluate(script, control)
+
+    expect(control.runs).toHaveLength(10)
+  })
+
+  it('counts a failed and an invalid action against the turn', async () => {
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl(({ params }) => {
+      if (params.message === 'fail')
+        throw new Error('synthetic failure')
+    })
+
+    const turn = await evaluate(`
+      const answers = [await chat('fail'), await chat({ message: 1 })]
+      for (const message of ['3', '4', '5', '6']) await attempt(() => chat(message))
+      return answers.map(answer => answer.ok).join()
+    `, control)
+
+    expect(turn.returnValue).toBe(`'false,false'`)
+    expect(control.runs.map(run => run.action.params.message)).toEqual(['fail', '3', '4', '5'])
+    expect(turn.logs).toEqual([accepted, accepted, accepted, `'Action limit exceeded: max 5 actions per turn'`])
+  })
+
+  it('passes 64 bridge calls per evaluation when a script makes 70', async () => {
+    const { botCalls, evaluate } = createLimitTrial()
+    const script = `for (let call = 1; call <= 70; call++) await attempt(() => botCall('blockAt', []))`
+
+    const first = await evaluate(script)
+
+    expect(botCalls).toHaveLength(64)
+    expect(first.logs.filter(line => line === accepted)).toHaveLength(64)
+    expect(first.logs.filter(line => line === `'Sandbox bridge call limit exceeded: max 64 per evaluation'`)).toHaveLength(6)
+
+    await evaluate(script)
+
+    expect(botCalls).toHaveLength(128)
+  })
+
+  it('ends an evaluation that outgrows the isolate and accepts the next one', async () => {
+    const { evaluate } = createLimitTrial()
+    // isolated-vm treats its limit as a guideline: an isolate of 32 MB still holds 40 MB. 64 MB is past it on every run.
+    const hold = (megabytes: number) => `
+      const kept = []
+      for (let index = 0; index < ${megabytes}; index++) kept.push(new Array(131072).fill(index + 0.5))
+      return kept.length
+    `
+
+    await expect(evaluate(hold(16))).resolves.toMatchObject({ returnValue: '16' })
+    await expect(evaluate(hold(64))).rejects.toThrow('Isolate was disposed during execution due to memory limit')
+    expect(isGone(workers().at(-1))).toBe(true)
+    await expect(evaluate(hold(16))).resolves.toMatchObject({ returnValue: '16' })
+  })
+
+  it('ends an evaluation whose action is still held after 30 seconds and accepts the next one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl()
+    const outcome = evaluate(`await chat('held')`, control).catch((error: unknown) => error)
+    await control.started(1)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    expect(await bounded(outcome)).toMatchObject({ message: 'Sandbox bridge timed out after 30000ms for tool' })
+    expect(isGone(workers().at(-1))).toBe(true)
+    await expect(bounded(evaluate('return 42'))).resolves.toMatchObject({ returnValue: '42' })
+  }, 15_000)
+
+  it('starts each evaluation in a new process without the globals of the last one', async () => {
+    const { evaluate } = createLimitTrial()
+
+    await evaluate('globalThis.left = 1; Array.prototype.left = 1; mem.kept = 1')
+    const next = await evaluate('return [typeof left, typeof [].left, mem.kept].join()')
+
+    expect(next.returnValue).toBe(`'undefined,undefined,1'`)
+    expect(new Set(workers().map(worker => worker.pid)).size).toBe(2)
+  })
+
+  it('gives the worker process no host environment, files, processes or threads', async () => {
+    vi.stubEnv('AIRI_SYNTHETIC_HOST_VALUE', 'synthetic')
+    try {
+      const { evaluate } = createLimitTrial()
+      await evaluate('return 42')
+      const options = vi.mocked(fork).mock.calls[0]?.[2]
+      // The probe is a process of its own with the options of the worker, because no script can reach the process.
+      const probe = fork(import.meta.filename, [], {
+        ...options,
+        execArgv: [...options?.execArgv ?? [], '--eval', `
+          const attempt = (call) => { try { call(); return 'allowed' } catch (error) { return error.code } }
+          process.send({
+            value: process.env.AIRI_SYNTHETIC_HOST_VALUE ?? 'absent',
+            ownSource: attempt(() => process.getBuiltinModule('fs').readFileSync('js-planner-worker.ts')),
+            otherFile: attempt(() => process.getBuiltinModule('fs').readFileSync('../../../package.json')),
+            write: attempt(() => process.getBuiltinModule('fs').mkdirSync('js-planner-worker.ts')),
+            process: attempt(() => process.getBuiltinModule('child_process').spawnSync(process.execPath, ['--version'])),
+            thread: attempt(() => new (process.getBuiltinModule('worker_threads').Worker)('', { eval: true })),
+          }, () => process.disconnect())
+        `],
+      })
+      const exited = once(probe, 'exit')
+      const [report] = await bounded(once(probe, 'message'))
+      await bounded(exited)
+
+      expect(report).toEqual({
+        value: 'absent',
+        ownSource: 'allowed',
+        otherFile: 'ERR_ACCESS_DENIED',
+        write: 'ERR_ACCESS_DENIED',
+        process: 'ERR_ACCESS_DENIED',
+        thread: 'ERR_ACCESS_DENIED',
+      })
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
 })

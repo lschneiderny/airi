@@ -1,5 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 
+import type { ActionInstruction } from '../action/types'
+
 import { fork, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { clearTimeout, setTimeout } from 'node:timers'
@@ -18,6 +20,51 @@ export async function bounded<T>(promise: Promise<T>, timeoutMs = 5_000): Promis
   }
   finally {
     clearTimeout(timer)
+  }
+}
+
+/** Whether the operating system has no process left for this worker. */
+export function isGone(worker: ChildProcess | undefined): boolean {
+  if (!worker?.pid)
+    throw new Error('Runner did not fork a worker')
+  return spawnSync('kill', ['-0', String(worker.pid)]).status === 1
+}
+
+interface ActionRun {
+  action: ActionInstruction
+  succeed: (result: unknown) => void
+  fail: (error: Error) => void
+}
+
+/**
+ * Takes the place of the action executor and records each action that starts. A script only sees what the planner
+ * answers, so `runs` is the count to trust.
+ *
+ * With `respond`, an action settles with what it returns or throws. Without it, an action stays held until the test
+ * calls `succeed` or `fail` on its run.
+ */
+export function createActionControl(respond?: (action: ActionInstruction) => unknown) {
+  const runs: ActionRun[] = []
+  let waiting: { count: number, resolve: () => void }[] = []
+
+  return {
+    runs,
+    async execute(action: ActionInstruction): Promise<unknown> {
+      const outcome = Promise.withResolvers<unknown>()
+      runs.push({ action, succeed: outcome.resolve, fail: outcome.reject })
+      for (const waiter of waiting.filter(({ count }) => count <= runs.length))
+        waiter.resolve()
+      waiting = waiting.filter(({ count }) => count > runs.length)
+      return respond ? respond(action) : await outcome.promise
+    },
+    /** Resolves once `count` actions have started. */
+    async started(count: number): Promise<void> {
+      if (runs.length >= count)
+        return
+      const { promise, resolve } = Promise.withResolvers<void>()
+      waiting.push({ count, resolve })
+      await bounded(promise)
+    },
   }
 }
 
