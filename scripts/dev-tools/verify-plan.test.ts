@@ -181,6 +181,14 @@ describe('planVerify', () => {
     expect(planVerify([file('packages/server-runtime/src/server.test.ts')], workspaces).testFiles).not.toContain(replay)
   })
 
+  it('runs the Stage test of the Minecraft service, which loads the server runtime by path, when that runtime changes', () => {
+    const service = 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts'
+    const workspaces = [...packages, 'packages/server-runtime']
+    for (const deleted of [false, true])
+      expect(planVerify([file('packages/server-runtime/src/index.ts', deleted)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining([service]), testPackagePaths: expect.arrayContaining(['packages/stage-ui']) })
+    expect(planVerify([file('packages/server-runtime/src/server.test.ts')], workspaces).testFiles).not.toContain(service)
+  })
+
   it.each([
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/actuator-scripts.ts',
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/sway/bridge-script.js',
