@@ -224,7 +224,10 @@ function boundNames(name: ts.BindingName): string[] {
 }
 
 interface LiteralMembers {
-  /** The value of each member, or the whole member when it has no separate value, such as a method. */
+  /**
+   * The value of each member that no later spread or computed key can replace, or the whole member when it has no
+   * separate value, such as a method.
+   */
   members: ReadonlyMap<string, ts.Node>
   /** Whether the object can have members that its code does not name. */
   open: boolean
@@ -236,12 +239,16 @@ function literalMembers(node: ts.Node | undefined): LiteralMembers {
     return { members, open: node !== undefined }
   let open = false
   for (const property of node.properties) {
-    if (ts.isShorthandPropertyAssignment(property))
+    if (ts.isShorthandPropertyAssignment(property)) {
       members.set(property.name.text, property.name)
-    else if (property.name && !ts.isComputedPropertyName(property.name))
+    }
+    else if (property.name && !ts.isComputedPropertyName(property.name)) {
       members.set(property.name.text, ts.isPropertyAssignment(property) ? property.initializer : property)
-    else
+    }
+    else {
       open = true
+      members.clear()
+    }
   }
   return { members, open }
 }
@@ -304,7 +311,7 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
     const local = names.find(name => bindings.has(name))
     const key = names.find(name => registered.members.has(name))
     // Vue looks at the names in `<script setup>` before the option. Without it, a template sees only the option.
-    if (local !== undefined && (scriptSetup || key === undefined))
+    if (scriptSetup && local !== undefined)
       return { source: bindings.get(local) ?? '', name: local, registered: false }
     if (key === undefined)
       return registered.open ? { source: 'unknown registration', name: undefined, registered: true } : undefined

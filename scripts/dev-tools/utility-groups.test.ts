@@ -121,8 +121,14 @@ describe('utilityGroupProblems', () => {
       { path: 'spread.vue', after: view('{ components: { ...registry } }', 'RouterLink'), inFork: true },
       { path: 'group.vue', after: view('{ components: { Badge: Panel } }', 'Badge'), inFork: true },
       { path: 'other-option.vue', after: view('{ inheritAttrs: false }', 'RouterLink'), inFork: true },
+      { path: 'spread-last.vue', after: view('{ components: { Badge: Panel, ...registry } }', 'Badge'), inFork: true },
+      { path: 'spread-first.vue', after: view('{ components: { ...registry, Badge: Panel } }', 'Badge'), inFork: true },
+      { path: 'options-last.vue', after: view('{ components: { Badge: Panel }, ...options }', 'Badge'), inFork: true },
+      { path: 'options-first.vue', after: view('{ ...options, components: { Badge: Panel } }', 'Badge'), inFork: true },
+      // Without `<script setup>`, an import reaches the template only through the option.
+      { path: 'plain-import.vue', after: `<script lang="ts">\nimport { Label as RouterLink } from './components'\nexport default {}\n</script>\n<template><RouterLink text="sm" /></template>\n`, inFork: true },
     ])
-    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['group.vue', 'other-option.vue'])
+    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['group.vue', 'options-first.vue', 'other-option.vue', 'plain-import.vue', 'spread-first.vue'])
   }, 60_000)
 
   it('checks unchanged markup again only when its script binds the tag to another component', async () => {
