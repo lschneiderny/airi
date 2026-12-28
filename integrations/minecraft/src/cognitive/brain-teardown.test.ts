@@ -259,4 +259,66 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.model.runs).toHaveLength(2)
     await bounded(active)
   }, 15_000)
+
+  it('interrupts the running action, cancels the queued one, and is safe to repeat', async () => {
+    const trial = await createTrial()
+    const active = trial.ask('come here')
+    await trial.model.started(1)
+    trial.answer(0, `${walk}\n${walk}\nawait botCall('waitForChunksToLoad')`)
+    await trial.walks.started(1)
+    await trial.held.started(1)
+
+    await tearDown(trial)
+
+    expect(trial.interrupted).toHaveBeenCalledTimes(1)
+    await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
+    await bounded(active)
+    await nextTurn()
+    const ended = trial.brain.getDebugSnapshot()
+    expect(ended.actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 1, state: 'cancelled' }, { id: 2, state: 'cancelled' }] })
+    expect(trial.walks.runs).toHaveLength(1)
+
+    trial.brain.destroy()
+    await trial.runtime.stop()
+
+    expect(trial.interrupted).toHaveBeenCalledTimes(1)
+    expect(trial.brain.getDebugSnapshot()).toEqual(ended)
+  }, 15_000)
+
+  it.each([
+    ['succeeds', 'while the worker ends'],
+    ['fails', 'while the worker ends'],
+    ['succeeds', 'after the worker ended'],
+    ['fails', 'after the worker ended'],
+  ])('ignores an action that %s %s', async (outcome, when) => {
+    const trial = await createTrial()
+    const active = trial.ask('take the stick')
+    await trial.model.started(1)
+    trial.answer(0, `await equip({ item_name: 'stick' })\n${walk}\nawait botCall('waitForChunksToLoad')`)
+    await trial.held.started(2)
+    const release = async (moment: typeof when) => {
+      if (moment !== when)
+        return
+      for (const { succeed, fail } of trial.held.runs) {
+        if (outcome === 'succeeds')
+          succeed('late result')
+        else
+          fail(new Error('late failure'))
+      }
+      await Promise.allSettled([trial.execute.mock.results[0]?.value])
+    }
+
+    await tearDown(trial)
+    const { actionQueue } = trial.brain.getDebugSnapshot()
+    await release('while the worker ends')
+    await bounded(active)
+    await nextTurn()
+    const ended = trial.brain.getDebugSnapshot()
+    await release('after the worker ended')
+    await nextTurn()
+
+    expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
+    expect(trial.walks.runs).toHaveLength(0)
+    expect(trial.model.runs).toHaveLength(1)
+  }, 15_000)
 })

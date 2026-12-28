@@ -423,6 +423,10 @@ export class Brain {
     this.deps.minecraftContextService.bindBot(bot)
   }
 
+  /**
+   * Ends the brain for good, and is safe to repeat. Running work is cancelled and not awaited, so a late outcome of a
+   * host action finds nothing left to change. `executeStopAction` is the stop after which the brain goes on.
+   */
   public destroy(): void {
     this.destroyed = true
     this.deps.minecraftContextService.unbindBot()
@@ -443,10 +447,18 @@ export class Brain {
     for (const { resolve } of this.queue.splice(0))
       resolve()
     this.currentCancellationToken?.cancel()
+    // The running action is settled here too, because the worker no longer looks at its outcome.
+    if (this.activeControlAction)
+      this.pendingControlActions.unshift(this.activeControlAction)
     this.clearPendingControlActions('cancelled')
     this.activeControlAction = null
     this.stopCancelledControlActionIds.clear()
-    this.touchActionQueue()
+    try {
+      this.runtimeMineflayer?.interrupt('brain destroyed')
+    }
+    catch (err) {
+      this.deps.logger.withError(err as Error).warn('Brain: Failed to interrupt mineflayer during teardown')
+    }
     this.runtimeMineflayer = null
   }
 
@@ -1259,6 +1271,9 @@ export class Brain {
 
         try {
           const result = await this.deps.taskExecutor.executeActionWithResult(entry.action, cancellationToken)
+          if (this.destroyed)
+            return
+
           const cancelledByStop = cancellationToken.isCancelled || this.stopCancelledControlActionIds.has(entry.id)
           if (cancelledByStop) {
             entry.state = 'cancelled'
@@ -1325,6 +1340,9 @@ export class Brain {
           }
         }
         catch (err) {
+          if (this.destroyed)
+            return
+
           const interrupted = err instanceof ActionError && err.code === 'INTERRUPTED'
           const cancelledByStop = cancellationToken.isCancelled
             || interrupted
