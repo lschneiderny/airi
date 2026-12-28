@@ -300,8 +300,9 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
  * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
  * README whose support table both of those tests and the Turbo input check read, the package tests and Turbo tasks that
- * the Turbo input check compares, and the launcher that the launcher check test builds. `deletions` also runs the test
- * when a guarded file is deleted.
+ * the Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
+ * configs that decide what it holds, and the packaging config that checks it. `deletions` also runs the test when a
+ * guarded file is deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
@@ -310,7 +311,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
-  { files: /^apps\/stage-tamagotchi\/src\/launcher\/index\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
+  { files: /^apps\/stage-tamagotchi\/(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:build|check)-launcher|src\/(?:launcher\/index|shared\/update-source))\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
 ]
 
 /**

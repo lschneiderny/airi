@@ -1,19 +1,19 @@
 import type { AfterPackContext } from 'electron-builder'
 
+import process from 'node:process'
+
 import { Buffer } from 'node:buffer'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 
-import ErgosphereMain from '@ergosphere-it/electron/vite/main'
-
-import { build } from 'vite'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import electronBuilderConfig from '../electron-builder.config'
 
-import { updateSourceFromEnv } from '../src/shared/update-source'
 import { launcherProblems } from './check-launcher'
 
 const root = await mkdtemp(join(tmpdir(), 'airi-launcher-'))
@@ -32,21 +32,18 @@ function keyIdOf(seed: string) {
   return createHash('sha256').update(syntheticDer(seed)).digest('hex').slice(0, 16)
 }
 
-/** Builds the app's launcher with the production plugin, in a new project directory. */
-async function buildLauncher(name: string, env: Record<string, string>) {
+/** Builds the launcher from the app's production configs, in a new project directory and with no other update setting. */
+async function buildLauncher(name: string, settings: Record<string, string>) {
   const project = join(root, name)
   await mkdir(project)
-  await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'launcher-check', type: 'module', version: '1.0.0', main: './out/launcher/index.mjs' }))
-  await writeFile(join(project, 'ergo.config.mjs'), `export default ${JSON.stringify({ channel: 'stable', nativeVersion: 1, ...updateSourceFromEnv(env) })}`)
-  await writeFile(join(project, 'main.mjs'), 'export {}')
-  await build({
-    root: project,
-    configFile: false,
-    logLevel: 'error',
-    plugins: [ErgosphereMain({ root: project, entry: 'main.mjs', launcher: resolve(import.meta.dirname, '../src/launcher/index.ts') })],
-    build: { ssr: true, minify: false, rolldownOptions: { external: ['electron', 'node-macos-disclaim', /^@ergosphere-it\//] } },
-  })
+  // The build inherits only what a program needs to start, so no setting or credential of the caller reaches it.
+  const { PATH, HOME, TMPDIR } = process.env
+  await promisify(execFile)(process.execPath, ['scripts/build-launcher.ts', project], { cwd: resolve(import.meta.dirname, '..'), env: { PATH, HOME, ...(TMPDIR && { TMPDIR }), ...settings }, timeout: 60_000 })
   return project
+}
+
+function readLauncher(project: string) {
+  return readFile(join(project, 'out/launcher/index.mjs'), 'utf8')
 }
 
 /** Runs the hook that electron-builder calls before it packages `out/`. */
@@ -54,29 +51,43 @@ function beforePack(projectDir: string) {
   return electronBuilderConfig.beforePack({ electronPlatformName: 'test', packager: { projectDir } } as AfterPackContext)
 }
 
-describe('beforePack', () => {
-  it('packages a build without update settings and a build with its own feed and key', async () => {
-    await expect(beforePack(await buildLauncher('default', {}))).resolves.toBeUndefined()
-    await expect(beforePack(await buildLauncher('own', { AIRI_UPDATE_FEED_URL: 'https://updates.example.com', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('own') }))).resolves.toBeUndefined()
-  })
+const ownUpdates = { AIRI_UPDATE_FEED_URL: 'https://updates.example.com', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('own') }
 
-  it.each<{ name: string, env: Record<string, string> }>([
-    { name: 'enabled', env: {} },
-    { name: 'disabled', env: { VITE_DISTRIBUTION: 'steam' } },
-  ])('refuses the upstream feed host while updates are $name', async ({ name, env }) => {
-    const project = await buildLauncher(`host-${name}`, { ...env, AIRI_UPDATE_FEED_URL: 'https://Release-Updates.airi.build./mirror', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('own') })
+describe('beforePack', () => {
+  it.each([
+    { name: 'no update settings', project: 'default', settings: {}, disabled: true, feedUrl: 'https://updates.invalid', keyId: keyIdOf('airi fork: updates are off, no release key exists') },
+    { name: 'its own feed and key', project: 'own', settings: ownUpdates, disabled: false, feedUrl: 'https://updates.example.com', keyId: keyIdOf('own') },
+  ])('packages the launcher of the production build with $name', async ({ project, settings, disabled, feedUrl, keyId }) => {
+    const directory = await buildLauncher(project, settings)
+
+    await expect(beforePack(directory)).resolves.toBeUndefined()
+    const code = await readLauncher(directory)
+    // The launcher that the plugin writes when the config names none does not ask the app whether updates are off.
+    expect(code).toContain('disabled: isUpdaterDisabled(config_default.disabled, process)')
+    expect(code).toContain(`"disabled": ${disabled}`)
+    expect(code).toContain(`"feedUrl": "${feedUrl}"`)
+    expect(code.match(/"keyId": "\w+"/g)).toEqual([`"keyId": "${keyId}"`])
+  }, 60_000)
+
+  it.each<{ name: string, settings: Record<string, string> }>([
+    { name: 'enabled', settings: {} },
+    { name: 'disabled', settings: { VITE_DISTRIBUTION: 'steam' } },
+  ])('refuses the upstream feed host while updates are $name', async ({ name, settings }) => {
+    const project = await buildLauncher(`host-${name}`, { ...ownUpdates, ...settings, AIRI_UPDATE_FEED_URL: 'https://Release-Updates.airi.build./mirror' })
 
     await expect(beforePack(project)).rejects.toThrow('the feed host is upstream\'s')
-  })
+  }, 60_000)
 
   it('refuses a project without a launcher', async () => {
     await expect(beforePack(root)).rejects.toThrow('cannot read')
   })
 })
 
-describe('launcherProblems', async () => {
-  const project = await buildLauncher('subject', { AIRI_UPDATE_FEED_URL: 'https://updates.example.com', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('subject') })
-  const code = await readFile(join(project, 'out/launcher/index.mjs'), 'utf8')
+describe('launcherProblems', () => {
+  let code: string
+  beforeAll(async () => {
+    code = await readLauncher(await buildLauncher('subject', { ...ownUpdates, AIRI_UPDATE_PUBLIC_KEY: syntheticKey('subject') }))
+  }, 60_000)
   const denied = { feedHosts: [], keyIds: [keyIdOf('subject')] }
 
   /** Changes the built launcher, and fails when the build no longer holds the text. */
