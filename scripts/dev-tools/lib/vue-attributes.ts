@@ -30,9 +30,22 @@ export type ElementNode = Extract<TemplateNode, { tag: string }>
 /** Global components that render their slot or a routed page, which then takes their undeclared attributes. */
 const slotRenderers = new Set(['BaseTransition', 'KeepAlive', 'RouterView', 'Suspense', 'Teleport', 'Transition'])
 
+/** Whether a `<RouterLink>` can have its `custom` prop on, with which it renders its slot. The last binding decides. */
+function mayBeCustom(props: ElementNode['props']): boolean {
+  const last = props.findLast(prop => prop.type === 6
+    ? prop.name === 'custom'
+    // `v-bind="object"` and a dynamic argument can set any prop.
+    : prop.name === 'bind' && (prop.arg?.type !== 4 || !prop.arg.isStatic || prop.arg.content === 'custom'))
+  if (!last)
+    return false
+  return last.type !== 7 || last.arg?.loc.source !== 'custom' || last.exp?.loc.source.trim() !== 'false'
+}
+
 /** Whether the types of the tag do not say which component or element takes its undeclared attributes. */
-export function rendersUnknownTarget({ tag, props }: ElementNode): boolean {
-  return tag === 'component' || tag.includes('.') || slotRenderers.has(capitalize(camelize(tag)))
+export function rendersUnknownTarget({ tag, props }: ElementNode, binding: TagBinding | undefined): boolean {
+  const isRouterLink = binding ? binding.source === 'RouterLink from vue-router' : capitalize(camelize(tag)) === 'RouterLink'
+  return (isRouterLink && mayBeCustom(props))
+    || tag === 'component' || tag.includes('.') || slotRenderers.has(capitalize(camelize(tag)))
     // Headless components render their slot content, or another component, in place of their own element.
     || props.some(prop => /^(?:as|as-child|asChild)$/.test(prop.type === 6 ? prop.name : prop.arg?.loc.source ?? ''))
 }
@@ -53,8 +66,9 @@ function hidesAttributes(path: string, text: string): boolean {
       if (node.tag === 'template' || (root && slotRenderers.has(capitalize(camelize(node.tag)))))
         return node.children.some(child => 'tag' in child && takesAttributes(child, true))
       const typed = typedGlobals.test(capitalize(camelize(node.tag))) || tagNames(node.tag).some(name => code.includes(name))
+      const binding = bindingOf(node.tag)
       // vue-tsc does not pass attributes on to a component from the `components` option.
-      if (node.tagType === 1 && (rendersUnknownTarget(node) || !typed || bindingOf(node.tag)?.registered))
+      if (node.tagType === 1 && (rendersUnknownTarget(node, binding) || !typed || binding?.registered))
         return true
     }
     return node.children.some(child => 'tag' in child && takesAttributes(child, false))

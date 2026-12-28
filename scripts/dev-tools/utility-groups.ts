@@ -49,7 +49,7 @@ function staticAttributes(file: ChangedComponent, text: string): Attribute[] {
     const { tag, tagType } = node
     const motion = node.props.some(prop => prop.type === 7 && prop.name.startsWith('motion'))
     const binding = tagType === 0 ? undefined : bindingOf(tag)
-    const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node) ? 'unknown' : 'component'
+    const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node, binding) ? 'unknown' : 'component'
     // A <slot> passes its attributes to the slot content, and a <template> renders none.
     for (const prop of tagType === 0 || tagType === 1 ? node.props : []) {
       if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
