@@ -5,14 +5,17 @@ import { describe, expect, it } from 'vitest'
 import { SpeechInput } from '../index'
 
 const words: TranscriptSegment = { id: 'words', revision: 1, text: 'air', tokens: [{ text: 'air', start: 0, end: 3 }], final: false }
+const more: TranscriptSegment = { id: 'more', revision: 0, text: ' listens', tokens: [], final: false }
 const rename = { edits: [{ segmentId: 'words', range: { kind: 'segment' as const }, expectedText: 'air', replacement: 'AIRI' }], evidenceIds: [] }
+// `openInput` corrects only `words`, so this edit overlaps no active correction.
+const free = { edits: [{ segmentId: 'more', range: { kind: 'segment' as const }, expectedText: ' listens', replacement: ' hears' }], evidenceIds: [] }
 const alice = { candidates: [{ speakerId: 'alice', score: 0.9 }], voicedMs: 400 }
 
 /** An input at raw revision 3, with one correction and one speaker update. `trace` holds what a subscriber received. */
-function openInput() {
+function openInput(segments = [words]) {
   const input = new SpeechInput('input', 'session')
   const trace: TranscriptDocument[] = []
-  input.accept({ type: 'update', revision: 3, segments: [words] })
+  input.accept({ type: 'update', revision: 3, segments })
   input.patch('user', rename, true)
   input.updateSpeakers(alice)
   input.subscribe(document => trace.push(document))
@@ -51,7 +54,6 @@ describe('speechInput writes', () => {
 
   it('accepts a gap in raw revisions and an unchanged segment at its old revision', () => {
     const { input, trace } = openInput()
-    const more: TranscriptSegment = { id: 'more', revision: 0, text: ' listens', tokens: [], final: false }
 
     input.accept({ type: 'update', revision: 9, segments: [words, more] })
 
@@ -108,15 +110,17 @@ describe('speechInput writes', () => {
   })
 
   it('changes nothing for an edit that is stale, conflicts, or comes from a plugin during transcription', () => {
-    const { input, trace } = openInput()
+    const { input, trace } = openInput([words, more])
     const before = visible(input)
 
     expect(input.patch('user', { edits: [{ ...rename.edits[0], segmentId: 'gone' }], evidenceIds: [] }, true)).toEqual({ status: 'rejected', reason: 'stale' })
     expect(input.patch('user', rename, true)).toEqual({ status: 'rejected', reason: 'conflict' })
-    expect(input.patch('plugin', rename)).toEqual({ status: 'rejected', reason: 'denied' })
+    expect(input.patch('plugin', free)).toEqual({ status: 'rejected', reason: 'denied' })
 
     expect(visible(input)).toEqual(before)
     expect(trace).toEqual([])
+    // The same edit applies for the user, so only its plugin origin can cause the refusal.
+    expect(input.patch('user', free, true)).toEqual({ status: 'applied' })
   })
 
   it.each<[string, Partial<typeof alice>]>([
@@ -176,12 +180,15 @@ describe('speechInput writes', () => {
   })
 
   it('refuses every write after the seal', () => {
-    const { input, trace } = openInput()
+    // The same edit applies before the seal, so only the seal can refuse it.
+    expect(openInput([words, more]).input.patch('user', free, true)).toEqual({ status: 'applied' })
+
+    const { input, trace } = openInput([words, more])
     input.seal()
     const before = visible(input)
 
     expect(() => input.accept({ type: 'update', revision: 4, segments: [{ ...words, revision: 2, text: 'hair', tokens: [] }] })).toThrow('Speech input is closed')
-    expect(input.patch('user', { edits: [{ ...rename.edits[0], replacement: 'Airi' }], evidenceIds: [] }, true)).toEqual({ status: 'rejected', reason: 'closed' })
+    expect(input.patch('user', free, true)).toEqual({ status: 'rejected', reason: 'closed' })
     expect(input.updateSpeakers(alice)).toEqual({ status: 'rejected', reason: 'closed' })
 
     expect(visible(input)).toEqual(before)
