@@ -297,12 +297,12 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 /**
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads, and
- * the CLIs that the verify test starts as processes.
+ * the CLIs that the verify test starts as processes. `deletions` also runs the test when a guarded file is deleted.
  */
-export const fileGuards: readonly { files: RegExp, test: string }[] = [
+export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
-  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts' },
+  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
 
@@ -443,7 +443,10 @@ export function planVerify(
       ? { kind: 'all', reason: `${rootDependency.path} is in a root dependency` }
       : { kind: 'affected' }
   }
-  const guardTests = fileGuards.filter(guard => present.some(path => guard.files.test(path))).map(guard => guard.test)
+  const deleted = new Set(changed.filter(file => file.status === 'deleted').map(file => file.path))
+  const guardTests = fileGuards
+    .filter(guard => !deleted.has(guard.test) && changed.some(file => (guard.deletions || file.status !== 'deleted') && guard.files.test(file.path)))
+    .map(guard => guard.test)
   const readers = present.filter(path => packageFixture.test(path)).flatMap((path) => {
     const packagePath = packageOf(path, packagePaths)
     return packagePath ? fixtureReaders(path, packageSources(packagePath)) : []
