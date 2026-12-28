@@ -31,7 +31,7 @@ import { startMinecraftSensor } from '../../situation/sensors/minecraft'
 import { notifyObservationFrom } from '../../situation/sensors/notify'
 import { useModsServerChannelStore } from './channel-server'
 import { createContextChannel } from './context-channel'
-import { followModuleRegistrations } from './module-registrations'
+import { followModuleRegistrations, MINECRAFT_STATUS_LANE } from './module-registrations'
 
 /** Messages for a wire event. The wire format has no developer role, so this cast stays at the boundary. */
 function toWireMessages(messages: unknown): WireMessage[] {
@@ -124,6 +124,8 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
   const recordedSparkNotifyReactions = new Set<string>()
 
   const disposeHookFns = ref<Array<() => void>>([])
+  /** The Minecraft status that each source got into the situation. It outlives a stop, so the next start corrects what changed. */
+  const appliedStatuses = new Map<string, object>()
   // Remote stream data belongs to this renderer only. Keeping its visibility
   // outside the synchronized chat store prevents a follower from publishing
   // its local runtime state over the elected authority's snapshot.
@@ -275,6 +277,68 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       return {
         ok: false as const,
       }
+    }
+  }
+
+  /** Folds a context update of the server channel into the situation. Returns no message when the situation rejects it. */
+  function ingestServerContext(event: WebSocketBaseEvent<'context:update', WebSocketEvents['context:update']>): ContextMessage | undefined {
+    const contextMessage: ContextMessage = {
+      ...event.data,
+      // The event metadata names the sender and wins on conflicts. The update's own metadata is kept, because
+      // the situation reads `module` and `capturedAt` from it to recognize and time vision output.
+      metadata: { ...event.data.metadata, ...event.metadata },
+      createdAt: Date.now(),
+    }
+    const ingestAttempt = ingestContextMessageSafely({
+      channel: 'server',
+      contextMessage,
+      sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
+      details: event,
+    })
+    if (!ingestAttempt.ok)
+      return undefined
+
+    if (ingestAttempt.result) {
+      if (event.data.lane === MINECRAFT_STATUS_LANE)
+        appliedStatuses.set(ingestAttempt.result.sourceKey, event)
+      contextObservability.recordLifecycle({
+        phase: 'store-ingested',
+        channel: 'server',
+        sourceKey: ingestAttempt.result.sourceKey,
+        strategy: contextMessage.strategy,
+        lane: contextMessage.lane,
+        contextId: contextMessage.contextId,
+        eventId: contextMessage.id,
+        mutation: ingestAttempt.result.mutation,
+        textPreview: contextMessage.text,
+        sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
+        details: {
+          entryCount: ingestAttempt.result.entryCount,
+          event,
+        },
+      })
+    }
+    return contextMessage
+  }
+
+  function forgetSource(sourceKey: string) {
+    clearContextSource(sourceKey)
+    appliedStatuses.delete(sourceKey)
+  }
+
+  /**
+   * Corrects the statuses in the situation after a time in which only the channel listened. A status that was applied
+   * before stays as it is, because a later update of its source may have replaced it.
+   *
+   * The other windows with a server channel got the statuses too, so nothing is sent to them.
+   */
+  function applyMissedStatuses() {
+    const statuses = new Map([...serverChannelStore.getModuleRegistrations().values()].flatMap(({ key, status }) => status ? [[key, status]] : []))
+    for (const key of [...appliedStatuses.keys()].filter(key => !statuses.has(key)))
+      forgetSource(key)
+    for (const [key, status] of statuses) {
+      if (appliedStatuses.get(key) !== status)
+        ingestServerContext(status)
     }
   }
 
@@ -884,7 +948,7 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       // A module that leaves takes its observations with it. One that only lost an old connection keeps them.
       disposeHookFns.value.push(followModuleRegistrations(serverChannelStore, ({ key, connections }) => {
         if (connections === 0)
-          clearContextSource(key)
+          forgetSource(key)
       }).stop)
 
       disposeHookFns.value.push(serverChannelStore.onContextUpdate((event) => {
@@ -900,40 +964,10 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
           sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
           details: event,
         })
-        const contextMessage: ContextMessage = {
-          ...event.data,
-          // The event metadata names the sender and wins on conflicts. The update's own metadata is kept, because
-          // the situation reads `module` and `capturedAt` from it to recognize and time vision output.
-          metadata: { ...event.data.metadata, ...event.metadata },
-          createdAt: Date.now(),
-        }
-        const ingestAttempt = ingestContextMessageSafely({
-          channel: 'server',
-          contextMessage,
-          sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
-          details: event,
-        })
-        if (!ingestAttempt.ok)
+        const contextMessage = ingestServerContext(event)
+        if (!contextMessage)
           return
 
-        if (ingestAttempt.result) {
-          contextObservability.recordLifecycle({
-            phase: 'store-ingested',
-            channel: 'server',
-            sourceKey: ingestAttempt.result.sourceKey,
-            strategy: contextMessage.strategy,
-            lane: contextMessage.lane,
-            contextId: contextMessage.contextId,
-            eventId: contextMessage.id,
-            mutation: ingestAttempt.result.mutation,
-            textPreview: contextMessage.text,
-            sourceLabel: getMetadataSourceLabel(event.metadata?.source) ?? event.source,
-            details: {
-              entryCount: ingestAttempt.result.entryCount,
-              event,
-            },
-          })
-        }
         void contextChannel?.emitContext(toRaw(contextMessage))
         contextObservability.recordLifecycle({
           phase: 'broadcast-posted',
@@ -948,6 +982,7 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
           details: contextMessage,
         })
       }))
+      applyMissedStatuses()
 
       // Chat events reference images and recordings. A module reads their bytes here. Every stage window that holds
       // the channel answers, and the module keeps the first answer.

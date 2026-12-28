@@ -6,6 +6,10 @@ import { Client, ContextUpdateStrategy, createTextProtocolConnector, parseEvent,
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AiriBridge } from '../../../../../integrations/minecraft/src/airi/airi-bridge'
+import { MinecraftContextService } from '../../../../../integrations/minecraft/src/airi/minecraft-context-service'
+import { StageRegistrations } from '../../../../../integrations/minecraft/src/airi/stage-registrations'
+import { createEventBus } from '../../../../../integrations/minecraft/src/cognitive/event-bus'
 import { setupApp } from '../../../../server-runtime/src'
 import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
@@ -107,7 +111,27 @@ async function createServer(token = '') {
     }
   }
 
-  return { token, link, join }
+  /** The Minecraft integration as its `main.ts` builds it, with an online bot. It addresses its status by itself. */
+  async function joinIntegration(id: string) {
+    const { connector, ...connection } = link()
+    const client = new Client({ name: MINECRAFT, identity: { id, extension: { id: MINECRAFT } }, token, connector: createTextProtocolConnector(connector), autoConnect: false, autoReconnect: false })
+    cleanups.push(() => client.close())
+    const stageRegistrations = new StageRegistrations(client)
+    await client.connect()
+    const airiBridge = new AiriBridge(client, createEventBus())
+    const service = new MinecraftContextService({ airiBridge, stageRegistrations, serverHost: '192.0.2.10', serverPort: 25565 })
+    airiBridge.init()
+    service.init()
+    cleanups.push(() => {
+      service.destroy()
+      airiBridge.destroy()
+    })
+    service.bindBot({ username: 'Airi', bot: { health: 20 } })
+    await settle()
+    return { ...connection, service }
+  }
+
+  return { token, link, join, joinIntegration }
 }
 type Server = Awaited<ReturnType<typeof createServer>>
 
@@ -136,6 +160,7 @@ function restartStore() {
 }
 const healthEvent = (health: 'healthy' | 'unhealthy') => ({ type: `registry:modules:health:${health}`, data: { name: MINECRAFT, identity: { id: 'minecraft-1', extension: { id: MINECRAFT } } } })
 const contextOf = (id: string) => useSituationStore().state.contexts[`${MINECRAFT}:${id}`]?.text
+const topicsOf = (id: string) => useSituationStore().state.events.filter(({ topicKey }) => topicKey === `context:${MINECRAFT}:${id}`).map(({ id, text, atMs }) => ({ id, text, atMs }))
 
 describe('minecraft service on the Stage', () => {
   beforeEach(() => {
@@ -531,15 +556,109 @@ describe('minecraft service on the Stage', () => {
     const minecraft = await server.join('minecraft-1')
     await minecraft.sendStatus('Bot offline')
     await minecraft.sendStatus()
-    const topics = () => useSituationStore().state.events.filter(({ topicKey }) => topicKey === `context:${MINECRAFT}:minecraft-1`)
-    const raised = topics()
+    const raised = topicsOf('minecraft-1')
     expect(raised.map(({ text }) => text)).toEqual([ONLINE])
 
     await vi.advanceTimersByTimeAsync(1000)
     await minecraft.sendStatus()
-    expect(topics().map(({ id, atMs }) => ({ id, atMs }))).toEqual(raised.map(({ id, atMs }) => ({ id, atMs })))
+    expect(topicsOf('minecraft-1')).toEqual(raised)
     expect(contextOf('minecraft-1')).toBe(ONLINE)
     expect(useMinecraftStore().trafficEntries).toEqual([])
+  })
+
+  it.each([
+    ['', 'before the integration'],
+    ['', 'before the status'],
+    ['', 'after the status'],
+    [TOKEN, 'before the integration'],
+    [TOKEN, 'before the status'],
+    [TOKEN, 'after the status'],
+  ])('holds the status that the integration sends once, whenever the bridge starts (token: "%s", %s)', async (token, starts) => {
+    const server = await createServer(token)
+    const statuses: string[] = []
+    cleanups.push(useModsServerChannelStore().onContextUpdate(({ data }) => {
+      statuses.push(data.text.split('\n')[0])
+    }))
+    if (starts === 'before the integration') {
+      await connectStage(server)
+      await startBridge()
+    }
+    const minecraft = await server.joinIntegration('minecraft-1')
+    if (starts === 'before the status') {
+      const connecting = connectStage(server)
+      await startBridge()
+      await connecting
+    }
+    if (starts === 'after the status') {
+      await connectStage(server)
+      expect(statuses).toEqual([ONLINE])
+      await startBridge()
+    }
+    expect(statuses.at(-1)).toBe(ONLINE)
+    expect(contextOf('minecraft-1')).toContain(ONLINE)
+    expect(topicsOf('minecraft-1')).toHaveLength(1)
+
+    minecraft.service.unbindBot()
+    await settle()
+    expect(contextOf('minecraft-1')).toContain('Bot offline')
+    minecraft.drop()
+    await settle()
+    expect(presence()).toBe('absent')
+    expect(contextOf('minecraft-1')).toBeUndefined()
+  })
+
+  it.each([
+    ['leaves', undefined],
+    ['registers again', undefined],
+    ['changes its status', 'Bot offline'],
+    ['does nothing', ONLINE],
+  ])('corrects the status at the next start of the bridge, when the service %s in between', async (change, status) => {
+    const server = await createServer()
+    await connectStage(server)
+    await startBridge()
+    const minecraft = await server.join('minecraft-1')
+    await minecraft.sendStatus()
+    const raised = topicsOf('minecraft-1')
+    await useContextBridgeStore().dispose()
+
+    if (change === 'changes its status')
+      await minecraft.sendStatus('Bot offline')
+    if (change === 'leaves' || change === 'registers again')
+      minecraft.drop()
+    await settle()
+    if (change === 'registers again')
+      await server.join('minecraft-1')
+    const second = await server.join('minecraft-2')
+    await second.sendStatus('Bot online: second')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await startBridge()
+    expect(contextOf('minecraft-1')).toBe(status)
+    expect(contextOf('minecraft-2')).toBe('Bot online: second')
+    if (change === 'does nothing')
+      expect(topicsOf('minecraft-1')).toEqual(raised)
+  })
+
+  it('gives a late bridge no other update, and does not put an older status over one', async () => {
+    const server = await createServer()
+    await connectStage(server)
+    const minecraft = await server.join('minecraft-1')
+    const update = async (text: string, source?: ExtensionModuleIdentity) => {
+      minecraft.client.send({ type: 'context:update', data: { id: text, contextId: text, lane: source ? 'minecraft:status' : 'game', text, strategy: ContextUpdateStrategy.ReplaceSelf }, ...(source && { metadata: { source } }) } as WebSocketEventOptionalSource)
+      await settle()
+    }
+    // A module that names another one as the source of its status speaks for itself only.
+    await server.join('other-1', { name: 'other' })
+    await update('Forged', { id: 'other-1', extension: { id: 'other' } })
+    await update('A creeper is near.')
+    await startBridge()
+    expect(Object.keys(useSituationStore().state.contexts).filter(key => !key.startsWith('system:'))).toEqual([])
+
+    await minecraft.sendStatus()
+    await update('A creeper is near.')
+    await useContextBridgeStore().dispose()
+    await startBridge()
+    expect(contextOf('minecraft-1')).toBe('A creeper is near.')
   })
 
   it('ignores the server after it is disposed, and starts again from the current registry', async () => {

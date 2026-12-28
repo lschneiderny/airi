@@ -1,9 +1,13 @@
-import type { WebSocketEvent, WebSocketEvents } from '@proj-airi/server-sdk'
+import type { WebSocketBaseEvent, WebSocketEvent, WebSocketEvents } from '@proj-airi/server-sdk'
 
 import type { useModsServerChannelStore } from './channel-server'
 
 import { getMetadataSourceLabel } from '../../../utils/event-source'
 
+/** The lane of the status that the Minecraft integration sends to each Stage once, and again only when it changes. */
+export const MINECRAFT_STATUS_LANE = 'minecraft:status'
+
+type ContextUpdateEvent = WebSocketBaseEvent<'context:update', WebSocketEvents['context:update']>
 type RegisteredModule = Pick<WebSocketEvents['registry:modules:sync']['modules'][number], 'name' | 'identity'>
 
 export interface ModuleRegistration extends RegisteredModule {
@@ -13,6 +17,8 @@ export interface ModuleRegistration extends RegisteredModule {
   connections: number
   /** False from an unhealthy event until a healthy one, a new registration or a change of `connections`. */
   healthy: boolean
+  /** The last `minecraft:status` that the module sent. It ends with the registration. Other updates are not kept. */
+  status?: ContextUpdateEvent
 }
 
 /** The source key of a module that the server names in its registry, an announcement, a withdrawal or a health event. */
@@ -70,6 +76,9 @@ export class ModuleRegistry {
       case 'registry:modules:health:unhealthy':
         this.setHealthy(event.data, false)
         break
+      case 'context:update':
+        this.keepStatus(event)
+        break
     }
   }
 
@@ -100,7 +109,7 @@ export class ModuleRegistry {
       const connections = others.length + 1
       const known = previous.get(key)
       // A snapshot has no health. The same number of connections is the same registration, which keeps its health.
-      this.set(module, connections, known?.connections === connections ? known.healthy : true)
+      this.set(module, connections, known?.connections === connections ? known.healthy : true, known?.status)
     }
   }
 
@@ -108,10 +117,10 @@ export class ModuleRegistry {
     return this.registrations.get(key)?.connections ?? 0
   }
 
-  private set({ name, identity }: RegisteredModule, connections: number, healthy = true) {
+  private set({ name, identity }: RegisteredModule, connections: number, healthy = true, status = this.registrations.get(registrationKey({ name, identity }))?.status) {
     const key = registrationKey({ name, identity })
     if (connections > 0)
-      this.registrations.set(key, { key: moduleKey({ name, identity }), name, identity, connections, healthy })
+      this.registrations.set(key, { key: moduleKey({ name, identity }), name, identity, connections, healthy, status })
     else
       this.registrations.delete(key)
   }
@@ -121,6 +130,19 @@ export class ModuleRegistry {
     // A health event names no connection. With two, the silent one is the old connection of a module that reconnected.
     if (known && (healthy || known.connections === 1))
       this.set(known, known.connections, healthy)
+  }
+
+  /** A client can claim any `metadata.source`. The server names the modules of the sender, so the source must be one of them. */
+  private keepStatus(event: ContextUpdateEvent) {
+    const { source, sender } = event.metadata ?? {}
+    if (!source || event.data.lane !== MINECRAFT_STATUS_LANE)
+      return
+
+    for (const name of sender?.modules ?? []) {
+      const known = this.registrations.get(registrationKey({ name, identity: source }))
+      if (known)
+        this.set(known, known.connections, known.healthy, event)
+    }
   }
 }
 
