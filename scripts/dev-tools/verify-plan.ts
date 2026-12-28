@@ -303,7 +303,7 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * the Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
  * configs that decide what it holds, and the packaging config that checks it. Four more are not read from disk by a
  * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, the Minecraft sandbox
- * worker, which its own test and the planner's test start by its path, the server runtime, which the status replay
+ * worker, which its own test, the planner's test and the teardown test start by its path, the server runtime, which the status replay
  * test of the Minecraft integration and the Minecraft service test of stage-ui load, although neither package depends on
  * it, and the status sender of that integration, which the same stage-ui test loads. `deletions` also runs the test when a guarded file is deleted.
  */
@@ -318,6 +318,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts', deletions: true },
+  { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/brain-teardown.test.ts', deletions: true },
   { files: /^packages\/server-runtime\/src\/(?!.*\.test\.ts$).+\.ts$/, test: 'integrations/minecraft/src/airi/status-replay.test.ts', deletions: true },
   { files: /^packages\/server-runtime\/src\/(?!.*\.test\.ts$).+\.ts$/, test: 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/(?:airi\/(?:airi-bridge|minecraft-context-service|stage-registrations)|cognitive\/event-bus)\.ts$/, test: 'packages/stage-ui/src/stores/modules/gaming-minecraft.test.ts', deletions: true },
