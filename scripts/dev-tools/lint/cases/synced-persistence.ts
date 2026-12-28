@@ -33,6 +33,7 @@ export const syncedPersistence = {
       store('const oneWay = { listenToChanges: false }\nconst theme = useDeviceSetting(\'theme\', \'\', { ...oneWay, listenToChanges: true })\nreturn { theme }'),
       // Aliases.
       'import { useProfileSetting as setting } from \'@proj-airi/stage-shared/storage\'\nimport * as pinia from \'pinia\'\nexport const useThemeStore = pinia.defineStore(\'theme\', () => ({ theme: setting(\'theme\', \'\') }), { synced: {} })',
+      `import * as pinia from 'pinia'\nconst p = pinia\n${store(`${listening}\nreturn { theme }`).replace('defineStore(', 'p.defineStore(')}`,
       store(`${listening}\nconst shown = theme\nconst api = { shown }\nreturn { ...api, count: ref(0) }`),
       store('let theme\ntheme = useProfileSetting(\'theme\', \'\')\nreturn { theme }'),
       store(`${listening}\nif (theme.value)\n  return { theme }\nreturn { theme: ref('') }`),
@@ -90,8 +91,19 @@ export const syncedPersistence = {
       store('const none = null\nfunction stop() {\n  window.onstorage = none\n  globalThis.onstorage = undefined\n}\nreturn { stop }'),
       // Unrelated calls.
       store('const theme = useProfileSetting(\'theme\')\nreturn { theme }').replace(', useProfileSetting }', ' }').replace('export', 'function useProfileSetting(key) { return key }\nexport'),
+      `import { useProfileSetting } from './preview-settings'\n${store(`${listening}\nreturn { theme }`).replace(', useProfileSetting }', ' }')}`,
+      `import * as local from './pinia'\nconst p = local\n${store(`${listening}\nreturn { theme }`).replace('defineStore(', 'p.defineStore(')}`,
       store('document.addEventListener(\'visibilitychange\', reload)\nbus.addEventListener(\'storage\', reload)\nuseEventListener(bus, \'storage\', reload)\nreturn {}'),
       `window.addEventListener('storage', reload)\n${store('return { theme: ref(\'\') }')}`,
     ],
+  },
+  'replicated state inside stage-shared, which imports its settings by path': {
+    path: 'packages/stage-shared/src/stores/theme.ts',
+    rule: 'airi/synced-persistence',
+    rejected: [
+      ...['../storage', '../storage/settings-runtime'].map(source => store(`${listening}\nreturn { theme }`).replace('@proj-airi/stage-shared/storage', source)),
+      `import { useVersionedLocalStorage } from '../composables'\n${store('return { theme: useVersionedLocalStorage(\'theme\', \'\') }')}`,
+    ],
+    accepted: ['./storage', '../storage-preview'].map(source => store(`${listening}\nreturn { theme }`).replace('@proj-airi/stage-shared/storage', source)),
   },
 }

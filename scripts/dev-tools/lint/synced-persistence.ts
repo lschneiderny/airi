@@ -1,5 +1,7 @@
 import type { Rule, Scope } from 'eslint'
 
+import { dirname, resolve } from 'node:path'
+
 type Node = Parameters<Rule.RuleContext['sourceCode']['getAncestors']>[0]
 type ObjectExpression = Extract<Node, { type: 'ObjectExpression' }>
 type Property = Extract<ObjectExpression['properties'][number], { type: 'Property' }>
@@ -11,26 +13,37 @@ interface PersistentComposable {
   listen: 'listenToChanges' | 'listenToStorageChanges'
 }
 
-/** Composables of `@proj-airi/stage-shared`, whose names are unique in the repository. */
-const settings = new Map<string, PersistentComposable>([
-  ['useProfileSetting', { options: 2, listen: 'listenToChanges' }],
-  ['useDeviceSetting', { options: 2, listen: 'listenToChanges' }],
-  ['useModelScopedSetting', { options: 3, listen: 'listenToChanges' }],
-  ['useVersionedProfileSetting', { options: 2, listen: 'listenToChanges' }],
-  ['useVersionedDeviceSetting', { options: 2, listen: 'listenToChanges' }],
-  ['useProfileCharactersRef', { options: 0, listen: 'listenToChanges' }],
-  ['useLocalStorageManualReset', { options: 2, listen: 'listenToStorageChanges' }],
-  ['useModelScopedLocalStorage', { options: 3, listen: 'listenToStorageChanges' }],
-  ['useModelScopedLocalStorageManualReset', { options: 3, listen: 'listenToStorageChanges' }],
-  ['useVersionedLocalStorage', { options: 2, listen: 'listenToStorageChanges' }],
-  ['useVersionedLocalStorageManualReset', { options: 2, listen: 'listenToStorageChanges' }],
+/** The composables that follow storage changes, by the module that exports them. */
+const persistentComposables = new Map<unknown, Map<string, PersistentComposable>>([
+  ['@proj-airi/stage-shared/storage', new Map([
+    ['useProfileSetting', { options: 2, listen: 'listenToChanges' }],
+    ['useDeviceSetting', { options: 2, listen: 'listenToChanges' }],
+    ['useModelScopedSetting', { options: 3, listen: 'listenToChanges' }],
+    ['useVersionedProfileSetting', { options: 2, listen: 'listenToChanges' }],
+    ['useVersionedDeviceSetting', { options: 2, listen: 'listenToChanges' }],
+    ['useProfileCharactersRef', { options: 0, listen: 'listenToChanges' }],
+  ])],
+  ['@proj-airi/stage-shared/composables', new Map([
+    ['useLocalStorageManualReset', { options: 2, listen: 'listenToStorageChanges' }],
+    ['useModelScopedLocalStorage', { options: 3, listen: 'listenToStorageChanges' }],
+    ['useModelScopedLocalStorageManualReset', { options: 3, listen: 'listenToStorageChanges' }],
+    ['useVersionedLocalStorage', { options: 2, listen: 'listenToStorageChanges' }],
+    ['useVersionedLocalStorageManualReset', { options: 2, listen: 'listenToStorageChanges' }],
+  ])],
+  ['@vueuse/core', new Map([
+    ['useLocalStorage', { options: 2, listen: 'listenToStorageChanges' }],
+    ['useStorage', { options: 3, listen: 'listenToStorageChanges' }],
+    ['useStorageAsync', { options: 3, listen: 'listenToStorageChanges' }],
+  ])],
 ])
 
-const vueUseStorage = new Map<string, PersistentComposable>([
-  ['useLocalStorage', { options: 2, listen: 'listenToStorageChanges' }],
-  ['useStorage', { options: 3, listen: 'listenToStorageChanges' }],
-  ['useStorageAsync', { options: 3, listen: 'listenToStorageChanges' }],
-])
+/** The package path of a relative import that leads into the storage or composables of `stage-shared`. */
+function moduleOf(source: unknown, filename: string): unknown {
+  if (typeof source !== 'string' || !source.startsWith('.'))
+    return source
+  const [, module] = /\/packages\/stage-shared\/src\/(storage|composables)(?:\/|$)/.exec(resolve(dirname(filename), source)) ?? []
+  return module ? `@proj-airi/stage-shared/${module}` : source
+}
 
 /** Vue functions that return the given ref, or a proxy of it. Pinia replicates the result; it does not replicate a `computed`. */
 const refWrappers = new Set(['ref', 'shallowRef', 'readonly', 'shallowReadonly', 'toRef', 'toRaw', 'markRaw'])
@@ -205,7 +218,7 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
   /** The module and exported name behind a callee, under any import name. */
   function importOf(callee: Node): { source: unknown, name: string | undefined } | undefined {
     const target = follow(callee)
-    const local = target.type === 'MemberExpression' ? unwrap(target.object) : target
+    const local = target.type === 'MemberExpression' ? follow(target.object) : target
     const definition = local.type === 'Identifier' ? variableOf(local)?.defs[0] : undefined
     if (definition?.type !== 'ImportBinding')
       return undefined
@@ -296,7 +309,7 @@ export const syncedPersistence: Rule.RuleModule = {
       if (value.type !== 'CallExpression' || value.arguments.some(argument => argument.type === 'SpreadElement'))
         return undefined
       const { source, name = '' } = importOf(value.callee) ?? {}
-      const persistent = settings.get(name) ?? (source === '@vueuse/core' ? vueUseStorage.get(name) : undefined)
+      const persistent = persistentComposables.get(moduleOf(source, context.filename))?.get(name)
       if (persistent)
         return isOn(value.arguments[persistent.options], persistent.listen) ? { composable: name, option: persistent.listen } : undefined
       if (source !== 'vue' || value.arguments.length !== 1)
