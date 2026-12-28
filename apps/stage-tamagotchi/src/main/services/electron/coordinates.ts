@@ -499,6 +499,11 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
   return entry ? { x: entry.x, y: entry.y, width: entry.width, height: entry.height } : null
 }
 
+/** Whether the app places this window through KWin: KWin runs a native Wayland session with a ready bridge. */
+export function placesThroughKWin(window: object): boolean {
+  return linux?.kwinRoute(window) ?? false
+}
+
 /**
  * Where the compositor cursor puts the point of a window that a gesture moves, in whole pixels.
  *
@@ -510,7 +515,7 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
  * through KWin: use the renderer's own values.
  */
 export function readHeldPoint(window: object, grip: Point): Point | null | undefined {
-  if (!linux?.kwinRoute(window))
+  if (!placesThroughKWin(window))
     return undefined
   const cursor = readCursor()
   // The compositor cursor and the grip can hold fractions.
