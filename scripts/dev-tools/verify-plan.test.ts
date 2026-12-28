@@ -94,6 +94,13 @@ describe('planVerify', () => {
     expect(plan.typecheck.kind).toBe('none')
   })
 
+  it('runs the project boundary test when the ESLint config or a local rule changes, which no import links to it', () => {
+    const boundaries = 'scripts/dev-tools/lint/project-boundaries.test.ts'
+    expect(planVerify([file('eslint.config.ts')], packages).testFiles).toEqual(['eslint.config.ts', boundaries])
+    expect(planVerify([file('scripts/dev-tools/lint/single-feature-switch.ts')], packages).testFiles).toContain(boundaries)
+    expect(planVerify([file('scripts/dev-tools/verify-plan.ts')], packages).testFiles).not.toContain(boundaries)
+  })
+
   it('runs tests related to changed JSON and YAML data, but not to manifests', () => {
     const plan = planVerify([
       file('packages/stage-ui/src/fixtures/bands.json'),

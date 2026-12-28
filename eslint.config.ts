@@ -4,6 +4,101 @@ import slop from 'eslint-plugin-slop'
 import { defineConfig } from '@moeru/eslint-config'
 
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
+import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
+
+// ESLint caches results per plugin version, so change the version with a rule.
+const airiPlugin = {
+  meta: { name: 'airi', version: '3' },
+  rules: { 'no-dynamic-i18n-key': noDynamicI18nKey, 'single-feature-switch': singleFeatureSwitch },
+}
+
+/** `no-restricted-imports` does not see `import()`, so a boundary that a run-time import can cross adds this selector. */
+function restrictDynamicImport({ regex, message }: { regex: string, message: string }) {
+  const pattern = `/${regex.replaceAll('/', '\\/')}/`
+  return { message, selector: `ImportExpression[source.value=${pattern}], ImportExpression > TemplateLiteral.source > TemplateElement[value.raw=${pattern}]` }
+}
+
+// The preset bans these. A rule entry replaces the earlier one, so a block that sets either rule repeats them.
+const presetRestrictedGlobals = ['global', 'self'].map(name => ({ name, message: 'Use `globalThis` instead.' }))
+const presetRestrictedProperties = [
+  { property: '__proto__', message: 'Use `Object.getPrototypeOf` or `Object.setPrototypeOf` instead.' },
+  ...['__defineGetter__', '__defineSetter__'].map(property => ({ property, message: 'Use `Object.defineProperty` instead.' })),
+  ...['__lookupGetter__', '__lookupSetter__'].map(property => ({ property, message: 'Use `Object.getOwnPropertyDescriptor` instead.' })),
+]
+
+const mmdRestrictedPatterns = [{
+  regex: '(^|/)stage-ui-live2d(/|$)',
+  message: 'Keep shared motion math in a renderer-neutral motion driver.',
+}]
+
+const performanceLayersMessage = 'MMDBody owns the performer layers for the scene and headless runner.'
+
+const mainRestrictedProperties = [...presetRestrictedProperties, {
+  object: 'ipcMain',
+  property: 'on',
+  message: 'Register the operation through the shared Eventa context.',
+}, {
+  property: 'setMaxListeners',
+  message: 'Share the window context and dispose listeners on close.',
+}, {
+  property: 'percentCPUUsage',
+  message: 'Other callers share the interval. Measure the change in cumulativeCPUUsage.',
+}]
+
+const labImportRestriction = {
+  regex: '(^|/)lab-tools(/|$)',
+  message: 'Research may import QA. Export shared QA helpers from qa-tools.',
+}
+
+const qaSourceRestriction = {
+  regex: '^(?:(?:\\.\\.?/)*\\.\\./(?:packages/)?qa-tools(?:/|$)|@proj-airi/qa-tools/(?:src|dist)(?:/|$))',
+  message: 'Use a qa-tools package export.',
+}
+
+const expressionTransportRestriction = {
+  regex: '(?:-(?:diagnostics|transport)$|^@moeru/eventa(?:/|$))',
+  message: 'Expose diagnostic transports through their own package subpath.',
+}
+
+const electronMainRestriction = {
+  regex: '^(?:electron(?:/main)?|@moeru/eventa/adapters/electron/main|@proj-airi/[^/]+/main(?:/.*)?|(?:\\.\\.?/)+main(?:[-/].*)?)$',
+  message: 'Keep main process code behind the electron-vueuse main entry.',
+}
+
+const ozoneImportRestriction = {
+  // Matches any specifier that names the ozone module: sibling (`./ozone`), relative from any depth
+  // (`../../app/ozone`), and alias (`@/main/app/ozone`), with or without `.ts`.
+  // `ozone.ts` is the only module with that name under apps/stage-tamagotchi/src.
+  regex: '(^|/)ozone(\\.ts)?$',
+  message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
+}
+
+/** The modules that resolve Wayland once, and their tests. */
+const waylandOwners = [
+  'apps/stage-tamagotchi/src/main/app/ozone.ts',
+  'apps/stage-tamagotchi/src/main/app/ozone.test.ts',
+  'apps/stage-tamagotchi/src/main/index.ts',
+  'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.ts',
+  'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.test.ts',
+]
+
+const eager3dImportPaths = ['@proj-airi/stage-ui-mmd', '@proj-airi/stage-ui-three'].map(name => ({
+  name,
+  allowTypeImports: true,
+  message: 'The package root loads the 3D scene. Import a three-free subpath, or load the scene with defineAsyncComponent.',
+}))
+
+// Regular expressions, because gitignore-style groups cannot re-include a subpath of an excluded directory.
+const eager3dImportPatterns = [{
+  regex: '^(?:three|@moeru/three-mmd|@pixiv/three-vrm|@tresjs/)',
+  allowTypeImports: true,
+  message: 'This library belongs to the 3D renderers. Load the code that needs it with a dynamic import().',
+}, {
+  // The allowed subpaths are the three-free stores, constants, and helpers.
+  regex: '^@proj-airi/stage-ui-(?:mmd|three)/(?!stores(?:/|$)|constants/|assets/|composables/mmd/overlay-flags$|composables/hit-test$)',
+  allowTypeImports: true,
+  message: 'This module loads three on the eager Live2D path. Load it with a dynamic import() instead.',
+}]
 
 const sharedRestrictedSyntax = [
   {
@@ -44,6 +139,10 @@ const apiRestrictedSyntax = [
 ]
 
 const sharedRestrictedImportPaths = [
+  ...['@proj-airi/stage-pages', '@proj-airi/stage-layouts'].map(name => ({
+    name,
+    message: 'This entry point only warns. Import an exported subpath.',
+  })),
   {
     name: '@better-fetch/fetch',
     message: 'Use `ofetch` for HTTP requests. In a better-auth client plugin, type it with `BetterAuthClientPlugin` from `better-auth/client`.',
@@ -66,9 +165,47 @@ const sharedRestrictedImportPaths = [
   },
 ]
 
+const storageRestrictedImports = [
+  ...sharedRestrictedImportPaths,
+  {
+    name: '@vueuse/core',
+    importNames: ['useLocalStorage'],
+    message: 'Use `useProfileSetting` or `useDeviceSetting` from `@proj-airi/stage-shared/storage` instead of `useLocalStorage`.',
+  },
+  {
+    name: '@proj-airi/stage-shared/composables',
+    importNames: [
+      'useLocalStorageManualReset',
+      'useModelScopedLocalStorage',
+      'useModelScopedLocalStorageManualReset',
+      'useVersionedLocalStorage',
+      'useVersionedLocalStorageManualReset',
+    ],
+    message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`, `useVersionedProfileSetting`, `useVersionedDeviceSetting`) instead.',
+  },
+]
+
+const mainRestrictedImports = [...storageRestrictedImports, {
+  name: '@moeru/eventa/adapters/electron/main',
+  importNames: ['createContext'],
+  allowTypeImports: true,
+  message: 'Use createWindowContext or createAppContext from libs/electron/window-context.',
+}]
+
+const linuxDesktop = 'apps/stage-tamagotchi/src/main/services/linux-desktop'
+const electronImport = { name: 'electron', message: 'Only the bridge entry point loads Electron. Backends run in Node.' }
+const dbusImport = { name: 'dbus-native', message: 'Use the shared bus in dbus/transport.' }
+
+const minecraftHook = ':matches(Property, MethodDefinition)[key.name=/^(created|loadPlugin|spawned|beforeCleanup)$/] > :function.value'
+
 const honoJsonRestriction = {
   message: 'Use `ok`, `created`, `noContent`, `list`, or `paginated` from \'@proj-airi/backend-shared/http\'. See server/docs/ai/adr/2026-10-19-http-response-conventions.md for the exceptions.',
   selector: 'CallExpression[callee.type=\'MemberExpression\'][callee.object.type=\'Identifier\'][callee.object.name=/^(c|context)$/][callee.property.name=\'json\']',
+}
+
+const localStorageGlobal = {
+  name: 'localStorage',
+  message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`) instead of direct `localStorage`.',
 }
 
 const localStorageRestriction = {
@@ -155,13 +292,27 @@ export default defineConfig({
     'slop/prefer-jsdoc': 'off',
   },
 }, {
+  name: 'airi/qa-test-coverage',
+  files: ['packages/qa-tools/src/**/*.test.ts'],
+  rules: {
+    'test/no-disabled-tests': 'error',
+    'test/expect-expect': 'error',
+  },
+}, {
+  name: 'airi/mmd-dependencies',
+  files: ['packages/stage-ui-mmd/**/*.{ts,vue}'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: mmdRestrictedPatterns,
+    }],
+  },
+}, {
   // `x18n check` finds a key missing from `en` only when the call names it in full.
   // eslint-suppressions.json holds the call sites that predate the rule.
   name: 'airi/i18n-keys',
   files: ['**/*.{ts,tsx,mts,cts,vue}'],
   ignores: ['**/*.{test,spec}.{ts,tsx,mts,cts}'],
-  // ESLint caches results per plugin version, so change the version with the rule.
-  plugins: { airi: { meta: { name: 'airi', version: '2' }, rules: { 'no-dynamic-i18n-key': noDynamicI18nKey } } },
+  plugins: { airi: airiPlugin },
   rules: {
     'airi/no-dynamic-i18n-key': 'error',
   },
@@ -220,7 +371,7 @@ export default defineConfig({
         group: ['@vueuse/*', '@proj-airi/stage-ui*', '@proj-airi/stage-shared/stores/*'],
         message: 'The character mind imports only the pure rules of @proj-airi/stage-shared/expression-performance and /situation.',
       }, {
-        // The idle schedule, the errand pacing, and the cursor episode draw are pure (airi/idle-schedule-pure), and the
+        // The idle schedule, the errand pacing, and the cursor episode draw are pure (airi/deterministic-motion), and the
         // emotion recipe table is data the mind's gesture policy reads; the rest of Natural is the performer.
         regex: '^@proj-airi/motion-driver-natural/(?!idle-schedule$|idle-errands$|idle-activities$|cursor-notice$|cue-gestures$|emotions$)',
         message: 'The character mind imports only the pure rules: /idle-schedule, /idle-errands, /cursor-notice, and the /emotions recipe table, and types from /idle-activities and /cue-gestures.',
@@ -248,17 +399,17 @@ export default defineConfig({
     }))],
   },
 }, {
-  // The idle schedule, the errand pacing, the cursor episode draw, and the emotion recipe table are pure rules that the
-  // character mind composes: time and random draws come in as arguments, as in the mind's core.
-  name: 'airi/idle-schedule-pure',
-  files: ['packages/motion-driver-natural/src/idle-schedule.ts', 'packages/motion-driver-natural/src/idle-errands.ts', 'packages/motion-driver-natural/src/cursor-notice.ts', 'packages/motion-driver-natural/src/emotions.ts'],
+  name: 'airi/deterministic-motion',
+  files: ['packages/motion-driver-{natural,humanoid}/src/**/*.ts', 'packages/stage-ui-live2d/src/composables/live2d/natural-motion/**/*.ts'],
+  // The NaturalMotion constructor draws the initial seed when its caller supplies none.
+  ignores: ['**/*.test.ts', 'packages/motion-driver-natural/src/natural-motion.ts'],
   rules: {
-    'no-restricted-properties': ['error', ...[['Math', 'random'], ['Date', 'now'], ['performance', 'now']].map(([object, property]) => ({
+    'no-restricted-properties': ['error', ...presetRestrictedProperties, ...[['Math', 'random'], ['Date', 'now'], ['performance', 'now']].map(([object, property]) => ({
       object,
       property,
       message: 'The pure rules take time and random draws as arguments.',
     }))],
-    'no-restricted-globals': ['error', ...['setTimeout', 'setInterval', 'setImmediate', 'requestAnimationFrame', 'queueMicrotask'].map(name => ({
+    'no-restricted-globals': ['error', ...presetRestrictedGlobals, ...['setTimeout', 'setInterval', 'setImmediate', 'requestAnimationFrame', 'queueMicrotask'].map(name => ({
       name,
       message: 'The pure rules run no timers.',
     }))],
@@ -274,22 +425,8 @@ export default defineConfig({
   ignores: ['**/*.test.ts', '**/pages/devtools/**'],
   rules: {
     'ts/no-restricted-imports': ['error', {
-      paths: ['@proj-airi/stage-ui-mmd', '@proj-airi/stage-ui-three'].map(name => ({
-        name,
-        allowTypeImports: true,
-        message: 'The package root loads the 3D scene. Import a three-free subpath, or load the scene with defineAsyncComponent.',
-      })),
-      // Regular expressions, because gitignore-style groups cannot re-include a subpath of an excluded directory.
-      patterns: [{
-        regex: '^(?:three|@moeru/three-mmd|@pixiv/three-vrm|@tresjs/)',
-        allowTypeImports: true,
-        message: 'This library belongs to the 3D renderers. Load the code that needs it with a dynamic import().',
-      }, {
-        // The allowed subpaths are the three-free stores, constants, and helpers.
-        regex: '^@proj-airi/stage-ui-(?:mmd|three)/(?!stores(?:/|$)|constants/|assets/|composables/mmd/overlay-flags$|composables/hit-test$)',
-        allowTypeImports: true,
-        message: 'This module loads three on the eager Live2D path. Load it with a dynamic import() instead.',
-      }],
+      paths: eager3dImportPaths,
+      patterns: eager3dImportPatterns,
     }],
   },
 }, {
@@ -315,6 +452,15 @@ export default defineConfig({
   ignores: ['**/*.test.ts'],
   rules: {
     'no-restricted-syntax': ['error', ...apiRestrictedSyntax, honoJsonRestriction],
+  },
+}, {
+  name: 'airi/visual-baseline',
+  files: ['packages/stage-ui/**/*.visual.browser.test.ts'],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, {
+      selector: 'CallExpression[callee.property.name="toMatchScreenshot"] > ObjectExpression > Property[key.name=/^comparator(Name|Options)$/]',
+      message: 'Set screenshot tolerance in the package Vitest configuration.',
+    }],
   },
 }, {
   // All persisted settings and structured data in client stages must use `@proj-airi/stage-shared/storage`
@@ -345,30 +491,9 @@ export default defineConfig({
     'apps/stage-tamagotchi/src/renderer/modules/i18n.ts',
   ],
   rules: {
-    'no-restricted-globals': ['error', {
-      name: 'localStorage',
-      message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`) instead of direct `localStorage`.',
-    }],
+    'no-restricted-globals': ['error', localStorageGlobal],
     'no-restricted-imports': ['error', {
-      paths: [
-        ...sharedRestrictedImportPaths,
-        {
-          name: '@vueuse/core',
-          importNames: ['useLocalStorage'],
-          message: 'Use `useProfileSetting` or `useDeviceSetting` from `@proj-airi/stage-shared/storage` instead of `useLocalStorage`.',
-        },
-        {
-          name: '@proj-airi/stage-shared/composables',
-          importNames: [
-            'useLocalStorageManualReset',
-            'useModelScopedLocalStorage',
-            'useModelScopedLocalStorageManualReset',
-            'useVersionedLocalStorage',
-            'useVersionedLocalStorageManualReset',
-          ],
-          message: 'Use `@proj-airi/stage-shared/storage` (`useProfileSetting`, `useDeviceSetting`, `useModelScopedSetting`, `useVersionedProfileSetting`, `useVersionedDeviceSetting`) instead.',
-        },
-      ],
+      paths: storageRestrictedImports,
     }],
     'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction],
   },
@@ -387,27 +512,189 @@ export default defineConfig({
     }],
   },
 }, {
-  // Wayland detection has one owner: the host capability service resolves it once and publishes the snapshot.
-  name: 'airi/host-capabilities',
-  files: ['apps/stage-tamagotchi/src/**/*.{ts,vue}'],
-  ignores: [
-    'apps/stage-tamagotchi/src/main/app/ozone.ts',
-    'apps/stage-tamagotchi/src/main/app/ozone.test.ts',
-    'apps/stage-tamagotchi/src/main/index.ts',
-    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.ts',
-    'apps/stage-tamagotchi/src/main/services/electron/host-capabilities.test.ts',
-  ],
+  name: 'airi/headless-live2d-motion',
+  files: ['packages/stage-ui-live2d/src/composables/live2d/natural-motion/**/*.ts'],
+  ignores: ['**/*.test.ts'],
   rules: {
     'ts/no-restricted-imports': ['error', {
       patterns: [{
-        // Matches any specifier that names the ozone module: sibling (`./ozone`), relative from any depth
-        // (`../../app/ozone`), and alias (`@/main/app/ozone`), with or without `.ts`.
-        // `ozone.ts` is the only module with that name under apps/stage-tamagotchi/src.
-        regex: '(^|/)ozone(\\.ts)?$',
-        message: 'Do not detect Wayland per call site. Read the host capability snapshot from the host capability service (main/services/electron/host-capabilities.ts) instead.',
+        group: ['pixi.js', 'pixi.js/*', '@pixi/*', '*.vue'],
+        message: 'Natural motion also runs in Node without the scene or the Vue loader.',
       }],
     }],
+    'no-restricted-globals': ['error', ...presetRestrictedGlobals, localStorageGlobal, 'window', 'setTimeout', 'setInterval', 'setImmediate', 'requestAnimationFrame', 'queueMicrotask'],
+  },
+}, {
+  name: 'airi/mmd-frame-writes',
+  files: ['packages/stage-ui-mmd/src/**/*.{ts,vue}'],
+  ignores: ['**/*.{test,spec,story}.ts', '**/composables/mmd/frame-pipeline.ts', '**/stores/{performance-settings,natural-settings,clip-metadata}.ts'],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, {
+      selector: 'AssignmentExpression[left.object.property.name="morphTargetInfluences"], UpdateExpression[argument.object.property.name="morphTargetInfluences"]',
+      message: 'Write a morph channel through the morph runtime. The frame pipeline restores the mixer values.',
+    }, {
+      selector: 'MemberExpression[object.property.name="physics"][property.name="bodies"], MemberExpression[object.name="physics"][property.name="bodies"]',
+      message: 'Read pose data from the frame pipeline. Ammo bodies are private to the physics service.',
+    }, {
+      // The import rule below sees static imports. These are the two ways to take the factory from an `import()`.
+      selector: 'MemberExpression[property.name="createPerformanceLayers"], ObjectPattern > Property[key.name="createPerformanceLayers"]',
+      message: performanceLayersMessage,
+    }, ...mmdRestrictedPatterns.map(restrictDynamicImport)],
+  },
+}, {
+  name: 'airi/mmd-performance-owner',
+  files: ['packages/stage-ui-mmd/src/**/*.{ts,vue}'],
+  ignores: ['**/*.test.ts', '**/composables/mmd/body/index.ts'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: mmdRestrictedPatterns,
+      paths: [{
+        name: '@proj-airi/motion-driver-humanoid/performance',
+        importNames: ['createPerformanceLayers'],
+        message: performanceLayersMessage,
+      }],
+    }],
+  },
+}, {
+  name: 'airi/transient-model-state',
+  files: ['packages/stage-ui-spine/src/stores/spine.ts', 'packages/stage-ui-three/src/components/Model/VRMModel.vue'],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, {
+      // An allowed constructor, not a list of forbidden ones, so an import alias of a storage helper is caught too.
+      selector: 'VariableDeclarator[id.name="isModelLoaded"]:not([init.callee.name=/^(ref|shallowRef)$/])',
+      message: 'Create isModelLoaded with ref. The live model flag stays in memory.',
+    }, {
+      selector: 'VariableDeclarator[id.name="vrmEmote"]:not([init.callee.name="shallowRef"])',
+      message: 'Create vrmEmote with shallowRef, which retains the nested emote refs.',
+    }, {
+      selector: 'ImportSpecifier[local.name="ref"][imported.name!="ref"], ImportSpecifier[local.name="shallowRef"][imported.name!="shallowRef"]',
+      message: 'Keep the names ref and shallowRef for the Vue functions. The checks of this file read them.',
+    }],
+  },
+}, {
+  name: 'airi/expression-deciders',
+  files: ['packages/stage-shared/src/expression-performance/index.ts'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: [expressionTransportRestriction],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, restrictDynamicImport(expressionTransportRestriction)],
+  },
+}, {
+  name: 'airi/qa-dependencies',
+  files: ['packages/qa-tools/**/*.{ts,vue}'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: [labImportRestriction],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, restrictDynamicImport(labImportRestriction)],
+  },
+}, {
+  name: 'airi/lab-public-imports',
+  files: ['packages/lab-tools/src/**/*.ts'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: [qaSourceRestriction],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, restrictDynamicImport(qaSourceRestriction)],
+  },
+}, {
+  name: 'airi/renderer-entry',
+  files: ['packages/electron-vueuse/src/**/*.ts'],
+  ignores: ['**/main/**', '**/*.test.ts'],
+  rules: {
+    'ts/no-restricted-imports': ['error', {
+      patterns: [{ ...electronMainRestriction, allowTypeImports: true }],
+    }],
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, restrictDynamicImport(electronMainRestriction)],
+  },
+}, {
+  name: 'airi/minecraft-actions',
+  files: ['integrations/minecraft/src/**/*.ts'],
+  ignores: ['**/*.test.ts'],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, {
+      // A use of the object, not its name: an object key, a type member, or a read of either is ordinary data.
+      selector: [
+        'Identifier[name="actionAgent"]:not(:matches(Property, PropertyDefinition, MethodDefinition, TSPropertySignature, TSMethodSignature) > .key, MemberExpression > .property)',
+        'CallExpression > MemberExpression.callee > MemberExpression.object[property.name="actionAgent"]',
+      ].join(', '),
+      message: 'Register actions with ActionRegistry.',
+    }, {
+      // An await in a callback that the hook registers runs after the hook, so only the hook's own awaits count.
+      selector: `${minecraftHook} AwaitExpression:not(${minecraftHook} :function AwaitExpression) > CallExpression[callee.object.name="mineflayer"][callee.property.name="loadPlugin"]`,
+      message: 'Awaiting plugin registration inside the serialized lifecycle deadlocks the queue.',
+    }],
+  },
+}, {
+  name: 'airi/window-features',
+  files: ['apps/stage-tamagotchi/src/**/*.{ts,vue}'],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/single-feature-switch': 'error',
+  },
+}, {
+  name: 'airi/window-features/owner',
+  files: ['apps/stage-tamagotchi/src/main/index.ts'],
+  rules: {
+    'airi/single-feature-switch': ['error', { owner: true }],
+  },
+}, {
+  name: 'airi/window-context',
+  files: ['apps/stage-tamagotchi/src/main/**/*.ts'],
+  ignores: ['**/*.test.ts', '**/libs/electron/window-context.ts'],
+  rules: {
+    'no-restricted-imports': ['error', {
+      paths: mainRestrictedImports,
+    }],
+    'no-restricted-properties': ['error', ...mainRestrictedProperties],
+  },
+}, {
+  name: 'airi/stage-display-binding',
+  files: ['apps/stage-tamagotchi/src/main/windows/stage/**/*.ts', 'apps/stage-tamagotchi/src/renderer/pages/stage.vue'],
+  ignores: ['**/*.test.ts'],
+  rules: {
+    'no-restricted-properties': ['error', ...['setBounds', 'setContentBounds', 'setPosition'].map(property => ({
+      property,
+      message: 'Request a display through bindStageWindowToDisplay. Main confirms placement.',
+    })), ...mainRestrictedProperties],
+  },
+}, {
+  name: 'airi/linux-desktop-imports',
+  files: [`${linuxDesktop}/**/*.ts`],
+  ignores: [`${linuxDesktop}/index.ts`, `${linuxDesktop}/dbus/transport.ts`, '**/*.test.ts'],
+  rules: {
+    'no-restricted-imports': ['error', {
+      paths: [...mainRestrictedImports, electronImport, dbusImport],
+    }],
+  },
+}, {
+  files: [`${linuxDesktop}/index.ts`],
+  rules: {
+    'no-restricted-imports': ['error', { paths: [...mainRestrictedImports, dbusImport] }],
+  },
+}, {
+  files: [`${linuxDesktop}/dbus/transport.ts`],
+  rules: {
+    'no-restricted-imports': ['error', { paths: [...mainRestrictedImports, electronImport] }],
+  },
+}, {
+  // Wayland detection has one owner: the host capability service resolves it once and publishes the snapshot.
+  name: 'airi/host-capabilities',
+  files: ['apps/stage-tamagotchi/src/**/*.{ts,vue}'],
+  ignores: waylandOwners,
+  rules: {
+    'ts/no-restricted-imports': ['error', { patterns: [ozoneImportRestriction] }],
     'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, waylandDetectionRestriction],
+  },
+}, {
+  files: [`${linuxDesktop}/backends/**/*.ts`],
+  ignores: ['**/*.test.ts'],
+  rules: {
+    'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, localStorageRestriction, waylandDetectionRestriction, {
+      selector: 'MemberExpression[object.name="process"][property.name="env"]',
+      message: 'The Linux desktop factory passes environment-dependent options to backends.',
+    }],
   },
 }, {
   files: ['server/apps/auth/src/**/*.ts'],
