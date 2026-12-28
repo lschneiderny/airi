@@ -46,12 +46,14 @@ function moduleOf(source: unknown, filename: string): unknown {
 }
 
 /** Vue functions that return the given ref, or a proxy of it. Pinia replicates the result; it does not replicate a `computed`. */
-const refWrappers = new Set(['ref', 'shallowRef', 'readonly', 'shallowReadonly', 'toRef', 'toRaw', 'markRaw'])
+const refWrappers = new Set(['readonly', 'shallowReadonly', 'markRaw'])
 /** Vue functions whose object argument becomes state, so a ref inside it is state too. */
-const objectWrappers = new Set(['ref', 'shallowRef', 'reactive', 'shallowReactive'])
+const objectWrappers = new Set(['ref', 'shallowRef', 'toRef', 'reactive', 'shallowReactive'])
+/** The object wrappers that return a proxy, which `toRaw` takes off again. */
+const proxies = new Set(['reactive', 'shallowReactive'])
 
-/** Where a value sits: in the object that a setup store returns, or inside its state. */
-type Place = 'setup' | 'state'
+/** Where a value sits: in the object that a setup store returns, there without its proxy, or inside its state. */
+type Place = 'setup' | 'raw' | 'state'
 
 function isFunction(node: Node | undefined) {
   return node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression' || node?.type === 'ArrowFunctionExpression'
@@ -297,7 +299,7 @@ export const syncedPersistence: Rule.RuleModule = {
      * container is in `state`: Pinia leaves out a plain container that a setup store returns. One trace visits a node once
      * for each place, because the place decides what the node means.
      */
-    function listeningComposable(start: Node, place: Place, visited = { setup: new Set<Node>(), state: new Set<Node>() }): { composable: string, option: string } | undefined {
+    function listeningComposable(start: Node, place: Place, visited = { setup: new Set<Node>(), raw: new Set<Node>(), state: new Set<Node>() }): { composable: string, option: string } | undefined {
       const trace = (node: Node, inside = place) => listeningComposable(node, inside, visited)
       const value = follow(start)
       if (visited[place].has(value))
@@ -337,8 +339,10 @@ export const syncedPersistence: Rule.RuleModule = {
         const read = reader.returnsOf(follow(argument)).map(unwrap)
         return read.map(body => body.type === 'MemberExpression' && keyOf(body) === 'value' ? trace(body.object) : undefined).find(Boolean)
       }
+      if (name === 'toRaw')
+        return trace(argument, place === 'state' ? 'state' : 'raw')
       if (objectWrappers.has(name))
-        return trace(argument, 'state')
+        return trace(argument, place === 'raw' && proxies.has(name) ? 'raw' : 'state')
       return refWrappers.has(name) ? trace(argument) : undefined
     }
 
