@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 import { capture } from './lib/exec'
 import { uncoveredTestReads } from './lib/turbo-inputs'
+import { inFork, upstreamPaths } from './project-policy'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
@@ -48,7 +49,7 @@ const repository = [
   'packages/stranger/src/view.vue',
 ]
 
-function problems(source: string, inputs: string[] = []): string[] {
+function problems(source: string, inputs: string[] = [], kept: string[] = []): string[] {
   const task = (name: string, script: string, dependencies: string[], files: string[]): TurboTask =>
     ({ taskId: `${name}#${script}`, task: script, directory: `packages/${name}`, dependencies, inputs: Object.fromEntries(files.map(file => [file, 'hash'])) })
   const tasks = [
@@ -57,7 +58,7 @@ function problems(source: string, inputs: string[] = []): string[] {
     task('indirect', 'build', [], ['src/data.json']),
     task('stranger', 'test:run', [], ['data/a.json', 'data/b.json', 'data/deep/c.json', 'src/view.vue']),
   ]
-  return uncoveredTestReads(tasks, [...repository, probe], () => source).map(({ line, path }) => `${line} ${path}`)
+  return uncoveredTestReads(tasks, [...repository, probe], () => source, test => inFork(test, kept)).map(({ line, path }) => `${line} ${path}`)
 }
 
 const fs = `import { readFileSync, readdirSync } from 'node:fs'\nimport { join, resolve } from 'node:path'\n`
@@ -73,6 +74,18 @@ describe('uncoveredTestReads', () => {
     // The dependency is declared, but its task does not hash this file.
     expect(problems(read('direct/unhashed.json'))).toEqual(['3 packages/direct/unhashed.json'])
     expect(problems(read('app/src/own.json'))).toEqual([])
+  })
+
+  it('leaves out the tests of a path kept from upstream, but not the kept files that a fork test reads', () => {
+    const read = (path: string) => `${fs}readFileSync(join(import.meta.dirname, '../../${path}'), 'utf8')`
+
+    expect(problems(read('stranger/data/a.json'), [], ['packages/app'])).toEqual([])
+    expect(problems(read('stranger/data/a.json'), [], ['packages/app/src'])).toEqual([])
+    expect(problems(read('stranger/data/a.json'), [], ['packages/app/src/pages/v2', 'packages/ap'])).toEqual(['3 packages/stranger/data/a.json'])
+    expect(problems(read('stranger/data/a.json'), [], ['packages/stranger'])).toEqual(['3 packages/stranger/data/a.json'])
+    // The task of a kept dependency still counts for the test that depends on it.
+    expect(problems(read('direct/src/data.json'), [], ['packages/direct'])).toEqual([])
+    expect(problems(read('indirect/src/data.json'), [], ['packages/direct', 'packages/indirect'])).toEqual([])
   })
 
   it.each([
@@ -161,17 +174,18 @@ describe('uncoveredTestReads', () => {
 describe('the repository', () => {
   const files = capture('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot }).split('\0').filter(path => path && existsSync(join(repoRoot, path)))
   const read = (path: string) => readFileSync(join(repoRoot, path), 'utf8')
+  const owned = (test: string) => inFork(test, upstreamPaths(read('README.md')))
   const transcripts = 'packages/lab-tools/model-eval/sets/legacy-2026-10-27-mac-m2/transcripts.jsonl'
 
   it('gives Turbo every file outside its package that a package test is seen to read', () => {
     const tasks = resolvedTasks()
 
     // Add a file named here to the test:run inputs of its test's package in turbo.json.
-    expect(uncoveredTestReads(tasks, files, read).map(({ test, line, path }) => `${test}:${line} reads ${path}`)).toEqual([])
+    expect(uncoveredTestReads(tasks, files, read, owned).map(({ test, line, path }) => `${test}:${line} reads ${path}`)).toEqual([])
 
     // An empty scan or an empty dry run would pass above, so one known reader has to fail once its input is gone.
     const reader = 'packages/qa-tools/src/llm/server.test.ts'
     const undeclared = tasks.map(task => ({ ...task, inputs: Object.fromEntries(Object.entries(task.inputs).filter(([path]) => !path.endsWith(transcripts.replace('packages/', '')))) }))
-    expect(uncoveredTestReads(undeclared, [reader, transcripts], read).map(({ path }) => path)).toEqual([transcripts])
+    expect(uncoveredTestReads(undeclared, [reader, transcripts], read, owned).map(({ path }) => path)).toEqual([transcripts])
   }, 60_000)
 })

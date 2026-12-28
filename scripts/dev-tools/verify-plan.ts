@@ -299,9 +299,9 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * Files that a test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
  * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
- * README whose support table both of those tests read, the package tests and Turbo tasks that the Turbo input check
- * compares, and the launcher that the launcher check test builds. `deletions` also runs the test when a guarded file is
- * deleted.
+ * README whose support table both of those tests and the Turbo input check read, the package tests and Turbo tasks that
+ * the Turbo input check compares, and the launcher that the launcher check test builds. `deletions` also runs the test
+ * when a guarded file is deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
