@@ -5,7 +5,6 @@ import type { ComponentUse, ElementNode, TemplateNode } from './lib/vue-attribut
 import { join } from 'node:path'
 
 import { createGenerator, expandVariantGroup } from 'unocss'
-import { camelize } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 
 import unoConfig from '../../uno.config'
@@ -49,8 +48,8 @@ function staticAttributes(file: ChangedComponent, text: string): Attribute[] {
       return
     const { tag, tagType } = node
     const motion = node.props.some(prop => prop.type === 7 && prop.name.startsWith('motion'))
-    const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node) ? 'unknown' : 'component'
     const binding = tagType === 0 ? undefined : bindingOf(tag)
+    const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node) ? 'unknown' : 'component'
     // A <slot> passes its attributes to the slot content, and a <template> renders none.
     for (const prop of tagType === 0 || tagType === 1 ? node.props : []) {
       if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
@@ -70,9 +69,12 @@ function groupKey({ tag, name, value }: Attribute): string {
   return JSON.stringify([tag, name, value])
 }
 
-/** Tells a component from another one that takes over its tag in the same file, whose props can differ. */
+/**
+ * Tells apart equal attributes of one file that can differ in whether they are groups: another component can take over
+ * the tag, UnoCSS reads only quoted values, and `as-child` changes where the attribute ends up.
+ */
 function boundKey(item: Attribute): string {
-  return JSON.stringify([groupKey(item), item.binding])
+  return JSON.stringify([groupKey(item), item.binding, item.kind, item.source])
 }
 
 /** The items left after each item of `others` takes away one with the same key. */
@@ -110,37 +112,42 @@ export async function utilityGroupProblems(root: string, files: readonly Changed
     return []
 
   const uno = await createGenerator(unoConfig)
-  const expanding: Attribute[] = []
-  for (const item of added) {
-    if (await expands(uno, item))
-      expanding.push(item)
+  async function expanding(items: readonly Attribute[]): Promise<Attribute[]> {
+    const found: Attribute[] = []
+    for (const item of items) {
+      if (await expands(uno, item))
+        found.push(item)
+    }
+    return found
   }
-  if (!expanding.length)
+  const fresh = await expanding(added)
+  if (!fresh.length)
     return []
-  const keys = new Set(expanding.map(groupKey))
-  const candidates = [...expanding, ...removed.filter(item => keys.has(groupKey(item)))]
+  const keys = new Set(fresh.map(groupKey))
+  const old = await expanding(removed.filter(item => keys.has(groupKey(item))))
+  const candidates = [...fresh, ...old]
 
   const native = nativeAttributes(candidates.filter(item => item.kind === 'element').map(item => item.tag))
   const use = ({ file, text, tag }: Attribute): ComponentUse => ({ owner: join(root, file.path), text, tag })
   // A component can pass a real attribute on to its element, so only a name that no element has needs the props.
   const props = componentProps(candidates.filter(item => item.kind === 'component' && !native.hasAnywhere(item.name)).map(use))
-  /** `undefined` when the types do not tell. */
+  /** `undefined` when the tag does not resolve. An attribute that can reach another component is no group. */
   function isGroup(item: Attribute): boolean | undefined {
     if (item.kind === 'unknown')
-      return undefined
+      return false
     if (item.kind === 'element') {
       const attribute = native.has(item.tag, item.name)
       return attribute === undefined ? undefined : !attribute
     }
     if (native.hasAnywhere(item.name))
       return false
-    const declared = props(use(item))
-    return declared && !declared.has(camelize(item.name))
+    const accepted = props(use(item), item.name)
+    return accepted === undefined ? undefined : !accepted
   }
 
-  const groups = expanding.filter(item => isGroup(item) === true)
-  // An old tag that no longer resolves, for example to a component that the change deletes, counts as a group.
-  const moved = removed.filter(item => keys.has(groupKey(item)) && isGroup(item) !== false)
+  const groups = fresh.filter(item => isGroup(item) === true)
+  // An old binding that no longer resolves, for example to a component that the change deletes, counts as a group.
+  const moved = old.filter(item => isGroup(item) ?? item.binding !== undefined)
   // Files outside the fork's rules take their copies first, so the rest are the fork's own.
   const ordered = [...groups.filter(item => !item.file.inFork), ...groups.filter(item => item.file.inFork)]
   return without(ordered, moved).filter(item => item.file.inFork).map(({ file, line, tag, name, value }) => `${file.path}:${line} <${tag} ${name}="${value}"> adds a UnoCSS attribute group. Bind the classes as a grouped :class array.`)

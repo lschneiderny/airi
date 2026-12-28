@@ -93,12 +93,21 @@ describe('utilityGroupProblems', () => {
     ])).toEqual([])
   }, 60_000)
 
-  it('does not take a deleted prop for a removed group', async () => {
+  it('counts only groups as removed or kept', async () => {
     const other = `<script setup lang="ts">\nimport { Panel as Label } from './components'\n</script>\n<template><Label text="sm" /></template>\n`
-    expect(await utilityGroupProblems(root, [
-      { path: 'old.vue', before: component('<Label text="sm" />'), inFork: true },
-      { path: 'new.vue', after: other, inFork: true },
-    ])).toHaveLength(1)
+    const problems = await utilityGroupProblems(root, [
+      { path: 'old-prop.vue', before: component('<Label text="sm" />'), inFork: true },
+      { path: 'new-group.vue', after: other, inFork: true },
+      // UnoCSS does not read an unquoted value.
+      { path: 'old-unquoted.vue', before: component('<p m=1 ></p>'), inFork: true },
+      { path: 'new-quoted.vue', after: component('<p m="1" />'), inFork: true },
+      { path: 'quoted-in-place.vue', before: component('<p m=2 ></p>'), after: component('<p m="2" />'), inFork: true },
+      { path: 'unquoted-copy-first.vue', before: component('<p m="3" />'), after: component('<p m=3 ></p><p m="3" />'), inFork: true },
+      { path: 'own-element.vue', before: component('<Card as-child m="4" />'), after: component('<Card m="4" />'), inFork: true },
+      { path: 'as-child-copy-first.vue', before: component('<Card m="5" />'), after: component('<Card as-child m="5" /><Card m="5" />'), inFork: true },
+      { path: 'known-target.vue', before: component('<Loose m="6" />'), after: component('<Loose m="6" />').replace('./loose.vue', './panel.vue'), inFork: true },
+    ])
+    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['known-target.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
   }, 60_000)
 
   it('checks unchanged markup again only when its script binds the tag to another component', async () => {
