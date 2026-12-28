@@ -94,6 +94,7 @@ vi.mock('./channel-server', () => ({
     onReconnected: vi.fn(() => () => undefined),
     onContextUpdate: vi.fn(() => () => undefined),
     onEvent: vi.fn(() => () => undefined),
+    getModuleRegistrations: () => new Map(),
   }),
 }))
 

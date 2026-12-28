@@ -284,6 +284,73 @@ describe('minecraft service on the Stage', () => {
     expect(presence()).toBe('absent')
   })
 
+  it('shows a late listener a service that registered, when the snapshot of the registration was missed', async () => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    stage.lost.add('registry:modules:sync')
+    await server.join('minecraft-1')
+
+    await startBridge()
+    expect(presence()).toBe('online')
+  })
+
+  it.each(['late', 'restarted'])('does not show a %s listener a service that left, when the snapshot of the departure was missed', async (listener) => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    if (listener === 'restarted')
+      await startBridge()
+    const minecraft = await server.join('minecraft-1')
+    stage.lost.add('registry:modules:sync')
+    minecraft.drop()
+    await settle()
+
+    useMinecraftStore().dispose()
+    await startBridge()
+    useMinecraftStore().initialize()
+    expect(presence()).toBe('absent')
+  })
+
+  it.each([
+    'its registration',
+    'a second announcement on its connection',
+    'the first snapshot of the Stage',
+    'a snapshot after another module left',
+    'a snapshot after another module left, whose withdrawal was missed',
+  ])('counts a replacement whose snapshot was missed, after %s', async (known) => {
+    const server = await createServer()
+    const connect = async () => {
+      const stage = await connectStage(server)
+      await startBridge()
+      return stage
+    }
+    const early = known === 'the first snapshot of the Stage' ? undefined : await connect()
+    const other = await server.join('other-1', { name: 'other' })
+    const old = await server.join('minecraft-1')
+    const stage = early ?? await connect()
+    if (known === 'a second announcement on its connection')
+      old.client.send({ type: 'extension:module:announce', data: { name: MINECRAFT, identity: { id: 'minecraft-1', extension: { id: MINECRAFT } }, possibleEvents: [] } })
+    if (known.endsWith('whose withdrawal was missed'))
+      stage.lost.add('extension:module:de-announced')
+    if (known.startsWith('a snapshot after another module left'))
+      other.drop()
+    await settle()
+    stage.lost.clear()
+
+    stage.lost.add('registry:modules:sync')
+    const replacement = await server.join('minecraft-1')
+    await replacement.sendStatus()
+    old.drop()
+    await settle()
+    expect(presence()).toBe('online')
+    expect(contextOf('minecraft-1')).toBe(ONLINE)
+
+    // One connection was left, so no announcement was counted twice.
+    replacement.drop()
+    await settle()
+    expect(presence()).toBe('absent')
+    expect(contextOf('minecraft-1')).toBeUndefined()
+  })
+
   it('recovers from the next snapshot when a registration or a departure was missed, or its state was reset', async () => {
     const server = await createServer()
     const stage = await connectStage(server)
@@ -369,6 +436,14 @@ describe('minecraft service on the Stage', () => {
     await server.join('minecraft-1')
     expect(presence()).toBe('absent')
     await startBridge()
+    expect(presence()).toBe('online')
+
+    // The registry of a connection ends with it. The next connection brings its own.
+    useMinecraftStore().dispose()
+    useModsServerChannelStore().dispose()
+    useMinecraftStore().initialize()
+    expect(presence()).toBe('absent')
+    await settle()
     expect(presence()).toBe('online')
   })
 })

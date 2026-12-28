@@ -17,7 +17,7 @@ import { defineStore, getActivePinia } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { useWebSocketInspectorStore } from '../../devtools/websocket-inspector'
-import { moduleKey } from './module-registrations'
+import { moduleKey, ModuleRegistry } from './module-registrations'
 
 // The settings that this module reads and writes.
 defineDeviceSetting('connection', 'websocket-url')
@@ -54,7 +54,6 @@ function hasReconnectableWebSocketScheme(url: string | undefined) {
 const REPLAYABLE_EVENT_TYPES = new Set<keyof WebSocketEvents>([
   'registry:modules:health:healthy',
   'registry:modules:health:unhealthy',
-  'registry:modules:sync',
 ])
 
 export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:server', () => {
@@ -77,6 +76,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
   const websocketAuthToken = useDeviceSetting('connection.websocket-auth-token', '')
   const registeredListeners: ChannelListenerEntry[] = []
   const replayableEvents = new Map<keyof WebSocketEvents, WebSocketBaseEvent<any, any>>()
+  const moduleRegistry = new ModuleRegistry()
 
   const basePossibleEvents: Array<keyof WebSocketEvents> = [
     'context:update',
@@ -170,6 +170,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
         possibleEvents,
         onAnyMessage: (event) => {
           rememberForReplay(event)
+          moduleRegistry.receive(event)
           useWebSocketInspectorStore(pinia).add('incoming', event)
         },
         onAnySend: (event) => {
@@ -395,6 +396,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     initializing.value = null
     clearListeners()
     replayableEvents.clear()
+    moduleRegistry.clear()
 
     if (client.value) {
       client.value.close()
@@ -434,6 +436,8 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     onContextUpdate,
     onEvent,
     onReady,
+    /** The modules that the server has registered, by source key. `followModuleRegistrations` reports their changes. */
+    getModuleRegistrations: () => moduleRegistry.current,
     getPendingSendSnapshot: () => [...pendingSend.value],
     dispose,
     resetState,

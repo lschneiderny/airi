@@ -351,6 +351,7 @@ vi.mock('./channel-server', () => ({
     onReady: onReadyMock,
     onContextUpdate: onContextUpdateMock,
     onEvent: onEventMock,
+    getModuleRegistrations: () => new Map(),
     send: serverSendMock,
   }),
 }))
