@@ -19,6 +19,11 @@ function reread(before: string, body: string) {
   return `export async function draw(canvas: HTMLCanvasElement) {\n${before}\n${body}\n${decode}\npen.drawImage(image, 0, 0)\n}`
 }
 
+/** The same gap on contexts that `pen` reads from a field, which code can point at the canvas `back`. */
+function rereadField(before: string, between: string, after = '') {
+  return `export async function draw(holder: { canvas: HTMLCanvasElement }, back: HTMLCanvasElement) {\n${before}\nlet pen = holder.canvas.getContext('2d')!\n${between}\npen.reset()\npen = holder.canvas.getContext('2d')!\n${decode}\npen.drawImage(image, 0, 0)\n${after}\n}`
+}
+
 /** A gap on a new canvas inside a fragment, with the code that runs before and after the gap. */
 function fragment(before: string, after = '', create = 'document.createDocumentFragment()') {
   return `export async function draw() {\nconst fragment = ${create}\n${made}\nfragment.append(tile)\n${before}\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n${after}\n}`
@@ -67,6 +72,11 @@ export const canvasFrame = {
       reread('let pen = canvas.getContext(\'2d\')!', 'canvas.width = 8\npen = pen.canvas.getContext(\'2d\')!'),
       `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.width = 8\n    this.context = this.canvas.getContext('2d')!\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
       `let pen: CanvasRenderingContext2D | null\nexport async function draw() {\npen = pen!.canvas.getContext('2d')\npen!.reset()\n${decode}\npen!.drawImage(image, 0, 0)\n}`,
+      // A field that keeps its canvas between the reads, also when it is written before or after them.
+      rereadField('', ''),
+      rereadField('holder.canvas = back', ''),
+      rereadField('', '', 'holder.canvas = back'),
+      `export class Painter {\n  private context: CanvasRenderingContext2D\n  private canvas: HTMLCanvasElement\n  constructor(canvas: HTMLCanvasElement) {\n    this.context = canvas.getContext('2d')!\n    this.canvas = canvas\n  }\n\n  async draw() {\n    this.context.reset()\n    this.context = this.canvas.getContext('2d')!\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
       // The new canvas is on the page before the clear.
       `export async function draw() {\n${made}\ndocument.body.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n}`,
       // Its fragment is on the page before the clear, on every path or on one, directly or inside another fragment.
@@ -111,6 +121,9 @@ export const canvasFrame = {
       `export async function draw(tiles: Tile[]) {\nfor (const tile of tiles) {\n  if (tile.empty) {\n    tile.ctx.clearRect(0, 0, 8, 8)\n    continue\n  }\n  ${decode}\n  tile.ctx.drawImage(image, 0, 0)\n}\n}`,
       `export async function draw(front: HTMLCanvasElement, back: HTMLCanvasElement) {\nlet ctx = front.getContext('2d')!\n${clear}\nctx = back.getContext('2d')!\n${decode}\n${show}\n}`,
       `export async function draw(front: HTMLCanvasElement, back: HTMLCanvasElement) {\nlet canvas = front\nlet ctx = canvas.getContext('2d')!\ncanvas = back\n${clear}\nctx = canvas.getContext('2d')!\n${decode}\n${show}\n}`,
+      // A field that gets another canvas between the reads, also through an alias.
+      rereadField('', 'holder.canvas = back'),
+      `export async function draw(holder: { canvas: HTMLCanvasElement }, back: HTMLCanvasElement) {\nconst first = holder.canvas\nlet pen = first.getContext('2d')!\nholder.canvas = back\npen.reset()\nconst second = holder.canvas\npen = second.getContext('2d')!\n${decode}\npen.drawImage(image, 0, 0)\n}`,
       // Contexts that name each other.
       `export async function draw(ctx: CanvasRenderingContext2D) {\nlet one = ctx\nlet two = ctx\none = two\ntwo = one\none = one.canvas.getContext('2d')!\none.reset()\none.fill()\n${decode}\n${show}\n}`,
       // Canvases that nobody sees yet.
