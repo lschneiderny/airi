@@ -35,7 +35,7 @@
       ]
     },
     "@proj-airi/stage-ui#test:run": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "@proj-airi/server-runtime#build"],
       "env": ["CI", "NODE_OPTIONS", "TESTING_AUDIO_*", "XDG_CURRENT_DESKTOP"],
       "passThroughEnv": ["NODE_COMPILE_CACHE"],
       "inputs": [
@@ -55,7 +55,7 @@
       ]
     },
     "@proj-airi/minecraft-bot#test:run": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "@proj-airi/server-runtime#build"],
       "env": ["CI", "NODE_OPTIONS", "TESTING_AUDIO_*"],
       "passThroughEnv": ["NODE_COMPILE_CACHE"],
       "inputs": [
