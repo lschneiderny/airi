@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 
 import { getMetadataSourceLabel } from '../../utils/event-source'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
-import { followModuleRegistrations } from '../mods/api/module-registrations'
+import { followModuleRegistrations, MINECRAFT_STATUS_LANE } from '../mods/api/module-registrations'
 
 export interface MinecraftTrafficEntry {
   id: string
@@ -97,7 +97,7 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     if (!isMinecraftSource(event))
       return
 
-    if (event.data.lane === 'minecraft:status')
+    if (event.data.lane === MINECRAFT_STATUS_LANE)
       return
 
     latestRuntimeContextText.value = event.data.text ?? ''
