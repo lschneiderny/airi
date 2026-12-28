@@ -1,6 +1,7 @@
 import type { LinuxDesktopFacts } from '@proj-airi/stage-shared/host-capabilities'
+import type { MockInstance } from 'vitest'
 
-import type { FileLoggerHandle } from '../../app/file-logger'
+import type { FileLog } from '../../app/file-logger'
 import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from './index'
 
 import process from 'node:process'
@@ -11,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { format } from 'node:util'
 
-import { Format, LogLevel, setGlobalFormat, setGlobalHookPostLog, setGlobalLogLevel, useLogg } from '@guiiai/logg'
+import { setGlobalHookPostLog, useLogg } from '@guiiai/logg'
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { electron } from '@proj-airi/electron-eventa'
 // Loaded before the first resetModules, so the mocked module outlives it.
@@ -75,9 +76,9 @@ describe('linux desktop privacy', () => {
   let sockets: FakeSockets
   let bridge: LinuxDesktopBridge
   let store: typeof import('../electron/host-capabilities')
-  let fileLogger: FileLoggerHandle
+  let fileLog: FileLog
+  let appendLog: MockInstance<FileLog['handle']['appendLog']>
   const consoleLines: string[] = []
-  const appended: Promise<void>[] = []
 
   beforeEach(async () => {
     // Fact stores are module state, so each test loads its own.
@@ -97,21 +98,20 @@ describe('linux desktop privacy', () => {
     consoleLines.length = 0
     for (const method of consoleMethods)
       vi.spyOn(console, method).mockImplementation((...args) => consoleLines.push(format(...args)))
-    // The same format, level and hook as `src/main/index.ts`.
-    setGlobalFormat(Format.Pretty)
-    setGlobalLogLevel(LogLevel.Log)
-    fileLogger = await (await import('../../app/file-logger')).setupFileLogger()
-    setGlobalHookPostLog((_, formatted) => {
-      appended.push(fileLogger.appendLog(formatted))
-    })
+    // The setup of `src/main/index.ts`.
+    const logging = await import('../../app/file-logger')
+    logging.setupGlobalLog()
+    fileLog = new logging.FileLog()
+    await fileLog.start()
+    appendLog = vi.spyOn(fileLog.handle, 'appendLog')
     store = await import('../electron/host-capabilities')
   })
 
   afterEach(async () => {
     await bridge?.stop()
     await (await import('../../libs/bootkit/lifecycle')).emitAppBeforeQuit()
+    await fileLog.close()
     setGlobalHookPostLog(undefined)
-    await fileLogger.close()
     await sockets.close()
     await bus.close()
     vi.restoreAllMocks()
@@ -168,13 +168,17 @@ describe('linux desktop privacy', () => {
   }
 
   async function sessionLog() {
-    await Promise.all(appended)
-    return readFile(fileLogger.logFilePath ?? '', 'utf8')
+    await appended()
+    return readFile(fileLog.handle.logFilePath ?? '', 'utf8')
+  }
+
+  async function appended() {
+    await Promise.all(appendLog.mock.results.map(result => result.value))
   }
 
   /** Every title or fact that a log, the console or a file holds, and every file that no part of the bridge owns. */
   async function leaks(): Promise<string[]> {
-    await Promise.all(appended)
+    await appended()
     const found: string[] = []
     const inspect = (source: string, text: string) => {
       if (text.includes(TITLE))
@@ -187,9 +191,9 @@ describe('linux desktop privacy', () => {
         continue
       const path = join(entry.parentPath, entry.name)
       const name = relative(root, path)
-      if (path !== fileLogger.logFilePath && !name.startsWith(join('run', 'airi-kwin', 'airi-desktop-bridge-')))
+      if (path !== fileLog.handle.logFilePath && !name.startsWith(join('run', 'airi-kwin', 'airi-desktop-bridge-')))
         found.push(`${name}: unexpected file`)
-      inspect(path === fileLogger.logFilePath ? 'log' : name, await readFile(path, 'utf8'))
+      inspect(path === fileLog.handle.logFilePath ? 'log' : name, await readFile(path, 'utf8'))
     }
     return found
   }

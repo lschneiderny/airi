@@ -1,7 +1,6 @@
 import type { BrowserWindow } from 'electron'
 
 import type { FullscreenMode, FullscreenSurfaceId } from '../shared/eventa'
-import type { FileLoggerHandle } from './app/file-logger'
 import type { ComputerUseApprovalRequest } from './services/airi/computer-use/requests'
 import type { AutoUpdater } from './services/electron/auto-updater'
 import type { GlobalShortcutServiceOptions } from './services/electron/global-shortcut'
@@ -19,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import messages from '@proj-airi/i18n/locales'
 
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
-import { Format, LogLevel, setGlobalFormat, setGlobalHookPostLog, setGlobalLogLevel, useLogg } from '@guiiai/logg'
+import { useLogg } from '@guiiai/logg'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { hasSelectedScreenCaptureSource, initScreenCaptureForMain } from '@proj-airi/electron-screen-capture/main'
 import { ExtensionHost } from '@proj-airi/plugin-sdk/plugin-host'
@@ -35,7 +34,7 @@ import { openDebugger, setupDebugger } from './app/debugger'
 import { installDevelopmentDesktopEntry, resolveDataHome, resolveLinuxAppId } from './app/desktop-entry'
 import { ErrorReporting } from './app/error-reporting'
 import { AppExit } from './app/exit'
-import { nullFileLoggerHandle, setupFileLogger } from './app/file-logger'
+import { FileLog, setupGlobalLog } from './app/file-logger'
 import { resolveIsWayland } from './app/ozone'
 import { installSingleInstanceGuard } from './app/single-instance'
 import { installBrokenPipeGuard } from './app/stdout-pipe-guard'
@@ -103,8 +102,7 @@ import { setupWorkspaceWindowManager } from './windows/workspace'
 installBrokenPipeGuard([process.stdout, process.stderr])
 
 setElectronMainDirname(dirname(fileURLToPath(import.meta.url)))
-setGlobalFormat(Format.Pretty)
-setGlobalLogLevel(LogLevel.Log)
+setupGlobalLog()
 setupDebugger()
 trustSystemCACertificates()
 
@@ -288,8 +286,7 @@ if (shouldStartMainProcess) {
   initScreenCaptureForMain()
 }
 
-let fileLogger: FileLoggerHandle = nullFileLoggerHandle
-let skipFileLogging = false
+const fileLog = new FileLog()
 
 // Short enough to end before QA teardown force-kills the app (`Browser.close`, then 10 s for the root to exit).
 const APP_EXIT_TIMEOUT_MS = 5_000
@@ -332,15 +329,7 @@ app.whenReady().then(async () => {
   defineInvokeHandler(appContext, electronErrorReportingSet, enabled => errorReporting.setEnabled(Boolean(enabled)))
   setupPermissionHandlers(session.defaultSession, hasSelectedScreenCaptureSource)
 
-  // Initialize file logger and register the hook
-  fileLogger = await setupFileLogger()
-
-  // Register the global hook for file logging
-  setGlobalHookPostLog((_, formatted) => {
-    if (skipFileLogging || fileLogger.logFileFd === null)
-      return
-    void fileLogger.appendLog(formatted)
-  })
+  await fileLog.start()
 
   injeca.setLogger(createLoggLogger(useLogg('injeca').useGlobalConfig()))
   injeca.getContainer().logging = true
@@ -770,7 +759,7 @@ app.whenReady().then(async () => {
     callback: async (deps) => {
       const { context } = createAppContext()
       setupHomeAssistant(context)
-      setupStoredData(context, { fileLogger: () => fileLogger, clearComputerUseStore: deps.computerUse.clearStore })
+      setupStoredData(context, { fileLogger: () => fileLog.handle, clearComputerUseStore: deps.computerUse.clearStore })
       await setupArtistryBridge({
         widgetsManager: deps.widgetsWindow,
         context,
@@ -842,10 +831,7 @@ async function shutdownApp(): Promise<boolean> {
     logIfError('stop injeca', () => injeca.stop()),
   ])
 
-  // Prevent the global log hook from trying to write to the file after close() is called,
-  // which would cause a recursive failure if close() itself throws.
-  skipFileLogging = true
-  await logIfError('flush file logs', () => fileLogger.close()) // Ensure all logs are flushed
+  await logIfError('flush file logs', () => fileLog.close()) // Ensure all logs are flushed
 
   return exitedNormally
 }
