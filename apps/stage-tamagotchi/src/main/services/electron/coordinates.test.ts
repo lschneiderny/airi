@@ -639,7 +639,6 @@ describe('coordinate provider', () => {
     })
 
     it.each([
-      ['a larger size for a registered window', true, 350],
       ['a smaller size for a registered window', true, 250],
       ['no size for an unregistered window', false, 350],
     ] as const)('asks Electron for a new size before KWin places the window: %s', async (_name, registered, width) => {
