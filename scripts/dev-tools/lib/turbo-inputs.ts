@@ -31,8 +31,8 @@ export const turboInputsGuarded = /^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/
 const readers = new Set(['access', 'copyFile', 'cp', 'createReadStream', 'exists', 'lstat', 'open', 'opendir', 'readFile', 'readdir', 'stat'])
 const directoryReaders = new Set(['opendir', 'readdir'])
 
-/** What a relative import may leave out of a file name. */
-const moduleSuffixes = ['.ts', '.tsx', '.mts', '.js', '.mjs', '.vue', '/index.ts', '/index.js']
+/** What a relative import may leave out of a file name, in the order that Vite tries it (`resolve.extensions`). */
+const moduleExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
 
 /** The TypeScript files that Vite tries for a specifier with a JavaScript extension when that file does not exist. */
 const typescriptSources: Readonly<Record<string, readonly string[]>> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] }
@@ -41,7 +41,7 @@ const typescriptSources: Readonly<Record<string, readonly string[]>> = { '.js': 
 function moduleCandidates(path: string): string[] {
   const extension = posix.extname(path)
   const sources = (typescriptSources[extension] ?? []).map(source => path.slice(0, -extension.length) + source)
-  return [path, ...sources, ...moduleSuffixes.map(suffix => path + suffix)]
+  return [path, ...sources, ...[path, `${path}/index`].flatMap(stem => moduleExtensions.map(suffix => stem + suffix))]
 }
 
 /** A stand-in for the checkout, so that `..` can leave the repository instead of stopping at the file system root. */
