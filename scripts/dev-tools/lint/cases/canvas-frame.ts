@@ -42,6 +42,9 @@ export const canvasFrame = {
       draw(`${clear}\nif (slow)\n  await load()\nctx.fillRect(0, 0, 8, 8)`),
       draw(`${clear}\nif (cached) {\n  ctx.drawImage(cached, 0, 0)\n}\nelse {\n  ${decode}\n  ${show}\n}`),
       draw(`${clear}\ntry {\n  ${decode}\n  ${show}\n}\nfinally {\n  stop()\n}`),
+      // Each round of the loop ends on an empty canvas, also when an inner loop draws before the clear.
+      draw(`for (const image of images) {\n  ${show}\n  ${clear}\n}\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`for (const row of rows) {\n  for (const image of row)\n    ${show}\n  ${clear}\n}\nawait save()\nctx.fillText('saved', 0, 0)`),
       // A second clear does not bring the lost frame back.
       resize(`canvas.width = 8\n${decode}\n${clear}\n${show}`),
       // Aliases and fields.
@@ -70,6 +73,7 @@ export const canvasFrame = {
       draw(`${clear}\nctx.fillRect(0, 0, 8, 8)\nawait save()\nctx.fillText('saved', 0, 0)`),
       draw(`while (running) {\n  ${clear}\n  if (visible)\n    ctx.fillRect(0, 0, 8, 8)\n  await nextFrame()\n}`),
       draw(`${clear}\nfor (const image of images)\n  ${show}\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`for (${clear}; next();)\n  ctx.fillRect(0, 0, 8, 8)\nawait save()\nctx.fillText('saved', 0, 0)`),
       draw(`${clear}\nimages.forEach(image => ${show})\nawait save()\nctx.fillText('saved', 0, 0)`),
       draw(`function paint() {\n  ctx.fillRect(0, 0, 8, 8)\n}\n${clear}\npaint()\nawait save()\nctx.fillText('saved', 0, 0)`),
       draw(`${clear}\npaint(ctx)\nawait save()\nctx.fillText('saved', 0, 0)`),
