@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
+import { canvasFrame } from './cases/canvas-frame'
 import { syncedPersistence } from './cases/synced-persistence'
 
 // The repository's own config on production file names, so a later config block that replaces a rule entry fails here.
@@ -33,6 +34,7 @@ const joined = writeFeatures('enabledFeatures.join(\',\')')
 
 // A rule with many cases keeps them in `cases/`, one file for each rule.
 const boundaries: Record<string, Boundary> = {
+  ...canvasFrame,
   ...syncedPersistence,
   'one combined Chromium feature write, in main/index.ts': {
     path: `${app}/main/index.ts`,

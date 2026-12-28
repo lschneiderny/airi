@@ -3,6 +3,7 @@ import slop from 'eslint-plugin-slop'
 
 import { defineConfig } from '@moeru/eslint-config'
 
+import { canvasFrame } from './scripts/dev-tools/lint/canvas-frame'
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
 import { syncedPersistence } from './scripts/dev-tools/lint/synced-persistence'
@@ -10,8 +11,9 @@ import { vueState } from './scripts/dev-tools/lint/vue-state'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '13' },
+  meta: { name: 'airi', version: '14' },
   rules: {
+    'canvas-frame': canvasFrame,
     'no-dynamic-i18n-key': noDynamicI18nKey,
     'single-feature-switch': singleFeatureSwitch,
     'synced-persistence': syncedPersistence,
@@ -571,6 +573,15 @@ export default defineConfig({
   plugins: { airi: airiPlugin },
   rules: {
     'airi/synced-persistence': 'error',
+  },
+}, {
+  // A wait between clearing a visible canvas and drawing it shows an empty frame.
+  name: 'airi/canvas-frame',
+  files: ['{apps,packages,plugins}/*/src/**/*.{ts,vue}'],
+  ignores: ['**/*.{test,spec,story}.{ts,vue}'],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/canvas-frame': 'error',
   },
 }, {
   name: 'airi/transient-model-state',
