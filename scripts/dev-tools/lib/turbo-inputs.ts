@@ -123,8 +123,18 @@ function isRecursive(options: ts.Expression | undefined, checker: ts.TypeChecker
   return recursive
 }
 
-/** The value of a path or URL expression that the file alone decides. File URLs stay strings. `open` holds the expressions being resolved. */
-function pathValue(expression: ts.Expression, test: string, directory: string, checker: ts.TypeChecker, open: readonly ts.Expression[] = []): string | undefined {
+/** The file that a URL names. Undefined where Node throws, for example for an encoded slash. */
+function urlPath(url: string | URL): string | undefined {
+  try {
+    return fileURLToPath(url)
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** The value of a path or URL expression that the file alone decides. `open` holds the expressions being resolved. */
+function pathValue(expression: ts.Expression, test: string, directory: string, checker: ts.TypeChecker, open: readonly ts.Expression[] = []): string | URL | undefined {
   const node = definiteExpression(expression, checker)
   if (!node || open.includes(node))
     return undefined
@@ -139,7 +149,7 @@ function pathValue(expression: ts.Expression, test: string, directory: string, c
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     const [left, right] = [value(node.left), value(node.right)]
-    return left === undefined || right === undefined ? undefined : left + right
+    return left === undefined || right === undefined ? undefined : `${left}${right}`
   }
   if (ts.isIdentifier(node))
     return checker.getSymbolAtLocation(node)?.valueDeclaration ? undefined : { __dirname: posix.dirname(file), __filename: file }[node.text]
@@ -147,13 +157,11 @@ function pathValue(expression: ts.Expression, test: string, directory: string, c
     if (ts.isMetaProperty(node.expression))
       return { dirname: posix.dirname(file), filename: file, url: pathToFileURL(file).href }[node.name.text]
     const url = value(node.expression)
-    if (!url?.startsWith('file:'))
-      return undefined
-    return { href: url, pathname: new URL(url).pathname }[node.name.text]
+    return url instanceof URL ? { href: url.href, pathname: url.pathname }[node.name.text] : undefined
   }
   if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL') {
     const [input, base] = (node.arguments ?? []).map(value)
-    return input !== undefined && URL.canParse(input, base) ? new URL(input, base).href : undefined
+    return input !== undefined && URL.canParse(input, base) ? new URL(input, base) : undefined
   }
   if (ts.isCallExpression(node)) {
     if (node.expression.getText() === 'process.cwd')
@@ -162,8 +170,11 @@ function pathValue(expression: ts.Expression, test: string, directory: string, c
     const args = node.arguments.map(value)
     if (!called || !args.every(arg => arg !== undefined))
       return undefined
-    if (called.module === 'url' && called.name === 'fileURLToPath' && args[0]?.startsWith('file:'))
-      return fileURLToPath(args[0])
+    if (called.module === 'url' && called.name === 'fileURLToPath')
+      return urlPath(args[0])
+    // `path` throws for a URL object.
+    if (!args.every(arg => typeof arg === 'string'))
+      return undefined
     if (called.module === 'path' && called.name === 'join')
       return posix.join(...args)
     // Vitest starts in the package, so a relative path begins there.
@@ -209,10 +220,10 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
 
   for (const [test, { directory }] of tests) {
     const source = program.getSourceFile(`${root}/${test}`)!
-    const add = (node: ts.Node, kind: ExternalRead['kind'], value: string | undefined, from: string) => {
-      if (value === undefined)
+    const add = (node: ts.Node, kind: ExternalRead['kind'], path: string | undefined, from: string) => {
+      if (path === undefined)
         return
-      const target = posix.resolve(from, value.startsWith('file:') ? fileURLToPath(value) : value)
+      const target = posix.resolve(from, path)
       if (!target.startsWith(`${root}/${directory}/`))
         reads.push({ test, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1, target, kind })
     }
@@ -232,7 +243,9 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
         if (called && name && /^fs(?:\/promises)?$/.test(called.module) && readers.has(name)) {
           const listing = isRecursive(node.arguments[1], checker) ? 'tree' : 'directory'
           const kind = directoryReaders.has(name) ? listing : 'file'
-          add(node, kind, pathValue(node.arguments[0], test, directory, checker), `${root}/${directory}`)
+          const value = pathValue(node.arguments[0], test, directory, checker)
+          // `fs` reads a string that holds a file URL as a relative path.
+          add(node, kind, value instanceof URL ? urlPath(value) : value, `${root}/${directory}`)
         }
       }
       ts.forEachChild(node, visit)
