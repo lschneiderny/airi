@@ -538,6 +538,77 @@ describe('vOICEVOX provider defaults', () => {
   })
 })
 
+describe('speech requests and the stored selection', () => {
+  const compatible = 'openai-compatible-audio-speech'
+  const segment = { sentenceIndex: 0, sentenceStart: true, streamId: 'stream-1', intentId: 'intent-1', segmentId: 'segment-1', sequence: 0, text: 'Hello', special: null, reason: 'flush', priority: 0, createdAt: 0 } as const
+  const requests: unknown[] = []
+
+  beforeEach(() => {
+    requests.length = 0
+    setActivePinia(createPinia())
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(await new Request(input, init).json())
+      return new Response(new Uint8Array([1, 2, 3]))
+    })
+    vi.spyOn(useProviderStore(), 'listProviderVoices').mockImplementation(async provider => [{ id: 'active-voice', name: 'Active', languages: [], provider }])
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function selection() {
+    const { activeSpeechProvider, activeSpeechModel, activeSpeechVoiceId, activeSpeechVoice } = useSpeechStore()
+    return { provider: activeSpeechProvider, model: activeSpeechModel, voiceId: activeSpeechVoiceId, voice: activeSpeechVoice?.id }
+  }
+
+  /** Selects a provider and waits for its catalog, so that nothing changes the selection later. */
+  async function select(provider: string, model: string, voice: string) {
+    const speech = useSpeechStore()
+    await speech.selectProviderModel(provider, model, voice)
+    await vi.waitFor(() => expect(speech.availableVoices[provider]).toHaveLength(1))
+    await speech.ensureActiveSpeechVoice()
+    return speech
+  }
+
+  it('previews with the given model and voice and keeps the selection', async () => {
+    const speech = await select('elevenlabs', 'active-model', 'active-voice')
+    const provider = createOpenAICompatibleProvider({ apiKey: 'key', baseURL: 'https://speech.example.com/v1/' })
+
+    await speech.speech(provider, 'preview-model', 'Hello', 'preview-voice')
+
+    expect(requests).toEqual([expect.objectContaining({ input: 'Hello', model: 'preview-model', voice: 'preview-voice' })])
+    expect(selection()).toEqual({ provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: 'active-voice' })
+  })
+
+  const other = { provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: 'active-voice' }
+  const unset = { provider: compatible, model: '', voiceId: '', voice: undefined }
+
+  it.each([
+    ['an explicit model and voice', { model: 'reply-model', voice: 'reply-voice', sent: { model: 'reply-model', voice: 'reply-voice' }, stored: other }],
+    ['the configured model', { model: '', voice: 'reply-voice', sent: { model: 'saved-model', voice: 'reply-voice' }, stored: other }],
+    ['the configured voice', { model: 'reply-model', voice: '', sent: { model: 'reply-model', voice: 'saved-voice' }, stored: other }],
+    ['the configured model and voice', { model: '', voice: '', sent: { model: 'saved-model', voice: 'saved-voice' }, stored: other }],
+    ['the configured model and voice of the selected provider', { model: '', voice: '', sent: { model: 'saved-model', voice: 'saved-voice' }, stored: unset }],
+  ])('creates and speaks a reply with %s and keeps the selection', async (_, { model, voice, sent, stored }) => {
+    await useProviderConfigStore().ensureProvider(compatible, compatible, { apiKey: 'key', baseUrl: 'https://speech.example.com/v1/', model: 'saved-model', voice: 'saved-voice' })
+    const speech = await select(stored.provider, stored.model, stored.voiceId)
+    expect(selection()).toEqual(stored)
+
+    const output = speech.createOutput({ sessionId: 'session-1', turnId: 'turn-1' }, { provider: compatible, model, voice_id: voice }, { playback: {} as never }, {} as AudioContext)
+
+    expect(selection()).toEqual(stored)
+    expect(requests).toEqual([])
+    if (!('synthesize' in output))
+      throw new Error('OpenAI-compatible speech must synthesize each segment')
+
+    await output.synthesize(segment, new AbortController().signal)
+
+    expect(requests).toEqual([expect.objectContaining({ input: 'Hello', ...sent })])
+    expect(selection()).toEqual(stored)
+  })
+})
+
 describe('openAI-compatible PCM speech', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
