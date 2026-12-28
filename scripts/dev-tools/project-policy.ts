@@ -7,7 +7,7 @@ import { parseDocument } from 'yaml'
 type Statement = ReturnType<typeof babelParse>['program']['body'][number]
 type Expression = Extract<Statement, { type: 'ExpressionStatement' }>['expression']
 type ObjectProperty = Extract<Extract<Expression, { type: 'ObjectExpression' }>['properties'][number], { type: 'ObjectProperty' }>
-type Value = ObjectProperty['value'] | Extract<Expression, { type: 'CallExpression' }>['arguments'][number]
+type Value = ObjectProperty['key' | 'value'] | Extract<Expression, { type: 'CallExpression' }>['arguments'][number]
 
 const pageFolder = /^(?:packages\/stage-pages\/src|apps\/stage-tamagotchi\/src\/renderer)\/pages\/(?:settings|devtools)(?:\/|\.vue$)/
 const source = /^(?:packages\/[^/]+\/src|apps\/(?:stage-tamagotchi|stage-web-host|motion-review)\/src|scripts|engines\/stage-tamagotchi-godot|integrations\/minecraft\/src|plugins\/airi-plugin-web-extension\/src)\//
@@ -78,17 +78,45 @@ function startsThroughShim(words: readonly string[]): boolean {
   return false
 }
 
-/** The value of a property that an object literal names directly. A later duplicate wins, as it does at run time. */
-function objectValue(node: Value | undefined, name: string): Value | undefined {
-  const properties = node?.type === 'ObjectExpression' ? node.properties : []
-  return properties.flatMap(property => property.type === 'ObjectProperty' && !property.computed ? [property] : [])
-    .findLast(({ key }) => (key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' && key.value) === name)
-    ?.value
+/** The value under type assertions such as `as const`, which do not exist at run time. */
+function withoutType(node: Value | undefined): Value | undefined {
+  return node?.type === 'TSAsExpression' || node?.type === 'TSSatisfiesExpression' ? withoutType(node.expression) : node
+}
+
+/** The text of a string literal or of a template without substitutions. */
+function staticText(node: Value | undefined): string | undefined {
+  const value = withoutType(node)
+  if (value?.type === 'StringLiteral')
+    return value.value
+  return value?.type === 'TemplateLiteral' && !value.expressions.length ? value.quasis[0].value.cooked ?? undefined : undefined
 }
 
 /**
- * The layout in the page's `definePage` macro, as source text when it is not a string. The router reads the macro only
- * as a top-level statement. A spread, a computed key, or a `meta` that is not an object literal is not followed.
+ * The value an object literal ends up with for a property. The last write wins, also from a spread object literal. A
+ * spread or a computed key that is not a literal is not followed.
+ */
+function objectValue(node: Value | undefined, name: string): Value | undefined {
+  const object = withoutType(node)
+  let value: Value | undefined
+  for (const property of object?.type === 'ObjectExpression' ? object.properties : []) {
+    if (property.type === 'SpreadElement') {
+      value = objectValue(property.argument, name) ?? value
+    }
+    else if (property.type === 'ObjectProperty') {
+      const { computed, key } = property
+      if ((!computed && key.type === 'Identifier' ? key.name : staticText(key)) === name)
+        value = property.value
+    }
+  }
+  return value
+}
+
+/** Keys the router reads at build time. It merges the macro into the route only for another key, and only an unquoted one. */
+const buildTimeKeys = new Set(['name', 'path', 'alias', 'params'])
+
+/**
+ * The layout that the page's `definePage` macro puts over the route block, which may be an expression. The router reads
+ * the macro only as a top-level statement.
  */
 function macroLayout(script: string): string | undefined {
   if (!script.includes('definePage'))
@@ -98,8 +126,12 @@ function macroLayout(script: string): string | undefined {
     const call = statement.type === 'ExpressionStatement' ? statement.expression : undefined
     if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'definePage')
       continue
-    const layout = objectValue(objectValue(call.arguments[0], 'meta'), 'layout')
-    return layout?.type === 'StringLiteral' ? layout.value : layout && script.slice(layout.start ?? 0, layout.end ?? 0)
+    const [record] = call.arguments
+    const properties = record?.type === 'ObjectExpression' ? record.properties : []
+    if (!properties.some(property => property.type === 'ObjectProperty' && property.key.type === 'Identifier' && !buildTimeKeys.has(property.key.name)))
+      return undefined
+    const layout = objectValue(objectValue(record, 'meta'), 'layout')
+    return layout && (staticText(layout) ?? `the expression ${script.slice(layout.start ?? 0, layout.end ?? 0)}`)
   }
   return undefined
 }
@@ -115,12 +147,12 @@ function componentProblems(path: string, text: string): string[] {
     const route = routes[0]
     const doc = route?.lang === 'yaml' ? parseDocument(route.content) : undefined
     const block = routes.length === 1 && doc && !doc.errors.length ? doc.getIn(['meta', 'layout']) : undefined
-    // The router merges the macro over the block, but a macro cannot replace a missing or wrong block.
+    // Each message names its own source and layout, so an existing alternate layout excuses only itself.
+    if (block !== 'settings')
+      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings (found: ${block ?? 'none'}). If it is not a page, move it into a components/ folder, which the router skips.`)
     const macro = macroLayout((descriptor.scriptSetup ?? descriptor.script)?.content ?? '')
-    const layout = macro === undefined || macro === 'settings' ? block : macro
-    // The message names the layout, so an existing alternate layout excuses only itself.
-    if (layout !== 'settings')
-      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings, and no other layout in definePage (found: ${layout ?? 'none'}). If it is not a page, move it into a components/ folder, which the router skips.`)
+    if (macro !== undefined && macro !== 'settings')
+      problems.push(`${path} sets another layout in definePage, which the router puts over the route block (found: ${macro}). Remove it from definePage.`)
   }
   return problems
 }
