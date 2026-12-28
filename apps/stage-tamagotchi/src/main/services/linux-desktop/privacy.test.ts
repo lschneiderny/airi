@@ -6,11 +6,13 @@ import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from './index'
 
 import process from 'node:process'
 
+import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { format } from 'node:util'
+import { format, promisify } from 'node:util'
 
 import { setGlobalHookPostLog, useLogg } from '@guiiai/logg'
 import { createContext, defineInvoke } from '@moeru/eventa'
@@ -21,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FakeKwin, FakeSockets } from './backends/compositor.test-helper'
 import { encodeFrame } from './backends/sway/ipc'
+import { recordFileWrites } from './file-writes.test-helper'
 import { PrivateBus } from './session/private-bus.test-helper'
 
 vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
@@ -76,6 +79,7 @@ describe('linux desktop privacy', () => {
   let sockets: FakeSockets
   let bridge: LinuxDesktopBridge
   let store: typeof import('../electron/host-capabilities')
+  let recorder: ReturnType<typeof recordFileWrites>
   let fileLog: FileLog
   let appendLog: MockInstance<FileLog['handle']['appendLog']>
   const consoleLines: string[] = []
@@ -95,6 +99,7 @@ describe('linux desktop privacy', () => {
     vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
     vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
 
+    recorder = recordFileWrites(root)
     consoleLines.length = 0
     for (const method of consoleMethods)
       vi.spyOn(console, method).mockImplementation((...args) => consoleLines.push(format(...args)))
@@ -114,6 +119,7 @@ describe('linux desktop privacy', () => {
     setGlobalHookPostLog(undefined)
     await sockets.close()
     await bus.close()
+    recorder.restore()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     await rm(root, { recursive: true, force: true })
@@ -176,26 +182,40 @@ describe('linux desktop privacy', () => {
     await Promise.all(appendLog.mock.results.map(result => result.value))
   }
 
-  /** Every title or fact that a log, the console or a file holds, and every file that no part of the bridge owns. */
+  /**
+   * Every title or fact that a log, the console, a file or an earlier write to a file holds, and every file that no part
+   * of the bridge owns.
+   */
   async function leaks(): Promise<string[]> {
     await appended()
-    const found: string[] = []
+    const found = new Set<string>()
     const inspect = (source: string, text: string) => {
       if (text.includes(TITLE))
-        found.push(`${source}: title`)
-      found.push(...factNames.filter(name => text.includes(name)).map(name => `${source}: ${name}`))
+        found.add(`${source}: title`)
+      for (const name of factNames.filter(name => text.includes(name)))
+        found.add(`${source}: ${name}`)
+    }
+    const inspectFile = (path: string, text: string | undefined) => {
+      if (path === fileLog.handle.logFilePath)
+        return inspect('log', text ?? '')
+      const name = relative(root, path)
+      if (!name.startsWith(join('run', 'airi-kwin', 'airi-desktop-bridge-')))
+        found.add(`${name}: unexpected file`)
+      else if (text === undefined)
+        found.add(`${name}: unread write`)
+      inspect(name, text ?? '')
     }
     inspect('console', consoleLines.join('\n'))
     for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile())
-        continue
-      const path = join(entry.parentPath, entry.name)
-      const name = relative(root, path)
-      if (path !== fileLog.handle.logFilePath && !name.startsWith(join('run', 'airi-kwin', 'airi-desktop-bridge-')))
-        found.push(`${name}: unexpected file`)
-      inspect(path === fileLog.handle.logFilePath ? 'log' : name, await readFile(path, 'utf8'))
+      if (entry.isFile()) {
+        const path = join(entry.parentPath, entry.name)
+        // A file can go between the listing and the read. Its name still counts.
+        inspectFile(path, await readFile(path, 'utf8').catch(() => undefined))
+      }
     }
-    return found
+    for (const { path, text } of recorder.writes())
+      inspectFile(path, text)
+    return [...found]
   }
 
   async function kwin(): Promise<Compositor> {
@@ -339,9 +359,20 @@ describe('linux desktop privacy', () => {
     expect(await leaks()).toEqual(['console: title', 'log: title'])
   })
 
-  it('finds a fact that a file holds', async () => {
+  it.each<[string, (path: string, text: string) => unknown]>([
+    // The recorder sees no other process, so only the search of the disk finds this one.
+    ['another process leaves in a file', (path, text) => promisify(execFile)(process.execPath, ['-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])', path, text])],
+    ['a synchronous write leaves and removes at once', (path, text) => {
+      writeFileSync(path, text)
+      unlinkSync(path)
+    }],
+    ['an asynchronous write leaves and removes at once', async (path, text) => {
+      await writeFile(path, text)
+      await rm(path)
+    }],
+  ])('finds a fact that %s', async (_, write) => {
     const patch: Partial<LinuxDesktopFacts> = { foregroundVerified: true }
-    await writeFile(join(app.getPath('userData'), 'desktop.json'), JSON.stringify(patch))
+    await write(join(app.getPath('userData'), 'desktop.json'), JSON.stringify(patch))
 
     expect(await leaks()).toEqual(['userData/desktop.json: unexpected file', 'userData/desktop.json: foregroundVerified'])
   })
