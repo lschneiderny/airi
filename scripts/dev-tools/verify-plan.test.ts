@@ -113,7 +113,9 @@ describe('planVerify', () => {
     'packages/qa-tools/src/mcp/session.ts',
     'packages/qa-tools/src/t2-3d/runner/new-stage.mts',
     'packages/qa-tools/bin/mcp.ts',
+    'packages/qa-tools/src/session.test.helper.ts',
     'scripts/dev-tools/qa-display-guard.ts',
+    'scripts/dev-tools/lib/subject.test.fixture.ts',
     'scripts/dev-tools/lib/nested/new-helper.js',
   ])('runs the Turbo input check when %s, whose imports can decide which root tools the qa-tools tests load, changes or is deleted', (path) => {
     for (const deleted of [false, true])
