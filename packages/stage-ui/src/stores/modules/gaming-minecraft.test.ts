@@ -6,10 +6,10 @@ import { Client, ContextUpdateStrategy, createTextProtocolConnector, parseEvent,
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AiriBridge } from '../../../../../integrations/minecraft/src/airi/airi-bridge'
-import { MinecraftContextService } from '../../../../../integrations/minecraft/src/airi/minecraft-context-service'
-import { StageRegistrations } from '../../../../../integrations/minecraft/src/airi/stage-registrations'
-import { createEventBus } from '../../../../../integrations/minecraft/src/cognitive/event-bus'
+import { AiriBridge as SenderBridge } from '../../../../../integrations/minecraft/src/airi/airi-bridge'
+import { MinecraftContextService as SenderStatusService } from '../../../../../integrations/minecraft/src/airi/minecraft-context-service'
+import { StageRegistrations as SenderRegistrations } from '../../../../../integrations/minecraft/src/airi/stage-registrations'
+import { createEventBus as createSenderEventBus } from '../../../../../integrations/minecraft/src/cognitive/event-bus'
 import { setupApp } from '../../../../server-runtime/src'
 import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
@@ -116,10 +116,10 @@ async function createServer(token = '') {
     const { connector, ...connection } = link()
     const client = new Client({ name: MINECRAFT, identity: { id, extension: { id: MINECRAFT } }, token, connector: createTextProtocolConnector(connector), autoConnect: false, autoReconnect: false })
     cleanups.push(() => client.close())
-    const stageRegistrations = new StageRegistrations(client)
+    const stageRegistrations = new SenderRegistrations(client)
     await client.connect()
-    const airiBridge = new AiriBridge(client, createEventBus())
-    const service = new MinecraftContextService({ airiBridge, stageRegistrations, serverHost: '192.0.2.10', serverPort: 25565 })
+    const airiBridge = new SenderBridge(client, createSenderEventBus())
+    const service = new SenderStatusService({ airiBridge, stageRegistrations, serverHost: '192.0.2.10', serverPort: 25565 })
     airiBridge.init()
     service.init()
     cleanups.push(() => {
