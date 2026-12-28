@@ -293,6 +293,7 @@ describe('linux desktop privacy', () => {
   it('logs a failed start with its error and without the title that broke it', async () => {
     await connect(await sway(`${TITLE} malformed`))
     await bridge.start()
+    await bridge.stop()
 
     expect(await sessionLog()).toContain('linux-desktop: startup failed')
     expect(await sessionLog()).toContain('Sway bridge failed: protocol-failed')
