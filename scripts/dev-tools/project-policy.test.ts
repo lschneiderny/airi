@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest'
+
+import { addedSourceProblems, historyProblems, inFork, projectProblems, upstreamPaths } from './project-policy'
+
+const settings = 'packages/stage-pages/src/pages/settings/account.vue'
+const route = '<route lang="yaml">\nmeta:\n  layout: settings\n</route>'
+const template = '<template><div /></template>'
+
+function check(path: string, text: string | undefined, previous?: string, siblings: Record<string, string> = {}) {
+  return projectProblems([{ path, status: text === undefined ? 'deleted' : previous === undefined ? 'added' : 'modified' }], name => name === path ? text : siblings[name], () => previous ?? '')
+}
+
+describe('branch policy', () => {
+  it('checks either half of a nested instruction pair, including deletions', () => {
+    const agents = 'packages/ui/AGENTS.md'
+    const claude = 'packages/ui/CLAUDE.md'
+    expect(check(agents, 'rules')).toHaveLength(1)
+    expect(check(claude, undefined, '@AGENTS.md', { [agents]: 'rules' })).toHaveLength(1)
+    expect(check(agents, undefined, 'rules')).toEqual([])
+    expect(check(claude, '@AGENTS.md\nmore', undefined, { [agents]: 'rules' })).toHaveLength(1)
+    expect(check(agents, 'rules', undefined, { [claude]: '@AGENTS.md\r\n' })).toEqual([])
+    expect(check('AGENTS.md', 'root')).toEqual([])
+  })
+
+  it('checks the parsed route metadata, excluding shared components and existing alternate layouts', () => {
+    const plain = route.replace('layout: settings', 'layout: plain')
+    expect(check(settings, template + route)).toEqual([])
+    expect(check(settings, template + plain)).toHaveLength(1)
+    expect(check(settings, template + plain, template + plain)).toEqual([])
+    expect(check(settings, template, template + route)).toHaveLength(1)
+    expect(check(settings, template + route.replace('meta:', 'other:'))).toHaveLength(1)
+    expect(check(settings.replace('settings', 'devtools/components'), template)).toEqual([])
+    expect(check('apps/stage-tamagotchi/src/renderer/pages/devtools/index.vue', template)).toHaveLength(1)
+  })
+
+  it('accepts scriptless templates and typed setup scripts', () => {
+    const path = 'packages/ui/src/sheet.vue'
+    expect(check(path, template)).toEqual([])
+    expect(check(path, '<script setup lang="ts">const size = 1</script>')).toEqual([])
+    expect(check(path, '<script>export default {}</script>')).toHaveLength(1)
+  })
+
+  it('covers new workspace packages, root launchers and generated paths', () => {
+    expect(check('apps/demo/package.json', '{}')).toHaveLength(1)
+    expect(check('apps/demo/README.md', undefined, 'docs', { 'apps/demo/package.json': '{}' })).toHaveLength(1)
+    expect(check('scripts/package.json', '{}')).toHaveLength(1)
+    expect(check('plugins/airi-plugin-web-extension/.wxt/entry.ts', '')).toHaveLength(1)
+    expect(check('packages/ui/src/sampleCard.ts', '')).toHaveLength(1)
+    expect(check('packages/ui/src/sample-card.test.ts', '')).toEqual([])
+  })
+
+  it.each([
+    'pnpm --filter demo dev',
+    'pnpm --silent --filter demo dev',
+    'pnpm --dir apps/demo --filter=demo dev',
+    'pnpm run -F demo dev',
+    'pnpm build && pnpm -r -F demo dev',
+    'node_modules/.bin/vite.cmd --host',
+  ])('rejects a root dev script that goes through a shim: %s', (script) => {
+    expect(check('package.json', JSON.stringify({ scripts: { 'dev:demo': script } }))).toEqual([expect.stringContaining('dev:demo')])
+  })
+
+  it.each([
+    ['dev:demo', 'node scripts/dev.mjs apps/demo dev'],
+    ['dev:demo', 'docker compose -f compose.yaml up'],
+    ['dev:demo', 'pnpm run codegen --filter fixtures'],
+    ['dev:demo', 'pnpm exec turbo run dev --filter=demo'],
+    ['build:demo', 'pnpm --silent --filter demo build'],
+  ])('accepts %s as %s', (name, script) => {
+    expect(check('package.json', JSON.stringify({ scripts: { [name]: script } }))).toEqual([])
+  })
+
+  it('excludes upstream paths on directory boundaries, but never instruction files, which the fork owns', () => {
+    const kept = upstreamPaths('| `packages/a`, `packages/b` | Kept | example |\n| `evals/*` | Kept | suites |\n| `packages/c` | Supported | example |')
+    expect(inFork('evals/demo/package.json', kept)).toBe(false)
+    expect(inFork('packages/c/src/new.ts', kept)).toBe(true)
+    expect(inFork('packages/b/CLAUDE.md', kept)).toBe(true)
+    expect(inFork('packages/b/src/new.ts', kept)).toBe(false)
+    expect(inFork('packages/b-other/src/new.ts', kept)).toBe(true)
+  })
+
+  it('distinguishes examples and special flags from new violations', () => {
+    const path = 'packages/ui/src/example.vue'
+    const checkLine = (text: string, file = path) => addedSourceProblems([{ path: file, text, line: 2 }], () => undefined)
+    expect(checkLine('// ===== section')).toHaveLength(1)
+    expect(checkLine('  <!-- ===== body ===== -->')).toHaveLength(1)
+    expect(checkLine('const marker = "// ====="')).toEqual([])
+    expect(checkLine('<!-- body -->')).toEqual([])
+    expect(checkLine('  <p>a ===== b</p>')).toEqual([])
+    expect(checkLine('const analyser = audio.createAnalyser()')).toHaveLength(1)
+    expect(checkLine('const analyser = audio.createAnalyser()', 'packages/audio/src/spectrum.ts')).toEqual([])
+    expect(checkLine('const analyser = startAnalyzer(audio)')).toEqual([])
+    expect(checkLine('@font-face {')).toHaveLength(1)
+    expect(checkLine('font-family: system-ui')).toHaveLength(1)
+    expect(checkLine('font-family: var(--font)')).toEqual([])
+    expect(checkLine('"@fontsource/example": "catalog:"', 'packages/ui/package.json')).toHaveLength(1)
+    expect(checkLine('const day = 24 * 60 * 60 * 1_000')).toHaveLength(1)
+    expect(checkLine('const label = "24 * 60 * 60 * 1000"')).toEqual([])
+    expect(checkLine('const hour = 60 * 60 * 1000')).toEqual([])
+    expect(checkLine('// NOTICE:')).toHaveLength(1)
+    expect(addedSourceProblems([{ path, text: '// NOTICE:', line: 1 }], () => '// NOTICE:\n// why\n// cause\n// source\n// removal')).toEqual([])
+  })
+
+  it.each([
+    'Run `pnpm -F @proj-airi/ui build` first.',
+    '`pnpm --filter=@proj-airi/ui run test:run`',
+    'pnpm -F @proj-airi/ui typecheck',
+    '  $ pnpm run --filter ./packages/ui test # all tests',
+  ])('rejects a standard package command in guidance, inline or on a line of a fence: %s', (text) => {
+    expect(addedSourceProblems([{ path: 'packages/ui/AGENTS.md', text, line: 2 }], () => undefined)).toHaveLength(1)
+  })
+
+  it.each([
+    ['AGENTS.md', '`pnpm -F @proj-airi/ui build --watch`'],
+    ['AGENTS.md', 'pnpm -F @proj-airi/ui test:run --project node'],
+    ['AGENTS.md', 'pnpm -F @proj-airi/ui exec vitest run src/a.test.ts'],
+    ['AGENTS.md', 'Do not list the standard `pnpm -F <package> build` shape.'],
+    ['packages/ui/README.md', 'pnpm -F @proj-airi/ui build'],
+  ])('accepts in %s: %s', (path, text) => {
+    expect(addedSourceProblems([{ path, text, line: 2 }], () => undefined)).toEqual([])
+  })
+
+  it('checks local subjects and branch types, including breaking changes and detached heads', () => {
+    expect(historyProblems('user/fix/cleanup', ['fix(ui)!: drop stale state'])).toEqual([])
+    expect(historyProblems(null, ['docs: document setup'])).toEqual([])
+    expect(historyProblems('main', [])).toEqual([])
+    expect(historyProblems('feature', ['wip', 'feat: :sparkles: add gesture'])).toEqual([expect.stringContaining('feature'), expect.stringContaining('wip'), expect.stringContaining('add gesture')])
+  })
+})
