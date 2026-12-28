@@ -757,7 +757,7 @@ export class JavaScriptPlanner {
         {
           bridgeTimeoutMs: this.bridgeTimeoutMs,
           maxBridgeCalls: this.maxBridgeCalls,
-          onBridgeRequest: (method, args) => this.handleBridgeRequest(run, method, args, globals),
+          onBridgeRequest: (method, args, deadline) => this.handleBridgeRequest(run, method, args, globals, deadline),
           signal: this.lifetime.signal,
         },
       )
@@ -832,13 +832,13 @@ export class JavaScriptPlanner {
     }
   }
 
-  private async handleBridgeRequest(run: PlannerRun, method: string, args: unknown[], globals: RuntimeGlobals): Promise<unknown> {
+  private async handleBridgeRequest(run: PlannerRun, method: string, args: unknown[], globals: RuntimeGlobals, deadline: AbortSignal): Promise<unknown> {
     switch (method) {
       case 'tool': {
         const [tool, toolArgs] = args
         if (typeof tool !== 'string' || !Array.isArray(toolArgs))
           throw new Error('Sandbox tool bridge received invalid arguments')
-        return await this.runActionFromSandbox(run, tool, toolArgs)
+        return await this.runActionFromSandbox(run, tool, toolArgs, deadline)
       }
 
       case 'query.blockAt': {
@@ -1374,8 +1374,8 @@ delete globalThis.__plannerLog
     return this.mapArgsToParams(action, args)
   }
 
-  private async runActionFromSandbox(run: PlannerRun, tool: string, args: unknown[]): Promise<ActionRuntimeResult> {
-    return this.runAction(run, tool, this.mapToolArgs(run, tool, args))
+  private async runActionFromSandbox(run: PlannerRun, tool: string, args: unknown[], deadline: AbortSignal): Promise<ActionRuntimeResult> {
+    return this.runAction(run, tool, this.mapToolArgs(run, tool, args), deadline)
   }
 
   private mapArgsToParams(action: Action, args: unknown[]): Record<string, unknown> {
@@ -1404,7 +1404,7 @@ delete globalThis.__plannerLog
     return params
   }
 
-  private async runAction(run: PlannerRun, tool: string, params: Record<string, unknown>): Promise<ActionRuntimeResult> {
+  private async runAction(run: PlannerRun, tool: string, params: Record<string, unknown>, deadline: AbortSignal): Promise<ActionRuntimeResult> {
     if (run.sawSkip && tool !== 'skip')
       throw new Error('skip() cannot be mixed with other tool calls in the same script')
 
@@ -1448,7 +1448,8 @@ delete globalThis.__plannerLog
       runtimeResult = { action, ok: false, error: errorMessageFrom(error) ?? 'Unknown action error' }
     }
 
-    if (!run.ended)
+    // An action that misses its deadline belongs to no run, also while its script goes on.
+    if (!run.ended && !deadline.aborted)
       run.executed.push(runtimeResult)
     return runtimeResult
   }

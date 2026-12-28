@@ -47,7 +47,8 @@ function cloneStructured<T>(value: T): T {
 interface SandboxRunnerOptions {
   bridgeTimeoutMs: number
   maxBridgeCalls: number
-  onBridgeRequest: (method: string, args: unknown[]) => Promise<unknown>
+  /** `deadline` aborts when this request times out. The script then has its rejection, so a later outcome is too late. */
+  onBridgeRequest: (method: string, args: unknown[], deadline: AbortSignal) => Promise<unknown>
   /** Kills the worker when it aborts, also while a bridge request is still pending. The evaluation then rejects. */
   signal?: AbortSignal
 }
@@ -126,6 +127,7 @@ export async function executeSandboxWorker(
     ): Promise<void> => {
       let response: ParentToWorkerMessage
       let bridgeTimeout: ReturnType<typeof setTimeout> | undefined
+      const deadline = new AbortController()
 
       try {
         bridgeCallCount++
@@ -134,12 +136,12 @@ export async function executeSandboxWorker(
         }
 
         const result = await Promise.race([
-          options.onBridgeRequest(message.method, message.args),
+          options.onBridgeRequest(message.method, message.args, deadline.signal),
           new Promise<never>((_, reject) => {
-            bridgeTimeout = setTimeout(
-              () => reject(new Error(`Sandbox bridge timed out after ${options.bridgeTimeoutMs}ms for ${message.method}`)),
-              options.bridgeTimeoutMs,
-            )
+            bridgeTimeout = setTimeout(() => {
+              deadline.abort()
+              reject(new Error(`Sandbox bridge timed out after ${options.bridgeTimeoutMs}ms for ${message.method}`))
+            }, options.bridgeTimeoutMs)
             bridgeTimeouts.add(bridgeTimeout)
           }),
         ])

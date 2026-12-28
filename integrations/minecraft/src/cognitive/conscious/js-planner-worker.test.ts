@@ -413,6 +413,36 @@ describe('planner evaluation ownership', () => {
     expect(control.runs.map(run => run.action.params.message)).toEqual(['late', 'own', 'refused'])
   }, 15_000)
 
+  it.each(['succeeds', 'fails'] as const)('ignores a timed-out action that %s while its own script goes on', async (outcome) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { evaluate } = createLimitTrial()
+    const control = createActionControl()
+
+    const running = evaluate(`await chat('timely'); await attempt(() => chat('late')); await chat('next')`, control)
+    await control.started(1)
+    control.runs[0]?.succeed('timely result')
+    await control.started(2)
+    await vi.advanceTimersToNextTimerAsync()
+    await control.started(3)
+    if (outcome === 'succeeds')
+      control.runs[1]?.succeed('late result')
+    else
+      control.runs[1]?.fail(new Error('late failure'))
+    await setImmediate()
+    control.runs[2]?.succeed('next result')
+    const result = await bounded(running)
+    const history = await bounded(evaluate(`log(${previousActions}, lastAction?.action.params.message)`))
+
+    expect(result).toEqual({
+      actions: [
+        { action: { tool: 'chat', params: { message: 'timely' } }, ok: true, result: 'timely result' },
+        { action: { tool: 'chat', params: { message: 'next' } }, ok: true, result: 'next result' },
+      ],
+      logs: [expect.stringContaining('Sandbox bridge timed out')],
+    })
+    expect(history.logs).toEqual([`[ 'timely,true,timely result', 'next,true,next result' ] 'next'`])
+  }, 15_000)
+
   // The debug REPL and a turn share a planner, and a turn can start while the REPL still evaluates.
   it('keeps the actions of two overlapping evaluations apart', async () => {
     const { evaluate } = createLimitTrial()
