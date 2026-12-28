@@ -155,16 +155,22 @@ describe('planVerify', () => {
   })
 
   it.each([
-    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
-    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
-    ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts'],
-  ])('runs the test of %s, which Vitest does not link to it, when the file changes or is deleted', (path, test) => {
+    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
+    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
+    ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts']],
+  ])('runs the tests of %s, which Vitest does not link to it, when the file changes or is deleted', (path, tests) => {
     const workspaces = [...packages, 'integrations/minecraft']
-    const testPackage = workspaces.filter(workspace => test.startsWith(`${workspace}/`))
-    expect(planVerify([file(path)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining([test]), testPackagePaths: testPackage })
-    expect(planVerify([file(path, true)], workspaces)).toMatchObject({ testFiles: [test], testPackagePaths: testPackage })
-    // Only the Turbo input check is left, which runs for every deleted package test.
-    expect(planVerify([file(path, true), file(test, true)], workspaces)).toMatchObject({ testFiles: ['scripts/dev-tools/turbo-inputs.test.ts'], testPackagePaths: [] })
+    const testPackage = workspaces.filter(workspace => path.startsWith(`${workspace}/`))
+    expect(planVerify([file(path)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining(tests), testPackagePaths: testPackage })
+    expect(planVerify([file(path, true)], workspaces)).toMatchObject({ testFiles: tests, testPackagePaths: testPackage })
+    // A test that is deleted with the file leaves the others, and the Turbo input check, which runs for every deleted package test.
+    for (const test of tests) {
+      const others = tests.filter(other => other !== test)
+      expect(planVerify([file(path, true), file(test, true)], workspaces)).toMatchObject({
+        testFiles: ['scripts/dev-tools/turbo-inputs.test.ts', ...others],
+        testPackagePaths: others.length ? testPackage : [],
+      })
+    }
   })
 
   it.each([
