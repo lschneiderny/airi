@@ -17,7 +17,8 @@ type Step
   = | { type: 'wait' }
     | { type: 'clear', key: string, node: Node, hidden: 'always' | 'until-attached' | undefined }
     | { type: 'draw', key: string }
-    | { type: 'attach', key: string }
+    /** A node moves into a fragment, or onto the page when there is none. */
+    | { type: 'attach', key: string, fragment: string | undefined }
     /** Code that the rule does not order, such as a helper or a loop, may have drawn these canvases. */
     | { type: 'maybe-drawn', keys: Set<string>, loop?: Node }
     /** The name now stands for another value. */
@@ -36,6 +37,8 @@ interface Frame {
   /** Clears that a wait followed, so the empty canvas was on screen. */
   waited: Set<Node>
   attached: boolean
+  /** Fragments that hold the canvas and take it along to the page. */
+  fragments: Set<string>
 }
 
 function isFunction(node: Node) {
@@ -91,6 +94,11 @@ function isCanvasCreation(node: Node) {
 
 function isOffscreenCreation(node: Node) {
   return node.type === 'NewExpression' && node.callee.type === 'Identifier' && node.callee.name === 'OffscreenCanvas'
+}
+
+function isFragmentCreation(node: Node) {
+  return (node.type === 'CallExpression' && calleeName(node) === 'createDocumentFragment')
+    || (node.type === 'NewExpression' && node.callee.type === 'Identifier' && node.callee.name === 'DocumentFragment')
 }
 
 /** Names the values of one file. A name with one value stands for that value, so aliases share a path. */
@@ -379,7 +387,7 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
  * A canvas shows its last frame until something clears it. An `await` between the clear and the next draw lets the
  * empty canvas reach the screen. The rule follows the code paths of one function and the 2D canvases that it can name.
  * It leaves out a clear or draw inside a helper or callback, other renderers, a frame that is only partly drawn before
- * the wait, and a new canvas that reaches the page inside another new element.
+ * the wait, and a new canvas that reaches the page inside another new element or a fragment that a helper attaches.
  */
 export const canvasFrame: Rule.RuleModule = {
   meta: {
@@ -484,10 +492,12 @@ export const canvasFrame: Rule.RuleModule = {
           }
           if (attachMethods.has(name)) {
             // An element made in this file may not be on the page itself.
-            const parent = canvases.trace(callee.object).value
-            if (parent.type === 'CallExpression' && calleeName(parent) === 'createElement')
+            const { path, value: parent } = canvases.trace(callee.object)
+            const isFragment = isFragmentCreation(parent)
+            if ((parent.type === 'CallExpression' && calleeName(parent) === 'createElement') || (isFragment && path === undefined))
               return []
-            return node.arguments.flatMap(argument => keysOf(canvases.canvasOf(argument))).map(key => ({ type: 'attach', key }))
+            const fragment = isFragment ? path : undefined
+            return node.arguments.flatMap(argument => keysOf(canvases.canvasOf(argument))).map(key => ({ type: 'attach', key, fragment }))
           }
         }
         return drawn.length ? [{ type: 'maybe-drawn', keys: new Set(drawn) }] : []
@@ -542,9 +552,9 @@ export const canvasFrame: Rule.RuleModule = {
       const gaps = new Set<Node>()
 
       function run(segment: Rule.CodePathSegment): Map<string, Frame> {
-        const frames = new Map([...inputs.get(segment) ?? []].map(([key, frame]) => [key, { cleared: new Set(frame.cleared), waited: new Set(frame.waited), attached: frame.attached }]))
+        const frames = new Map([...inputs.get(segment) ?? []].map(([key, frame]) => [key, { cleared: new Set(frame.cleared), waited: new Set(frame.waited), attached: frame.attached, fragments: new Set(frame.fragments) }]))
         const frameOf = (key: string) => {
-          const frame = frames.get(key) ?? { cleared: new Set<Node>(), waited: new Set<Node>(), attached: false }
+          const frame = frames.get(key) ?? { cleared: new Set<Node>(), waited: new Set<Node>(), attached: false, fragments: new Set<string>() }
           frames.set(key, frame)
           return frame
         }
@@ -570,7 +580,18 @@ export const canvasFrame: Rule.RuleModule = {
             frame.cleared.clear()
           }
           else if (step.type === 'attach') {
-            frameOf(step.key).attached = true
+            const moved = frameOf(step.key)
+            moved.attached = false
+            // The node leaves its old place. Its own key makes the loop move it along with what it holds as a fragment.
+            moved.fragments = new Set([step.key])
+            for (const frame of frames.values()) {
+              if (!frame.fragments.delete(step.key))
+                continue
+              if (step.fragment === undefined)
+                frame.attached = true
+              else
+                frame.fragments.add(step.fragment)
+            }
           }
           else if (step.type === 'maybe-drawn') {
             // The paths through a loop already order the clears of its rounds. Only the clears before them are open.
@@ -584,7 +605,8 @@ export const canvasFrame: Rule.RuleModule = {
             }
           }
           else {
-            for (const key of frames.keys()) {
+            for (const [key, frame] of frames) {
+              frame.fragments.delete(step.path)
               if (key === step.path || key.startsWith(`${step.path}.`))
                 frames.delete(key)
             }
@@ -602,8 +624,9 @@ export const canvasFrame: Rule.RuleModule = {
             cleared: new Set([...known?.cleared ?? [], ...frame.cleared]),
             waited: new Set([...known?.waited ?? [], ...frame.waited]),
             attached: frame.attached || known?.attached === true,
+            fragments: new Set([...known?.fragments ?? [], ...frame.fragments]),
           }
-          changed ||= !known || joined.cleared.size > known.cleared.size || joined.waited.size > known.waited.size || joined.attached !== known.attached
+          changed ||= !known || joined.fragments.size > known.fragments.size || joined.cleared.size > known.cleared.size || joined.waited.size > known.waited.size || joined.attached !== known.attached
           target.set(key, joined)
         }
         return changed
