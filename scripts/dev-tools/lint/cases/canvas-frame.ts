@@ -1,0 +1,90 @@
+const context = 'const ctx = canvas.getContext(\'2d\')!'
+const decode = 'const image = await decode()'
+const show = 'ctx.drawImage(image, 0, 0)'
+const clear = 'ctx.clearRect(0, 0, 8, 8)'
+const made = 'const tile = document.createElement(\'canvas\')'
+
+/** An async function that draws on the 2D context `ctx`. */
+function draw(body: string) {
+  return `export async function draw(ctx: CanvasRenderingContext2D) {\n${body}\n}`
+}
+
+/** An async function that also sizes the canvas behind its context. */
+function resize(body: string) {
+  return `export async function draw(canvas: HTMLCanvasElement) {\n${context}\n${body}\n}`
+}
+
+const vue = (code: string) => `<script setup lang="ts">\n${code}\n</script>\n`
+
+/** Cases of `airi/canvas-frame` for `project-boundaries.test.ts`. */
+export const canvasFrame = {
+  'a visible canvas keeps its frame across a wait': {
+    path: 'packages/stage-ui/src/libs/frame.ts',
+    rule: 'airi/canvas-frame',
+    rejected: [
+      draw(`${clear}\n${decode}\n${show}`),
+      draw(`${clear}\nctx.drawImage(await decode(), 0, 0)`),
+      draw(`ctx.reset()\n${decode}\n${show}`),
+      draw(`${clear}\nfor await (const image of frames())\n  ${show}`),
+      draw(`for await (const image of frames()) {\n  ${show}\n  ${clear}\n}`),
+      // A size write clears too, with any operator and through the context.
+      resize(`canvas.width = 8\n${decode}\n${show}`),
+      resize(`canvas.width *= 2\n${decode}\n${show}`),
+      resize(`canvas.height ||= 8\n${decode}\n${show}`),
+      resize(`canvas.width++\n${decode}\n${show}`),
+      draw(`ctx.canvas.width = 8\n${decode}\n${show}`),
+      // Only one branch waits, or only one branch draws first.
+      draw(`${clear}\nif (slow)\n  await load()\nctx.fillRect(0, 0, 8, 8)`),
+      draw(`${clear}\nif (cached) {\n  ctx.drawImage(cached, 0, 0)\n}\nelse {\n  ${decode}\n  ${show}\n}`),
+      draw(`${clear}\ntry {\n  ${decode}\n  ${show}\n}\nfinally {\n  stop()\n}`),
+      // A second clear does not bring the lost frame back.
+      resize(`canvas.width = 8\n${decode}\n${clear}\n${show}`),
+      // Aliases and fields.
+      draw(`const layer = ctx\n${clear}\n${decode}\nlayer.drawImage(image, 0, 0)`),
+      `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = this.canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.height -= 1\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
+      `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.width = 8\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
+      // The new canvas is on the page before the clear.
+      `export async function draw() {\n${made}\ndocument.body.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n}`,
+      // A helper that draws after the wait comes too late.
+      draw(`${clear}\n${decode}\npaint(ctx)\n${show}`),
+    ],
+    accepted: [
+      draw(`${decode}\n${clear}\n${show}`),
+      resize(`${decode}\ncanvas.width += 8\n${show}`),
+      resize('canvas.width = await measure()\nctx.fillRect(0, 0, 8, 8)'),
+      // The frame is drawn before the wait.
+      draw(`${clear}\nctx.fillRect(0, 0, 8, 8)\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`while (running) {\n  ${clear}\n  if (visible)\n    ctx.fillRect(0, 0, 8, 8)\n  await nextFrame()\n}`),
+      draw(`${clear}\nfor (const image of images)\n  ${show}\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`${clear}\nimages.forEach(image => ${show})\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`function paint() {\n  ctx.fillRect(0, 0, 8, 8)\n}\n${clear}\npaint()\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`${clear}\npaint(ctx)\nawait save()\nctx.fillText('saved', 0, 0)`),
+      draw(`${clear}\nif (stopped) {\n  await save()\n  return\n}\nctx.fillRect(0, 0, 8, 8)`),
+      // The wait belongs to a function that runs later.
+      draw(`${clear}\nconst later = async () => {\n  await save()\n}\nctx.fillRect(0, 0, 8, 8)\nreturn later`),
+      // Separate canvases.
+      `export async function draw(front: CanvasRenderingContext2D, back: CanvasRenderingContext2D) {\nback.clearRect(0, 0, 8, 8)\n${decode}\nfront.drawImage(image, 0, 0)\n}`,
+      `export async function draw(tiles: Tile[]) {\nfor (const tile of tiles) {\n  if (tile.empty) {\n    tile.ctx.clearRect(0, 0, 8, 8)\n    continue\n  }\n  ${decode}\n  tile.ctx.drawImage(image, 0, 0)\n}\n}`,
+      `export async function draw(front: HTMLCanvasElement, back: HTMLCanvasElement) {\nlet ctx = front.getContext('2d')!\n${clear}\nctx = back.getContext('2d')!\n${decode}\n${show}\n}`,
+      // Canvases that nobody sees yet.
+      `export async function draw() {\n${made}\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\ndocument.body.append(tile)\n}`,
+      `export async function draw() {\nconst figure = document.createElement('figure')\n${made}\nfigure.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nreturn figure\n}`,
+      `const ctx = new OffscreenCanvas(8, 8).getContext('2d')!\nexport async function draw() {\n${clear}\n${decode}\n${show}\n}`,
+      `${made}\nexport async function draw(ctx: CanvasRenderingContext2D) {\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nctx.drawImage(tile, 0, 0)\n}`,
+      // Clears and sizes of other things.
+      draw(`cache.clear()\nform.reset()\nbox.width = 8\n${decode}\n${show}`),
+      'export async function draw(graphics: Graphics) {\ngraphics.reset()\ngraphics.width = 8\nawait load()\ngraphics.fill()\n}',
+      'export async function draw() {\nconst store = runtime.getContext()\nstore.reset()\nawait load()\nstore.fill()\n}',
+    ],
+  },
+  'a visible canvas keeps its frame in a component': {
+    path: 'packages/stage-ui/src/components/frame.vue',
+    rule: 'airi/canvas-frame',
+    rejected: [
+      vue(`const canvas = useTemplateRef<HTMLCanvasElement>('canvas')\nlet ctx: CanvasRenderingContext2D | null = null\nonMounted(() => {\n  ctx = canvas.value!.getContext('2d')\n})\nasync function draw() {\n  canvas.value!.width = 8\n  ${decode}\n  ctx?.drawImage(image, 0, 0)\n}`),
+    ],
+    accepted: [
+      vue(`const canvas = useTemplateRef<HTMLCanvasElement>('canvas')\nasync function draw() {\n  const ctx = canvas.value?.getContext('2d')\n  ${decode}\n  ctx?.clearRect(0, 0, 8, 8)\n  ctx?.drawImage(image, 0, 0)\n}`),
+    ],
+  },
+}

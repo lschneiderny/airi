@@ -1,0 +1,541 @@
+import type { Rule, Scope } from 'eslint'
+
+type SourceCode = Rule.RuleContext['sourceCode']
+type Node = Parameters<SourceCode['getAncestors']>[0]
+type CallExpression = Extract<Node, { type: 'CallExpression' }>
+type MemberExpression = Extract<Node, { type: 'MemberExpression' }>
+
+/** Methods of a 2D context that put pixels on its canvas. */
+const drawMethods = new Set(['drawImage', 'putImageData', 'fillRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText'])
+/** DOM methods that put a node on the page. */
+const attachMethods = new Set(['append', 'appendChild', 'prepend', 'before', 'after', 'insertBefore', 'replaceChild', 'replaceChildren', 'replaceWith'])
+/** Functions that read a canvas given to them. */
+const readMethods = new Set(['drawImage', 'createPattern', 'createImageBitmap'])
+
+/** A step of one function. Canvases have a key, which two names of one canvas share. */
+type Step
+  = | { type: 'wait' }
+    | { type: 'clear', key: string, node: Node, hidden: 'always' | 'until-attached' | undefined }
+    | { type: 'draw', key: string }
+    | { type: 'attach', key: string }
+    /** Code that the rule does not order, such as a helper or a loop, may have drawn these canvases. */
+    | { type: 'maybe-drawn', keys: Set<string> }
+    /** The name now stands for another value. */
+    | { type: 'rebind', path: string }
+
+interface CodePath {
+  segments: Map<Rule.CodePathSegment, Node[]>
+  current: Set<Rule.CodePathSegment>
+  node: Node
+}
+
+/** What happened to one canvas since its last draw. */
+interface Frame {
+  /** Clears with no wait after them yet. */
+  cleared: Set<Node>
+  /** Clears that a wait followed, so the empty canvas was on screen. */
+  waited: Set<Node>
+  attached: boolean
+}
+
+function isFunction(node: Node) {
+  return node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression'
+}
+
+function isLoop(node: Node) {
+  return /^(?:For|While|DoWhile)/.test(node.type)
+}
+
+/** Drops the TypeScript and optional-chaining nodes around an expression. ESTree has no types for the TypeScript ones. */
+function unwrap(node: Node): Node {
+  let inner = node
+  while ((inner.type.startsWith('TS') || inner.type === 'ChainExpression') && 'expression' in inner && typeof inner.expression === 'object')
+    inner = inner.expression
+  return inner
+}
+
+function keyOf(node: MemberExpression): string | undefined {
+  if (node.property.type === 'Literal')
+    return String(node.property.value)
+  return !node.computed && 'name' in node.property ? node.property.name : undefined
+}
+
+function calleeName({ callee }: CallExpression): string | undefined {
+  const target = unwrap(callee)
+  if (target.type === 'MemberExpression')
+    return keyOf(target)
+  return target.type === 'Identifier' ? target.name : undefined
+}
+
+/** `null` and `undefined`, which a variable or field holds before its value is known. */
+function isEmpty(node: Node) {
+  return (node.type === 'Literal' && node.raw === 'null') || (node.type === 'Identifier' && node.name === 'undefined')
+}
+
+/** `constructor(private canvas: HTMLCanvasElement)`, which also sets `this.canvas`. ESTree has no type for it. */
+function isParameterProperty(node: Node | undefined) {
+  return String(node?.type) === 'TSParameterProperty'
+}
+
+function isCanvasCreation(node: Node) {
+  return node.type === 'CallExpression' && calleeName(node) === 'createElement'
+    && node.arguments[0]?.type === 'Literal' && node.arguments[0].value === 'canvas'
+}
+
+function isOffscreenCreation(node: Node) {
+  return node.type === 'NewExpression' && node.callee.type === 'Identifier' && node.callee.name === 'OffscreenCanvas'
+}
+
+/** Names the values of one file. A name with one value stands for that value, so aliases share a path. */
+function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
+  const variableIds = new Map<Scope.Variable, string>()
+  const memberValues = new Map<string, Node[]>()
+  const following = new Set<string>()
+
+  function variableOf(node: Extract<Node, { type: 'Identifier' }>): Scope.Variable | undefined {
+    for (let scope: Scope.Scope | null = sourceCode.getScope(node); scope; scope = scope.upper) {
+      const variable = scope.set.get(node.name)
+      if (variable)
+        return variable
+    }
+    return undefined
+  }
+
+  function pathOfVariable(variable: Scope.Variable): string {
+    const id = variableIds.get(variable) ?? `v${variableIds.size}`
+    variableIds.set(variable, id)
+    return id
+  }
+
+  function pathOfClass(node: Node): string {
+    const owner = sourceCode.getAncestors(node).findLast(ancestor => ancestor.type === 'ClassBody')
+    return owner ? `this${sourceCode.getRange(owner)[0]}` : 'this'
+  }
+
+  /** The path of a name itself, without following its value. */
+  function ownPath(node: Node): string | undefined {
+    if (node.type === 'ThisExpression')
+      return pathOfClass(node)
+    if (node.type === 'Identifier') {
+      const variable = variableOf(node)
+      return variable ? pathOfVariable(variable) : `global:${node.name}`
+    }
+    if (node.type !== 'MemberExpression')
+      return undefined
+    const object = trace(node.object).path
+    const key = keyOf(node)
+    return object !== undefined && key !== undefined ? `${object}.${key}` : undefined
+  }
+
+  /** The value of a name that gets one value in the file. */
+  function valueOf(node: Node, path: string): Node | undefined {
+    const values = node.type === 'Identifier' ? valuesOfVariable(variableOf(node)) : memberValues.get(path)
+    return values?.length === 1 ? values[0] : undefined
+  }
+
+  function valuesOfVariable(variable: Scope.Variable | undefined): Node[] | undefined {
+    if (variable?.defs[0]?.type !== 'Variable')
+      return undefined
+    const values: Node[] = []
+    for (const { identifier, writeExpr } of variable.references) {
+      if (!writeExpr)
+        continue
+      const parent = sourceCode.getAncestors(identifier as Node).at(-1)
+      const whole = (parent?.type === 'VariableDeclarator' && parent.id === identifier && parent.init === writeExpr)
+        || (parent?.type === 'AssignmentExpression' && parent.left === identifier)
+      // A loop variable or a destructured one holds a part of the expression.
+      if (!whole)
+        return undefined
+      if (!isEmpty(writeExpr))
+        values.push(writeExpr)
+    }
+    return values
+  }
+
+  /** Follows a name to its value: the path that names it, and the last expression that the file tells. */
+  function trace(start: Node): { path: string | undefined, value: Node } {
+    const node = unwrap(start)
+    if (node.type === 'LogicalExpression')
+      return trace(node.left)
+    if (node.type === 'AssignmentExpression')
+      return trace(node.right)
+    const path = ownPath(node)
+    const value = path === undefined || following.has(path) ? undefined : valueOf(node, path)
+    if (path === undefined || !value)
+      return { path, value: node }
+    following.add(path)
+    const target = trace(value)
+    following.delete(path)
+    return { path: target.path ?? path, value: target.value }
+  }
+
+  for (const node of nodes) {
+    let path: string | undefined
+    let value: Node | null | undefined
+    if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression') {
+      path = ownPath(node.left)
+      value = node.right
+    }
+    else if (node.type === 'PropertyDefinition' && node.key.type === 'Identifier' && !node.computed) {
+      path = `${pathOfClass(node)}.${node.key.name}`
+      value = node.value
+    }
+    else if (node.type === 'Identifier' && isParameterProperty(sourceCode.getAncestors(node).at(-1))) {
+      path = `${pathOfClass(node)}.${node.name}`
+      value = node
+    }
+    if (path !== undefined && value && !isEmpty(value))
+      memberValues.set(path, [...memberValues.get(path) ?? [], value])
+  }
+
+  return { ownPath, pathOfVariable, trace, variableOf }
+}
+
+/** Finds the canvas behind an expression. */
+function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
+  const names = createNames(sourceCode, nodes)
+  const { trace } = names
+
+  interface Canvas {
+    key: string
+    /** The expression that made the canvas, or the last one that the file tells. */
+    value: Node
+  }
+
+  /** `x.canvas` is the canvas of the context `x`. */
+  function canvasOf(node: Node): Canvas | undefined {
+    const { path, value } = trace(node)
+    if (value.type === 'MemberExpression' && keyOf(value) === 'canvas')
+      return contextOf(value.object)
+    return path === undefined ? undefined : { key: path, value }
+  }
+
+  function contextOf(node: Node): Canvas | undefined {
+    const { path, value } = trace(node)
+    const own = path === undefined ? undefined : `${path}.canvas`
+    if (value.type !== 'CallExpression' || calleeName(value) !== 'getContext' || value.callee.type === 'Super')
+      return own === undefined ? undefined : { key: own, value }
+    const [type] = value.arguments
+    const callee = unwrap(value.callee)
+    if (type?.type !== 'Literal' || type.value !== '2d' || callee.type !== 'MemberExpression')
+      return undefined
+    const canvas = canvasOf(callee.object)
+    if (canvas)
+      return canvas
+    return own === undefined ? undefined : { key: own, value: trace(callee.object).value }
+  }
+
+  /** Whether an expression is a 2D context for sure. Other objects have a `reset` method too. */
+  function is2dContext(node: Node): boolean {
+    const { value } = trace(node)
+    if (value.type === 'CallExpression')
+      return calleeName(value) === 'getContext' && contextOf(value) !== undefined
+    const name = value.type === 'Identifier' ? names.variableOf(value)?.defs[0]?.name : undefined
+    return name !== undefined && /CanvasRenderingContext2D\b/.test(sourceCode.getText(name as Node))
+  }
+
+  /** Whether the file hands a canvas that it made to code that may show it. */
+  function escapes(key: string): boolean {
+    return nodes.some((node) => {
+      if ((node.type !== 'Identifier' && node.type !== 'MemberExpression') || trace(node).path !== key)
+        return false
+      const parent = sourceCode.getAncestors(node).findLast(ancestor => !ancestor.type.startsWith('TS'))
+      switch (parent?.type) {
+        case 'CallExpression':
+          return parent.callee !== node && !readMethods.has(calleeName(parent) ?? '')
+        case 'AssignmentExpression':
+          return parent.right === node && trace(parent.left).path !== key
+        case 'Property':
+          return parent.value === node
+        case 'NewExpression':
+        case 'ReturnStatement':
+        case 'ArrowFunctionExpression':
+        case 'ArrayExpression':
+        case 'ExportSpecifier':
+          return true
+        default:
+          return false
+      }
+    })
+  }
+
+  /** Whether nobody can see a canvas: never, or not before the function that made it attaches it. */
+  function hiddenIn(code: Node, { key, value }: Canvas): 'always' | 'until-attached' | undefined {
+    if (isOffscreenCreation(value))
+      return 'always'
+    if (!isCanvasCreation(value))
+      return undefined
+    const maker = sourceCode.getAncestors(value).findLast(node => isFunction(node) || node.type === 'Program')
+    if (maker === code)
+      return 'until-attached'
+    return escapes(key) ? undefined : 'always'
+  }
+
+  return { ...names, canvasOf, contextOf, hiddenIn, is2dContext }
+}
+
+/**
+ * A canvas shows its last frame until something clears it. An `await` between the clear and the next draw lets the
+ * empty canvas reach the screen. The rule follows the code paths of one function and the 2D canvases that it can name.
+ * It leaves out a clear or draw inside a helper or callback, other renderers, and a frame that is only partly drawn
+ * before the wait.
+ */
+export const canvasFrame: Rule.RuleModule = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Keep the last frame of a visible 2D canvas until the next one is ready' },
+    schema: [],
+    messages: {
+      gap: 'This clears a visible canvas, and the function waits before it draws again, so an empty frame can show. Prepare the content first, then clear and draw without a wait between them.',
+    },
+  },
+  create(context) {
+    const { sourceCode } = context
+    // Most files have no canvas. These words are in every file that the rule can report.
+    if (!/\bawait\b/.test(sourceCode.text) || ![...drawMethods].some(method => sourceCode.text.includes(method)))
+      return {}
+
+    const paths: CodePath[] = []
+    const open: CodePath[] = []
+    const nodes: Node[] = []
+
+    function record(node: Node) {
+      nodes.push(node)
+      const path = open.at(-1)
+      path?.current.forEach(segment => path.segments.get(segment)?.push(node))
+    }
+
+    /** An `await`, or the left side of `for await`, which waits before each round. */
+    function isWait(node: Node): boolean {
+      const parent = sourceCode.getAncestors(node).at(-1)
+      return node.type === 'AwaitExpression' || (parent?.type === 'ForOfStatement' && parent.await && parent.left === node)
+    }
+
+    function check() {
+      const canvases = createCanvases(sourceCode, nodes)
+
+      const keysOf = (canvas: { key: string } | undefined) => canvas ? [canvas.key] : []
+
+      /** The canvases that code inside a node draws, also through the functions of this file that it calls. */
+      function drawnIn(outer: Node, visited = new Set<Node>()): Set<string> {
+        if (visited.has(outer))
+          return new Set()
+        visited.add(outer)
+        const [start, end] = sourceCode.getRange(outer)
+        const inside = nodes.filter((node) => {
+          const range = sourceCode.getRange(node)
+          return node.type === 'CallExpression' && range[0] >= start && range[1] <= end
+        })
+        return new Set(inside.flatMap(node => node.type === 'CallExpression' ? drawnBy(node, visited) : []))
+      }
+
+      function functionOf(node: Node): Node | undefined {
+        const { value } = canvases.trace(node)
+        if (isFunction(value))
+          return value
+        if (value.type === 'Identifier') {
+          const definition = canvases.variableOf(value)?.defs[0]
+          return definition?.type === 'FunctionName' ? definition.node : undefined
+        }
+        if (value.type !== 'MemberExpression' || value.object.type !== 'ThisExpression')
+          return undefined
+        const owner = sourceCode.getAncestors(value).findLast(ancestor => ancestor.type === 'ClassBody')
+        const method = owner?.body.find(member => member.type === 'MethodDefinition' && member.key.type === 'Identifier' && member.key.name === keyOf(value))
+        return method?.type === 'MethodDefinition' ? method.value : undefined
+      }
+
+      /** The canvases that a call draws, or may draw because it receives them. */
+      function drawnBy(call: CallExpression, visited = new Set<Node>()): string[] {
+        const callee = unwrap(call.callee)
+        const name = calleeName(call) ?? ''
+        if (callee.type === 'MemberExpression' && drawMethods.has(name))
+          return keysOf(canvases.contextOf(callee.object))
+        const given = (node: Node | null): string[] => {
+          if (!node)
+            return []
+          if (node.type === 'ObjectExpression')
+            return node.properties.flatMap(property => given(property.type === 'Property' ? property.value : property.argument))
+          if (node.type === 'ArrayExpression')
+            return node.elements.flatMap(given)
+          const callback = functionOf(node)
+          if (callback)
+            return [...drawnIn(callback, visited)]
+          return [...keysOf(canvases.canvasOf(node)), ...keysOf(canvases.contextOf(node))]
+        }
+        const target = functionOf(callee)
+        return [
+          ...target ? drawnIn(target, visited) : [],
+          ...readMethods.has(name) || attachMethods.has(name) ? [] : call.arguments.flatMap(given),
+        ]
+      }
+
+      function stepsOfCall(node: CallExpression, code: Node): Step[] {
+        const callee = unwrap(node.callee)
+        const name = calleeName(node) ?? ''
+        const drawn = drawnBy(node)
+        if (callee.type === 'MemberExpression') {
+          if (drawMethods.has(name))
+            return drawn.map(key => ({ type: 'draw', key }))
+          if (name === 'clearRect' || (name === 'reset' && canvases.is2dContext(callee.object))) {
+            const canvas = canvases.contextOf(callee.object)
+            return canvas ? [{ type: 'clear', key: canvas.key, node, hidden: canvases.hiddenIn(code, canvas) }] : []
+          }
+          if (attachMethods.has(name)) {
+            // An element made in this file may not be on the page itself.
+            const parent = canvases.trace(callee.object).value
+            if (parent.type === 'CallExpression' && calleeName(parent) === 'createElement')
+              return []
+            return node.arguments.flatMap(argument => keysOf(canvases.canvasOf(argument))).map(key => ({ type: 'attach', key }))
+          }
+        }
+        return drawn.length ? [{ type: 'maybe-drawn', keys: new Set(drawn) }] : []
+      }
+
+      function stepsOf(node: Node, code: Node): Step[] {
+        if (isLoop(node)) {
+          // A loop over nothing leaves nothing to draw, so a loop that draws counts as a drawn frame.
+          return [{ type: 'maybe-drawn', keys: drawnIn(node) }]
+        }
+        if (node.type === 'CallExpression')
+          return stepsOfCall(node, code)
+        if (node.type === 'VariableDeclarator')
+          return sourceCode.getDeclaredVariables(node).map(variable => ({ type: 'rebind', path: canvases.pathOfVariable(variable) }))
+        if (node.type !== 'AssignmentExpression' && node.type !== 'UpdateExpression')
+          return []
+        const target = unwrap(node.type === 'AssignmentExpression' ? node.left : node.argument)
+        if (target.type === 'MemberExpression' && ['width', 'height'].includes(keyOf(target) ?? '')) {
+          const canvas = canvases.canvasOf(target.object)
+          return canvas ? [{ type: 'clear', key: canvas.key, node, hidden: canvases.hiddenIn(code, canvas) }] : []
+        }
+        let parts: (Node | null)[] = [target]
+        if (target.type === 'ArrayPattern')
+          parts = target.elements
+        else if (target.type === 'ObjectPattern')
+          parts = target.properties.map(part => part.type === 'Property' ? part.value : part.argument)
+        return parts.flatMap((part): Step[] => {
+          const path = part ? canvases.ownPath(part) : undefined
+          return path === undefined ? [] : [{ type: 'rebind', path }]
+        })
+      }
+
+      for (const path of paths) {
+        const visited = [...path.segments.values()].flat()
+        // A frame needs a wait to be lost, so other functions need no analysis.
+        if (visited.some(isWait))
+          checkPath(path, node => stepsOf(node, path.node))
+      }
+    }
+
+    /** Runs the steps of one function over its branches and loops until no canvas changes. */
+    function checkPath({ segments }: CodePath, stepsOf: (node: Node) => Step[]) {
+      const events = new Map([...segments].map(([segment, visited]) => [
+        segment,
+        visited.flatMap((node): Step[] => isWait(node) ? [{ type: 'wait' }] : stepsOf(node)),
+      ]))
+      const all = [...events.values()].flat()
+      if (!['clear', 'draw'].every(type => all.some(step => step.type === type)))
+        return
+
+      const inputs = new Map([...segments.keys()].map(segment => [segment, new Map<string, Frame>()]))
+      const gaps = new Set<Node>()
+
+      function run(segment: Rule.CodePathSegment): Map<string, Frame> {
+        const frames = new Map([...inputs.get(segment) ?? []].map(([key, frame]) => [key, { cleared: new Set(frame.cleared), waited: new Set(frame.waited), attached: frame.attached }]))
+        const frameOf = (key: string) => {
+          const frame = frames.get(key) ?? { cleared: new Set<Node>(), waited: new Set<Node>(), attached: false }
+          frames.set(key, frame)
+          return frame
+        }
+        for (const step of events.get(segment) ?? []) {
+          if (step.type === 'wait') {
+            for (const frame of frames.values()) {
+              frame.cleared.forEach(node => frame.waited.add(node))
+              frame.cleared.clear()
+            }
+          }
+          else if (step.type === 'clear') {
+            const frame = frameOf(step.key)
+            if (step.hidden === 'always' || (step.hidden && !frame.attached))
+              continue
+            // The same clear in the next round of a loop starts a new frame. The one before it was left empty on purpose.
+            frame.waited.delete(step.node)
+            frame.cleared = new Set([step.node])
+          }
+          else if (step.type === 'draw') {
+            const frame = frameOf(step.key)
+            frame.waited.forEach(node => gaps.add(node))
+            frame.waited.clear()
+            frame.cleared.clear()
+          }
+          else if (step.type === 'attach') {
+            frameOf(step.key).attached = true
+          }
+          else if (step.type === 'maybe-drawn') {
+            step.keys.forEach(key => frames.get(key)?.cleared.clear())
+          }
+          else {
+            for (const key of frames.keys()) {
+              if (key === step.path || key.startsWith(`${step.path}.`))
+                frames.delete(key)
+            }
+          }
+        }
+        return frames
+      }
+
+      /** Adds what one branch knows to the start of the next segment. */
+      function join(target: Map<string, Frame>, source: Map<string, Frame>): boolean {
+        let changed = false
+        for (const [key, frame] of source) {
+          const known = target.get(key)
+          const joined = {
+            cleared: new Set([...known?.cleared ?? [], ...frame.cleared]),
+            waited: new Set([...known?.waited ?? [], ...frame.waited]),
+            attached: frame.attached || known?.attached === true,
+          }
+          changed ||= !known || joined.cleared.size > known.cleared.size || joined.waited.size > known.waited.size || joined.attached !== known.attached
+          target.set(key, joined)
+        }
+        return changed
+      }
+
+      const queue = [...segments.keys()]
+      for (let segment = queue.shift(); segment; segment = queue.shift()) {
+        const frames = run(segment)
+        for (const next of segment.nextSegments) {
+          const input = inputs.get(next)
+          if (input && join(input, frames))
+            queue.push(next)
+        }
+      }
+      gaps.forEach(node => context.report({ node, messageId: 'gap' }))
+    }
+
+    return {
+      'onCodePathStart': (_, node) => {
+        open.push({ segments: new Map(), current: new Set(), node })
+      },
+      'onCodePathEnd': () => {
+        const path = open.pop()
+        if (path)
+          paths.push(path)
+        if (!open.length)
+          check()
+      },
+      'onCodePathSegmentStart': (segment) => {
+        const path = open.at(-1)
+        path?.segments.set(segment, path.segments.get(segment) ?? [])
+        path?.current.add(segment)
+      },
+      'onCodePathSegmentEnd': (segment) => {
+        open.at(-1)?.current.delete(segment)
+      },
+      'Identifier': node => void nodes.push(node),
+      'MemberExpression': node => void nodes.push(node),
+      'PropertyDefinition': node => void nodes.push(node),
+      'ForOfStatement[await=true] > .left': record,
+      ':matches(AwaitExpression, CallExpression, AssignmentExpression, UpdateExpression, VariableDeclarator):exit': record,
+      ':matches(ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement):exit': record,
+    }
+  },
+}
