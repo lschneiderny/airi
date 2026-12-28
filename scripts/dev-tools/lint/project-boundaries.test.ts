@@ -188,30 +188,37 @@ const boundaries: Record<string, Boundary> = {
   },
   'spine loaded state is in memory': {
     path: 'packages/stage-ui-spine/src/stores/spine.ts',
-    rule: 'no-restricted-syntax',
+    rule: 'airi/vue-state',
     rejected: [
       'const isModelLoaded = useModelScopedSetting(\'loaded\', false)',
       'import { useModelScopedSetting as scoped } from \'@proj-airi/stage-shared/storage\'\nconst isModelLoaded = scoped(\'loaded\', false)',
       'import { useModelScopedSetting as ref } from \'@proj-airi/stage-shared/storage\'\nconst isModelLoaded = ref(false)',
       'const isModelLoaded = storage.useDeviceSetting(\'loaded\', false)',
+      'import * as storage from \'@proj-airi/stage-shared/storage\'\nconst isModelLoaded = storage.ref(false)',
     ],
     accepted: [
       'const isModelLoaded = ref(false)',
       'const isModelLoaded = shallowRef<boolean>(false)',
+      'import { ref as vueRef } from \'vue\'\nconst isModelLoaded = vueRef(false)',
       'const { isModelLoaded } = storeToRefs(store)',
       'import { useModelScopedSetting as scoped } from \'@proj-airi/stage-shared/storage\'\nconst scale = scoped(\'scale\', 1)',
     ],
   },
   'vrm emote state is shallow': {
     path: 'packages/stage-ui-three/src/components/Model/VRMModel.vue',
-    rule: 'no-restricted-syntax',
+    rule: 'airi/vue-state',
     rejected: [
       vue('const vrmEmote = ref()'),
       vue('import { ref as deep } from \'vue\'\nconst vrmEmote = deep()'),
       vue('import { ref as shallowRef } from \'vue\'\nconst vrmEmote = shallowRef()'),
+      vue('import * as Vue from \'vue\'\nconst vrmEmote = Vue.ref<Emote>()'),
       vue('const vrmEmote = computed(() => instance.emote)'),
     ],
-    accepted: [vue('const vrmEmote = shallowRef<Emote>()'), vue('import { ref as deep } from \'vue\'\nconst scale = deep(1)')],
+    accepted: [
+      vue('const vrmEmote = shallowRef<Emote>()'),
+      vue('import * as Vue from \'vue\'\nconst vrmEmote = Vue.shallowRef<Emote>()'),
+      vue('import { ref as deep } from \'vue\'\nconst scale = deep(1)'),
+    ],
   },
   'deprecated Minecraft action agent': {
     path: 'integrations/minecraft/src/core.ts',
