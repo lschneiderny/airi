@@ -51,8 +51,8 @@ describe('planVerify', () => {
   it('skips typecheck and package tests for root-only code', () => {
     const plan = planVerify([file('scripts/dev-tools/verify.ts')], packages)
     expect(plan.typecheck).toEqual({ kind: 'none' })
-    // The verify test starts the CLI as a process, so no import links the two.
-    expect(plan.testFiles).toEqual(['scripts/dev-tools/verify.ts', 'scripts/dev-tools/verify.test.ts'])
+    // The verify test starts the CLI as a process, and the Turbo input check reads its imports, so no import links them.
+    expect(plan.testFiles).toEqual(['scripts/dev-tools/verify.ts', 'scripts/dev-tools/verify.test.ts', 'scripts/dev-tools/turbo-inputs.test.ts'])
     expect(plan.testPackagePaths).toEqual([])
   })
 
@@ -66,8 +66,8 @@ describe('planVerify', () => {
   it('runs the verify test when a CLI it starts, or a check that the CLI loads, is deleted, unless the test is deleted too', () => {
     const cli = file('scripts/dev-tools/verify.ts', true)
     for (const deleted of [cli, file('scripts/dev-tools/utility-groups.ts', true), file('scripts/dev-tools/lib/vue-attributes.ts', true)])
-      expect(planVerify([deleted], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts'])
-    expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual([])
+      expect(planVerify([deleted], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts', 'scripts/dev-tools/turbo-inputs.test.ts'])
+    expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual(['scripts/dev-tools/turbo-inputs.test.ts'])
   })
 
   it('runs the verify, boundary and Turbo input tests, which read the support table, when the root README or its parser changes or is deleted', () => {
@@ -103,8 +103,21 @@ describe('planVerify', () => {
     for (const path of ['packages/stage-ui/src/a.browser.test.ts', 'turbo.json', 'packages/stage-ui/package.json', 'pnpm-workspace.yaml'])
       expect(planVerify([file(path)], packages).testFiles).toContain(check)
     expect(planVerify([file('packages/stage-ui/turbo.json', true)], packages).testFiles).toEqual([check])
-    for (const path of ['packages/stage-ui/src/a.ts', 'scripts/dev-tools/wt-plan.test.ts', 'packages/stage-ui/README.md'])
-      expect(planVerify([file(path)], packages).testFiles).not.toContain(check)
+    for (const path of ['packages/stage-ui/src/a.ts', 'packages/qa-tools-extra/src/a.ts', 'scripts/dev.mjs', 'scripts/dev-tools/wt-plan.test.ts', 'scripts/dev-tools/lib/git.test.ts', 'packages/stage-ui/README.md', 'packages/qa-tools/README.md', 'packages/qa-tools/fixtures/smoke/allowed-errors.json']) {
+      for (const deleted of [false, true])
+        expect(planVerify([file(path, deleted)], packages).testFiles).not.toContain(check)
+    }
+  })
+
+  it.each([
+    'packages/qa-tools/src/mcp/session.ts',
+    'packages/qa-tools/src/t2-3d/runner/new-stage.mts',
+    'packages/qa-tools/bin/mcp.ts',
+    'scripts/dev-tools/qa-display-guard.ts',
+    'scripts/dev-tools/lib/nested/new-helper.js',
+  ])('runs the Turbo input check when %s, whose imports can decide which root tools the qa-tools tests load, changes or is deleted', (path) => {
+    for (const deleted of [false, true])
+      expect(planVerify([file(path, deleted)], packages).testFiles).toContain('scripts/dev-tools/turbo-inputs.test.ts')
   })
 
   it('runs the policy doc guard when a context doc changes', () => {
@@ -118,8 +131,8 @@ describe('planVerify', () => {
     expect(planVerify([file('eslint.config.ts')], packages).testFiles).toEqual(['eslint.config.ts', boundaries])
     expect(planVerify([file('scripts/dev-tools/lint/single-feature-switch.ts')], packages).testFiles).toContain(boundaries)
     expect(planVerify([file('scripts/dev-tools/verify-plan.ts')], packages).testFiles).not.toContain(boundaries)
-    for (const path of ['eslint.config.ts', 'scripts/dev-tools/lint/single-feature-switch.ts'])
-      expect(planVerify([file(path, true)], packages).testFiles).toEqual([boundaries])
+    expect(planVerify([file('eslint.config.ts', true)], packages).testFiles).toEqual([boundaries])
+    expect(planVerify([file('scripts/dev-tools/lint/single-feature-switch.ts', true)], packages).testFiles).toEqual([boundaries, 'scripts/dev-tools/turbo-inputs.test.ts'])
     expect(planVerify([file('eslint.config.ts', true), file(boundaries, true)], packages).testFiles).toEqual([])
   })
 
