@@ -69,15 +69,60 @@ function nodeExport(node: ts.Expression, checker: ts.TypeChecker): { module: str
   return { module: source.text.replace(/^node:/, ''), name: ts.isImportSpecifier(declaration) ? (declaration.propertyName ?? declaration.name).text : 'default' }
 }
 
-/** The value of a path or URL expression that the file alone decides. File URLs stay strings. */
-function pathValue(node: ts.Expression, test: string, directory: string, checker: ts.TypeChecker): string | undefined {
-  const value = (child: ts.Expression) => pathValue(child, test, directory, checker)
+/** The expression behind type assertions and `const` names. Undefined when the names lead back to themselves. */
+function definiteExpression(node: ts.Expression, checker: ts.TypeChecker): ts.Expression | undefined {
+  const seen = new Set<ts.Expression>()
+  let current = node
+  while (!seen.has(current)) {
+    seen.add(current)
+    if (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isSatisfiesExpression(current) || ts.isNonNullExpression(current)) {
+      current = current.expression
+    }
+    else if (ts.isIdentifier(current)) {
+      const shorthand = ts.isShorthandPropertyAssignment(current.parent)
+      const declaration = (shorthand ? checker.getShorthandAssignmentValueSymbol(current.parent) : checker.getSymbolAtLocation(current))?.valueDeclaration
+      const constant = declaration && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)
+      if (!constant || !declaration.initializer)
+        return current
+      current = declaration.initializer
+    }
+    else {
+      return current
+    }
+  }
+  return undefined
+}
+
+/** Whether the options of a directory listing certainly descend. Unknown options do not: a flat listing reads no file that a deep one leaves out. */
+function isRecursive(options: ts.Expression | undefined, checker: ts.TypeChecker): boolean {
+  const literal = options && definiteExpression(options, checker)
+  if (!literal || !ts.isObjectLiteralExpression(literal))
+    return false
+  let recursive = false
+  for (const property of literal.properties) {
+    const { name } = property
+    // The last value wins, and a spread or a computed name can replace the value before it.
+    if (!name || ts.isComputedPropertyName(name)) {
+      recursive = false
+    }
+    else if (name.text === 'recursive') {
+      const value = ts.isPropertyAssignment(property) ? property.initializer : name
+      recursive = ts.isExpression(value) && definiteExpression(value, checker)?.kind === ts.SyntaxKind.TrueKeyword
+    }
+  }
+  return recursive
+}
+
+/** The value of a path or URL expression that the file alone decides. File URLs stay strings. `open` holds the expressions being resolved. */
+function pathValue(expression: ts.Expression, test: string, directory: string, checker: ts.TypeChecker, open: readonly ts.Expression[] = []): string | undefined {
+  const node = definiteExpression(expression, checker)
+  if (!node || open.includes(node))
+    return undefined
+  const value = (child: ts.Expression) => pathValue(child, test, directory, checker, [...open, node])
   const file = `${root}/${test}`
 
   if (ts.isStringLiteralLike(node))
     return node.text
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
-    return value(node.expression)
   if (ts.isTemplateExpression(node)) {
     const parts = node.templateSpans.map(span => [value(span.expression), span.literal.text])
     return parts.some(([part]) => part === undefined) ? undefined : node.head.text + parts.flat().join('')
@@ -86,13 +131,8 @@ function pathValue(node: ts.Expression, test: string, directory: string, checker
     const [left, right] = [value(node.left), value(node.right)]
     return left === undefined || right === undefined ? undefined : left + right
   }
-  if (ts.isIdentifier(node)) {
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration
-    if (!declaration)
-      return { __dirname: posix.dirname(file), __filename: file }[node.text]
-    const constant = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)
-    return constant && declaration.initializer ? value(declaration.initializer) : undefined
-  }
+  if (ts.isIdentifier(node))
+    return checker.getSymbolAtLocation(node)?.valueDeclaration ? undefined : { __dirname: posix.dirname(file), __filename: file }[node.text]
   if (ts.isPropertyAccessExpression(node)) {
     if (ts.isMetaProperty(node.expression))
       return { dirname: posix.dirname(file), filename: file, url: pathToFileURL(file).href }[node.name.text]
@@ -169,8 +209,8 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
         const called = nodeExport(node.expression, checker)
         const name = called?.name.replace(/Sync$/, '')
         if (called && name && /^fs(?:\/promises)?$/.test(called.module) && readers.has(name)) {
-          const recursive = node.arguments[1]?.getText().includes('recursive')
-          const kind = directoryReaders.has(name) ? recursive ? 'tree' : 'directory' : 'file'
+          const listing = isRecursive(node.arguments[1], checker) ? 'tree' : 'directory'
+          const kind = directoryReaders.has(name) ? listing : 'file'
           add(node, kind, pathValue(node.arguments[0], test, directory, checker), `${root}/${directory}`)
         }
       }

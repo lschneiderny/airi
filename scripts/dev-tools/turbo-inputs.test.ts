@@ -87,6 +87,24 @@ describe('uncoveredTestReads', () => {
     expect(problems(`${fs}readdirSync(new URL('../../stranger/data/deep/', import.meta.url))`)).toEqual(['3 packages/stranger/data/deep/c.json'])
   })
 
+  it.each([
+    [`{ recursive: true }`, true],
+    [`{ ...base, 'recursive': true } as const`, true],
+    [`options`, true, `const flag = true; const options = { recursive: flag } as const`],
+    [`{ recursive }`, true, `const recursive = true`],
+    [`{ recursive: false }`, false],
+    [`{ encoding: 'utf8' /* not recursive */ }`, false],
+    // Whether these descend is unknown, so only the files that either listing holds are reads.
+    [`{ recursive: deep() }`, false],
+    [`{ recursive: true, ...base }`, false],
+    [`options`, false, `const options = options`],
+  ])('descends for the options %s: %s', (options, descends, setup = '') => {
+    const source = `${fs}${setup}\nreaddirSync('../stranger/data', ${options})`
+
+    expect(problems(source, ['../stranger/data/a.json', '../stranger/data/b.json'])).toEqual(descends ? ['4 packages/stranger/data/deep/c.json'] : [])
+    expect(problems(source, ['../stranger/data/a.json', '../stranger/data/deep/c.json'])).toEqual(['4 packages/stranger/data/b.json'])
+  })
+
   it('finds a module by the extension that its import omits', () => {
     expect(problems(`import { value } from '../../direct/src/value'`)).toEqual([])
     expect(problems(`export { default } from '../../stranger/src/view.vue'`)).toEqual(['1 packages/stranger/src/view.vue'])
@@ -102,6 +120,7 @@ describe('uncoveredTestReads', () => {
     // The parameter hides the constant of the same name.
     expect(problems(`${fs}const file = ${path}\nconst load = (file: string) => readFileSync(file)`)).toEqual([])
     expect(problems(`${fs}let file = ${path}\nfile = 'other'\nreadFileSync(file)`)).toEqual([])
+    expect(problems(`${fs}const file = file\nconst first = join(second, 'a')\nconst second = join(first, 'b')\nreadFileSync(file)\nreadFileSync(first)`)).toEqual([])
     // Four levels leave the repository.
     expect(problems(`${fs}readFileSync(join(import.meta.dirname, '../../../../packages/stranger/data/a.json'))`)).toEqual([])
   })
