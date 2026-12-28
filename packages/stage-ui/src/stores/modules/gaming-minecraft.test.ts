@@ -469,6 +469,41 @@ describe('minecraft service on the Stage', () => {
     expect(contextOf('minecraft-1')).toBeUndefined()
   })
 
+  it.each([
+    ['the snapshot', 'extension:module:de-announced'],
+    ['the withdrawal and the announcement', 'registry:modules:sync'],
+  ])('follows a module that registers under another name, when only %s reports it', async (_reported, lost) => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    const module = await server.join('minecraft-1')
+    await module.sendStatus()
+    const rename = async (name: string) => {
+      module.client.send({ type: 'extension:module:announce', data: { name, identity: { id: 'minecraft-1', extension: { id: MINECRAFT } }, possibleEvents: [] } })
+      await settle()
+    }
+
+    stage.lost.add(lost)
+    await rename('other')
+    expect(presence()).toBe('absent')
+    expect(contextOf('minecraft-1')).toBeUndefined()
+    restartStore()
+    expect(presence()).toBe('absent')
+
+    await rename(MINECRAFT)
+    expect(presence()).toBe('online')
+    expect(contextOf('minecraft-1')).toBeUndefined()
+    await module.sendStatus()
+    expect(contextOf('minecraft-1')).toBe(ONLINE)
+
+    // It is one connection throughout.
+    stage.lost.clear()
+    module.drop()
+    await settle()
+    expect(presence()).toBe('absent')
+    expect(contextOf('minecraft-1')).toBeUndefined()
+  })
+
   it('is absent after a request, a rejected registration or the registration of another module', async () => {
     const server = await createServer(TOKEN)
     await connectStage(server)
