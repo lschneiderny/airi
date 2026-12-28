@@ -173,11 +173,14 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
     configs.set(config, probes)
     const { script, scriptSetup } = parse(text, { filename: owner }).descriptor
     const bindingOf = tagBindings(owner, text)
-    const componentType = (tag: string) => {
+    const probe = (tag: string, index: number) => {
       const binding = bindingOf(tag)
       if (!binding)
-        return `ProbeGlobals[${JSON.stringify(capitalize(camelize(tag)))}]`
-      return binding.name === undefined ? 'unknown' : `typeof ${binding.name}`
+        return `type Probe${index} = ProbeProps<ProbeGlobals[${JSON.stringify(capitalize(camelize(tag)))}]>`
+      if (binding.name !== undefined)
+        return `type Probe${index} = ProbeProps<typeof ${binding.name}>`
+      // An async component that is written in the option needs a name before its type can be read.
+      return binding.imported ? `const probe${index} = ${binding.source}\ntype Probe${index} = ProbeProps<typeof probe${index}>` : `type Probe${index} = unknown`
     }
     const code = [
       script?.content ?? '',
@@ -186,7 +189,7 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
       `import type {} from 'vue-i18n'`,
       `import type { GlobalComponents as ProbeGlobals } from 'vue'`,
       `type ProbeProps<T> = T extends new (...args: never[]) => { $props: infer P } ? P : T extends (props: infer P, ...args: never[]) => unknown ? P : unknown`,
-      ...tags.map((tag, index) => `type Probe${index} = ProbeProps<${componentType(tag)}>`),
+      ...tags.map(probe),
     ].join('\n')
     // The number keeps the old and the new text of one owner apart.
     probes.push({ id, path: `${owner}.${probes.length}.probe.ts`, code, tags })
@@ -253,6 +256,17 @@ function literalMembers(node: ts.Node | undefined): LiteralMembers {
   return { members, open }
 }
 
+/** Whether an argument of `defineAsyncComponent` loads the module that it imports, or a member of that module. */
+function loadsImport(argument: ts.Expression | undefined): boolean {
+  const loader = literalMembers(argument).members.get('loader') ?? argument
+  if (!loader || !ts.isArrowFunction(loader))
+    return false
+  let result: ts.Node = loader.body
+  while (ts.isParenthesizedExpression(result) || ts.isAwaitExpression(result) || ts.isPropertyAccessExpression(result))
+    result = result.expression
+  return ts.isCallExpression(result) && result.expression.kind === ts.SyntaxKind.ImportKeyword
+}
+
 export interface TagBinding {
   /**
    * The imported name with its module, or the text of the declaration or registration. Two equal sources need not name
@@ -263,7 +277,7 @@ export interface TagBinding {
   name: string | undefined
   /** Whether the tag gets its component from the `components` option. */
   registered: boolean
-  /** Whether the name in the script stands for an import, which stops resolving when a change deletes its file. */
+  /** Whether the component is an import or loads one, which stops resolving when a change deletes its file. */
   imported: boolean
 }
 
@@ -273,6 +287,7 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
   const source = ts.createSourceFile(`${path}.ts`, `${script?.content ?? ''}\n${scriptSetup?.content ?? ''}`, ts.ScriptTarget.ESNext)
   const bindings = new Map<string, string>()
   const imports = new Set<string>()
+  const initializers = new Map<string, ts.Expression>()
   let registered = literalMembers(undefined)
   function readOptions(expression: ts.Expression | undefined) {
     // `defineComponent` takes the options as its argument.
@@ -299,6 +314,8 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
       for (const declaration of statement.declarationList.declarations) {
         for (const name of boundNames(declaration.name))
           bindings.set(name, declaration.getText(source))
+        if (ts.isIdentifier(declaration.name) && declaration.initializer)
+          initializers.set(declaration.name.text, declaration.initializer)
       }
     }
     else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
@@ -313,8 +330,9 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
       readOptions(statement.expression)
     }
   }
-  // An async component imports its file inside its declaration.
-  const isImported = (name: string) => imports.has(name) || /\bimport\(/.test(bindings.get(name) ?? '')
+  const isAsyncImport = (value: ts.Node | undefined) => value !== undefined && ts.isCallExpression(value)
+    && bindings.get(value.expression.getText(source)) === 'defineAsyncComponent from vue' && loadsImport(value.arguments[0])
+  const isImported = (name: string) => imports.has(name) || isAsyncImport(initializers.get(name))
   return (tag) => {
     const names = tagNames(tag)
     const local = names.find(name => bindings.has(name))
@@ -326,6 +344,6 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
       return registered.open ? { source: 'unknown registration', name: undefined, registered: true, imported: false } : undefined
     const value = registered.members.get(key)
     const name = value && ts.isIdentifier(value) ? value.text : undefined
-    return { source: (name && bindings.get(name)) ?? value?.getText(source) ?? '', name, registered: true, imported: name !== undefined && isImported(name) }
+    return { source: (name && bindings.get(name)) ?? value?.getText(source) ?? '', name, registered: true, imported: name === undefined ? isAsyncImport(value) : isImported(name) }
   }
 }

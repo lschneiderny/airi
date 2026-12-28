@@ -98,6 +98,11 @@ describe('utilityGroupProblems', () => {
 
   it('counts only groups as removed or kept', async () => {
     const other = `<script setup lang="ts">\nimport { Panel as Label } from './components'\n</script>\n<template><Label text="sm" /></template>\n`
+    const lazy = `import { defineAsyncComponent } from 'vue'\n`
+    const toGlobal = (path: string, code: string, size: string) => {
+      const template = `<template><RouterLink text="${size}" /></template>\n`
+      return { path, before: `<script setup lang="ts">\n${code}\n</script>\n${template}`, after: template, inFork: true }
+    }
     const problems = await utilityGroupProblems(root, [
       { path: 'old-prop.vue', before: component('<Label text="sm" />'), inFork: true },
       { path: 'new-group.vue', after: other, inFork: true },
@@ -110,9 +115,14 @@ describe('utilityGroupProblems', () => {
       { path: 'as-child-copy-first.vue', before: component('<Card m="5" />'), after: component('<Card as-child m="5" /><Card m="5" />'), inFork: true },
       { path: 'inline-registration.vue', before: `<script setup lang="ts">\ndefineOptions({ components: { RouterLink: { props: ['text'] } } })\n</script>\n<template><RouterLink text="lg" /></template>\n`, after: component('<RouterLink text="lg" />'), inFork: true },
       { path: 'deleted-target.vue', before: component('<Missing m="7" />'), after: component('<Missing m="7" />').replace('./missing.vue', './panel.vue'), inFork: true },
+      toGlobal('lazy-target.vue', `${lazy}const RouterLink = defineAsyncComponent(() => import('./missing.vue'))`, '2xl'),
+      toGlobal('inline-lazy-target.vue', `${lazy}defineOptions({ components: { RouterLink: defineAsyncComponent(() => import('./missing.vue')) } })`, '3xl'),
+      toGlobal('inline-lazy-prop.vue', `${lazy}defineOptions({ components: { RouterLink: defineAsyncComponent(() => import('./label.vue')) } })`, '4xl'),
+      toGlobal('method-import.vue', `const RouterLink = { props: ['text'], methods: { load: () => import('./missing.vue') } }`, '5xl'),
+      toGlobal('nested-lazy.vue', `${lazy}const RouterLink = { props: ['text'], components: { Other: defineAsyncComponent(() => import('./missing.vue')) } }`, '6xl'),
       { path: 'known-target.vue', before: component('<Loose m="6" />'), after: component('<Loose m="6" />').replace('./loose.vue', './panel.vue'), inFork: true },
     ])
-    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['inline-registration.vue', 'known-target.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
+    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['inline-lazy-prop.vue', 'inline-registration.vue', 'known-target.vue', 'method-import.vue', 'nested-lazy.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
   }, 60_000)
 
   it('resolves a tag through the components option before the global components', async () => {
