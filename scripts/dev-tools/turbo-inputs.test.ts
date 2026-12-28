@@ -1,0 +1,126 @@
+import type { TurboTask } from './lib/turbo-inputs'
+
+import process from 'node:process'
+
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+import { capture } from './lib/exec'
+import { uncoveredTestReads } from './lib/turbo-inputs'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+/** Turbo's own resolution of every `test:run` task, with the hashed files of each task. Nothing runs, and no shared or remote cache is read. */
+function resolvedTasks(): TurboTask[] {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'airi-turbo-inputs-'))
+  try {
+    const args = ['run', 'test:run', '--dry=json', '--cache=local:r', `--cache-dir=${cacheDir}`, '--no-update-notifier']
+    const output = capture(process.execPath, [join(repoRoot, 'node_modules/turbo/bin/turbo'), ...args], { cwd: repoRoot, env: { ...process.env, TURBO_TELEMETRY_DISABLED: '1' } })
+    return (JSON.parse(output) as { tasks: TurboTask[] }).tasks
+  }
+  finally {
+    rmSync(cacheDir, { recursive: true, force: true })
+  }
+}
+
+const probe = 'packages/app/src/probe.test.ts'
+/** `app` depends on `direct`, which depends on `indirect`. `stranger` is a workspace package outside that graph. */
+const repository = [
+  'fixtures/root.json',
+  'packages/app/src/own.json',
+  'packages/direct/src/data.json',
+  'packages/direct/src/value.ts',
+  'packages/direct/unhashed.json',
+  'packages/indirect/src/data.json',
+  'packages/stranger/data/a.json',
+  'packages/stranger/data/b.json',
+  'packages/stranger/data/deep/c.json',
+  'packages/stranger/src/view.vue',
+]
+
+function problems(source: string, inputs: string[] = []): string[] {
+  const task = (name: string, script: string, dependencies: string[], files: string[]): TurboTask =>
+    ({ taskId: `${name}#${script}`, task: script, directory: `packages/${name}`, dependencies, inputs: Object.fromEntries(files.map(file => [file, 'hash'])) })
+  const tasks = [
+    task('app', 'test:run', ['direct#build'], ['src/own.json', ...inputs]),
+    task('direct', 'build', ['indirect#build'], ['src/data.json', 'src/value.ts']),
+    task('indirect', 'build', [], ['src/data.json']),
+    task('stranger', 'test:run', [], ['data/a.json', 'data/b.json', 'data/deep/c.json', 'src/view.vue']),
+  ]
+  return uncoveredTestReads(tasks, [...repository, probe], () => source).map(({ line, path }) => `${line} ${path}`)
+}
+
+const fs = `import { readFileSync, readdirSync } from 'node:fs'\nimport { join, resolve } from 'node:path'\n`
+
+describe('uncoveredTestReads', () => {
+  it('needs the file itself in the hash of the task or of a task it depends on', () => {
+    const read = (path: string) => `${fs}readFileSync(join(import.meta.dirname, '../../${path}'), 'utf8')`
+
+    expect(problems(read('stranger/data/a.json'))).toEqual(['3 packages/stranger/data/a.json'])
+    expect(problems(read('stranger/data/a.json'), ['../stranger/data/a.json'])).toEqual([])
+    expect(problems(read('direct/src/data.json'))).toEqual([])
+    expect(problems(read('indirect/src/data.json'))).toEqual([])
+    // The dependency is declared, but its task does not hash this file.
+    expect(problems(read('direct/unhashed.json'))).toEqual(['3 packages/direct/unhashed.json'])
+    expect(problems(read('app/src/own.json'))).toEqual([])
+  })
+
+  it.each([
+    [`import { readFile } from 'node:fs/promises'\nawait readFile(new URL('../../stranger/data/a.json', import.meta.url))`, 2],
+    [`import fs from 'node:fs'\nimport path from 'node:path'\nconst root = path.resolve(__dirname, '..', '..', '..')\nfs.promises.readFile(path.join(root, \`packages/stranger/data/a.json\`))`, 4],
+    [`import * as fs from 'fs'\nimport { dirname } from 'path'\nimport { fileURLToPath as toPath } from 'node:url'\nconst here = dirname(toPath(import.meta.url))\nfs.existsSync(here + '/../../stranger/data/a.json')`, 5],
+    [`import { readFileSync as load } from 'node:fs'\nload('../stranger/data/a.json')`, 2],
+    [`import data from '../../stranger/data/a.json'`, 1],
+    [`const text = await import('../../stranger/data/a.json?raw')`, 1],
+  ])('resolves the path in %j', (source, line) => {
+    expect(problems(source)).toEqual([`${line} packages/stranger/data/a.json`])
+  })
+
+  it('reads a listed directory as the files it lists', () => {
+    const list = (options = '') => `${fs}readdirSync(resolve(import.meta.dirname, '../../stranger/data')${options})`
+
+    expect(problems(list(), ['../stranger/data/a.json'])).toEqual(['3 packages/stranger/data/b.json'])
+    expect(problems(list(`, { recursive: true }`), ['../stranger/data/a.json', '../stranger/data/b.json'])).toEqual(['3 packages/stranger/data/deep/c.json'])
+    expect(problems(`${fs}readdirSync(new URL('../../stranger/data/deep/', import.meta.url))`)).toEqual(['3 packages/stranger/data/deep/c.json'])
+  })
+
+  it('finds a module by the extension that its import omits', () => {
+    expect(problems(`import { value } from '../../direct/src/value'`)).toEqual([])
+    expect(problems(`export { default } from '../../stranger/src/view.vue'`)).toEqual(['1 packages/stranger/src/view.vue'])
+  })
+
+  it('reports no path that is not read, and none it cannot resolve', () => {
+    const path = `join(import.meta.dirname, '../../stranger/data/a.json')`
+
+    expect(problems(`${fs}expect(${path}).toContain('a.json')`)).toEqual([])
+    expect(problems(`import type { Data } from '../../stranger/data/a.json'`)).toEqual([])
+    expect(problems(`import { join } from 'node:path'\nconst readFileSync = (path: string) => path\nreadFileSync(${path})`)).toEqual([])
+    expect(problems(`${fs}for (const name of names) readFileSync(join(import.meta.dirname, '../../stranger/data', name))`)).toEqual([])
+    // The parameter hides the constant of the same name.
+    expect(problems(`${fs}const file = ${path}\nconst load = (file: string) => readFileSync(file)`)).toEqual([])
+    expect(problems(`${fs}let file = ${path}\nfile = 'other'\nreadFileSync(file)`)).toEqual([])
+    // Four levels leave the repository.
+    expect(problems(`${fs}readFileSync(join(import.meta.dirname, '../../../../packages/stranger/data/a.json'))`)).toEqual([])
+  })
+})
+
+describe('the repository', () => {
+  const files = capture('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot }).split('\0').filter(path => path && existsSync(join(repoRoot, path)))
+  const read = (path: string) => readFileSync(join(repoRoot, path), 'utf8')
+  const transcripts = 'packages/lab-tools/model-eval/sets/legacy-2026-10-27-mac-m2/transcripts.jsonl'
+
+  it('gives Turbo every file outside its package that a package test is seen to read', () => {
+    const tasks = resolvedTasks()
+
+    // Add a file named here to the test:run inputs of its test's package in turbo.json.
+    expect(uncoveredTestReads(tasks, files, read).map(({ test, line, path }) => `${test}:${line} reads ${path}`)).toEqual([])
+
+    // An empty scan or an empty dry run would pass above, so one known reader has to fail once its input is gone.
+    const reader = 'packages/qa-tools/src/llm/server.test.ts'
+    const undeclared = tasks.map(task => ({ ...task, inputs: Object.fromEntries(Object.entries(task.inputs).filter(([path]) => !path.endsWith(transcripts.replace('packages/', '')))) }))
+    expect(uncoveredTestReads(undeclared, [reader, transcripts], read).map(({ path }) => path)).toEqual([transcripts])
+  }, 60_000)
+})
