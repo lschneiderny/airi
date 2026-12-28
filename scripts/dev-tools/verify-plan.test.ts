@@ -63,6 +63,12 @@ describe('planVerify', () => {
     expect(plan.testFiles).toEqual([])
   })
 
+  it('runs the verify test when a CLI it starts is deleted, unless the test is deleted too', () => {
+    const cli = file('scripts/dev-tools/verify.ts', true)
+    expect(planVerify([cli], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts'])
+    expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual([])
+  })
+
   it('skips typecheck for a documentation-only change, even in a root dependency', () => {
     const plan = planVerify([file('packages/stage-ui/README.md'), file('packages/root-dependency/docs/notes.mdx')], [...packages, 'packages/root-dependency'], ['packages/root-dependency'])
     expect(plan.typecheck).toEqual({ kind: 'none' })
