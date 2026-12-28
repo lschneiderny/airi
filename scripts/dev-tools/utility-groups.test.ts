@@ -62,6 +62,7 @@ describe('utilityGroupProblems', () => {
       '<Wrapper bg="red-500" />',
       '<RouterLink to="/" text="sm" />',
       '<router-link to="/" text="sm" />',
+      '<RouterLink to="/" :custom="false" text="sm" />',
       '<TransitionGroup tag="ul" flex="~ col" />',
       '<I18nT keypath="note" text="sm" />',
     ]
@@ -86,6 +87,8 @@ describe('utilityGroupProblems', () => {
       '<Card as-child text="sm" />',
       '<Transition text="sm"><Label /></Transition>',
       '<RouterView text="sm" />',
+      '<RouterLink to="/" custom text="sm"><Label /></RouterLink>',
+      '<RouterLink to="/" :custom="Boolean(Card)" text="sm"><Label /></RouterLink>',
       '<Missing text="sm" />',
       '<Unregistered text="sm" />',
       '<component :is="Card" text="sm" />',
