@@ -395,9 +395,9 @@ export const electronChatFloatingResizeBy = defineInvokeEventa<void, { deltaX: n
  * does not use `app-region: drag`: a native drag region on this click-through window stops
  * click-through from working.
  *
- * A pointer drag also sends `grip`: the point of the window that the pointer holds, from its top left corner. When
+ * A mouse drag also sends `grip`: the point of the window that the pointer holds, from its top left corner. When
  * the app places the chat through KWin, the main process works out the position from the compositor cursor and `grip`,
- * and does not use `x` and `y`. A move by the keyboard has no `grip`.
+ * and does not use `x` and `y`. A move by touch, pen, or keyboard has no `grip`.
  */
 export const electronChatFloatingMoveTo = defineInvokeEventa<void, { x: number, y: number, grip?: { x: number, y: number } }>('eventa:invoke:electron:windows:chat-floating:move-to')
 /** The hand let go of the drag handle. An attached chat that it pulled goes back to its place. */
