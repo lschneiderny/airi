@@ -158,8 +158,21 @@ describe('planVerify', () => {
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
     ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts'],
-  ])('runs the test of %s, which Vitest does not link to it', (path, test) => {
-    expect(planVerify([file(path)], packages).testFiles).toContain(test)
+  ])('runs the test of %s, which Vitest does not link to it, when the file changes or is deleted', (path, test) => {
+    const workspaces = [...packages, 'integrations/minecraft']
+    const testPackage = workspaces.filter(workspace => test.startsWith(`${workspace}/`))
+    expect(planVerify([file(path)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining([test]), testPackagePaths: testPackage })
+    expect(planVerify([file(path, true)], workspaces)).toMatchObject({ testFiles: [test], testPackagePaths: testPackage })
+    // Only the Turbo input check is left, which runs for every deleted package test.
+    expect(planVerify([file(path, true), file(test, true)], workspaces)).toMatchObject({ testFiles: ['scripts/dev-tools/turbo-inputs.test.ts'], testPackagePaths: [] })
+  })
+
+  it.each([
+    'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/actuator-scripts.ts',
+    'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/sway/bridge-script.js',
+    'integrations/minecraft/src/cognitive/conscious/js-planner-worker-test-support.ts',
+  ])('adds no test when %s, which no guard names, is deleted', (path) => {
+    expect(planVerify([file(path, true)], [...packages, 'integrations/minecraft']).testFiles).toEqual([])
   })
 
   it('runs tests related to changed JSON and YAML data, but not to manifests', () => {
