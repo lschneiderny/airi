@@ -263,6 +263,8 @@ export interface TagBinding {
   name: string | undefined
   /** Whether the tag gets its component from the `components` option. */
   registered: boolean
+  /** Whether the name in the script stands for an import, which stops resolving when a change deletes its file. */
+  imported: boolean
 }
 
 /** What the scripts bind or register a tag to. `undefined` when they do neither, so the tag can be a global component. */
@@ -270,6 +272,7 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
   const { script, scriptSetup } = parse(text, { filename: path }).descriptor
   const source = ts.createSourceFile(`${path}.ts`, `${script?.content ?? ''}\n${scriptSetup?.content ?? ''}`, ts.ScriptTarget.ESNext)
   const bindings = new Map<string, string>()
+  const imports = new Set<string>()
   let registered = literalMembers(undefined)
   function readOptions(expression: ts.Expression | undefined) {
     // `defineComponent` takes the options as its argument.
@@ -281,11 +284,15 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
     if (ts.isImportDeclaration(statement)) {
       const { importClause, moduleSpecifier } = statement
       const from = moduleSpecifier.getText(source).slice(1, -1)
-      if (importClause?.name)
+      if (importClause?.name) {
         bindings.set(importClause.name.text, `default from ${from}`)
+        imports.add(importClause.name.text)
+      }
       if (importClause?.namedBindings && ts.isNamedImports(importClause.namedBindings)) {
-        for (const { name, propertyName } of importClause.namedBindings.elements)
+        for (const { name, propertyName } of importClause.namedBindings.elements) {
           bindings.set(name.text, `${(propertyName ?? name).text} from ${from}`)
+          imports.add(name.text)
+        }
       }
     }
     else if (ts.isVariableStatement(statement)) {
@@ -306,17 +313,19 @@ export function tagBindings(path: string, text: string): (tag: string) => TagBin
       readOptions(statement.expression)
     }
   }
+  // An async component imports its file inside its declaration.
+  const isImported = (name: string) => imports.has(name) || /\bimport\(/.test(bindings.get(name) ?? '')
   return (tag) => {
     const names = tagNames(tag)
     const local = names.find(name => bindings.has(name))
     const key = names.find(name => registered.members.has(name))
     // Vue looks at the names in `<script setup>` before the option. Without it, a template sees only the option.
     if (scriptSetup && local !== undefined)
-      return { source: bindings.get(local) ?? '', name: local, registered: false }
+      return { source: bindings.get(local) ?? '', name: local, registered: false, imported: isImported(local) }
     if (key === undefined)
-      return registered.open ? { source: 'unknown registration', name: undefined, registered: true } : undefined
+      return registered.open ? { source: 'unknown registration', name: undefined, registered: true, imported: false } : undefined
     const value = registered.members.get(key)
     const name = value && ts.isIdentifier(value) ? value.text : undefined
-    return { source: (name && bindings.get(name)) ?? value?.getText(source) ?? '', name, registered: true }
+    return { source: (name && bindings.get(name)) ?? value?.getText(source) ?? '', name, registered: true, imported: name !== undefined && isImported(name) }
   }
 }

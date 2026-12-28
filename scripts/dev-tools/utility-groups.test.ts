@@ -108,9 +108,11 @@ describe('utilityGroupProblems', () => {
       { path: 'unquoted-copy-first.vue', before: component('<p m="3" />'), after: component('<p m=3 ></p><p m="3" />'), inFork: true },
       { path: 'own-element.vue', before: component('<Card as-child m="4" />'), after: component('<Card m="4" />'), inFork: true },
       { path: 'as-child-copy-first.vue', before: component('<Card m="5" />'), after: component('<Card as-child m="5" /><Card m="5" />'), inFork: true },
+      { path: 'inline-registration.vue', before: `<script setup lang="ts">\ndefineOptions({ components: { RouterLink: { props: ['text'] } } })\n</script>\n<template><RouterLink text="lg" /></template>\n`, after: component('<RouterLink text="lg" />'), inFork: true },
+      { path: 'deleted-target.vue', before: component('<Missing m="7" />'), after: component('<Missing m="7" />').replace('./missing.vue', './panel.vue'), inFork: true },
       { path: 'known-target.vue', before: component('<Loose m="6" />'), after: component('<Loose m="6" />').replace('./loose.vue', './panel.vue'), inFork: true },
     ])
-    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['known-target.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
+    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['inline-registration.vue', 'known-target.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
   }, 60_000)
 
   it('resolves a tag through the components option before the global components', async () => {
