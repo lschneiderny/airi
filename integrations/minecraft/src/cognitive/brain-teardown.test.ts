@@ -92,8 +92,7 @@ async function createTrial() {
     reconnect: { enabled: false },
   })
   const brain = init.mock.contexts[0] as Brain
-  const interrupted = vi.fn()
-  runtime.on('interrupt', interrupted)
+  const interrupt = vi.spyOn(runtime, 'interrupt')
   cleanups.push(async () => {
     // A reply to a worker that is still dying would fail on its pipe.
     await Promise.all(workers().filter(worker => worker.killed && worker.signalCode === null).map(worker => bounded(once(worker, 'exit'))))
@@ -111,7 +110,7 @@ async function createTrial() {
     walks,
     held,
     execute,
-    interrupted,
+    interrupt,
     say: (message: string) => bot.emit('chat', 'Alex', message, null, null as never, null),
     /** Resolves when the brain is done with the message, or has dropped it. */
     ask: (message: string) => brain.injectDebugEvent({
@@ -239,6 +238,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
 
     expect(trial.model.runs).toHaveLength(1)
     await bounded(queued)
+    expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
   }, 15_000)
 
   it('does not repeat a model request that failed before the teardown', async () => {
@@ -271,20 +271,21 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
 
     await tearDown(trial)
 
-    expect(trial.interrupted).toHaveBeenCalledTimes(1)
+    expect(trial.interrupt).toHaveBeenCalledTimes(1)
     await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
     expect(workers()[0]?.killed).toBe(true)
     await bounded(active)
     await nextTurn()
     expect(trial.model.runs).toHaveLength(1)
     const ended = trial.brain.getDebugSnapshot()
+    expect(ended.turnCounter).toBe(1)
     expect(ended.actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 1, state: 'cancelled' }, { id: 2, state: 'cancelled' }] })
     expect(trial.walks.runs).toHaveLength(1)
 
     trial.brain.destroy()
     await trial.runtime.stop()
 
-    expect(trial.interrupted).toHaveBeenCalledTimes(1)
+    expect(trial.interrupt).toHaveBeenCalledTimes(1)
     expect(trial.brain.getDebugSnapshot()).toEqual(ended)
   }, 15_000)
 
@@ -323,6 +324,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
 
     expect(trial.model.runs).toHaveLength(1)
     expect(trial.walks.runs).toHaveLength(0)
+    expect(ended.turnCounter).toBe(1)
     expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
   }, 15_000)
 })
