@@ -267,6 +267,48 @@ describe('minecraft status replay to a joining Stage', () => {
     expect(other.statuses).toEqual([OFFLINE, online(20)])
   })
 
+  it.each([
+    ['', 'its registration'],
+    [TOKEN, 'its registration'],
+    ['', 'a second announcement on its connection'],
+    ['', 'the departure of another Stage'],
+    ['', 'the departure of another Stage, whose withdrawal was missed'],
+  ])('replays once to a replacement whose snapshot was missed (token: "%s", after %s)', async (token, known) => {
+    const server = await createServer(token)
+    const minecraft = createMinecraft(server, token)
+    await minecraft.client.connect()
+    minecraft.start()
+    const old = server.createStage('stage-1')
+    const other = server.createStage('stage-2')
+    const departed = server.createStage('stage-3')
+    for (const { client } of [old, other, departed])
+      await client.connect()
+    if (known === 'a second announcement on its connection')
+      old.client.send({ type: 'extension:module:announce', data: { name: STAGE, identity: { id: 'stage-1', extension: { id: STAGE } }, possibleEvents: [] } })
+    if (known.endsWith('whose withdrawal was missed'))
+      minecraft.lost.add('extension:module:de-announced')
+    if (known.startsWith('the departure'))
+      departed.drop()
+    await settle(old, other)
+    expect(old.statuses).toEqual([OFFLINE])
+
+    minecraft.lost.clear()
+    minecraft.lost.add('registry:modules:sync')
+    const replacement = server.createStage('stage-1')
+    await replacement.client.connect()
+    await settle(replacement, other)
+    expect(replacement.registry().filter(id => id === 'stage-1')).toHaveLength(2)
+    expect(replacement.statuses).toEqual([OFFLINE])
+
+    // Neither the missing snapshot nor the end of the old connection is another registration.
+    minecraft.lost.clear()
+    minecraft.resync()
+    old.drop()
+    await settle(replacement, other)
+    expect(replacement.statuses).toEqual([OFFLINE])
+    expect(other.statuses).toEqual([OFFLINE])
+  })
+
   it.each(['', TOKEN])('replays once to each Stage after Minecraft reconnects (token: "%s")', async (token) => {
     const server = await createServer(token)
     const minecraft = createMinecraft(server, token)
