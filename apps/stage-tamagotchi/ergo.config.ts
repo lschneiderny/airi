@@ -5,6 +5,8 @@ import { defineConfig } from '@ergosphere-it/electron/config'
 
 // Node loads this file with type stripping, which resolves only full file names.
 // eslint-disable-next-line no-restricted-syntax
+import { nativeVersion } from './native-version.ts'
+// eslint-disable-next-line no-restricted-syntax
 import { channelOfVersion } from './src/shared/update-channels.ts'
 // eslint-disable-next-line no-restricted-syntax
 import { updateSourceFromEnv } from './src/shared/update-source.ts'
@@ -23,7 +25,6 @@ export default defineConfig({
   channel: env.AIRI_UPDATE_CHANNEL || channelOfVersion(version),
   disabled: updateSource.disabled,
   feedUrl: updateSource.feedUrl,
-  // 3: requires an installer with Electron 43.8.4 to fix CVE-2026-111497. Bundle updates cannot replace Electron.
-  nativeVersion: 3,
+  nativeVersion,
   publicKeys: updateSource.publicKeys,
 })
