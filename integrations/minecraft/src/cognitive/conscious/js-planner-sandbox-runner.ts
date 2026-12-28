@@ -48,6 +48,8 @@ interface SandboxRunnerOptions {
   bridgeTimeoutMs: number
   maxBridgeCalls: number
   onBridgeRequest: (method: string, args: unknown[]) => Promise<unknown>
+  /** Kills the worker when it aborts, also while a bridge request is still pending. The evaluation then rejects. */
+  signal?: AbortSignal
 }
 
 /**
@@ -94,6 +96,8 @@ export async function executeSandboxWorker(
         '--no-warnings',
       ],
       serialization: 'advanced',
+      signal: options.signal,
+      killSignal: 'SIGKILL',
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
 

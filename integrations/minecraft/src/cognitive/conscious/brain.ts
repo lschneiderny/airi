@@ -436,6 +436,7 @@ export class Brain {
       this.onActionFailed = null
     }
     this.cancelInFlightLlm('Brain destroyed')
+    this.repl.destroy()
     this.currentCancellationToken?.cancel()
     this.clearPendingControlActions('cancelled')
     this.activeControlAction = null
