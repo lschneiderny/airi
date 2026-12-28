@@ -128,6 +128,7 @@ class FakeWindow extends EventEmitter {
   getBounds() { return { ...this.electronBounds } }
   getSize() { return [this.electronBounds.width, this.electronBounds.height] }
   setBounds = vi.fn()
+  setSize = vi.fn()
 }
 
 function flush() {
@@ -636,6 +637,20 @@ describe('coordinate provider', () => {
       expect(bridge.placeWindow).toHaveBeenCalledExactlyOnceWith('{w1}', rect)
       capabilities.reportLinuxDesktop({ geometryVerified: false })
       expect(coordinates.placeOwnWindow(window, rect)).toBe(false)
+    })
+
+    it.each([true, false])('asks Electron for a new size before KWin places the window, only when it registered (%s)', async (registered) => {
+      const { bridge, window } = await boundKwinWindow()
+      const steps: string[] = []
+      window.setSize.mockImplementation((width: number, height: number) => steps.push(`size ${width}x${height}`))
+      bridge.placeWindow.mockImplementation(async (_id, { width, height }) => {
+        steps.push(`place ${width}x${height}`)
+      })
+      if (registered)
+        coordinates.setSizeBeforePlacement(window)
+      coordinates.placeOwnWindow(window, { ...rect, width: 350 })
+      await flush()
+      expect(steps).toEqual(registered ? ['size 350x400', 'place 350x400'] : ['place 350x400'])
     })
 
     it('never places a window that has not proved its compositor identity', async () => {
