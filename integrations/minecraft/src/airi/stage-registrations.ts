@@ -1,5 +1,12 @@
 import type { Client } from '@proj-airi/server-sdk'
 
+interface StageRegistration {
+  /** Above 1 when a Stage reconnected before the server noticed that its old connection ended. */
+  connections: number
+  /** Whether no listener has been told about this registration yet. */
+  waiting: boolean
+}
+
 const isStage = (module: { name: string }) => module.name.startsWith('proj-airi:stage-')
 
 /**
@@ -10,50 +17,48 @@ const isStage = (module: { name: string }) => module.name.startsWith('proj-airi:
  * send and a service listens.
  */
 export class StageRegistrations {
-  /**
-   * The registered connections of each Stage instance. A Stage that reconnects before the server notices that its old
-   * connection ended is registered twice under one id.
-   */
-  private connections = new Map<string, number>()
-  private readonly waiting = new Set<string>()
+  /** By instance id. A Stage that leaves takes its waiting registration with it. */
+  private stages = new Map<string, StageRegistration>()
   private listener: ((instanceIds: string[]) => void) | null = null
 
   constructor(private readonly client: Client) {
     // The full registry. The server sends it after it authenticates a client and after every change.
     client.onEvent('registry:modules:sync', ({ data }) => {
-      const listed = new Map<string, number>()
-      for (const { identity } of data.modules.filter(isStage))
-        listed.set(identity.id, (listed.get(identity.id) ?? 0) + 1)
-
-      for (const [id, count] of listed) {
-        if (count > (this.connections.get(id) ?? 0))
-          this.waiting.add(id)
+      const listed = new Map<string, StageRegistration>()
+      for (const { identity: { id } } of data.modules.filter(isStage)) {
+        const known = this.stages.get(id)
+        const connections = (listed.get(id)?.connections ?? 0) + 1
+        listed.set(id, { connections, waiting: known?.waiting || connections > (known?.connections ?? 0) })
       }
-      this.connections = listed
+      this.stages = listed
       this.handOver()
     })
     // A snapshot comes with each announcement and withdrawal. These two matter only when it was missed.
     client.onEvent('extension:module:announced', ({ data }) => {
-      if (!isStage(data) || this.connections.has(data.identity.id))
+      if (!isStage(data) || this.stages.has(data.identity.id))
         return
-      this.connections.set(data.identity.id, 1)
-      this.waiting.add(data.identity.id)
+      this.stages.set(data.identity.id, { connections: 1, waiting: true })
       this.handOver()
     })
     client.onEvent('extension:module:de-announced', ({ data }) => {
-      const remaining = (this.connections.get(data.identity.id) ?? 0) - 1
-      if (remaining > 0)
-        this.connections.set(data.identity.id, remaining)
+      const stage = this.stages.get(data.identity.id)
+      if (stage && stage.connections > 1)
+        stage.connections -= 1
       else
-        this.connections.delete(data.identity.id)
+        this.stages.delete(data.identity.id)
     })
     client.onConnectionStateChange(({ previousStatus, status }) => {
       // A Stage drops the statuses of a module that disconnects, so every Stage needs the status again.
       if (previousStatus === 'ready')
-        this.connections.clear()
+        this.stages.clear()
       if (status === 'ready')
         this.handOver()
     })
+  }
+
+  /** The Stages that the server has registered, as far as this client knows. */
+  get instanceIds(): string[] {
+    return [...this.stages.keys()]
   }
 
   /** Calls `listener` with the Stages that wait for a status now, and with each later registration. */
@@ -69,10 +74,11 @@ export class StageRegistrations {
   private handOver() {
     if (!this.listener || !this.client.isReady)
       return
-    // A Stage can leave while it waits.
-    const instanceIds = [...this.waiting].filter(id => this.connections.has(id))
-    this.waiting.clear()
-    if (instanceIds.length > 0)
-      this.listener(instanceIds)
+    const waiting = [...this.stages].filter(([, stage]) => stage.waiting)
+    if (waiting.length === 0)
+      return
+    for (const [, stage] of waiting)
+      stage.waiting = false
+    this.listener(waiting.map(([id]) => id))
   }
 }
