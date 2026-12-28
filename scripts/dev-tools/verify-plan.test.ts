@@ -63,9 +63,10 @@ describe('planVerify', () => {
     expect(plan.testFiles).toEqual([])
   })
 
-  it('runs the verify test when a CLI it starts is deleted, unless the test is deleted too', () => {
+  it('runs the verify test when a CLI it starts, or a check that the CLI loads, is deleted, unless the test is deleted too', () => {
     const cli = file('scripts/dev-tools/verify.ts', true)
-    expect(planVerify([cli], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts'])
+    for (const deleted of [cli, file('scripts/dev-tools/utility-groups.ts', true), file('scripts/dev-tools/lib/vue-attributes.ts', true)])
+      expect(planVerify([deleted], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts'])
     expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual([])
   })
 

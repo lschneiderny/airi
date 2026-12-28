@@ -1,0 +1,103 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { utilityGroupProblems } from './utility-groups'
+
+const script = `<script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+import { Label, Panel as Card } from './components'
+import DynamicWrapper from './dynamic-wrapper.vue'
+import LooseWrapper from './loose-wrapper.vue'
+import Loose from './loose.vue'
+import Missing from './missing.vue'
+import Wrapper from './wrapper.vue'
+
+const Lazy = defineAsyncComponent(() => import('./label.vue'))
+</script>
+`
+const component = (template: string) => `${script}<template>\n${template}\n</template>\n`
+
+describe('utilityGroupProblems', () => {
+  let root: string
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'utility-groups-')))
+    mkdirSync(join(root, 'node_modules'))
+    for (const name of ['vue', 'vue-i18n', 'vue-router'])
+      symlinkSync(join(import.meta.dirname, '../../packages/stage-pages/node_modules', name), join(root, 'node_modules', name), 'junction')
+    const files = {
+      'components.ts': `export { default as Label } from './label.vue'\nexport { default as Panel } from './panel.vue'\n`,
+      'label.vue': `<script setup lang="ts">\ndefineProps<{ text?: string }>()\n</script>\n<template><p>{{ text }}</p></template>\n`,
+      'panel.vue': `<template><section><slot /></section></template>\n`,
+      'wrapper.vue': `<script setup lang="ts">\nimport Label from './label.vue'\n</script>\n<template><Label /></template>\n`,
+      'dynamic-wrapper.vue': `<script setup lang="ts">\ndefineProps<{ is: object }>()\n</script>\n<template><Transition><component :is="is" /></Transition></template>\n`,
+      'loose-wrapper.vue': `<script setup lang="ts">\nimport Loose from './loose.vue'\n</script>\n<template><Loose /></template>\n`,
+      'loose.vue': `<script setup lang="ts">\nimport { useAttrs } from 'vue'\nconst attrs = useAttrs()\n</script>\n<template><p>{{ attrs.text }}</p></template>\n`,
+    }
+    for (const [path, text] of Object.entries(files))
+      writeFileSync(join(root, path), text)
+  })
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  /** The templates, each in a file of its own, that the check rejects. */
+  async function rejected(templates: readonly string[]): Promise<string[]> {
+    const problems = await utilityGroupProblems(root, templates.map((template, index) => ({ path: `case-${index}.vue`, after: component(template), inFork: true })))
+    return templates.filter((_, index) => problems.some(problem => problem.startsWith(`case-${index}.vue:`)))
+  }
+
+  it('rejects groups on elements and on components that declare no such prop', async () => {
+    const templates = [
+      '<div px="2" />',
+      '<p un-text="sm" />',
+      '<p text="hover:(red-500 sm)" />',
+      '<div v-if="true" title="note"><span bg="white/50 dark:black/50" /></div>',
+      '<svg p="1"><path d="M0 0" /></svg>',
+      '<Card text="sm" />',
+      '<Label text="note" bg="red-500" />',
+      '<Lazy bg="red-500" />',
+      '<Wrapper bg="red-500" />',
+      '<RouterLink to="/" text="sm" />',
+      '<router-link to="/" text="sm" />',
+      '<TransitionGroup tag="ul" flex="~ col" />',
+      '<I18nT keypath="note" text="sm" />',
+    ]
+    expect(await rejected(templates)).toEqual(templates)
+  }, 60_000)
+
+  it('accepts real attributes, directives, props, and tags whose props it cannot tell', async () => {
+    expect(await rejected([
+      // UnoCSS turns most of these values into CSS.
+      '<svg><path stroke="red-500" stroke-width="2" fill="none" /></svg>',
+      '<input size="2">',
+      '<p title="flex" data-text="sm" />',
+      '<p :text="\'sm\'" />',
+      '<p v-motion delay="200" duration="200" />',
+      '<slot text="sm" />',
+      '<Label text="sm" />',
+      '<Lazy text="sm" />',
+      '<Wrapper text="sm" />',
+      '<Loose text="sm" />',
+      '<LooseWrapper text="sm" />',
+      '<DynamicWrapper :is="Card" text="sm" />',
+      '<Card as-child text="sm" />',
+      '<Transition text="sm"><Label /></Transition>',
+      '<RouterView text="sm" />',
+      '<Missing text="sm" />',
+      '<Unregistered text="sm" />',
+      '<component :is="Card" text="sm" />',
+      '<Card size="2" />',
+    ])).toEqual([])
+  }, 60_000)
+
+  it('does not take a deleted prop for a removed group', async () => {
+    const other = `<script setup lang="ts">\nimport { Panel as Label } from './components'\n</script>\n<template><Label text="sm" /></template>\n`
+    expect(await utilityGroupProblems(root, [
+      { path: 'old.vue', before: component('<Label text="sm" />'), inFork: true },
+      { path: 'new.vue', after: other, inFork: true },
+    ])).toHaveLength(1)
+  }, 60_000)
+})

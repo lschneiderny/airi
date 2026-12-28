@@ -1,0 +1,138 @@
+import type { UnoGenerator } from 'unocss'
+
+import type { ComponentUse, ElementNode, TemplateNode } from './lib/vue-attributes'
+
+import { join } from 'node:path'
+
+import { createGenerator, expandVariantGroup } from 'unocss'
+import { camelize } from 'vue'
+import { parse } from 'vue/compiler-sfc'
+
+import unoConfig from '../../uno.config'
+
+import { componentProps, nativeAttributes, rendersUnknownTarget } from './lib/vue-attributes'
+
+/** A changed `.vue` file. `before` is missing for an added file, and `after` for a deleted one. */
+export interface ChangedComponent {
+  readonly path: string
+  readonly before?: string
+  readonly after?: string
+  /** Whether the fork's rules cover the file. Others still count as the source or the target of a move. */
+  readonly inFork: boolean
+}
+
+interface Attribute {
+  readonly file: ChangedComponent
+  /** The text of the file that holds the attribute, before or after the change. */
+  readonly text: string
+  readonly line: number
+  readonly tag: string
+  /** `unknown` is a component whose undeclared attributes can reach any other component. */
+  readonly kind: 'element' | 'component' | 'unknown'
+  readonly name: string
+  readonly value: string
+  /** The attribute as written, which is what UnoCSS scans. */
+  readonly source: string
+}
+
+/** Plain attributes that the `v-motion` directive reads. */
+const motionAttributes = new Set(['delay', 'duration'])
+
+/** The static attributes with a value, of every element and component in the template. */
+function staticAttributes(file: ChangedComponent, text: string | undefined): Attribute[] {
+  const found: Attribute[] = []
+  function visit(node: TemplateNode | ElementNode) {
+    if (!('tag' in node))
+      return
+    const { tag, tagType } = node
+    const motion = node.props.some(prop => prop.type === 7 && prop.name.startsWith('motion'))
+    const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node) ? 'unknown' : 'component'
+    // A <slot> passes its attributes to the slot content, and a <template> renders none.
+    for (const prop of tagType === 0 || tagType === 1 ? node.props : []) {
+      if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
+        continue
+      const value = prop.value.content.trim().split(/\s+/).join(' ')
+      found.push({ file, text: text ?? '', line: prop.loc.start.line, tag, kind, name: prop.name, value, source: prop.loc.source })
+    }
+    for (const child of node.children)
+      visit(child)
+  }
+  for (const node of text === undefined ? [] : parse(text, { filename: file.path }).descriptor.template?.ast?.children ?? [])
+    visit(node)
+  return found
+}
+
+function groupKey({ tag, name, value }: Attribute): string {
+  return JSON.stringify([tag, name, value])
+}
+
+/** The items left after each item of `others` takes away one with the same key. */
+function without(items: readonly Attribute[], others: readonly Attribute[]): Attribute[] {
+  const counts = new Map<string, number>()
+  for (const item of others)
+    counts.set(groupKey(item), (counts.get(groupKey(item)) ?? 0) + 1)
+  return items.filter((item) => {
+    const left = counts.get(groupKey(item)) ?? 0
+    counts.set(groupKey(item), left - 1)
+    return left <= 0
+  })
+}
+
+/** Whether UnoCSS turns the attribute itself into CSS, and not a word in its value. */
+async function expands(uno: UnoGenerator, { tag, name, source }: Attribute): Promise<boolean> {
+  const { matched } = await uno.generate(expandVariantGroup(`<${tag} ${source}>`), { preflights: false, safelist: false })
+  return [...matched].some(token => token.startsWith(`[${name}~=`))
+}
+
+/**
+ * UnoCSS attribute groups, such as `px="2"`, that the change adds. Each group in a changed file is matched with an equal
+ * one that the change removes from any file, so moved or split markup passes and an extra copy does not.
+ */
+export async function utilityGroupProblems(root: string, files: readonly ChangedComponent[]): Promise<string[]> {
+  const added: Attribute[] = []
+  const removed: Attribute[] = []
+  for (const file of files) {
+    const before = staticAttributes(file, file.before)
+    const after = staticAttributes(file, file.after)
+    added.push(...without(after, before))
+    removed.push(...without(before, after))
+  }
+  if (!added.some(item => item.file.inFork))
+    return []
+
+  const uno = await createGenerator(unoConfig)
+  const expanding: Attribute[] = []
+  for (const item of added) {
+    if (await expands(uno, item))
+      expanding.push(item)
+  }
+  if (!expanding.length)
+    return []
+  const keys = new Set(expanding.map(groupKey))
+  const candidates = [...expanding, ...removed.filter(item => keys.has(groupKey(item)))]
+
+  const native = nativeAttributes(candidates.filter(item => item.kind === 'element').map(item => item.tag))
+  const use = ({ file, text, tag }: Attribute): ComponentUse => ({ owner: join(root, file.path), text, tag })
+  // A component can pass a real attribute on to its element, so only a name that no element has needs the props.
+  const props = componentProps(candidates.filter(item => item.kind === 'component' && !native.hasAnywhere(item.name)).map(use))
+  /** `undefined` when the types do not tell. */
+  function isGroup(item: Attribute): boolean | undefined {
+    if (item.kind === 'unknown')
+      return undefined
+    if (item.kind === 'element') {
+      const attribute = native.has(item.tag, item.name)
+      return attribute === undefined ? undefined : !attribute
+    }
+    if (native.hasAnywhere(item.name))
+      return false
+    const declared = props(use(item))
+    return declared && !declared.has(camelize(item.name))
+  }
+
+  const groups = expanding.filter(item => isGroup(item) === true)
+  // An old tag that no longer resolves, for example to a component that the change deletes, counts as a group.
+  const moved = removed.filter(item => keys.has(groupKey(item)) && isGroup(item) !== false)
+  // Files outside the fork's rules take their copies first, so the rest are the fork's own.
+  const ordered = [...groups.filter(item => !item.file.inFork), ...groups.filter(item => item.file.inFork)]
+  return without(ordered, moved).filter(item => item.file.inFork).map(({ file, line, tag, name, value }) => `${file.path}:${line} <${tag} ${name}="${value}"> adds a UnoCSS attribute group. Bind the classes as a grouped :class array.`)
+}

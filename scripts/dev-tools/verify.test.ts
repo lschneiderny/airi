@@ -404,6 +404,32 @@ describe('verify step execution', () => {
       expect(failure.stdout).toContain('project policy: 1 problem')
     }, 20_000)
 
+    it('counts UnoCSS attribute groups over the whole branch, across a move, a split, a rename and a deletion', async () => {
+      const row = (attributes: string) => `<template>\n  <div ${attributes} />\n</template>\n`
+      const [card, first, second] = ['card', 'first', 'second'].map(name => `packages/ui/src/${name}.vue`)
+      git('switch', '--quiet', 'main')
+      write(card, `<template>\n  <div px="2" />\n  <div px="2" />\n</template>\n`)
+      commit('chore: add the card')
+      git('switch', '--quiet', '--force-create', branch)
+
+      rmSync(join(root, card))
+      write(first, row('px=" 2 "'))
+      write(second, row('px="2"'))
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+
+      // The pass above narrows this run to the new copy, which only the whole branch shows to be a third one.
+      write('packages/ui/src/third.vue', row('px="2"'))
+      const failure = await verifyFails(['--only', 'lint'])
+      expect(failure.stdout).toContain('[lint] scope: incremental')
+      expect(failure.stdout).toMatch(/packages\/ui\/src\/\w+\.vue:2 <div px="2"> adds a UnoCSS attribute group\./)
+      expect(failure.stdout).toContain('project policy: 1 problem')
+
+      // A kept path may add groups, and its copy is not the fork's.
+      rmSync(join(root, 'packages/ui/src/third.vue'))
+      write('packages/kept/src/card.vue', row('py="1"'))
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+    }, 60_000)
+
     it('checks the branch name and commit subjects in the lint step only', async () => {
       git('switch', '--quiet', '--create', 'demo')
       write('notes.md', 'notes\n')
