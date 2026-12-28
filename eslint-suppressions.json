@@ -1051,7 +1051,7 @@
   },
   "packages/stage-ui/src/stores/mods/api/channel-server.ts": {
     "ts/no-explicit-any": {
-      "count": 11
+      "count": 9
     }
   },
   "packages/stage-ui/src/stores/modules/airi-card.ts": {
@@ -1071,7 +1071,7 @@
   },
   "packages/stage-ui/src/stores/modules/gaming-minecraft.ts": {
     "ts/no-explicit-any": {
-      "count": 6
+      "count": 2
     }
   },
   "packages/stage-ui/src/stores/modules/stickers.ts": {

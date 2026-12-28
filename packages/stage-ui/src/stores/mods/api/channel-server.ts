@@ -17,6 +17,7 @@ import { defineStore, getActivePinia } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { useWebSocketInspectorStore } from '../../devtools/websocket-inspector'
+import { moduleKey } from './module-registrations'
 
 // The settings that this module reads and writes.
 defineDeviceSetting('connection', 'websocket-url')
@@ -49,9 +50,8 @@ function hasReconnectableWebSocketScheme(url: string | undefined) {
   }
 }
 
+/** The last event of each of these types goes to a listener that registers later. */
 const REPLAYABLE_EVENT_TYPES = new Set<keyof WebSocketEvents>([
-  'module:announced',
-  'module:de-announced',
   'registry:modules:health:healthy',
   'registry:modules:health:unhealthy',
   'registry:modules:sync',
@@ -82,9 +82,8 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     'context:update',
     'error',
     'module:announce',
-    'module:announced',
     'module:configure',
-    'module:de-announced',
+    'extension:module:announced',
     'extension:module:de-announced',
     'module:consumer:register',
     'module:consumer:unregister',
@@ -103,6 +102,24 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     'ui:configure',
     'asset:get:request',
   ]
+
+  function rememberForReplay(event: WebSocketEvent) {
+    switch (event.type) {
+      // Each of these ends the health that the server reported before for the same module.
+      case 'registry:modules:health:healthy':
+      case 'registry:modules:health:unhealthy':
+      case 'extension:module:announced':
+      case 'extension:module:de-announced':
+        for (const type of ['registry:modules:health:healthy', 'registry:modules:health:unhealthy'] as const) {
+          const health = replayableEvents.get(type)
+          if (health && moduleKey(health.data) === moduleKey(event.data))
+            replayableEvents.delete(type)
+        }
+    }
+
+    if (REPLAYABLE_EVENT_TYPES.has(event.type))
+      replayableEvents.set(event.type, event)
+  }
 
   async function initialize(options?: {
     token?: string
@@ -152,9 +169,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
         },
         possibleEvents,
         onAnyMessage: (event) => {
-          if (REPLAYABLE_EVENT_TYPES.has(event.type as keyof WebSocketEvents))
-            replayableEvents.set(event.type as keyof WebSocketEvents, event as WebSocketBaseEvent<any, any>)
-
+          rememberForReplay(event)
           useWebSocketInspectorStore(pinia).add('incoming', event)
         },
         onAnySend: (event) => {

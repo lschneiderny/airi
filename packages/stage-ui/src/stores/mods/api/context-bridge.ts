@@ -31,6 +31,7 @@ import { startMinecraftSensor } from '../../situation/sensors/minecraft'
 import { notifyObservationFrom } from '../../situation/sensors/notify'
 import { useModsServerChannelStore } from './channel-server'
 import { createContextChannel } from './context-channel'
+import { followModuleRegistrations } from './module-registrations'
 
 /** Messages for a wire event. The wire format has no developer role, so this cast stays at the boundary. */
 function toWireMessages(messages: unknown): WireMessage[] {
@@ -880,12 +881,11 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       })
       disposeHookFns.value.push(stopSparkNotifyBridgeWatch)
 
-      // A module that leaves takes its observations with it.
-      disposeHookFns.value.push(serverChannelStore.onEvent('extension:module:de-announced', (event) => {
-        const sourceKey = getMetadataSourceLabel(event.data.identity)
-        if (sourceKey)
-          clearContextSource(sourceKey)
-      }))
+      // A module that leaves takes its observations with it. One that only lost an old connection keeps them.
+      disposeHookFns.value.push(followModuleRegistrations(serverChannelStore, ({ key, connections }) => {
+        if (connections === 0)
+          clearContextSource(key)
+      }).stop)
 
       disposeHookFns.value.push(serverChannelStore.onContextUpdate((event) => {
         contextObservability.recordLifecycle({

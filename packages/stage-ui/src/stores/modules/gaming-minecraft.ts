@@ -1,10 +1,13 @@
 import type { MetadataEventSource, WebSocketBaseEvent, WebSocketEvents } from '@proj-airi/server-sdk'
 
+import type { ModuleRegistration } from '../mods/api/module-registrations'
+
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { getMetadataSourceLabel } from '../../utils/event-source'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
+import { followModuleRegistrations, moduleKey } from '../mods/api/module-registrations'
 
 export interface MinecraftTrafficEntry {
   id: string
@@ -57,21 +60,20 @@ export const useMinecraftStore = defineStore('minecraft', () => {
   const trafficEntries = ref<MinecraftTrafficEntry[]>([])
   const initialized = ref(false)
   const now = ref(Date.now())
-  const servicePresent = ref(false)
-  const serviceHealthy = ref(false)
+  /** The registered services, by source key. */
+  const services = ref(new Map<string, { connections: number, healthy: boolean }>())
 
   let disposeContextUpdate: (() => void) | null = null
   let disposeSparkCommand: (() => void) | null = null
-  let disposeRegistrySync: (() => void) | null = null
+  let registrations: ReturnType<typeof followModuleRegistrations> | null = null
   let disposeRegistryHealthy: (() => void) | null = null
   let disposeRegistryUnhealthy: (() => void) | null = null
-  let disposeModuleDeAnnounced: (() => void) | null = null
   let runtimeTickTimer: ReturnType<typeof setInterval> | null = null
   let trafficSequence = 0
 
-  const serviceConnected = computed(() => servicePresent.value && serviceHealthy.value)
+  const serviceConnected = computed(() => [...services.value.values()].some(({ healthy }) => healthy))
   const hasObservedRuntime = computed(() => {
-    return servicePresent.value || lastRuntimeContextAt.value > 0
+    return services.value.size > 0 || lastRuntimeContextAt.value > 0
   })
   const runtimeContextAgeMs = computed(() => {
     if (!lastRuntimeContextAt.value)
@@ -112,42 +114,22 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     })
   }
 
-  function handleRegistrySync(event: WebSocketBaseEvent<'registry:modules:sync', WebSocketEvents['registry:modules:sync']>) {
-    const moduleEntry = event.data.modules.find(isMinecraftModuleIdentity)
-    const wasPresent = servicePresent.value
-    servicePresent.value = !!moduleEntry
-
-    if (!moduleEntry) {
-      serviceHealthy.value = false
+  function handleRegistration({ key, connections, ...module }: ModuleRegistration) {
+    if (!isMinecraftModuleIdentity(module))
       return
-    }
 
-    if (!wasPresent)
-      serviceHealthy.value = true
+    if (connections > 0)
+      services.value.set(key, { connections, healthy: true })
+    else
+      services.value.delete(key)
   }
 
-  function handleRegistryHealthy(event: WebSocketBaseEvent<'registry:modules:health:healthy', WebSocketEvents['registry:modules:health:healthy']>) {
-    if (!isMinecraftModuleIdentity(event.data))
-      return
-
-    servicePresent.value = true
-    serviceHealthy.value = true
-  }
-
-  function handleRegistryUnhealthy(event: WebSocketBaseEvent<'registry:modules:health:unhealthy', WebSocketEvents['registry:modules:health:unhealthy']>) {
-    if (!isMinecraftModuleIdentity(event.data))
-      return
-
-    servicePresent.value = true
-    serviceHealthy.value = false
-  }
-
-  function handleModuleDeAnnounced(event: WebSocketBaseEvent<'module:de-announced', WebSocketEvents['module:de-announced']>) {
-    if (!isMinecraftModuleIdentity(event.data))
-      return
-
-    servicePresent.value = false
-    serviceHealthy.value = false
+  /** Health is about a registered service only. It never registers one, because a late listener can get an old event. */
+  function setHealthy(module: Pick<ModuleRegistration, 'name' | 'identity'>, healthy: boolean) {
+    const service = services.value.get(moduleKey(module))
+    // A health event names no connection. With two, the silent one is the old connection of a service that reconnected.
+    if (service && (healthy || service.connections === 1))
+      service.healthy = healthy
   }
 
   function handleSparkCommand(event: WebSocketBaseEvent<'spark:command', WebSocketEvents['spark:command']>) {
@@ -173,10 +155,10 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     initialized.value = true
     disposeContextUpdate = serverChannelStore.onContextUpdate(handleRuntimeContextUpdate as any)
     disposeSparkCommand = serverChannelStore.onEvent('spark:command', handleSparkCommand as any)
-    disposeRegistrySync = serverChannelStore.onEvent('registry:modules:sync', handleRegistrySync as any)
-    disposeRegistryHealthy = serverChannelStore.onEvent('registry:modules:health:healthy', handleRegistryHealthy as any)
-    disposeRegistryUnhealthy = serverChannelStore.onEvent('registry:modules:health:unhealthy', handleRegistryUnhealthy as any)
-    disposeModuleDeAnnounced = serverChannelStore.onEvent('module:de-announced', handleModuleDeAnnounced as any)
+    // Before the health events, which count only for a service that is known.
+    registrations = followModuleRegistrations(serverChannelStore, handleRegistration)
+    disposeRegistryHealthy = serverChannelStore.onEvent('registry:modules:health:healthy', ({ data }) => setHealthy(data, true))
+    disposeRegistryUnhealthy = serverChannelStore.onEvent('registry:modules:health:unhealthy', ({ data }) => setHealthy(data, false))
     runtimeTickTimer = setInterval(() => {
       now.value = Date.now()
     }, RUNTIME_CONTEXT_TICK_MS)
@@ -185,30 +167,30 @@ export const useMinecraftStore = defineStore('minecraft', () => {
   function dispose() {
     disposeContextUpdate?.()
     disposeSparkCommand?.()
-    disposeRegistrySync?.()
+    registrations?.stop()
     disposeRegistryHealthy?.()
     disposeRegistryUnhealthy?.()
-    disposeModuleDeAnnounced?.()
     disposeContextUpdate = null
     disposeSparkCommand = null
-    disposeRegistrySync = null
+    registrations = null
     disposeRegistryHealthy = null
     disposeRegistryUnhealthy = null
-    disposeModuleDeAnnounced = null
 
     if (runtimeTickTimer) {
       clearInterval(runtimeTickTimer)
       runtimeTickTimer = null
     }
 
+    // Nothing reports a departure from here on. The next start gets the registry again.
+    services.value.clear()
     initialized.value = false
   }
 
   function clearRuntimeState() {
     latestRuntimeContextText.value = ''
     lastRuntimeContextAt.value = 0
-    servicePresent.value = false
-    serviceHealthy.value = false
+    services.value.clear()
+    registrations?.forget()
     trafficEntries.value = []
     trafficSequence = 0
   }

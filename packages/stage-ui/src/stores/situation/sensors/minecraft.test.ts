@@ -122,7 +122,7 @@ describe('minecraft sensor', () => {
     const stop = startMinecraftSensor()
     expect(situation.state.contexts).toEqual({})
 
-    emit('registry:modules:health:healthy', { type: 'registry:modules:health:healthy', data: { name: 'minecraft-bot' } })
+    emit('registry:modules:sync', { type: 'registry:modules:sync', data: { modules: [{ name: 'minecraft-bot', identity: { id: 'minecraft-1', extension: { id: 'minecraft-bot' } } }] } })
     emit('context:update', botContext('Mining iron at y=12.'))
     await nextTick()
 
