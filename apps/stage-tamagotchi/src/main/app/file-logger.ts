@@ -10,21 +10,18 @@
  *
  * @example
  * ```typescript
- * const fileLogger = await setupFileLogger()
- * setGlobalFormat(Format.Pretty)
- * setGlobalLogLevel(LogLevel.Log)
- *
- * setGlobalHookPostLog((log, formatted) => {
- *   if (fileLogger.logFileFd !== null) {
- *     void fileLogger.appendLog(formatted)
- *   }
- * })
+ * setupGlobalLog()
+ * const fileLog = new FileLog()
+ * await fileLog.start()
+ * // At quit, after everything that still logs has stopped:
+ * await fileLog.close()
  * ```
  */
 
 import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { Format, LogLevel, setGlobalFormat, setGlobalHookPostLog, setGlobalLogLevel } from '@guiiai/logg'
 import { errorMessageFrom } from '@moeru/std'
 import { app } from 'electron'
 
@@ -156,8 +153,7 @@ async function getLogFileSize(filePath: string): Promise<number | null> {
  * - `appendLog(content)`: Async function to append logs to the file
  * - `close()`: Async function to close the file
  *
- * Note: This function only creates the file. The caller is responsible for
- * registering the `setGlobalHookPostLog` hook from @guiiai/logg.
+ * Note: This function only creates the file. {@link FileLog} sends the log entries to it.
  */
 export async function setupFileLogger(): Promise<FileLoggerHandle> {
   const timestamp = Date.now()
@@ -234,5 +230,35 @@ export async function setupFileLogger(): Promise<FileLoggerHandle> {
     const message = errorMessageFrom(error)
     console.error(`[FileLogger] Failed to create log file - logging to console only: ${message}`)
     return nullFileLoggerHandle
+  }
+}
+
+/** The format and level of every logger that uses the global config. The session log file gets the same text. */
+export function setupGlobalLog(): void {
+  setGlobalFormat(Format.Pretty)
+  setGlobalLogLevel(LogLevel.Log)
+}
+
+/** Copies every global log entry to the session's log file, from `start` until `close`. */
+export class FileLog {
+  /** The session's file logger, which has no open file before `start` or when the file could not be opened. */
+  handle: FileLoggerHandle = nullFileLoggerHandle
+  #closing = false
+
+  async start(): Promise<void> {
+    this.handle = await setupFileLogger()
+    setGlobalHookPostLog((_, formatted) => {
+      if (this.#closing || this.handle.logFileFd === null)
+        return
+      void this.handle.appendLog(formatted)
+    })
+  }
+
+  /** Flushes and closes the file. */
+  close(): Promise<void> {
+    // Stop the hook from writing to the file after close() is called on it,
+    // which would cause a recursive failure if close() itself throws.
+    this.#closing = true
+    return this.handle.close()
   }
 }
