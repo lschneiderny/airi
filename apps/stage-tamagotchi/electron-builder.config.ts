@@ -9,6 +9,7 @@ import { env } from 'node:process'
 
 import { isMacOS } from 'std-env'
 
+import { checkLauncher } from './scripts/check-launcher'
 import { releaseRepository } from './src/shared/release-repository'
 
 function hasXcode26OrAbove() {
@@ -77,6 +78,8 @@ function checkGodotStageOutput(platformName: string, projectDir: string) {
 
 export default {
   beforePack: async (context) => {
+    // Every packaging command runs this hook, so no installer can hold a launcher that trusts upstream's updates.
+    await checkLauncher(context.packager.projectDir)
     checkGodotStageOutput(context.electronPlatformName, context.packager.projectDir)
   },
   // `build.appId` in `package.json` sets the app ID, and it overrides this file. The ergosphere-it CLI reads its product

@@ -235,6 +235,8 @@ The installer bundles the Godot stage sidecar from `engines/stage-tamagotchi-god
 
 `electron-builder.config.ts` checks that output in `beforePack`. By default a missing or empty directory logs a warning and the package is built without the sidecar, so the Godot renderer cannot start. Set `AIRI_REQUIRE_GODOT_STAGE=true` to fail packaging instead; `pnpm release` does.
 
+The same hook reads the built launcher, `out/launcher/index.mjs`, and stops packaging when its feed host or one of its trusted keys is a known upstream one, also when updates are off (`scripts/check-launcher.ts`). It also stops when it cannot read the update config with certainty. It knows only the identities in this repository's history, so it does not catch a new upstream key or a mirror of upstream's feed.
+
 Build fork releases with `pnpm release <version>` from the repository root. It exports the sidecar, packages the installers, and uploads them to a draft GitHub release. See [`pnpm release`](../../scripts/dev-tools/README.md#pnpm-release). Releases use the fork's repository, `releaseRepository` in `src/shared/release-repository.ts`. The fork has no update feed, so the updater is off and the About page links to those releases. A build updates itself only when it sets both `AIRI_UPDATE_FEED_URL` and `AIRI_UPDATE_PUBLIC_KEY`, and never on macOS, where builds are ad-hoc signed.
 
 A fork build sends no error reports to upstream. Error reports are off unless the build sets its own `AIRI_ERROR_REPORT_DSN` and `VITE_ENABLE_ANALYTICS`, and the user turns the analytics setting on. Source maps are made and uploaded only when the build also sets `AIRI_SENTRY_ORG`, `AIRI_SENTRY_PROJECT`, and `SENTRY_AUTH_TOKEN`. See `src/shared/error-report-source.ts`.
