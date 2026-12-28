@@ -397,7 +397,7 @@ describe('planner evaluation ownership', () => {
     control.runs[2]?.fail(new Error('own failure'))
     const result = await bounded(next)
     await release('after')
-    const history = await bounded(evaluate(`log(${previousActions}, prevRun.logs, prevRun.returnRaw, lastAction.action.params.message)`))
+    const history = await bounded(evaluate(`log(${previousActions}, prevRun.logs, prevRun.returnRaw, lastAction?.action.params.message)`))
 
     expect(timedOut).toEqual({ actions: [], logs: [`'Sandbox bridge timed out after 30000ms for tool'`] })
     expect(result).toEqual({
