@@ -28,7 +28,7 @@ export interface UncoveredRead {
  * the qa-tools tests load. That code includes the support table's parser. The test of a root tool is left out, because
  * no other module loads it.
  */
-export const turboInputsGuarded = /^README\.md$|^(?:packages\/qa-tools|scripts\/dev-tools)\/(?!.*\.test\.[^/]+$).+\.(?:[cm]?[jt]sx?|vue)$|^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:turbo|package)\.json$|^pnpm-workspace\.yaml$/
+export const turboInputsGuarded = /^README\.md$|^(?:packages\/qa-tools|scripts\/dev-tools)\/(?!.*\.test\.[cm]?[jt]sx?$).+\.(?:[cm]?[jt]sx?|vue)$|^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:turbo|package)\.json$|^pnpm-workspace\.yaml$/
 
 /** `fs` functions that read their first argument, without the `Sync` suffix. */
 const readers = new Set(['access', 'copyFile', 'cp', 'createReadStream', 'exists', 'lstat', 'open', 'opendir', 'readFile', 'readdir', 'stat'])
