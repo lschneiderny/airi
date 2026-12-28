@@ -474,15 +474,16 @@ describe('sessions dialog actions', () => {
     expect(selected.value).toBe('pin')
   })
 
-  it('expands an explicit middle default and does not substitute for a disabled default', async () => {
+  it.each(['disabled', 'missing'])('does not substitute another action when the explicit default becomes %s', async (reason) => {
     const disabled = ref(false)
+    const defaultAction = ref('archive')
     const selected = ref('none')
     const screen = await render(defineComponent({
       components: { SwipeActionsRoot, SwipeActionsList, SwipeActionsItem, SwipeActionsContent },
-      setup: () => ({ disabled, selected }),
+      setup: () => ({ disabled, selected, defaultAction }),
       template: `
         <SwipeActionsRoot style="width: 350px; height: 80px" @action="selected = $event">
-          <SwipeActionsList default-action="archive" :action-width="72">
+          <SwipeActionsList :default-action="defaultAction" :action-width="72">
             <SwipeActionsItem value="delete">Delete</SwipeActionsItem>
             <SwipeActionsItem value="archive" :disabled="disabled">Archive</SwipeActionsItem>
             <SwipeActionsItem value="pin">Pin</SwipeActionsItem>
@@ -506,8 +507,14 @@ describe('sessions dialog actions', () => {
     }
     await expect.poll(() => selected.value).toBe('archive')
     await expect.poll(() => row.getAttribute('data-committing')).toBe('false')
-    disabled.value = true
-    await expect.poll(() => row.querySelector('[data-value="archive"]')!.hasAttribute('disabled')).toBe(true)
+    if (reason === 'missing') {
+      defaultAction.value = 'missing'
+      await nextTick()
+    }
+    else {
+      disabled.value = true
+      await expect.poll(() => row.querySelector('[data-value="archive"]')!.hasAttribute('disabled')).toBe(true)
+    }
     selected.value = 'none'
     wheel(270)
     await expect.poll(() => row.getAttribute('data-state')).toBe('open')
