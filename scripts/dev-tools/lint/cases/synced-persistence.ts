@@ -3,7 +3,7 @@ const imports = `
 import { refManualReset, useEventListener, useStorage } from '@vueuse/core'
 import { useDeviceSetting, useModelScopedSetting, useProfileCharactersRef, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { defineStore } from 'pinia'
-import { computed, reactive, readonly, ref, toRef } from 'vue'
+import { computed, reactive, readonly, ref, toRaw, toRef } from 'vue'
 `
 const listening = 'const theme = useProfileSetting(\'theme\', \'\')'
 
@@ -64,6 +64,11 @@ export const syncedPersistence = {
       store(`${listening}\nconst state = reactive({ preferences: { themes: [...[theme]] } })\nreturn { preferences: toRef(state, 'preferences') }`),
       // A plain container is not state, and the same container inside a ref is.
       store(`${listening}\nconst panel = { theme }\nreturn { panel: preview ? panel : ref(panel) }`),
+      // `toRaw` gives back the ref, or the plain container behind a proxy. That container counts inside state.
+      store(`${listening}\nreturn { theme: toRaw(readonly(theme)) }`),
+      store(`${listening}\nreturn { panel: toRaw(ref({ theme })) }`),
+      store(`${listening}\nreturn { panel: toRaw(toRef(reactive({ theme }))) }`),
+      store(`${listening}\nconst raw = toRaw(reactive({ theme }))\nreturn { raw, panel: reactive({ raw }) }`),
       // Storage listeners, whether or not the store returns what they write.
       store('window.addEventListener(\'storage\', reload)\nreturn { theme: ref(\'\') }'),
       store('const event = \'storage\'\nfunction start() { addEventListener(event, reload) }\nreturn { start }'),
@@ -99,6 +104,8 @@ export const syncedPersistence = {
       store(`${listening}\nreturn { size: toRef(() => {\nfunction read() { return theme.value }\nreturn 1\n}) }`),
       // A plain object or array that a setup store returns is not state.
       store(`${listening}\nreturn { plain: { preferences: { theme } }, list: [theme], view: readonly({ theme }) }`),
+      store(`${listening}\nreturn { panel: toRaw(reactive({ preferences: { theme } })), list: toRaw(readonly(reactive([theme]))) }`),
+      store(`${listening}\nconst state = reactive({ theme })\nlet held = state\nconst raw = toRaw(preview ? held : state)\nreturn { raw, view: readonly(raw) }`),
       // An ordinary ref replaces the listening one before the store reads the variable.
       store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(\'\')\nreturn { theme }'),
       store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(theme.value)\nconst shown = theme\nif (preview)\n  return { shown: readonly(shown) }\nreturn { shown: toRef(() => theme.value) }'),
