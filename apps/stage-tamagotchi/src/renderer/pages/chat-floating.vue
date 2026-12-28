@@ -563,7 +563,10 @@ interface HeldPointer {
   /** Window position when the press started. */
   windowX: number
   windowY: number
-  /** The point that a mouse pressed, from the top left corner of the window. A drag keeps it under the pointer. */
+  /**
+   * The point that a mouse pressed, from the edges that the handle moves: the right edge for `e`, the bottom edge for
+   * `s`, otherwise the left and top edges. A drag and a resize keep it under the pointer.
+   */
   grip?: { x: number, y: number }
   /** Pointer movement already sent as resize steps. */
   resizedX: number
@@ -585,14 +588,24 @@ function holdPointer(event: PointerEvent, direction?: ResizeDirection, element =
     windowX: window.screenX,
     windowY: window.screenY,
     // KWin's cursor follows the pointer, not a touch point.
-    grip: event.pointerType === 'mouse' ? { x: event.clientX, y: event.clientY } : undefined,
+    grip: event.pointerType === 'mouse'
+      ? {
+          x: event.clientX - (direction?.includes('e') ? window.innerWidth : 0),
+          y: event.clientY - (direction?.includes('s') ? window.innerHeight : 0),
+        }
+      : undefined,
     resizedX: 0,
     resizedY: 0,
   }
   moving.value = !direction
 }
 
-/** Sends the pointer movement since the last step to the main process, which resizes the window. */
+/**
+ * Sends the pointer movement since the last step to the main process, which resizes the window.
+ *
+ * A step without movement goes out too. On native Wayland the screen coordinates here count from the window, so they can
+ * stand still while the pointer and the window move together. The main process drops the step where it uses the movement.
+ */
 function resizeWithHeldPointer(event: PointerEvent) {
   const held = pointerStillHeld(event)
   if (!held?.direction)
@@ -601,12 +614,9 @@ function resizeWithHeldPointer(event: PointerEvent) {
   // Whole pixels only; the rounding remainder carries into the next step.
   const deltaX = Math.round(event.screenX - held.pressX) - held.resizedX
   const deltaY = Math.round(event.screenY - held.pressY) - held.resizedY
-  if (deltaX === 0 && deltaY === 0)
-    return
-
   held.resizedX += deltaX
   held.resizedY += deltaY
-  void resizeBy({ deltaX, deltaY, direction: held.direction })
+  void resizeBy({ deltaX, deltaY, direction: held.direction, grip: held.grip })
 }
 
 /**

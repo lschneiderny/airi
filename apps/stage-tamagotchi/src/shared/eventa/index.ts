@@ -384,8 +384,13 @@ export const electronChatFloatingContentHidden = defineInvokeEventa<void>('event
 /**
  * Resizes the floating chat window from one of its {@link ChatFloatingState.resizeEdges}, by the cursor movement in
  * screen pixels. The edges across from it stay in place.
+ *
+ * A mouse that holds a handle also sends `grip`, with every step, also one without movement: the pressed point, from the
+ * edges that the handle moves (from the right edge for `e`, from the bottom edge for `s`, otherwise from the left and
+ * top). When the app places the chat through KWin, the main process puts these edges where the compositor cursor and
+ * `grip` say, and does not use the deltas. A resize by touch, pen, or keyboard has no `grip`.
  */
-export const electronChatFloatingResizeBy = defineInvokeEventa<void, { deltaX: number, deltaY: number, direction: ResizeDirection }>('eventa:invoke:electron:windows:chat-floating:resize-by')
+export const electronChatFloatingResizeBy = defineInvokeEventa<void, { deltaX: number, deltaY: number, direction: ResizeDirection, grip?: { x: number, y: number } }>('eventa:invoke:electron:windows:chat-floating:resize-by')
 /**
  * Moves the floating chat to where its drag handle puts it: the window
  * position in screen pixels, before the magnet and the screen edges move it.

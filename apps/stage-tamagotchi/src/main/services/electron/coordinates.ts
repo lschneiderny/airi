@@ -501,9 +501,9 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
 /**
  * Where the compositor cursor puts the point of a window that a gesture moves, in whole pixels.
  *
- * `grip` is the pressed point, measured from the point that the gesture moves: from the top left corner for a drag. A
- * native Wayland renderer counts its pointer events from its own window, so a window that follows them moves what it
- * follows, and it swings between the pointer and the screen origin.
+ * `grip` is the pressed point, measured from the point that the gesture moves: from the top left corner for a drag,
+ * and from the held edges for a resize. A native Wayland renderer counts its pointer events from its own window, so a
+ * window that follows them moves what it follows, and it swings between the pointer and the screen origin.
  *
  * `null` while the compositor cursor is not live: skip the step. `undefined` for a window that the app does not place
  * through KWin: use the renderer's own values.
