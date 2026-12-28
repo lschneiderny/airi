@@ -5,7 +5,7 @@ import type { NoticeWindowManager } from '../notice'
 import type { SettingsWindowManager } from '../settings'
 
 import { defineInvoke } from '@moeru/eventa'
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow } from 'electron'
 import { isMacOS } from 'std-env'
 
 import icon from '../../../../resources/icon.png?asset'
@@ -16,6 +16,8 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
+import { displayMatching, readPrimaryDisplay, readWindowRect, setSizeBeforePlacement } from '../../services/electron/coordinates'
+import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { placeControlsMenu } from './placement'
 import { setupControlsMenuWindowInvokes } from './rpc/index.electron'
@@ -84,6 +86,7 @@ export function setupControlsMenuWindowManager(params: {
       type: isMacOS ? 'panel' : undefined,
     })
 
+    setSizeBeforePlacement(window)
     if (isMacOS) {
       window.setWindowButtonVisibility(false)
       window.setHiddenInMissionControl(true)
@@ -177,14 +180,15 @@ export function setupControlsMenuWindowManager(params: {
     if (window.isDestroyed() || mainWindow.isDestroyed())
       throw new Error('A window closed before the menu opened')
 
+    // Both stage windows are frameless. Until the host can locate the stage, keep the menu accessible on the primary display.
     const placement = placeControlsMenu({
-      content: mainWindow.getContentBounds(),
+      content: readWindowRect(mainWindow) ?? readPrimaryDisplay().workArea,
       anchor: request.anchor,
       mainZoom: mainWindow.webContents.getZoomFactor(),
       menuZoom: window.webContents.getZoomFactor(),
-      workAreaOf: rectangle => screen.getDisplayMatching(rectangle).workArea,
+      workAreaOf: rectangle => displayMatching(rectangle).workArea,
     })
-    window.setBounds(placement.bounds)
+    placeWindow(window, placement.bounds)
     await windowPage.show({ ...request, anchor: placement.anchor })
 
     // A request while a menu shows replaces it. The earlier request ends without an action.
