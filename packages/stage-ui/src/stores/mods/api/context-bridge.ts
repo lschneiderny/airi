@@ -3,6 +3,7 @@ import type { LlmStreamingControlCallManifest } from '@proj-airi/pipelines-audio
 import type { WebSocketBaseEvent, WebSocketEventOf, WebSocketEvents, Message as WireMessage } from '@proj-airi/server-sdk'
 
 import type { ChatStreamEventContext, ContextMessage, StreamingAssistantMessage } from '../../../types/chat'
+import type { ModuleRegistration } from './module-registrations'
 import type { SparkNotifyPerformanceResult, SparkNotifyReactionOptions } from './spark-notify-reaction'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -124,13 +125,18 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
   const recordedSparkNotifyReactions = new Set<string>()
 
   const disposeHookFns = ref<Array<() => void>>([])
+  /** The registrations that the bridge knows of. They outlive a stop, so the next start notices which ones ended. */
+  const knownRegistrations = new Map<string, ModuleRegistration>()
   /**
-   * The Minecraft status that each source got into the situation, or `undefined` once the connection that brought it
-   * ended. It outlives a stop, so the next start corrects what changed.
+   * The Minecraft status that each source got into the situation on this connection. It outlives a stop, so the next
+   * start corrects what changed.
    */
-  const appliedStatuses = new Map<string, object | undefined>()
-  /** The contexts that a Minecraft status wrote, from the server or another window. A later update writes a new one. */
-  const statusContexts = new WeakSet<object>()
+  const appliedStatuses = new Map<string, object>()
+  /**
+   * The contexts that a Minecraft status wrote, from the server or another window, with the module names of its sender.
+   * A later update writes a new context.
+   */
+  const statusContexts = new WeakMap<object, string[] | undefined>()
   // Remote stream data belongs to this renderer only. Keeping its visibility
   // outside the synchronized chat store prevents a follower from publishing
   // its local runtime state over the elected authority's snapshot.
@@ -273,8 +279,10 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       const previous = situation.state.contexts[sourceKey]
       const result = ingestContextMessage(options.contextMessage, options.characterId)
       const context = situation.state.contexts[sourceKey]
-      if (options.contextMessage.lane === MINECRAFT_STATUS_LANE && context && context !== previous)
-        statusContexts.add(context)
+      if (options.contextMessage.lane === MINECRAFT_STATUS_LANE && context && context !== previous) {
+        const metadata: Pick<NonNullable<WebSocketBaseEvent<string, unknown>['metadata']>, 'source' | 'sender'> | undefined = options.contextMessage.metadata
+        statusContexts.set(context, metadata?.sender?.modules)
+      }
       return { ok: true as const, result }
     }
     catch (error) {
@@ -334,32 +342,45 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
     appliedStatuses.delete(sourceKey)
   }
 
-  // Without a connection nothing reports that a service left. This also runs while the bridge is stopped, because its
-  // next start waits for a connection. The other contexts stay until the next registry shows which sources left, because
-  // they are not sent again.
-  serverChannelStore.onDisconnect(() => {
+  /**
+   * Clears each status that is still shown and whose registration is not in the registry. Another window can pass on the
+   * status of a service that this window never saw registered, so no departure is reported for it.
+   */
+  function clearUnregisteredStatuses() {
+    const registrations = [...serverChannelStore.getModuleRegistrations().values()]
     for (const [sourceKey, context] of Object.entries(situation.state.contexts)) {
-      if (statusContexts.has(context))
+      if (!statusContexts.has(context))
+        continue
+      const senderNames = statusContexts.get(context)
+      if (!registrations.some(({ key, name }) => key === sourceKey && (senderNames?.includes(name) ?? true)))
         clearContextSource(sourceKey)
     }
-    for (const key of appliedStatuses.keys())
-      appliedStatuses.set(key, undefined)
+  }
+
+  // Without a connection nothing reports that a service left, and the registry is empty, so this clears every status. It
+  // also runs while the bridge is stopped. The other contexts stay until the next registry shows which sources left,
+  // because they are not sent again.
+  serverChannelStore.onDisconnect(() => {
+    clearUnregisteredStatuses()
+    appliedStatuses.clear()
   })
 
   /**
    * Corrects the statuses in the situation after a time in which only the channel listened. A status that was applied
    * before stays as it is, because a later update of its source may have replaced it.
    *
-   * A source left when no registration has its key. It left and came back when its registration has no status, although
-   * one was applied on this connection. A new connection starts without statuses, so there that says nothing.
+   * A source left, and may have come back, when its registration has no status although one was applied on this
+   * connection. An empty registry says nothing yet: the next snapshot follows, and the bridge listens to it.
    *
    * The other windows with a server channel got the statuses too, so nothing is sent to them.
    */
   function applyMissedStatuses() {
     const registrations = [...serverChannelStore.getModuleRegistrations().values()]
+    if (registrations.length > 0)
+      clearUnregisteredStatuses()
     const statuses = new Map(registrations.flatMap(({ key, status }) => status ? [[key, status]] : []))
-    for (const [key, applied] of appliedStatuses) {
-      if (!registrations.some(module => module.key === key) || (applied && !statuses.has(key)))
+    for (const key of appliedStatuses.keys()) {
+      if (!statuses.has(key))
         forgetSource(key)
     }
     for (const [key, status] of statuses) {
@@ -975,7 +996,8 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       disposeHookFns.value.push(followModuleRegistrations(serverChannelStore, ({ key, connections }) => {
         if (connections === 0)
           forgetSource(key)
-      }).stop)
+      }, knownRegistrations).stop)
+      disposeHookFns.value.push(serverChannelStore.onEvent('registry:modules:sync', clearUnregisteredStatuses))
 
       disposeHookFns.value.push(serverChannelStore.onContextUpdate((event) => {
         contextObservability.recordLifecycle({
