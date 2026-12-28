@@ -950,6 +950,12 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
         if (connections === 0)
           forgetSource(key)
       }).stop)
+      // Without a connection nothing reports that a service left. The integration sends its status to the next one.
+      // The other sources stay until the next registry shows which of them left, because they do not send again.
+      disposeHookFns.value.push(serverChannelStore.onDisconnect(() => {
+        for (const key of [...appliedStatuses.keys()])
+          forgetSource(key)
+      }))
 
       disposeHookFns.value.push(serverChannelStore.onContextUpdate((event) => {
         contextObservability.recordLifecycle({

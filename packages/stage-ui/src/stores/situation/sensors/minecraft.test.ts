@@ -48,6 +48,7 @@ vi.mock('../../mods/api/channel-server', () => ({
   useModsServerChannelStore: () => ({
     onContextUpdate: (listener: Listener) => listen('context:update', listener),
     onEvent: (eventName: string, listener: Listener) => listen(eventName, listener),
+    onDisconnect: () => () => {},
     getModuleRegistrations: () => moduleRegistry.current,
   }),
 }))

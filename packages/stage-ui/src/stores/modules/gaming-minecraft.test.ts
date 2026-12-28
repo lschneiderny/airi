@@ -661,6 +661,52 @@ describe('minecraft service on the Stage', () => {
     expect(contextOf('minecraft-1')).toBe('A creeper is near.')
   })
 
+  it.each([
+    ['the connection drops', 'running'],
+    ['the connection drops', 'late'],
+    ['the channel is disposed', 'running'],
+    ['the channel is disposed', 'late'],
+  ])('shows no service and no status after %s, and both again from the next connection (listeners: %s)', async (end, listeners) => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    const minecraft = await server.joinIntegration('minecraft-1')
+    const other = await server.join('other-1', { name: 'other' })
+    other.client.send({ type: 'context:update', data: { id: 'rain', contextId: 'rain', text: 'It rains.', strategy: ContextUpdateStrategy.ReplaceSelf } } as WebSocketEventOptionalSource)
+    await settle()
+    expect(contextOf('minecraft-1')).toContain(ONLINE)
+
+    if (listeners === 'late') {
+      await useContextBridgeStore().dispose()
+      useMinecraftStore().dispose()
+    }
+    const channel = useModsServerChannelStore()
+    if (end === 'the connection drops')
+      stage.drop()
+    else
+      channel.dispose()
+    // The end of the connection reports it. No later message does.
+    if (listeners === 'late')
+      useMinecraftStore().initialize()
+    expect(presence()).toBe('absent')
+    expect(channel.getModuleRegistrations().size).toBe(0)
+    if (listeners === 'running')
+      expect(contextOf('minecraft-1')).toBeUndefined()
+
+    // The service changed while this window was away.
+    minecraft.service.unbindBot()
+    if (end === 'the channel is disposed')
+      await connectStage(server)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(channel.connected).toBe(true)
+    if (listeners === 'late')
+      await startBridge()
+    expect(presence()).toBe('online')
+    expect(contextOf('minecraft-1')).toContain('Bot offline')
+    // The other module did not leave, so its context stays.
+    expect(useSituationStore().state.contexts['other:other-1']?.text).toBe('It rains.')
+  })
+
   it('ignores the server after it is disposed, and starts again from the current registry', async () => {
     const server = await createServer()
     await connectStage(server)
