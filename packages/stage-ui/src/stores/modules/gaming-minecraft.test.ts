@@ -2,6 +2,8 @@ import type { ClientConnector, ExtensionModuleIdentity, WebSocketEvent, WebSocke
 import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
+import type { ContextMessage } from '../../types/chat'
+
 import { Client, ContextUpdateStrategy, createTextProtocolConnector, parseEvent, stringifyEvent } from '@proj-airi/server-sdk'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +16,7 @@ import { setupApp } from '../../../../server-runtime/src'
 import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
 import { useContextBridgeStore } from '../mods/api/context-bridge'
+import { createContextChannel } from '../mods/api/context-channel'
 import { useSituationStore } from '../situation'
 import { useMinecraftStore } from './gaming-minecraft'
 
@@ -106,6 +109,11 @@ async function createServer(token = '') {
       /** Sends the status that the integration addresses to each registered Stage. */
       async sendStatus(text = ONLINE) {
         client.send({ type: 'context:update', data: { id: `${id}-status`, contextId: 'minecraft:status', lane: 'minecraft:status', text, strategy: ContextUpdateStrategy.ReplaceSelf, destinations: stages.map(stage => `instance:${stage}`) } } as WebSocketEventOptionalSource)
+        await settle()
+      },
+      /** Sends another update, which replaces the status in the context of this module. */
+      async sendEvent(text: string) {
+        client.send({ type: 'context:update', data: { id: text, contextId: 'game', lane: 'game', text, strategy: ContextUpdateStrategy.ReplaceSelf } } as WebSocketEventOptionalSource)
         await settle()
       },
     }
@@ -619,6 +627,9 @@ describe('minecraft service on the Stage', () => {
     const minecraft = await server.join('minecraft-1')
     await minecraft.sendStatus()
     const raised = topicsOf('minecraft-1')
+    // A service that leaves takes its later updates with it too.
+    if (change === 'leaves' || change === 'registers again')
+      await minecraft.sendEvent('A creeper is near.')
     await useContextBridgeStore().dispose()
 
     if (change === 'changes its status')
@@ -690,8 +701,8 @@ describe('minecraft service on the Stage', () => {
       useMinecraftStore().initialize()
     expect(presence()).toBe('absent')
     expect(channel.getModuleRegistrations().size).toBe(0)
-    if (listeners === 'running')
-      expect(contextOf('minecraft-1')).toBeUndefined()
+    // A bridge that starts now waits for the next connection, so the old status must be gone already.
+    expect(contextOf('minecraft-1')).toBeUndefined()
 
     // The service changed while this window was away.
     minecraft.service.unbindBot()
@@ -705,6 +716,52 @@ describe('minecraft service on the Stage', () => {
     expect(contextOf('minecraft-1') ?? '').toContain('Bot offline')
     // The other module did not leave, so its context stays.
     expect(useSituationStore().state.contexts['other:other-1']?.text).toBe('It rains.')
+  })
+
+  it.each([
+    ['running', 'the server'],
+    ['late', 'the server'],
+    ['running', 'another window'],
+    ['late', 'another window'],
+  ])('keeps an update that replaced the status when the connection ends, and drops it when the service leaves (listeners: %s, from: %s)', async (listeners, from) => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    const services = [await server.join('minecraft-1'), await server.join('minecraft-2')]
+    for (const service of services)
+      await service.sendStatus()
+    if (from === 'the server') {
+      await services[0].sendEvent('A creeper is near.')
+    }
+    else {
+      // Another window passes on what it got from the server. The second status arrives twice that way.
+      const otherWindow = createContextChannel()
+      cleanups.push(() => otherWindow.dispose())
+      const pass = (id: string, lane: string, text: string) => otherWindow.emitContext({ id: `${id}-${lane}`, contextId: lane, lane, text, strategy: ContextUpdateStrategy.ReplaceSelf, createdAt: Date.now(), metadata: { source: { id, extension: { id: MINECRAFT } } } } as ContextMessage)
+      await pass('minecraft-2', 'minecraft:status', ONLINE)
+      await pass('minecraft-1', 'game', 'A creeper is near.')
+      await vi.waitFor(() => expect(contextOf('minecraft-1')).toBe('A creeper is near.'))
+    }
+
+    if (listeners === 'late')
+      await useContextBridgeStore().dispose()
+    stage.drop()
+    expect(contextOf('minecraft-1')).toBe('A creeper is near.')
+    expect(contextOf('minecraft-2')).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useModsServerChannelStore().connected).toBe(true)
+    if (listeners === 'late')
+      await startBridge()
+    expect(contextOf('minecraft-1')).toBe('A creeper is near.')
+
+    if (listeners === 'late')
+      await useContextBridgeStore().dispose()
+    services[0].drop()
+    await settle()
+    if (listeners === 'late')
+      await startBridge()
+    expect(contextOf('minecraft-1')).toBeUndefined()
   })
 
   it('ignores the server after it is disposed, and starts again from the current registry', async () => {

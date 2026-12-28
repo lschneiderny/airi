@@ -124,8 +124,13 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
   const recordedSparkNotifyReactions = new Set<string>()
 
   const disposeHookFns = ref<Array<() => void>>([])
-  /** The Minecraft status that each source got into the situation. It outlives a stop, so the next start corrects what changed. */
-  const appliedStatuses = new Map<string, object>()
+  /**
+   * The Minecraft status that each source got into the situation, or `undefined` once the connection that brought it
+   * ended. It outlives a stop, so the next start corrects what changed.
+   */
+  const appliedStatuses = new Map<string, object | undefined>()
+  /** The contexts that a Minecraft status wrote, from the server or another window. A later update writes a new one. */
+  const statusContexts = new WeakSet<object>()
   // Remote stream data belongs to this renderer only. Keeping its visibility
   // outside the synchronized chat store prevents a follower from publishing
   // its local runtime state over the elected authority's snapshot.
@@ -264,10 +269,13 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
     sourceLabel?: string
   }) {
     try {
-      return {
-        ok: true as const,
-        result: ingestContextMessage(options.contextMessage, options.characterId),
-      }
+      const sourceKey = getEventSourceKey(options.contextMessage)
+      const previous = situation.state.contexts[sourceKey]
+      const result = ingestContextMessage(options.contextMessage, options.characterId)
+      const context = situation.state.contexts[sourceKey]
+      if (options.contextMessage.lane === MINECRAFT_STATUS_LANE && context && context !== previous)
+        statusContexts.add(context)
+      return { ok: true as const, result }
     }
     catch (error) {
       recordContextIngestRejected({
@@ -326,16 +334,34 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
     appliedStatuses.delete(sourceKey)
   }
 
+  // Without a connection nothing reports that a service left. This also runs while the bridge is stopped, because its
+  // next start waits for a connection. The other contexts stay until the next registry shows which sources left, because
+  // they are not sent again.
+  serverChannelStore.onDisconnect(() => {
+    for (const [sourceKey, context] of Object.entries(situation.state.contexts)) {
+      if (statusContexts.has(context))
+        clearContextSource(sourceKey)
+    }
+    for (const key of appliedStatuses.keys())
+      appliedStatuses.set(key, undefined)
+  })
+
   /**
    * Corrects the statuses in the situation after a time in which only the channel listened. A status that was applied
    * before stays as it is, because a later update of its source may have replaced it.
    *
+   * A source left when no registration has its key. It left and came back when its registration has no status, although
+   * one was applied on this connection. A new connection starts without statuses, so there that says nothing.
+   *
    * The other windows with a server channel got the statuses too, so nothing is sent to them.
    */
   function applyMissedStatuses() {
-    const statuses = new Map([...serverChannelStore.getModuleRegistrations().values()].flatMap(({ key, status }) => status ? [[key, status]] : []))
-    for (const key of [...appliedStatuses.keys()].filter(key => !statuses.has(key)))
-      forgetSource(key)
+    const registrations = [...serverChannelStore.getModuleRegistrations().values()]
+    const statuses = new Map(registrations.flatMap(({ key, status }) => status ? [[key, status]] : []))
+    for (const [key, applied] of appliedStatuses) {
+      if (!registrations.some(module => module.key === key) || (applied && !statuses.has(key)))
+        forgetSource(key)
+    }
     for (const [key, status] of statuses) {
       if (appliedStatuses.get(key) !== status)
         ingestServerContext(status)
@@ -950,12 +976,6 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
         if (connections === 0)
           forgetSource(key)
       }).stop)
-      // Without a connection nothing reports that a service left. The integration sends its status to the next one.
-      // The other sources stay until the next registry shows which of them left, because they do not send again.
-      disposeHookFns.value.push(serverChannelStore.onDisconnect(() => {
-        for (const key of [...appliedStatuses.keys()])
-          forgetSource(key)
-      }))
 
       disposeHookFns.value.push(serverChannelStore.onContextUpdate((event) => {
         contextObservability.recordLifecycle({
