@@ -198,6 +198,9 @@ const dbusImport = { name: 'dbus-native', message: 'Use the shared bus in dbus/t
 
 const minecraftHook = ':matches(Property, MethodDefinition)[key.name=/^(created|loadPlugin|spawned|beforeCleanup)$/] > :function.value'
 
+/** The methods of the removed ActionAgent class, and `run`. Any other method can belong to ordinary data of that name. */
+const actionAgentMethod = '[property.name=/^(performAction|getAvailableActions|init|destroy|run)$/]'
+
 const honoJsonRestriction = {
   message: 'Use `ok`, `created`, `noContent`, `list`, or `paginated` from \'@proj-airi/backend-shared/http\'. See server/docs/ai/adr/2026-10-19-http-response-conventions.md for the exceptions.',
   selector: 'CallExpression[callee.type=\'MemberExpression\'][callee.object.type=\'Identifier\'][callee.object.name=/^(c|context)$/][callee.property.name=\'json\']',
@@ -612,10 +615,10 @@ export default defineConfig({
   ignores: ['**/*.test.ts'],
   rules: {
     'no-restricted-syntax': ['error', ...sharedRestrictedSyntax, {
-      // A use of the object, not its name: an object key, a type member, or a read of either is ordinary data.
+      // A use of the agent, not its name: an object key, a type member, or a read of either is ordinary data.
       selector: [
-        'Identifier[name="actionAgent"]:not(:matches(Property, PropertyDefinition, MethodDefinition, TSPropertySignature, TSMethodSignature) > .key, MemberExpression > .property)',
-        'CallExpression > MemberExpression.callee > MemberExpression.object[property.name="actionAgent"]',
+        `Identifier[name="actionAgent"]:not(:matches(Property, PropertyDefinition, MethodDefinition, TSPropertySignature, TSMethodSignature) > .key, MemberExpression > .property, ObjectPattern > Property > .value, MemberExpression:not(${actionAgentMethod}) > .object)`,
+        `CallExpression > MemberExpression.callee${actionAgentMethod} > MemberExpression.object[property.name="actionAgent"]`,
       ].join(', '),
       message: 'Register actions with ActionRegistry.',
     }, {
