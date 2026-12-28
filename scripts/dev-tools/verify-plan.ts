@@ -313,8 +313,8 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
   { files: /^apps\/stage-tamagotchi\/(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:build|check)-launcher|src\/(?:launcher\/index|shared\/update-source))\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
-  { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts' },
-  { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts' },
+  { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts', deletions: true },
+  { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', deletions: true },
 ]
 
 /**
