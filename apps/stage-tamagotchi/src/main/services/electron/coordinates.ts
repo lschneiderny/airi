@@ -312,6 +312,7 @@ class LinuxCoordinates {
     if (!this.binds())
       return
     const bridgeRects = owners().windowRect === 'bridge'
+    const reported: Array<[BrowserWindow, Rectangle]> = []
     let sizeMatches = false
     for (const window of this.windows) {
       const entry = this.binder.entryFor(window)
@@ -319,7 +320,7 @@ class LinuxCoordinates {
         continue
       if (bridgeRects) {
         this.verifier.observeWindowOrigin(window, { x: entry.x, y: entry.y })
-        this.notifyRect(window, entry)
+        reported.push([window, entry])
       }
       const { width, height } = window.getBounds()
       if (Math.abs(entry.width - width) <= 1 && Math.abs(entry.height - height) <= 1)
@@ -330,6 +331,9 @@ class LinuxCoordinates {
       : (this.bridge.outputs()?.length ?? 0) > 0
     // Displays that stop mapping revoke at once; a grant waits for the whole handshake batch.
     this.verifier.observeGeometry({ sizeMatches: sizeMatches && !this.batch, displaysKnown })
+    // After the grant above, so a listener can read the first rectangle of its window.
+    for (const [window, rect] of reported)
+      this.notifyRect(window, rect)
   }
 
   private notifyRect(window: BrowserWindow, rect: Rectangle) {

@@ -729,6 +729,21 @@ describe('coordinate provider', () => {
       }
     })
 
+    it('lets a listener read the first rectangle of a window when it hears of it', async () => {
+      const bridge = new FakeBridge('kwin')
+      const window = new FakeWindow({ x: 1796, y: 420, width: 300, height: 400 }, { x: 50, y: 560, width: 300, height: 400 }, bridge, '{w1}')
+      window.visible = false
+      attach(bridge, window)
+      capabilities.reportLinuxDesktop({ backend: 'kwin', bridge: 'ready' })
+      await flush()
+      const seen: Array<Rectangle | null> = []
+      coordinates.onCompositorWindowRect(window, () => seen.push(coordinates.readWindowRect(window)))
+      window.visible = true
+      window.emit('show')
+      await flush()
+      expect(seen).toEqual([window.compositorRect])
+    })
+
     it('notifies listeners when the compositor reports a new rectangle for a bound window', async () => {
       const { bridge, window } = await boundKwinWindow()
       const listener = vi.fn()
