@@ -79,7 +79,10 @@ export class SpeechInput {
     return { status: 'applied' }
   }
 
-  /** The listener receives each new document version synchronously, in change order. */
+  /**
+   * The listener receives each new document version before the write returns, in change order. A listener that itself
+   * writes breaks that order: the listeners after it receive the newer version first, then the older one.
+   */
   subscribe(listener: (document: TranscriptDocument) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
