@@ -157,8 +157,11 @@ function componentProblems(path: string, text: string): string[] {
   return problems
 }
 
-/** Check the branch as a whole so a deleted companion file cannot disappear from incremental lint. */
-export function projectProblems(changes: readonly ChangedFile[], read: (path: string) => string | undefined, original: (path: string) => string): string[] {
+/**
+ * Check the branch as a whole so a deleted companion file cannot disappear from incremental lint. `read` returns no text
+ * for a tracked link, so only `isTracked` tells whether a file exists.
+ */
+export function projectProblems(changes: readonly ChangedFile[], isTracked: (path: string) => boolean, read: (path: string) => string | undefined, original: (path: string) => string): string[] {
   const problems: string[] = []
   const directories = new Set<string>()
   for (const { path, status } of changes) {
@@ -197,9 +200,8 @@ export function projectProblems(changes: readonly ChangedFile[], read: (path: st
     }
   }
   for (const dir of directories) {
-    const agents = read(`${dir}/AGENTS.md`)
-    const claude = read(`${dir}/CLAUDE.md`)
-    if (agents === undefined ? claude !== undefined : !/^@AGENTS\.md(?:\r?\n)?$/.test(claude ?? ''))
+    const companion = `${dir}/CLAUDE.md`
+    if (isTracked(`${dir}/AGENTS.md`) ? !/^@AGENTS\.md(?:\r?\n)?$/.test(read(companion) ?? '') : isTracked(companion))
       problems.push(`${dir} needs both AGENTS.md and a CLAUDE.md containing only @AGENTS.md, or neither.`)
   }
   return problems

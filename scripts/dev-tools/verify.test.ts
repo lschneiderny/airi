@@ -329,6 +329,26 @@ describe('verify step execution', () => {
       expect(failure.stdout).toContain('packages/kept needs both AGENTS.md and a CLAUDE.md')
     }, 20_000)
 
+    it.each(['AGENTS.md', 'CLAUDE.md'])('rejects a linked %s without its companion, and accepts deleting both', async (name) => {
+      const link = join(root, 'packages/ui', name)
+      rmSync(join(root, 'packages/ui/AGENTS.md'))
+      rmSync(join(root, 'packages/ui/CLAUDE.md'))
+      symlinkSync(`../kept/${name}`, link)
+      const { stdout } = await verifyFails(['--only', 'lint'])
+      expect(stdout).toContain('packages/ui needs both AGENTS.md and a CLAUDE.md')
+      expect(stdout).toContain('project policy: 1 problem')
+
+      rmSync(link)
+      // Only deletions remain, so the lint step has no file left to lint.
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}skipped no lintable file changed/)
+    }, 20_000)
+
+    it('accepts a linked AGENTS.md beside its companion', async () => {
+      rmSync(join(root, 'packages/ui/AGENTS.md'))
+      symlinkSync('../kept/AGENTS.md', join(root, 'packages/ui/AGENTS.md'))
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+    }, 20_000)
+
     it('applies the repository support table to kept paths, but not to neighbors that share their prefix', async () => {
       write('README.md', readFileSync(new URL('../../README.md', import.meta.url), 'utf8'))
       const divider = '// ===== section\n'
