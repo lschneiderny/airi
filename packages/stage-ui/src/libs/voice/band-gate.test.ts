@@ -19,6 +19,15 @@ function run(gate: VoiceBandGate, levels: number[]) {
 }
 
 describe('voiceBandGate', () => {
+  it('requires 60 continuous milliseconds above the floor, even across uneven hops', () => {
+    const gate = new VoiceBandGate()
+    gate.update(0, 0)
+    expect(gate.update(1, 0.059)).toBe(0)
+    gate.update(0, 0.01)
+    expect(gate.update(1, 0.059)).toBe(0)
+    expect(gate.update(1, 0.001)).toBeGreaterThan(0)
+  })
+
   it('stays closed for noise that jitters around its floor', () => {
     const gate = new VoiceBandGate()
     const outputs = run(gate, jitter(300, 0.3, 0.06))
