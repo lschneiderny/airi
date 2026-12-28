@@ -1,18 +1,13 @@
-import type { Server, Socket } from 'node:net'
-
 import type { LinuxDesktopFacts } from '@proj-airi/stage-shared/host-capabilities'
 
-import { Buffer } from 'node:buffer'
-import { once } from 'node:events'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pid } from 'node:process'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { encodeFrame } from './backends/sway/ipc'
+import { FakeSockets } from './backends/compositor.test-helper'
 import { X11BackendError } from './backends/x11/binding'
 import { mapDisplaysToOutputs } from './geometry/outputs'
 import { CoordinateVerifier } from './geometry/verification'
@@ -47,8 +42,7 @@ describe('linux desktop backend registration', () => {
   let bus: PrivateBus
   let directory: string
   let bridge: ReturnType<typeof createLinuxDesktopBridge> | undefined
-  const servers: Server[] = []
-  const sockets = new Set<Socket>()
+  const sockets = new FakeSockets()
 
   beforeEach(async () => {
     bus = new PrivateBus()
@@ -64,9 +58,7 @@ describe('linux desktop backend registration', () => {
   afterEach(async () => {
     await bridge?.stop()
     bridge = undefined
-    for (const socket of sockets)
-      socket.destroy()
-    await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
+    await sockets.close()
     await bus.close()
     await rm(directory, { recursive: true, force: true })
   })
@@ -79,18 +71,6 @@ describe('linux desktop backend registration', () => {
       systemBus: bus.client,
     })
     return bridge
-  }
-
-  async function listen(path: string, onSocket: (socket: Socket) => void) {
-    const server = createServer((socket) => {
-      sockets.add(socket)
-      socket.on('error', () => socket.destroy())
-      socket.on('close', () => sockets.delete(socket))
-      onSocket(socket)
-    })
-    servers.push(server)
-    server.listen(path)
-    await once(server, 'listening')
   }
 
   function nextFact(match: (patch: Partial<LinuxDesktopFacts>) => boolean) {
@@ -170,33 +150,17 @@ describe('linux desktop backend registration', () => {
     const screen = { x: 0, y: 0, width: 1920, height: 1080 }
     const tree = { id: 1, type: 'root', rect: screen, nodes: [{ id: 2, type: 'output', rect: screen, scale: 1, nodes: [{ id: 9, type: 'con', pid, name: 'AIRI', app_id: 'airi', rect, focused: true }] }] }
     const outputs = [{ name: 'HEADLESS-1', active: true, rect: screen, scale: 1 }]
-    let reply = { tree: tree as unknown }
-
-    async function compositor(path: string) {
-      await listen(path, (socket) => {
-        let buffered = Buffer.alloc(0)
-        socket.on('data', (chunk: Buffer) => {
-          buffered = Buffer.concat([buffered, chunk])
-          while (buffered.length >= 14 && buffered.length >= 14 + buffered.readUInt32LE(6)) {
-            const type = buffered.readUInt32LE(10)
-            buffered = buffered.subarray(14 + buffered.readUInt32LE(6))
-            socket.write(type === 2 ? encodeFrame(2, { success: true }) : type === 3 ? encodeFrame(3, outputs) : encodeFrame(4, reply.tree))
-          }
-        })
-      })
-    }
 
     it('connects to the injected socket, delivers readings, and fails when sway exits', async () => {
       const path = join(directory, 'sway.sock')
-      await compositor(path)
+      await sockets.sway(path, { tree, outputs })
       const bridge = create({ SWAYSOCK: path })
       await bridge.start()
       expect(facts).toHaveBeenCalledWith(expect.objectContaining({ backend: 'sway', bridge: 'ready' }))
       expect(bridge.activeWindow()).toEqual({ windowId: '9', caption: 'AIRI', resourceClass: 'airi', desktopFileName: 'airi', pid, fullScreen: false })
       expect(bridge.ownWindows()).toEqual([expect.objectContaining({ id: '9', pid, ...rect })])
       const failed = nextFact(patch => patch.bridge === 'failed')
-      for (const socket of sockets)
-        socket.destroy()
+      sockets.disconnect()
       await failed
       expect(lastFailure()).toMatchObject({ backend: 'sway', bridgeFailure: 'other', foregroundVerified: false })
       expect(bridge.activeWindow()).toBeNull()
@@ -205,8 +169,7 @@ describe('linux desktop backend registration', () => {
 
     it('publishes sway outputs, so a bound window of matching size verifies geometry', async () => {
       const path = join(directory, 'sway.sock')
-      reply = { tree: { ...tree, nodes: [{ ...tree.nodes[0], nodes: [{ ...tree.nodes[0].nodes[0], name: 'airi-bind-1' }] }] } }
-      await compositor(path)
+      await sockets.sway(path, { tree: { ...tree, nodes: [{ ...tree.nodes[0], nodes: [{ ...tree.nodes[0].nodes[0], name: 'airi-bind-1' }] }] }, outputs })
       const bridge = create({ SWAYSOCK: path })
       await bridge.start()
       expect(bridge.outputs()).toEqual([{ name: 'HEADLESS-1', ...screen, scale: 1 }])
@@ -217,7 +180,6 @@ describe('linux desktop backend registration', () => {
       const verifier = new CoordinateVerifier({ report, log: () => {}, now: () => 0 })
       verifier.observeGeometry({ sizeMatches: bound?.width === rect.width && bound.height === rect.height, displaysKnown: displays !== null })
       expect(report).toHaveBeenCalledWith({ geometryVerified: true })
-      reply = { tree }
     })
 
     it('fails startup when the injected socket does not exist', async () => {
@@ -233,21 +195,12 @@ describe('linux desktop backend registration', () => {
     const own = { ...window, address: '0xdef', class: 'airi', title: 'AIRI', pid }
 
     async function compositor(signature: string) {
-      const path = join(directory, 'hypr', signature)
-      await mkdir(path, { recursive: true })
       const replies: Record<string, unknown> = {
         'j/activewindow': window,
         'j/clients': [own, window],
         'j/monitors': [{ name: 'HEADLESS-1', x: 0, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 }],
       }
-      const events: Socket[] = []
-      const requests: string[] = []
-      await listen(join(path, '.socket.sock'), socket => socket.once('data', (chunk) => {
-        requests.push(chunk.toString())
-        socket.end(JSON.stringify(replies[chunk.toString()] ?? null))
-      }))
-      await listen(join(path, '.socket2.sock'), socket => events.push(socket))
-      return { replies, events, requests }
+      return { replies, ...await sockets.hyprland(directory, signature, replies) }
     }
 
     it('connects under the injected runtime directory and follows events', async () => {
@@ -318,7 +271,7 @@ describe('linux desktop backend registration', () => {
       const bridge = create({ HYPRLAND_INSTANCE_SIGNATURE: '../instance' })
       await bridge.start()
       expect(lastFailure()).toMatchObject({ backend: 'hyprland', bridgeFailure: 'other' })
-      expect(sockets.size).toBe(0)
+      expect(sockets.open.size).toBe(0)
     })
   })
 })

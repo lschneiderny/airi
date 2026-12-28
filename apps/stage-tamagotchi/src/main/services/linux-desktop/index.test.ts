@@ -12,6 +12,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPowerMonitorService } from '../electron/powerMonitor'
+import { FakeKwin } from './backends/compositor.test-helper'
 import { createLinuxDesktopBridge } from './index'
 import { PrivateBus } from './session/private-bus.test-helper'
 
@@ -34,14 +35,13 @@ describe('linux desktop bridge', () => {
   let bus: PrivateBus
   let directory: string
   let bridge: ReturnType<typeof createLinuxDesktopBridge>
-  const loaded = new Map<number, string>()
-  const reachedRun = new EventTarget()
+  let kwin: FakeKwin
 
   beforeEach(async () => {
     bus = new PrivateBus()
     await bus.start()
     directory = await mkdtemp(join(tmpdir(), 'airi-bridge-test-'))
-    loaded.clear()
+    kwin = new FakeKwin(bus)
     facts.mockReset()
   })
 
@@ -60,47 +60,6 @@ describe('linux desktop bridge', () => {
       systemBus: bus.client,
     })
     return bridge
-  }
-
-  async function compositor(hello = true, api = 'plasma6') {
-    await bus.name('org.kde.KWin')
-    const owner = await bus.service.getNameOwner('ai.airi.SessionClient')
-    bus.service.exportObject('/Scripting', {
-      name: 'org.kde.kwin.Scripting',
-      methods: {
-        loadScript: { signature: 'ss', outSignature: 'i', handler: (_path, name) => {
-          const id = loaded.size + 1
-          loaded.set(id, String(name))
-          return id
-        } },
-        unloadScript: { signature: 's', outSignature: 'b', handler: (name) => {
-          for (const [id, plugin] of loaded) {
-            if (plugin === name)
-              loaded.delete(id)
-          }
-          return true
-        } },
-        isScriptLoaded: { signature: 's', outSignature: 'b', handler: name => [...loaded.values()].includes(String(name)) },
-      },
-    }, { allowedSender: () => owner })
-    bus.method('/Scripting/Script1', 'org.kde.kwin.Script', 'run', '', '', async () => {
-      reachedRun.dispatchEvent(new Event('run'))
-      if (hello)
-        await push('Hello', { api })
-    })
-    for (const id of [2, 3, 4])
-      bus.method(`/Scripting/Script${id}`, 'org.kde.kwin.Script', 'run', '', '', () => {})
-  }
-
-  function push(member: string, payload: unknown) {
-    return bus.service.call({
-      destination: `ai.moeru.airi.LinuxDesktop.p${pid}`,
-      path: '/bridge',
-      interface: 'ai.moeru.airi.LinuxDesktop1',
-      member,
-      signature: 's',
-      body: [JSON.stringify(payload)],
-    })
   }
 
   function lockFacts() {
@@ -254,11 +213,11 @@ describe('linux desktop bridge', () => {
     await bridge.start()
     expect(bridge.backend).toBe('kwin')
     expect(facts).toHaveBeenLastCalledWith(expect.objectContaining({ bridge: 'failed', bridgeFailure: 'other' }))
-    expect(loaded.size).toBe(0)
+    expect(kwin.loaded.size).toBe(0)
   })
 
   it('preserves the unsupported API reason through startup rejection', async () => {
-    await compositor(true, 'unsupported')
+    await kwin.start(true, 'unsupported')
     create()
     await bridge.start()
     expect(facts.mock.calls.filter(([patch]) => patch.bridge === 'failed').at(-1)?.[0])
@@ -266,14 +225,14 @@ describe('linux desktop bridge', () => {
   })
 
   it('publishes ready after Hello, delivers pushes, then clears values on stop', async () => {
-    await compositor()
+    await kwin.start()
     create()
     const cursor = vi.fn()
     bridge.onCursor(cursor)
     await bridge.start()
     expect(facts).toHaveBeenCalledWith(expect.objectContaining({ backend: 'kwin', bridge: 'ready' }))
     await bridge.setCursorStreaming(true)
-    await push('Cursor', { x: 10, y: 20, at: 1000 })
+    await kwin.push('Cursor', { x: 10, y: 20, at: 1000 })
     expect(cursor).toHaveBeenCalledWith({ x: 10, y: 20 })
     expect(bridge.cursor()).toEqual({ x: 10, y: 20 })
     // A reading keeps when KWin read it, however late its message arrived.
@@ -281,12 +240,12 @@ describe('linux desktop bridge', () => {
     await bridge.stop()
     expect(bridge.cursor()).toBeNull()
     expect(bridge.cursorAt()).toBeNull()
-    expect(loaded.size).toBe(0)
+    expect(kwin.loaded.size).toBe(0)
     expect(await readdir(join(directory, 'airi-kwin'))).toEqual([])
   })
 
   it('holds outputs and readiness, and drops the cursor reading when streaming stops', async () => {
-    await compositor()
+    await kwin.start()
     create()
     const states: string[] = []
     bridge.onState(state => states.push(state))
@@ -296,11 +255,11 @@ describe('linux desktop bridge', () => {
     const outputs = [{ name: 'DP-1', x: 0, y: 0, width: 1920, height: 1080, scale: 1 }]
     const pushed = vi.fn()
     bridge.onOutputs(pushed)
-    await push('Outputs', outputs)
+    await kwin.push('Outputs', outputs)
     expect(bridge.outputs()).toEqual(outputs)
     expect(pushed).toHaveBeenCalledWith(outputs)
     await bridge.setCursorStreaming(true)
-    await push('Cursor', { x: 1, y: 2, at: 1 })
+    await kwin.push('Cursor', { x: 1, y: 2, at: 1 })
     expect(bridge.cursor()).toEqual({ x: 1, y: 2 })
     await bridge.setCursorStreaming(false)
     expect(bridge.cursor()).toBeNull()
@@ -311,14 +270,14 @@ describe('linux desktop bridge', () => {
   })
 
   it('drops the cursor reading when the cursor script is found unloaded', async () => {
-    await compositor()
+    await kwin.start()
     create()
     await bridge.start()
     await bridge.setCursorStreaming(true)
-    await push('Cursor', { x: 5, y: 6, at: 1 })
-    for (const [id, name] of loaded) {
+    await kwin.push('Cursor', { x: 5, y: 6, at: 1 })
+    for (const [id, name] of kwin.loaded) {
       if (name.includes('cursor'))
-        loaded.delete(id)
+        kwin.loaded.delete(id)
     }
     const cursor = vi.fn()
     bridge.onCursor(cursor)
@@ -328,24 +287,24 @@ describe('linux desktop bridge', () => {
   })
 
   it('cancels startup and unloads a script while Hello is pending', async () => {
-    await compositor(false)
+    await kwin.start(false)
     create()
-    const run = once(reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
+    const run = once(kwin.reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
     const starting = bridge.start()
     await run
     await bridge.stop()
     await starting
-    expect(loaded.size).toBe(0)
+    expect(kwin.loaded.size).toBe(0)
     expect(await readdir(join(directory, 'airi-kwin'))).toEqual([])
     expect(facts.mock.calls.some(([patch]) => patch.bridge === 'ready')).toBe(false)
   })
 
   it('revokes compositor values on owner loss and returns ready after a new handshake', async () => {
-    await compositor()
+    await kwin.start()
     create()
     await bridge.start()
-    await push('Cursor', { x: 10, y: 20, at: 1 })
-    await push('Outputs', [{ name: 'DP-1', x: 0, y: 0, width: 1920, height: 1080, scale: 1 }])
+    await kwin.push('Cursor', { x: 10, y: 20, at: 1 })
+    await kwin.push('Outputs', [{ name: 'DP-1', x: 0, y: 0, width: 1920, height: 1080, scale: 1 }])
     const revoked = Promise.withResolvers<void>()
     const ready = Promise.withResolvers<void>()
     facts.mockImplementation((patch) => {
@@ -354,19 +313,12 @@ describe('linux desktop bridge', () => {
       if (patch.bridge === 'ready')
         ready.resolve()
     })
-    await bus.service.call({
-      destination: 'org.freedesktop.DBus',
-      path: '/org/freedesktop/DBus',
-      interface: 'org.freedesktop.DBus',
-      member: 'ReleaseName',
-      signature: 's',
-      body: ['org.kde.KWin'],
-    })
+    await kwin.exit()
     await revoked.promise
     expect(bridge.cursor()).toBeNull()
     expect(bridge.outputs()).toBeNull()
     expect(bridge.ready()).toBe(false)
-    loaded.clear()
+    kwin.loaded.clear()
     await bus.name('org.kde.KWin')
     await ready.promise
     expect(facts).toHaveBeenCalledWith(expect.objectContaining({
@@ -376,14 +328,14 @@ describe('linux desktop bridge', () => {
       foregroundVerified: false,
       keepAboveVerified: false,
     }))
-    expect([...loaded.values()]).toEqual([`airi-desktop-bridge-${pid}`])
+    expect([...kwin.loaded.values()]).toEqual([`airi-desktop-bridge-${pid}`])
   })
 
   it('bounds an unanswered Hello at two seconds', async () => {
-    await compositor(false)
+    await kwin.start(false)
     create()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const run = once(reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
+    const run = once(kwin.reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
     const starting = bridge.start()
     await run
     await vi.advanceTimersByTimeAsync(1999)
@@ -392,13 +344,13 @@ describe('linux desktop bridge', () => {
     await starting
     expect(facts).toHaveBeenLastCalledWith(expect.objectContaining({ bridge: 'failed' }))
     await bridge.stop()
-    expect(loaded.size).toBe(0)
+    expect(kwin.loaded.size).toBe(0)
   })
 
   it('keeps a reported lock source live after an unanswered Hello', async () => {
     await bus.name('org.freedesktop.ScreenSaver')
     bus.method('/org/freedesktop/ScreenSaver', 'org.freedesktop.ScreenSaver', 'GetActive', '', 'b', () => false)
-    await compositor(false)
+    await kwin.start(false)
     create()
     const events = new EventTarget()
     facts.mockImplementation((patch) => {
@@ -412,7 +364,7 @@ describe('linux desktop bridge', () => {
     })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const lockReady = once(events, 'lock-ready', { signal: AbortSignal.timeout(2000) })
-    const run = once(reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
+    const run = once(kwin.reachedRun, 'run', { signal: AbortSignal.timeout(2000) })
     const starting = bridge.start()
     await Promise.all([run, lockReady])
     await vi.advanceTimersByTimeAsync(2000)
