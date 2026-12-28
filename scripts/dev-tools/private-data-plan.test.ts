@@ -88,6 +88,29 @@ describe('findPrivateData', () => {
 })
 
 describe('addedLines', () => {
+  it('scans header-shaped additions and counts context but skips newline markers', () => {
+    const diff = [
+      '+++ b/a file.md\t',
+      '@@ -5,2 +5,3 @@',
+      ' context',
+      '-old',
+      '\\ No newline at end of file',
+      '+++ /dev/null',
+      `+${mount('sample')}`,
+      '\\ No newline at end of file',
+      '+++ b/next.md',
+      '@@ -0,0 +1 @@',
+      '+++ b/other',
+    ].join('\n')
+    const lines = addedLines(diff)
+    expect(lines).toEqual([
+      { path: 'a file.md', line: 6, text: '++ /dev/null' },
+      { path: 'a file.md', line: 7, text: mount('sample') },
+      { path: 'next.md', line: 1, text: '++ b/other' },
+    ])
+    expect(findPrivateData(lines, {}, { now })).toMatchObject([{ rule: 'mount-path', line: 7 }])
+  })
+
   it('numbers added lines in the new file and skips deleted files', () => {
     const diff = [
       'diff --git a/x.md b/x.md',
