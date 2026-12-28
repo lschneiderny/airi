@@ -20,6 +20,11 @@ export function moduleKey({ name, identity }: RegisteredModule): string {
   return getMetadataSourceLabel(identity) ?? name
 }
 
+/** A module that registers under another name on the same connection keeps its source key, but it is another registration. */
+function registrationKey(module: RegisteredModule): string {
+  return JSON.stringify([moduleKey(module), module.name])
+}
+
 /**
  * The modules that the AIRI server has registered, from every message that the server channel receives.
  *
@@ -31,6 +36,7 @@ export function moduleKey({ name, identity }: RegisteredModule): string {
  * The channel owns one registry, so a listener that starts late gets the changes that followed the last snapshot too.
  */
 export class ModuleRegistry {
+  /** By registration key, so a snapshot that renames a module drops the old name and adds the new one. */
   private registrations = new Map<string, ModuleRegistration>()
   private previousType?: WebSocketEvent['type']
   /** The modules whose announcement the message before already counted. Empty unless that message was a snapshot. */
@@ -51,12 +57,12 @@ export class ModuleRegistry {
         this.replace(event.data.modules, previousType === 'extension:module:de-announced')
         break
       case 'extension:module:announced': {
-        const key = moduleKey(event.data)
+        const key = registrationKey(event.data)
         this.set(event.data, this.connectionsOf(key) + (counted.has(key) ? 0 : 1))
         break
       }
       case 'extension:module:de-announced':
-        this.set(event.data, this.connectionsOf(moduleKey(event.data)) - 1)
+        this.set(event.data, this.connectionsOf(registrationKey(event.data)) - 1)
         break
       case 'registry:modules:health:healthy':
         this.setHealthy(event.data, true)
@@ -79,9 +85,9 @@ export class ModuleRegistry {
    * changes nothing counts any announcement, because a module can announce itself again on the same connection.
    */
   private replace(modules: RegisteredModule[], afterWithdrawal: boolean) {
-    const listed = Map.groupBy(modules, moduleKey)
+    const listed = Map.groupBy(modules, registrationKey)
     const added = [...listed].filter(([key, { length }]) => length > this.connectionsOf(key)).map(([key]) => key)
-    const removed = [...this.registrations.values()].some(({ key, connections }) => connections > (listed.get(key)?.length ?? 0))
+    const removed = [...this.registrations].some(([key, { connections }]) => connections > (listed.get(key)?.length ?? 0))
 
     if (added.length > 0)
       this.counted = new Set(added)
@@ -103,15 +109,15 @@ export class ModuleRegistry {
   }
 
   private set({ name, identity }: RegisteredModule, connections: number, healthy = true) {
-    const key = moduleKey({ name, identity })
+    const key = registrationKey({ name, identity })
     if (connections > 0)
-      this.registrations.set(key, { key, name, identity, connections, healthy })
+      this.registrations.set(key, { key: moduleKey({ name, identity }), name, identity, connections, healthy })
     else
       this.registrations.delete(key)
   }
 
   private setHealthy(module: RegisteredModule, healthy: boolean) {
-    const known = this.registrations.get(moduleKey(module))
+    const known = this.registrations.get(registrationKey(module))
     // A health event names no connection. With two, the silent one is the old connection of a module that reconnected.
     if (known && (healthy || known.connections === 1))
       this.set(known, known.connections, healthy)
@@ -135,14 +141,15 @@ export function followModuleRegistrations(
 
   function report() {
     const current = channel.getModuleRegistrations()
-    for (const module of [...reported.values()].filter(({ key }) => !current.has(key))) {
-      reported.delete(module.key)
+    // Departures first: a module that has another name now has the same source key as before.
+    for (const [key, module] of [...reported].filter(([key]) => !current.has(key))) {
+      reported.delete(key)
       onChange({ ...module, connections: 0 })
     }
-    for (const module of current.values()) {
-      const last = reported.get(module.key)
+    for (const [key, module] of current) {
+      const last = reported.get(key)
       if (module.connections !== last?.connections || module.healthy !== last.healthy) {
-        reported.set(module.key, module)
+        reported.set(key, module)
         onChange(module)
       }
     }

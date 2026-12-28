@@ -405,7 +405,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     onContextUpdate,
     onEvent,
     onReady,
-    /** The registered modules and their health, by source key. `followModuleRegistrations` reports their changes. */
+    /** The registered modules and their health. `followModuleRegistrations` reports their changes. */
     getModuleRegistrations: () => moduleRegistry.current,
     getPendingSendSnapshot: () => [...pendingSend.value],
     dispose,
