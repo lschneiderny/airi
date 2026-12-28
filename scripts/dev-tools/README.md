@@ -117,14 +117,49 @@ An empty scope reports `skipped`.
 
 ### Project policy
 
-The lint step checks these rules (`project-policy.ts`, and two in `verify-plan.ts`) on every change since the merge base, even when an earlier lint pass narrows the scope of its other commands. A problem fails the step like any lint failure: verify prints each problem, records the failure, skips the later steps, and exits 1. A dry run and a run without the lint step do not check them. An `upstream-sync` branch is exempt, and so are the paths the root README's support table marks Kept, except their `AGENTS.md` and `CLAUDE.md` files.
+The lint step runs these checks from `project-policy.ts` and `verify-plan.ts`. They cover every change since the merge base, even when an earlier lint pass narrows the scope of the step's other commands. A dry run and a run without the lint step skip them.
 
-- **Branch and commits**: a branch is named `username/<type>/short-name`, and each first-parent commit that is not a merge has a Conventional Commit subject without gitmoji. `main` and a detached `HEAD` have no branch name to check.
-- **Files**: a nested `AGENTS.md` has a `CLAUDE.md` that holds only `@AGENTS.md`, and the reverse. A package or app has a README. A new script file in supported source has a kebab-case name. A changed component with a script uses `<script setup lang="ts">`, unless the base already broke that rule. A changed settings or devtools page sets the settings layout in a `<route lang="yaml">` block, and its `definePage` macro sets no other layout. Each source may keep only its own layout problem from the base, and a renamed page counts as new. The macro check follows literal computed keys and spreads of object literals, and rejects a layout value it cannot resolve. It can miss a layout behind a dynamic key or spread, an accessor, or a `meta` expression. Every `.vue` file in those page folders counts as a page, except under `components/`, because the router routes it. `scripts/package.json`, tracked WXT output, and edits to `.x18n/check-baseline.json` fail.
-- **Root `dev` and `dev:*` scripts**: no command starts a `.cmd` shim or passes pnpm `--filter` or `-F`, also after other pnpm flags or a shell word such as `then`. An argument may name a `.cmd` file or quote such a command. The check does not follow scripts that call other scripts.
-- **Added lines**: an `AGENTS.md` lists no standard package command, inline or alone on a line of a fenced block. Code has no `=====` divider comment, also in a Vue template, and no `24 * 60 * 60 * 1000`. Four comment lines follow a bare `// NOTICE:`. No `package.json` adds `@fontsource`. A `.vue`, `.css`, or `.scss` file has no `@font-face`, Google Fonts URL, or literal `font-family`, except in a story or a `scenarios-*` package. A `.vue` file other than a story creates no analyser node. A browser test has no one-line fixed sleep.
+A problem fails the step like any lint failure. Verify prints each problem, records the failure, skips the later steps, and exits 1.
 
-These checks match common spellings. They cannot tell whether a NOTICE explains its workaround, and they do not see a divider of other characters, a reordered day constant, or a sleep behind a helper. They read only what Git would commit, so an edit to ignored WXT output passes unseen.
+An `upstream-sync` branch is exempt. The paths that the root README's support table marks Kept are also exempt, except their `AGENTS.md` and `CLAUDE.md` files.
+
+| Area | Reads | Check |
+| --- | --- | --- |
+| Branch name | Current branch | The name is `username/<type>/short-name`. `main` and a detached `HEAD` have no branch name to check. |
+| Commits | First-parent commits, without merges | Each subject is a Conventional Commit subject without gitmoji. |
+| Agent files | Changed files | A nested `AGENTS.md` has a `CLAUDE.md` that holds only `@AGENTS.md`, and the reverse. |
+| Agent commands | Added lines | An `AGENTS.md` lists no standard package command, inline or alone on a line of a fenced block. |
+| READMEs | Changed files | A package or app has a README. |
+| File names | New files | A script file in supported source has a kebab-case name. |
+| Components | Changed files | A component with a script uses `<script setup lang="ts">`, unless the base already broke that rule. |
+| Page layout | Changed files | A settings or devtools page uses the settings layout. See [Settings page layout](#settings-page-layout). |
+| Protected files | Changed files | `scripts/package.json`, tracked WXT output, and edits to `.x18n/check-baseline.json` fail. |
+| Root `dev` and `dev:*` scripts | Changed `package.json` | No command starts a `.cmd` shim or passes pnpm `--filter` or `-F`, also after other pnpm flags or a shell word such as `then`. An argument may name a `.cmd` file or quote such a command. |
+| Comments | Added lines | Code has no `=====` divider comment, also in a Vue template. Four comment lines follow a bare `// NOTICE:`. |
+| Durations | Added lines | Code has no `24 * 60 * 60 * 1000`. |
+| Fonts | Added lines | No `package.json` adds `@fontsource`. A `.vue`, `.css`, or `.scss` file has no `@font-face`, Google Fonts URL, or literal `font-family`, except in a story or a `scenarios-*` package. |
+| Audio | Added lines | A `.vue` file other than a story creates no analyser node. |
+| Browser tests | Added lines | A test has no one-line fixed sleep. |
+
+These checks match common spellings and have limits.
+
+- They do not follow a root script that calls another script.
+- They cannot tell whether a NOTICE explains its workaround.
+- They miss a divider of other characters, a reordered day constant, and a sleep behind a helper.
+- They read only what Git would commit, so an edit to ignored WXT output passes.
+
+#### Settings page layout
+
+Every `.vue` file in the settings and devtools page folders counts as a page, except under `components/`. Two sources can set its layout, and each is checked separately.
+
+| Source | Check |
+| --- | --- |
+| `<route lang="yaml">` block | It sets the settings layout. |
+| `definePage` macro | It sets no other layout. |
+
+Each source may keep only its own layout problem from the base. A renamed page counts as new, so it keeps neither.
+
+The macro check follows literal computed keys and spreads of object literals. It rejects a layout value it cannot resolve. It can miss a layout behind a dynamic key or spread, an accessor, or a `meta` expression.
 
 ### Output, run logs, and waiting
 
