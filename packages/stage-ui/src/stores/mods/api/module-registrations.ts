@@ -154,13 +154,16 @@ export class ModuleRegistry {
  * the same id. So a withdrawal alone does not mean that the module left: `connections` does.
  *
  * `forget` drops what was reported, and the next change of the registry reports every module again.
+ *
+ * A follower that passes its own `reported` and keeps it over a stop also gets, at its next start, each module that left
+ * in between. While the registry is empty, that waits for the next change: a window that is connected has registered
+ * itself, so an empty registry only means that no snapshot has arrived yet.
  */
 export function followModuleRegistrations(
   channel: Pick<ReturnType<typeof useModsServerChannelStore>, 'onEvent' | 'getModuleRegistrations'>,
   onChange: (registration: ModuleRegistration) => void,
+  reported = new Map<string, ModuleRegistration>(),
 ): { stop: () => void, forget: () => void } {
-  const reported = new Map<string, ModuleRegistration>()
-
   function report() {
     const current = channel.getModuleRegistrations()
     // Departures first: a module that has another name now has the same source key as before.
@@ -184,7 +187,8 @@ export function followModuleRegistrations(
     channel.onEvent('registry:modules:health:healthy', report),
     channel.onEvent('registry:modules:health:unhealthy', report),
   ]
-  report()
+  if (channel.getModuleRegistrations().size > 0)
+    report()
 
   return {
     stop: () => stops.forEach(stop => stop()),

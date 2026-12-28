@@ -764,6 +764,68 @@ describe('minecraft service on the Stage', () => {
     expect(contextOf('minecraft-1')).toBeUndefined()
   })
 
+  it.each([
+    'running',
+    'late',
+    'restarted before the next connection',
+  ])('drops what belongs to a registration that ended while the connection was down, and keeps the rest (bridge: %s)', async (bridge) => {
+    const server = await createServer()
+    const { connector, ...stage } = server.link()
+    // Without a token of its own, as the app does. Another start then keeps this connection, also while it is down.
+    void useModsServerChannelStore().initialize({ connector: () => connector })
+    await startBridge()
+    const rename = async (module: Awaited<ReturnType<Server['join']>>, id: string) => {
+      module.client.send({ type: 'extension:module:announce', data: { name: 'other', identity: { id, extension: { id: MINECRAFT } }, possibleEvents: [] } })
+      await settle()
+    }
+    // Another window keeps its connection, and passes on what it gets from the server.
+    const otherWindow = createContextChannel()
+    cleanups.push(() => otherWindow.dispose())
+    const { client } = await server.join('stage-b', { name: 'proj-airi:stage-tamagotchi' })
+    client.onEvent('context:update', ({ data, metadata }) => {
+      void otherWindow.emitContext({ ...data, metadata: { ...data.metadata, ...metadata }, createdAt: Date.now() } as ContextMessage)
+    })
+
+    const renamed = await server.join('renamed')
+    const unchanged = await server.join('unchanged')
+    for (const module of [renamed, unchanged]) {
+      await module.sendStatus()
+      await module.sendEvent('A creeper is near.')
+    }
+    stage.drop()
+
+    const ids = ['passed-left', 'passed-renamed', 'passed-unchanged', 'passed-replaced']
+    const [left, passedRenamed, passedUnchanged, replaced] = await Promise.all(ids.map(id => server.join(id)))
+    for (const module of [left, passedRenamed, passedUnchanged, replaced])
+      await module.sendStatus()
+    await replaced.sendEvent('A creeper is near.')
+    await vi.waitFor(() => expect(ids.map(contextOf)).toEqual([ONLINE, ONLINE, ONLINE, 'A creeper is near.']))
+
+    if (bridge !== 'running')
+      await useContextBridgeStore().dispose()
+    if (bridge === 'restarted before the next connection')
+      await startBridge()
+    expect(useModsServerChannelStore().connected).toBe(false)
+    await rename(renamed, 'renamed')
+    await rename(passedRenamed, 'passed-renamed')
+    left.drop()
+    replaced.drop()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useModsServerChannelStore().connected).toBe(true)
+    if (bridge === 'late')
+      await startBridge()
+
+    expect(Object.fromEntries(['renamed', 'unchanged', ...ids].map(id => [id, contextOf(id)]))).toEqual({
+      'renamed': undefined,
+      'unchanged': 'A creeper is near.',
+      'passed-left': undefined,
+      'passed-renamed': undefined,
+      'passed-unchanged': ONLINE,
+      // No registration of it was seen here, so only its status would leave with it.
+      'passed-replaced': 'A creeper is near.',
+    })
+  })
+
   it('ignores the server after it is disposed, and starts again from the current registry', async () => {
     const server = await createServer()
     await connectStage(server)
