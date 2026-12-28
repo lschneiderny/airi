@@ -595,12 +595,12 @@ describe('minecraft service on the Stage', () => {
       await startBridge()
     }
     expect(statuses.at(-1)).toBe(ONLINE)
-    expect(contextOf('minecraft-1')).toContain(ONLINE)
+    expect(contextOf('minecraft-1') ?? '').toContain(ONLINE)
     expect(topicsOf('minecraft-1')).toHaveLength(1)
 
     minecraft.service.unbindBot()
     await settle()
-    expect(contextOf('minecraft-1')).toContain('Bot offline')
+    expect(contextOf('minecraft-1') ?? '').toContain('Bot offline')
     minecraft.drop()
     await settle()
     expect(presence()).toBe('absent')
@@ -674,7 +674,7 @@ describe('minecraft service on the Stage', () => {
     const other = await server.join('other-1', { name: 'other' })
     other.client.send({ type: 'context:update', data: { id: 'rain', contextId: 'rain', text: 'It rains.', strategy: ContextUpdateStrategy.ReplaceSelf } } as WebSocketEventOptionalSource)
     await settle()
-    expect(contextOf('minecraft-1')).toContain(ONLINE)
+    expect(contextOf('minecraft-1') ?? '').toContain(ONLINE)
 
     if (listeners === 'late') {
       await useContextBridgeStore().dispose()
@@ -702,7 +702,7 @@ describe('minecraft service on the Stage', () => {
     if (listeners === 'late')
       await startBridge()
     expect(presence()).toBe('online')
-    expect(contextOf('minecraft-1')).toContain('Bot offline')
+    expect(contextOf('minecraft-1') ?? '').toContain('Bot offline')
     // The other module did not leave, so its context stays.
     expect(useSituationStore().state.contexts['other:other-1']?.text).toBe('It rains.')
   })
