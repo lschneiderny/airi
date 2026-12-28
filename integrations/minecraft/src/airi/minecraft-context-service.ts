@@ -1,6 +1,7 @@
-import type { ContextUpdate, ModuleAnnouncedEvent } from '@proj-airi/server-sdk'
+import type { ContextUpdate } from '@proj-airi/server-sdk'
 
 import type { MineflayerWithAgents } from '../cognitive/types'
+import type { StageRegistrations } from './stage-registrations'
 
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
 import { nanoid } from 'nanoid'
@@ -32,7 +33,6 @@ interface MinecraftContextBot {
 }
 
 interface MinecraftContextBridge {
-  onModuleAnnounced: (listener: (event: ModuleAnnouncedEvent) => void) => () => void
   sendContextUpdate: (update: ContextUpdate) => void
   setCommandAvailable: (available: boolean) => void
 }
@@ -74,17 +74,6 @@ function buildOfflineStatusText(serverHost: string, serverPort: number, masterUs
   ].join('\n')
 }
 
-function collectFrontendDestinations(event: ModuleAnnouncedEvent) {
-  const pluginId = event.identity?.plugin?.id
-  const instanceId = event.identity?.id
-
-  if (!pluginId || !instanceId) {
-    return []
-  }
-
-  return [`instance:${instanceId}`]
-}
-
 /**
  * Publishes Minecraft capability and status context through the AIRI server event seam.
  *
@@ -102,9 +91,9 @@ function collectFrontendDestinations(event: ModuleAnnouncedEvent) {
 export class MinecraftContextService {
   private runtimeBot: MinecraftContextBot | null = null
   private currentSnapshot: MinecraftStatusSnapshot | null = null
-  private lastPublishedText = ''
+  private lastBroadcastText = ''
   private refreshTimer: ReturnType<typeof setInterval> | null = null
-  private unsubscribeModuleAnnounced: (() => void) | null = null
+  private unsubscribeStages: (() => void) | null = null
   private readonly serverHost: string
   private readonly serverPort: number
 
@@ -112,6 +101,7 @@ export class MinecraftContextService {
 
   constructor(private readonly deps: {
     airiBridge: MinecraftContextBridge
+    stageRegistrations: Pick<StageRegistrations, 'onRegistered'>
     serverHost: string
     serverPort: number
     masterUsername?: string
@@ -123,18 +113,11 @@ export class MinecraftContextService {
   }
 
   init() {
-    if (this.unsubscribeModuleAnnounced) {
+    if (this.unsubscribeStages) {
       return
     }
 
-    this.unsubscribeModuleAnnounced = this.deps.airiBridge.onModuleAnnounced((event) => {
-      const destinations = collectFrontendDestinations(event)
-      if (destinations.length === 0) {
-        return
-      }
-
-      this.publishStatus({ force: true, destinations })
-    })
+    this.unsubscribeStages = this.deps.stageRegistrations.onRegistered(instanceIds => this.replayStatus(instanceIds))
   }
 
   bindBot(bot: MinecraftContextBot) {
@@ -173,7 +156,7 @@ export class MinecraftContextService {
     const text = snapshot
       ? buildStatusText(snapshot)
       : buildOfflineStatusText(this.serverHost, this.serverPort, this.masterUsername)
-    if (!options.force && text === this.lastPublishedText) {
+    if (!options.force && text === this.lastBroadcastText) {
       return
     }
 
@@ -193,9 +176,11 @@ export class MinecraftContextService {
     if (options.destinations?.length) {
       update.destinations = options.destinations
     }
+    else {
+      this.lastBroadcastText = text
+    }
 
     this.deps.airiBridge.sendContextUpdate(update)
-    this.lastPublishedText = text
   }
 
   getStatusSnapshot() {
@@ -204,8 +189,18 @@ export class MinecraftContextService {
 
   destroy() {
     this.unbindBot()
-    this.unsubscribeModuleAnnounced?.()
-    this.unsubscribeModuleAnnounced = null
+    this.unsubscribeStages?.()
+    this.unsubscribeStages = null
+  }
+
+  private replayStatus(instanceIds: string[]) {
+    const lastBroadcastText = this.lastBroadcastText
+    if (lastBroadcastText)
+      this.publishStatus()
+
+    // A status that changed since the last broadcast just went to every Stage, these included.
+    if (this.lastBroadcastText === lastBroadcastText)
+      this.publishStatus({ force: true, destinations: instanceIds.map(id => `instance:${id}`) })
   }
 
   private refreshStatusSnapshot() {

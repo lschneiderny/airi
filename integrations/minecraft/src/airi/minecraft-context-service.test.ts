@@ -1,4 +1,4 @@
-import type { ContextUpdate, ModuleAnnouncedEvent } from '@proj-airi/server-sdk'
+import type { ContextUpdate } from '@proj-airi/server-sdk'
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -21,14 +21,7 @@ function fakeBot(): ContextBot {
 
 function makeService(masterUsername?: string) {
   const captured: ContextUpdate[] = []
-  let moduleAnnouncedListener: ((event: ModuleAnnouncedEvent) => void) | undefined
   const airiBridge = {
-    onModuleAnnounced: vi.fn((listener: (event: ModuleAnnouncedEvent) => void) => {
-      moduleAnnouncedListener = listener
-      return () => {
-        moduleAnnouncedListener = undefined
-      }
-    }),
     sendContextUpdate: vi.fn((update: ContextUpdate) => {
       captured.push(update)
     }),
@@ -36,6 +29,7 @@ function makeService(masterUsername?: string) {
   }
   const service = new MinecraftContextService({
     airiBridge,
+    stageRegistrations: { onRegistered: () => () => {} },
     serverHost: '127.0.0.1',
     serverPort: 25565,
     masterUsername,
@@ -44,7 +38,6 @@ function makeService(masterUsername?: string) {
   return {
     airiBridge,
     captured,
-    getModuleAnnouncedListener: () => moduleAnnouncedListener,
     service,
   }
 }
@@ -93,30 +86,6 @@ describe('minecraftContextService desktop relay context', () => {
     expect(update.text).toContain('Do not call the builtIn_emitSparkCommand tool')
     expect(update.hints).toEqual(['status', 'offline'])
     expect(airiBridge.setCommandAvailable).toHaveBeenLastCalledWith(false)
-
-    service.destroy()
-  })
-
-  /**
-   * @example
-   * expect(update.destinations).toEqual(['instance:stage-1'])
-   */
-  it('replays the current relay capability to a newly announced Stage instance', () => {
-    const { service, captured, getModuleAnnouncedListener } = makeService()
-    service.init()
-
-    getModuleAnnouncedListener()?.({
-      name: 'proj-airi:stage-tamagotchi',
-      identity: {
-        id: 'stage-1',
-        kind: 'plugin',
-        plugin: { id: 'stage-tamagotchi' },
-      },
-    })
-
-    const update = captured[0]
-    expect(update.text).toContain('Bot offline: no active Minecraft bot.')
-    expect(update.destinations).toEqual(['instance:stage-1'])
 
     service.destroy()
   })

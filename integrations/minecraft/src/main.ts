@@ -9,6 +9,7 @@ import { pathfinder as MineflayerPathfinder } from 'mineflayer-pathfinder'
 import { plugin as MineflayerPVP } from 'mineflayer-pvp'
 import { plugin as MineflayerTool } from 'mineflayer-tool'
 
+import { StageRegistrations } from './airi/stage-registrations'
 import { startAiriClientConnection } from './airi/start-background-client'
 import { CognitiveEngine } from './cognitive'
 import { config, initEnv } from './composables/config'
@@ -75,7 +76,7 @@ async function main() {
     name: config.airi.clientName,
     url: config.airi.wsBaseUrl,
     token: config.airi.token || undefined,
-    possibleEvents: ['module:configure', 'module:announced', 'spark:command', 'context:update'],
+    possibleEvents: ['module:configure', 'registry:modules:sync', 'extension:module:announced', 'extension:module:de-announced', 'spark:command', 'context:update'],
     autoConnect: false,
     // NOTICE:
     // The bot's Node event loop occasionally goes quiet for ~30s (busy mineflayer packet handling /
@@ -89,6 +90,7 @@ async function main() {
     onError: error => airiConnectionLifecycle?.reportUnavailable(error),
     onClose: () => airiConnectionLifecycle?.reportDisconnected(),
   })
+  const stageRegistrations = new StageRegistrations(airiClient)
   airiConnectionLifecycle = startAiriClientConnection(airiClient, {
     logger,
     url: config.airi.wsBaseUrl,
@@ -127,7 +129,7 @@ async function main() {
           viewerInitialized = true
         }
 
-        await bot.loadPlugin(CognitiveEngine({ airiClient }))
+        await bot.loadPlugin(CognitiveEngine({ airiClient, stageRegistrations }))
 
         // Setup Tool Executor for Debug Dashboard
         const { setupToolExecutor } = await import('./debug/tool-executor')

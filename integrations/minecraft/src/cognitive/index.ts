@@ -16,7 +16,7 @@ export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlug
   return {
     async created(bot) {
       // Create container and get required services
-      container = createAgentContainer(options.airiClient)
+      container = createAgentContainer(options)
 
       const { perceptionPipeline, brain, reflexManager, taskExecutor, airiBridge, minecraftContextService, eventBus, logger } = await container.resolve(
         'perceptionPipeline',
