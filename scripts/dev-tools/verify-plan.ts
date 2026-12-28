@@ -310,7 +310,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
-  { files: /^apps\/stage-tamagotchi\/src\/launcher\/index\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts' },
+  { files: /^apps\/stage-tamagotchi\/src\/launcher\/index\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
 ]
 
 /**
