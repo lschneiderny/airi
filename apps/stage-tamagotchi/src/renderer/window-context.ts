@@ -71,6 +71,9 @@ export function resolveRendererWindowContext(search = globalThis.location?.searc
   if (stageRuntime !== null && stageRuntime !== 'minimal')
     throw new TypeError(`Invalid stage-runtime query: ${stageRuntime}`)
 
+  if (stageRuntime === 'minimal' && syncedLeader === 'true')
+    throw new TypeError('A minimal renderer cannot lead synchronized actions')
+
   const motionQaBridge = query.get('motion-qa-bridge')
   if (motionQaBridge !== null && motionQaBridge !== 'true')
     throw new TypeError(`Invalid motion-qa-bridge query: ${motionQaBridge}`)
