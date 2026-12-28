@@ -1,5 +1,6 @@
 import type { Client } from '@proj-airi/server-sdk'
 
+import type { StageRegistrations } from '../../airi/stage-registrations'
 import type { Mineflayer } from '../../libs/mineflayer'
 import type { ReflexManager } from '../reflex/reflex-manager'
 
@@ -9,6 +10,8 @@ export interface MineflayerWithAgents extends Mineflayer {
 
 export interface CognitiveEngineOptions {
   airiClient: Client
+  /** Created with `airiClient`, before it connects. */
+  stageRegistrations: StageRegistrations
 }
 
 // TODO: currently stimulus is just chat events, consider renaming to 'input' or 'user_interaction'

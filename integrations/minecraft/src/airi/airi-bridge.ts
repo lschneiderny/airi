@@ -1,4 +1,4 @@
-import type { Client, ContextUpdate, ModuleAnnouncedEvent } from '@proj-airi/server-sdk'
+import type { Client, ContextUpdate } from '@proj-airi/server-sdk'
 
 import type { EventBus } from '../cognitive/event-bus'
 
@@ -35,8 +35,6 @@ export class AiriBridge {
   private commandAvailable = false
   private commandHandler: ((event: { data: SparkCommandData }) => void) | null = null
   private contextUpdateHandler: ((event: { data: ContextUpdate }) => void) | null = null
-  private moduleAnnouncedHandler: ((event: { data: ModuleAnnouncedEvent }) => void) | null = null
-  private readonly moduleAnnouncedListeners = new Set<(event: ModuleAnnouncedEvent) => void>()
 
   constructor(
     private readonly client: Client,
@@ -90,18 +88,9 @@ export class AiriBridge {
       })
     }
 
-    this.moduleAnnouncedHandler = (event) => {
-      const moduleAnnouncement = event.data
-      this.logger.log('Received module:announced', { name: moduleAnnouncement.name, pluginId: moduleAnnouncement.identity?.plugin?.id })
-      for (const listener of this.moduleAnnouncedListeners) {
-        listener(moduleAnnouncement)
-      }
-    }
-
     this.client.onEvent('spark:command', this.commandHandler as Parameters<typeof this.client.onEvent<'spark:command'>>[1])
     this.client.onEvent('context:update', this.contextUpdateHandler as Parameters<typeof this.client.onEvent<'context:update'>>[1])
-    this.client.onEvent('module:announced', this.moduleAnnouncedHandler as Parameters<typeof this.client.onEvent<'module:announced'>>[1])
-    this.logger.log('AiriBridge initialized, listening for spark:command, context:update, and module:announced')
+    this.logger.log('AiriBridge initialized, listening for spark:command and context:update')
   }
 
   destroy(): void {
@@ -113,11 +102,6 @@ export class AiriBridge {
       this.client.offEvent('context:update', this.contextUpdateHandler as Parameters<typeof this.client.offEvent<'context:update'>>[1])
       this.contextUpdateHandler = null
     }
-    if (this.moduleAnnouncedHandler) {
-      this.client.offEvent('module:announced', this.moduleAnnouncedHandler as Parameters<typeof this.client.offEvent<'module:announced'>>[1])
-      this.moduleAnnouncedHandler = null
-    }
-    this.moduleAnnouncedListeners.clear()
     this.logger.log('AiriBridge destroyed')
   }
 
@@ -184,14 +168,6 @@ export class AiriBridge {
   /** Enables command delivery only while a Minecraft bot runtime can consume it. */
   setCommandAvailable(available: boolean): void {
     this.commandAvailable = available
-  }
-
-  onModuleAnnounced(listener: (event: ModuleAnnouncedEvent) => void) {
-    this.moduleAnnouncedListeners.add(listener)
-
-    return () => {
-      this.moduleAnnouncedListeners.delete(listener)
-    }
   }
 
   private handleActionIntent(cmd: SparkCommandData): void {

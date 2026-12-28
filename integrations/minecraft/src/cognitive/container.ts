@@ -1,4 +1,4 @@
-import type { Client } from '@proj-airi/server-sdk'
+import type { CognitiveEngineOptions } from './types'
 
 import { fileURLToPath } from 'node:url'
 
@@ -21,7 +21,7 @@ import { ReflexManager } from './reflex/reflex-manager'
  * Wires the services of one agent. Each service is built on its first `resolve` and then cached,
  * so a caller decides when a service starts, for example the rule engine after the bot spawns.
  */
-export function createAgentContainer(airiClient: Client) {
+export function createAgentContainer({ airiClient, stageRegistrations }: CognitiveEngineOptions) {
   // The agent logs its own startup. The container writes no lifecycle logs, as before the move to injeca.
   const container = createContainer()
 
@@ -55,6 +55,7 @@ export function createAgentContainer(airiClient: Client) {
     dependsOn: { airiBridge },
     build: ({ dependsOn }) => new MinecraftContextService({
       airiBridge: dependsOn.airiBridge,
+      stageRegistrations,
       serverHost: config.bot.host,
       serverPort: config.bot.port,
       masterUsername: config.bot.masterUsername,
