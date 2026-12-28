@@ -385,7 +385,8 @@ describe('planner evaluation ownership', () => {
 
     const first = evaluate(`await attempt(() => chat('late'))`, control)
     await control.started(1)
-    await vi.advanceTimersByTimeAsync(30_000)
+    // The bridge timeout is the next timer. How long it takes is the concern of the limit tests.
+    await vi.advanceTimersToNextTimerAsync()
     const timedOut = await bounded(first)
 
     await release('before')
@@ -399,7 +400,7 @@ describe('planner evaluation ownership', () => {
     await release('after')
     const history = await bounded(evaluate(`log(${previousActions}, prevRun.logs, prevRun.returnRaw, lastAction?.action.params.message)`))
 
-    expect(timedOut).toEqual({ actions: [], logs: [`'Sandbox bridge timed out after 30000ms for tool'`] })
+    expect(timedOut).toEqual({ actions: [], logs: [expect.stringContaining('Sandbox bridge timed out')] })
     expect(result).toEqual({
       actions: [
         { action: { tool: 'chat', params: { message: 'own' } }, ok: true, result: 'own result' },
