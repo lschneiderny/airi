@@ -122,6 +122,22 @@ export async function executeSandboxWorker(
       return stderr.length > 0 ? `${message}\n${stderr}` : message
     }
 
+    const fail = (error: unknown) => {
+      outcome = () => reject(createWorkerError(withCapturedStderr(errorMessageFromValue(error)), undefined, error))
+      if (child.pid)
+        void child.kill('SIGKILL')
+      else
+        finalize(outcome)
+    }
+
+    /** Without the callback, Node emits a refused write as `error`, which replaces an abort or has no listener left. */
+    const send = (message: ParentToWorkerMessage) => {
+      child.send(message, (error) => {
+        if (error && !outcome)
+          fail(error)
+      })
+    }
+
     const respondToBridgeRequest = async (
       message: Extract<WorkerToParentMessage, { type: 'bridge-request' }>,
     ): Promise<void> => {
@@ -168,8 +184,9 @@ export async function executeSandboxWorker(
         }
       }
 
-      if (child.connected)
-        child.send(response)
+      // The host action can outlive the evaluation. `connected` stays true until Node sees the pipe of a killed worker close.
+      if (!outcome && child.connected)
+        send(response)
     }
 
     hardTimeout = setTimeout(() => {
@@ -182,13 +199,7 @@ export async function executeSandboxWorker(
 
     child.stderr?.on('data', chunk => stderrChunks.push(String(chunk)))
 
-    child.on('error', (error) => {
-      outcome = () => reject(createWorkerError(withCapturedStderr(errorMessageFromValue(error)), undefined, error))
-      if (child.pid)
-        void child.kill('SIGKILL')
-      else
-        finalize(outcome)
-    })
+    child.on('error', fail)
 
     child.on('exit', (code, signal) => {
       if (settled)
@@ -200,7 +211,8 @@ export async function executeSandboxWorker(
           ? `Sandbox worker timed out after ${hardTimeoutMs}ms`
           : `Sandbox worker exited with code ${code ?? 'unknown'}`
 
-      finalize(outcome ?? (() => reject(createWorkerError(withCapturedStderr(reason)))))
+      outcome ??= () => reject(createWorkerError(withCapturedStderr(reason)))
+      finalize(outcome)
     })
 
     child.on('message', (message: WorkerToParentMessage) => {
@@ -210,7 +222,7 @@ export async function executeSandboxWorker(
         return
 
       if (message.type === 'ready') {
-        child.send({ type: 'evaluate', payload: request } satisfies ParentToWorkerMessage)
+        send({ type: 'evaluate', payload: request })
         return
       }
 
