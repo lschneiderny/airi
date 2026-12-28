@@ -1,6 +1,6 @@
 import type { ContextUpdate } from '@proj-airi/server-sdk'
+import type { Bot } from 'mineflayer'
 
-import type { MineflayerWithAgents } from '../cognitive/types'
 import type { StageRegistrations } from './stage-registrations'
 
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
@@ -19,16 +19,16 @@ interface MinecraftStatusSnapshot {
 }
 
 interface MinecraftContextBot {
-  username: MineflayerWithAgents['username']
+  username: string
   bot: {
     entity?: {
-      position?: Pick<MineflayerWithAgents['bot']['entity']['position'], 'x' | 'y' | 'z'>
+      position?: Pick<Bot['entity']['position'], 'x' | 'y' | 'z'>
     }
-    health?: MineflayerWithAgents['bot']['health']
+    health?: Bot['health']
     game?: {
-      gameMode?: MineflayerWithAgents['bot']['game']['gameMode']
+      gameMode?: Bot['game']['gameMode']
     }
-    players?: Partial<Record<Extract<keyof MineflayerWithAgents['bot']['players'], string>, unknown>>
+    players?: Partial<Record<Extract<keyof Bot['players'], string>, unknown>>
   }
 }
 
