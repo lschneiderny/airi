@@ -14,6 +14,11 @@ function resize(body: string) {
   return `export async function draw(canvas: HTMLCanvasElement) {\n${context}\n${body}\n}`
 }
 
+/** A gap between two parts of a function that reads the context `pen` more than once. */
+function reread(before: string, body: string) {
+  return `export async function draw(canvas: HTMLCanvasElement) {\n${before}\n${body}\n${decode}\npen.drawImage(image, 0, 0)\n}`
+}
+
 /** The same gap on the 2D context or canvas that `params` declares. */
 function drawTyped(params: string, body = '') {
   return `export async function draw(${params}) {\n${body}\n${clear}\n${decode}\n${show}\n}`
@@ -51,6 +56,12 @@ export const canvasFrame = {
       draw(`const layer = ctx\n${clear}\n${decode}\nlayer.drawImage(image, 0, 0)`),
       `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = this.canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.height -= 1\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
       `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.width = 8\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
+      // A context that is read again from the same canvas, also through an alias, itself, and a field.
+      reread('let pen = canvas.getContext(\'2d\')!', 'pen.reset()\npen = canvas.getContext(\'2d\')!'),
+      reread('const same = canvas\nlet pen = canvas.getContext(\'2d\')!', 'canvas.width = 8\npen = same.getContext(\'2d\')!'),
+      reread('let pen = canvas.getContext(\'2d\')!', 'canvas.width = 8\npen = pen.canvas.getContext(\'2d\')!'),
+      `export class Painter {\n  private context: CanvasRenderingContext2D\n  constructor(private canvas: HTMLCanvasElement) {\n    this.context = canvas.getContext('2d')!\n  }\n\n  async draw() {\n    this.canvas.width = 8\n    this.context = this.canvas.getContext('2d')!\n    ${decode}\n    this.context.drawImage(image, 0, 0)\n  }\n}`,
+      `let pen: CanvasRenderingContext2D | null\nexport async function draw() {\npen = pen!.canvas.getContext('2d')\npen!.reset()\n${decode}\npen!.drawImage(image, 0, 0)\n}`,
       // The new canvas is on the page before the clear.
       `export async function draw() {\n${made}\ndocument.body.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n}`,
       // A helper that draws after the wait comes too late.
@@ -84,6 +95,9 @@ export const canvasFrame = {
       `export async function draw(front: CanvasRenderingContext2D, back: CanvasRenderingContext2D) {\nback.clearRect(0, 0, 8, 8)\n${decode}\nfront.drawImage(image, 0, 0)\n}`,
       `export async function draw(tiles: Tile[]) {\nfor (const tile of tiles) {\n  if (tile.empty) {\n    tile.ctx.clearRect(0, 0, 8, 8)\n    continue\n  }\n  ${decode}\n  tile.ctx.drawImage(image, 0, 0)\n}\n}`,
       `export async function draw(front: HTMLCanvasElement, back: HTMLCanvasElement) {\nlet ctx = front.getContext('2d')!\n${clear}\nctx = back.getContext('2d')!\n${decode}\n${show}\n}`,
+      `export async function draw(front: HTMLCanvasElement, back: HTMLCanvasElement) {\nlet canvas = front\nlet ctx = canvas.getContext('2d')!\ncanvas = back\n${clear}\nctx = canvas.getContext('2d')!\n${decode}\n${show}\n}`,
+      // Contexts that name each other.
+      `export async function draw(ctx: CanvasRenderingContext2D) {\nlet one = ctx\nlet two = ctx\none = two\ntwo = one\none = one.canvas.getContext('2d')!\none.reset()\none.fill()\n${decode}\n${show}\n}`,
       // Canvases that nobody sees yet.
       `export async function draw() {\n${made}\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\ndocument.body.append(tile)\n}`,
       `export async function draw() {\nconst figure = document.createElement('figure')\n${made}\nfigure.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nreturn figure\n}`,
