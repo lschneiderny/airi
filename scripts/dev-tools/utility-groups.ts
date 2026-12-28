@@ -28,7 +28,7 @@ interface Attribute {
   readonly tag: string
   /** `unknown` is a component whose undeclared attributes can reach any other component. */
   readonly kind: 'element' | 'component' | 'unknown'
-  /** What the file's script binds a component tag to. `undefined` for an element or a global component. */
+  /** What the file's script binds or registers a component tag to. `undefined` for an element or a global component. */
   readonly binding: string | undefined
   readonly name: string
   readonly value: string
@@ -55,7 +55,7 @@ function staticAttributes(file: ChangedComponent, text: string): Attribute[] {
       if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
         continue
       const value = prop.value.content.trim().split(/\s+/).join(' ')
-      found.push({ file, text, line: prop.loc.start.line, tag, kind, binding, name: prop.name, value, source: prop.loc.source })
+      found.push({ file, text, line: prop.loc.start.line, tag, kind, binding: binding?.source, name: prop.name, value, source: prop.loc.source })
     }
     for (const child of node.children)
       visit(child)

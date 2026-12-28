@@ -110,18 +110,40 @@ describe('utilityGroupProblems', () => {
     expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['known-target.vue', 'new-group.vue', 'new-quoted.vue', 'own-element.vue', 'quoted-in-place.vue'])
   }, 60_000)
 
+  it('resolves a tag through the components option before the global components', async () => {
+    const view = (options: string, tag: string) => `<script setup lang="ts">\nimport { Label, Panel } from './components'\ndefineOptions(${options})\n</script>\n<template><${tag} text="sm" /></template>\n`
+    const problems = await utilityGroupProblems(root, [
+      { path: 'prop.vue', after: view('{ components: { RouterLink: Label } }', 'RouterLink'), inFork: true },
+      { path: 'inline.vue', after: view(`{ components: { RouterLink: { props: ['text'] } } }`, 'RouterLink'), inFork: true },
+      { path: 'spread.vue', after: view('{ components: { ...registry } }', 'RouterLink'), inFork: true },
+      { path: 'group.vue', after: view('{ components: { Badge: Panel } }', 'Badge'), inFork: true },
+      { path: 'other-option.vue', after: view('{ inheritAttrs: false }', 'RouterLink'), inFork: true },
+    ])
+    expect(problems.map(problem => problem.split(':')[0]).sort()).toEqual(['group.vue', 'other-option.vue'])
+  }, 60_000)
+
   it('checks unchanged markup again only when its script binds the tag to another component', async () => {
     const view = (imports: string, template: string) => `<script setup lang="ts">\n${imports}\n</script>\n<template>${template}</template>\n`
     const label = `import { Label as Badge } from './components'`
     const panel = `import { Panel as Badge } from './components'`
+    const takes = (prop: string) => `(props: { ${prop}: string }) => props.${prop}`
+    const registered = (name: string) => `import { Label, Panel } from './components'\ndefineOptions({ components: { Badge: ${name} } })`
     const badge = (text: string) => `<Badge text="${text}" />`
     const problems = await utilityGroupProblems(root, [
       { path: 'prop-to-group.vue', before: view(label, badge('sm')), after: view(panel, badge('sm')), inFork: true },
+      { path: 'function.vue', before: view('function Badge(props: { text: string }) { return props.text }', badge('2xl')), after: view('function Badge(props: { label: string }) { return props.label }', badge('2xl')), inFork: true },
+      { path: 'destructured.vue', before: view(`const { Badge } = { Badge: ${takes('text')} }`, badge('3xl')), after: view(`const { Badge } = { Badge: ${takes('label')} }`, badge('3xl')), inFork: true },
+      { path: 'registered.vue', before: view(registered('Label'), badge('4xl')), after: view(registered('Panel'), badge('4xl')), inFork: true },
       { path: 'group-to-group.vue', before: view(panel, badge('xl')), after: view(`import Badge from './panel.vue'`, badge('xl')), inFork: true },
       { path: 'group-to-prop.vue', before: view(panel, badge('xs')), after: view(label, badge('xs')), inFork: true },
       { path: 'group-to-unknown.vue', before: view(panel, badge('lg')), after: view(`import Badge from './missing.vue'`, badge('lg')), inFork: true },
       { path: 'same-binding.vue', before: view(panel, badge('base')), after: view(`import { Label, Panel as Badge } from './components'`, `${badge('base')}<Label />`), inFork: true },
     ])
-    expect(problems).toEqual([expect.stringContaining('prop-to-group.vue:4 <Badge text="sm">')])
+    expect(problems).toEqual([
+      expect.stringContaining('prop-to-group.vue:4 <Badge text="sm">'),
+      expect.stringContaining('function.vue:4 <Badge text="2xl">'),
+      expect.stringContaining('destructured.vue:4 <Badge text="3xl">'),
+      expect.stringContaining('registered.vue:5 <Badge text="4xl">'),
+    ])
   }, 60_000)
 })

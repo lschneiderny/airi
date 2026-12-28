@@ -46,13 +46,15 @@ function hidesAttributes(path: string, text: string): boolean {
     return true
   const { script, scriptSetup, template } = parse(text, { filename: path }).descriptor
   const code = `${script?.content ?? ''}\n${scriptSetup?.content ?? ''}`
+  const bindingOf = tagBindings(path, text)
   const takesAttributes = (node: ElementNode, root: boolean): boolean => {
     if (root || node.props.some(prop => prop.type === 7 && prop.name === 'bind' && !prop.arg && prop.exp?.loc.source === '$attrs')) {
       // The slot content of a root <Transition> or <template> is the actual root.
       if (node.tag === 'template' || (root && slotRenderers.has(capitalize(camelize(node.tag)))))
         return node.children.some(child => 'tag' in child && takesAttributes(child, true))
       const typed = typedGlobals.test(capitalize(camelize(node.tag))) || tagNames(node.tag).some(name => code.includes(name))
-      if (node.tagType === 1 && (rendersUnknownTarget(node) || !typed))
+      // vue-tsc does not pass attributes on to a component from the `components` option.
+      if (node.tagType === 1 && (rendersUnknownTarget(node) || !typed || bindingOf(node.tag)?.registered))
         return true
     }
     return node.children.some(child => 'tag' in child && takesAttributes(child, false))
@@ -140,8 +142,8 @@ export type ComponentProps = (use: ComponentUse, name: string) => boolean | unde
 
 /**
  * Finds the props of component tags with the types that `vue-tsc` checks them with. A tag resolves through the owner's
- * script, then through the global components that Vue, Vue Router and Vue I18n declare. A component's props include
- * those of the component it passes undeclared attributes to.
+ * script and its `components` option, then through the global components that Vue, Vue Router and Vue I18n declare. A
+ * component's props include those of the component it passes undeclared attributes to.
  */
 export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
   const key = ({ owner, text }: ComponentUse) => `${owner}\0${text}`
@@ -156,6 +158,13 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
     const probes = configs.get(config) ?? []
     configs.set(config, probes)
     const { script, scriptSetup } = parse(text, { filename: owner }).descriptor
+    const bindingOf = tagBindings(owner, text)
+    const componentType = (tag: string) => {
+      const binding = bindingOf(tag)
+      if (!binding)
+        return `ProbeGlobals[${JSON.stringify(capitalize(camelize(tag)))}]`
+      return binding.name === undefined ? 'unknown' : `typeof ${binding.name}`
+    }
     const code = [
       script?.content ?? '',
       scriptSetup?.content ?? '',
@@ -163,10 +172,7 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
       `import type {} from 'vue-i18n'`,
       `import type { GlobalComponents as ProbeGlobals } from 'vue'`,
       `type ProbeProps<T> = T extends new (...args: never[]) => { $props: infer P } ? P : T extends (props: infer P, ...args: never[]) => unknown ? P : unknown`,
-      ...tags.flatMap((tag, index) => [
-        ...tagNames(tag).map((name, form) => /^[A-Z_$][\w$]*$/i.test(name) ? `type ProbeLocal${index}_${form} = ProbeProps<typeof ${name}>` : ''),
-        `type ProbeGlobal${index} = ProbeProps<ProbeGlobals[${JSON.stringify(capitalize(camelize(tag)))}]>`,
-      ]),
+      ...tags.map((tag, index) => `type Probe${index} = ProbeProps<${componentType(tag)}>`),
     ].join('\n')
     // The number keeps the old and the new text of one owner apart.
     probes.push({ id, path: `${owner}.${probes.length}.probe.ts`, code, tags })
@@ -181,16 +187,8 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
     // Without `checkUnknownProps`, a component that forwards its attributes would take any name.
     const program = checkModules(new Map(probes.map(({ path, code }) => [path, code])), { ...options, noEmit: true, skipLibCheck: true }, { ...vueOptions, fallthroughAttributes: true, checkUnknownProps: true })
     for (const { id, path, tags } of probes) {
-      const source = program.getSourceFile(path)
-      if (!source)
-        continue
-      // An import that TypeScript cannot resolve still hides a global component of the same name.
-      const scope = program.getTypeChecker().getSymbolsInScope(source, ts.SymbolFlags.Value | ts.SymbolFlags.Alias)
-      const locals = new Set(scope.filter(symbol => symbol.declarations?.some(declaration => declaration.getSourceFile() === source)).map(symbol => symbol.name))
-      for (const [index, tag] of tags.entries()) {
-        const form = tagNames(tag).findIndex(name => locals.has(name))
-        props.set(`${id}\0${tag}`, aliasNames(program, path, form === -1 ? `ProbeGlobal${index}` : `ProbeLocal${index}_${form}`))
-      }
+      for (const [index, tag] of tags.entries())
+        props.set(`${id}\0${tag}`, aliasNames(program, path, `Probe${index}`))
     }
   }
   return (use, name) => {
@@ -204,14 +202,60 @@ function tagNames(tag: string): string[] {
   return [tag, camelize(tag), capitalize(camelize(tag))]
 }
 
-/**
- * What the scripts bind a tag to: the imported name with its module, or the text of the declaration. `undefined` when
- * they bind nothing. Two equal results need not name the same component, because the binding itself is not resolved.
- */
-export function tagBindings(path: string, text: string): (tag: string) => string | undefined {
+/** The names that a declaration binds, also through destructuring. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name))
+    return [name.text]
+  return name.elements.flatMap(element => ts.isOmittedExpression(element) ? [] : boundNames(element.name))
+}
+
+interface LiteralMembers {
+  /** The value of each member, or the whole member when it has no separate value, such as a method. */
+  members: ReadonlyMap<string, ts.Node>
+  /** Whether the object can have members that its code does not name. */
+  open: boolean
+}
+
+function literalMembers(node: ts.Node | undefined): LiteralMembers {
+  const members = new Map<string, ts.Node>()
+  if (!node || !ts.isObjectLiteralExpression(node))
+    return { members, open: node !== undefined }
+  let open = false
+  for (const property of node.properties) {
+    if (ts.isShorthandPropertyAssignment(property))
+      members.set(property.name.text, property.name)
+    else if (property.name && !ts.isComputedPropertyName(property.name))
+      members.set(property.name.text, ts.isPropertyAssignment(property) ? property.initializer : property)
+    else
+      open = true
+  }
+  return { members, open }
+}
+
+export interface TagBinding {
+  /**
+   * The imported name with its module, or the text of the declaration or registration. Two equal sources need not name
+   * the same component, because the binding itself is not resolved.
+   */
+  source: string
+  /** The component's name in the script. `undefined` when the `components` option holds or can hold something else. */
+  name: string | undefined
+  /** Whether the tag gets its component from the `components` option. */
+  registered: boolean
+}
+
+/** What the scripts bind or register a tag to. `undefined` when they do neither, so the tag can be a global component. */
+export function tagBindings(path: string, text: string): (tag: string) => TagBinding | undefined {
   const { script, scriptSetup } = parse(text, { filename: path }).descriptor
   const source = ts.createSourceFile(`${path}.ts`, `${script?.content ?? ''}\n${scriptSetup?.content ?? ''}`, ts.ScriptTarget.ESNext)
   const bindings = new Map<string, string>()
+  let registered = literalMembers(undefined)
+  function readOptions(expression: ts.Expression | undefined) {
+    // `defineComponent` takes the options as its argument.
+    const options = literalMembers(expression && ts.isCallExpression(expression) ? expression.arguments[0] : expression)
+    if (options.open || options.members.has('components'))
+      registered = options.members.has('components') ? literalMembers(options.members.get('components')) : { members: new Map(), open: true }
+  }
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
       const { importClause, moduleSpecifier } = statement
@@ -225,10 +269,33 @@ export function tagBindings(path: string, text: string): (tag: string) => string
     }
     else if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name))
-          bindings.set(declaration.name.text, declaration.getText(source))
+        for (const name of boundNames(declaration.name))
+          bindings.set(name, declaration.getText(source))
       }
     }
+    else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
+      // Each overload of a function is a declaration of its own.
+      const { text: name } = statement.name
+      bindings.set(name, `${bindings.get(name) ?? ''}${statement.getText(source)}`)
+    }
+    else if (ts.isExportAssignment(statement)) {
+      readOptions(statement.expression)
+    }
+    else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) && statement.expression.expression.getText(source) === 'defineOptions') {
+      readOptions(statement.expression)
+    }
   }
-  return tag => tagNames(tag).map(name => bindings.get(name)).find(binding => binding !== undefined)
+  return (tag) => {
+    const names = tagNames(tag)
+    const local = names.find(name => bindings.has(name))
+    const key = names.find(name => registered.members.has(name))
+    // Vue looks at the names in `<script setup>` before the option. Without it, a template sees only the option.
+    if (local !== undefined && (scriptSetup || key === undefined))
+      return { source: bindings.get(local) ?? '', name: local, registered: false }
+    if (key === undefined)
+      return registered.open ? { source: 'unknown registration', name: undefined, registered: true } : undefined
+    const value = registered.members.get(key)
+    const name = value && ts.isIdentifier(value) ? value.text : undefined
+    return { source: (name && bindings.get(name)) ?? value?.getText(source) ?? '', name, registered: true }
+  }
 }
