@@ -62,6 +62,8 @@ export const syncedPersistence = {
       store(`${listening}\nreturn { panel: ref({ themes: [theme] }) }`),
       `export const useThemeStore = defineStore('theme', { state: () => ({ preferences: { theme: useProfileSetting('theme', '') } }), synced: {} })${imports}`,
       store(`${listening}\nconst state = reactive({ preferences: { themes: [...[theme]] } })\nreturn { preferences: toRef(state, 'preferences') }`),
+      // A plain container is not state, and the same container inside a ref is.
+      store(`${listening}\nconst panel = { theme }\nreturn { panel: preview ? panel : ref(panel) }`),
       // Storage listeners, whether or not the store returns what they write.
       store('window.addEventListener(\'storage\', reload)\nreturn { theme: ref(\'\') }'),
       store('const event = \'storage\'\nfunction start() { addEventListener(event, reload) }\nreturn { start }'),
@@ -76,6 +78,7 @@ export const syncedPersistence = {
       `const options = { actions: options.actions, synced: {} }\n${store(`${listening}\nreturn { theme, actions: options.actions }`, 'options')}`,
       store(`${listening}\nconst state = preview ? state : { theme }\nreturn state`),
       store('const more = [events]\nconst events = [more, \'storage\']\nuseEventListener(events, reload)\nreturn {}'),
+      store(`${listening}\nconst state = { theme: preview ? toRef(state, 'theme') : theme }\nreturn { theme: state.theme }`),
     ],
     accepted: [
       // The store does not replicate its state.

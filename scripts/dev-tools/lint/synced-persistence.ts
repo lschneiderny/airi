@@ -50,6 +50,9 @@ const refWrappers = new Set(['ref', 'shallowRef', 'readonly', 'shallowReadonly',
 /** Vue functions whose object argument becomes state, so a ref inside it is state too. */
 const objectWrappers = new Set(['ref', 'shallowRef', 'reactive', 'shallowReactive'])
 
+/** Where a value sits: in the object that a setup store returns, or inside its state. */
+type Place = 'setup' | 'state'
+
 function isFunction(node: Node | undefined) {
   return node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression' || node?.type === 'ArrowFunctionExpression'
 }
@@ -291,27 +294,28 @@ export const syncedPersistence: Rule.RuleModule = {
 
     /**
      * The composable that makes this value follow storage changes. A ref inside an object or array counts only when that
-     * container is `inState`: Pinia leaves out a plain container that a setup store returns.
+     * container is in `state`: Pinia leaves out a plain container that a setup store returns. One trace visits a node once
+     * for each place, because the place decides what the node means.
      */
-    function listeningComposable(start: Node, inState: boolean, visited = new Set<Node>()): { composable: string, option: string } | undefined {
-      const trace = (node: Node) => listeningComposable(node, inState, visited)
+    function listeningComposable(start: Node, place: Place, visited = { setup: new Set<Node>(), state: new Set<Node>() }): { composable: string, option: string } | undefined {
+      const trace = (node: Node, inside = place) => listeningComposable(node, inside, visited)
       const value = follow(start)
-      if (visited.has(value))
+      if (visited[place].has(value))
         return undefined
-      visited.add(value)
+      visited[place].add(value)
       if (value.type === 'ConditionalExpression')
         return trace(value.consequent) ?? trace(value.alternate)
       if (value.type === 'LogicalExpression')
         return trace(value.left) ?? trace(value.right)
       if (value.type === 'ObjectExpression')
-        return inState ? [...reader.propertiesOf(value).named.values()].map(({ property }) => trace(property.value)).find(Boolean) : undefined
+        return place === 'state' ? [...reader.propertiesOf(value).named.values()].map(({ property }) => trace(property.value)).find(Boolean) : undefined
       if (value.type === 'ArrayExpression')
-        return inState ? value.elements.map(element => element ? trace(element.type === 'SpreadElement' ? element.argument : element) : undefined).find(Boolean) : undefined
+        return place === 'state' ? value.elements.map(element => element ? trace(element.type === 'SpreadElement' ? element.argument : element) : undefined).find(Boolean) : undefined
       if (value.type === 'Identifier') {
         const variable = reader.variableOf(value)
         if (!variable || variable.defs[0]?.type !== 'Variable' || variable.defs[0].node.id.type !== 'Identifier')
           return undefined
-        return reader.valuesAt(value, variable).map(trace).find(Boolean)
+        return reader.valuesAt(value, variable).map(node => trace(node)).find(Boolean)
       }
       if (value.type !== 'CallExpression' || value.arguments.some(argument => argument.type === 'SpreadElement'))
         return undefined
@@ -325,7 +329,7 @@ export const syncedPersistence: Rule.RuleModule = {
       if (name === 'toRef' && key) {
         const property = follow(key)
         const ref = property.type === 'Literal' ? reader.read(reactiveSource(argument), String(property.value)) : undefined
-        return ref ? listeningComposable(ref, true) : undefined
+        return ref ? trace(ref, 'state') : undefined
       }
       if (value.arguments.length !== 1)
         return undefined
@@ -333,10 +337,9 @@ export const syncedPersistence: Rule.RuleModule = {
         const read = reader.returnsOf(follow(argument)).map(unwrap)
         return read.map(body => body.type === 'MemberExpression' && keyOf(body) === 'value' ? trace(body.object) : undefined).find(Boolean)
       }
-      // The nodes visited outside state have to be read again inside it.
-      if (objectWrappers.has(name) && !inState)
-        return listeningComposable(argument, true)
-      return refWrappers.has(name) || objectWrappers.has(name) ? trace(argument) : undefined
+      if (objectWrappers.has(name))
+        return trace(argument, 'state')
+      return refWrappers.has(name) ? trace(argument) : undefined
     }
 
     /** The object behind a `reactive` proxy, or the node itself. */
@@ -348,14 +351,14 @@ export const syncedPersistence: Rule.RuleModule = {
       return imported?.source === 'vue' && (imported.name === 'reactive' || imported.name === 'shallowReactive') ? value.arguments[0] : value
     }
 
-    function checkState(start: Node, inState: boolean) {
+    function checkState(start: Node, place: Place) {
       const state = follow(start)
       if (state.type === 'ConditionalExpression')
-        guard(state, () => [state.consequent, state.alternate].forEach(branch => checkState(branch, inState)), undefined)
+        guard(state, () => [state.consequent, state.alternate].forEach(branch => checkState(branch, place)), undefined)
       if (state.type !== 'ObjectExpression')
         return
       for (const [name, { property }] of reader.propertiesOf(state).named) {
-        const found = listeningComposable(property.value, inState)
+        const found = listeningComposable(property.value, place)
         if (found)
           report(property, { messageId: 'returned', data: { name, ...found } })
       }
@@ -415,7 +418,7 @@ export const syncedPersistence: Rule.RuleModule = {
           return
         const state = isSetup ? definition : reader.read(definition, 'state')
         if (state)
-          reader.returnsOf(follow(state)).forEach(returned => checkState(returned, !isSetup))
+          reader.returnsOf(follow(state)).forEach(returned => checkState(returned, isSetup ? 'setup' : 'state'))
         reader.walk(definition, (child) => {
           if (isStorageListener(child))
             report(child, { messageId: 'listener' })
