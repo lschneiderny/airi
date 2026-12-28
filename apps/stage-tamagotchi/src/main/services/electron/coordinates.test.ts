@@ -128,7 +128,6 @@ class FakeWindow extends EventEmitter {
   getBounds() { return { ...this.electronBounds } }
   getSize() { return [this.electronBounds.width, this.electronBounds.height] }
   setBounds = vi.fn()
-  setSize = vi.fn()
 }
 
 function flush() {
@@ -639,18 +638,23 @@ describe('coordinate provider', () => {
       expect(coordinates.placeOwnWindow(window, rect)).toBe(false)
     })
 
-    it.each([true, false])('asks Electron for a new size before KWin places the window, only when it registered (%s)', async (registered) => {
+    it.each([
+      ['a larger size for a registered window', true, 350],
+      ['a smaller size for a registered window', true, 250],
+      ['no size for an unregistered window', false, 350],
+    ] as const)('asks Electron for a new size before KWin places the window: %s', async (_name, registered, width) => {
       const { bridge, window } = await boundKwinWindow()
       const steps: string[] = []
-      window.setSize.mockImplementation((width: number, height: number) => steps.push(`size ${width}x${height}`))
+      window.setBounds.mockImplementation((bounds: Partial<Rectangle>) => steps.push(`size ${JSON.stringify(bounds)}`))
       bridge.placeWindow.mockImplementation(async (_id, { width, height }) => {
         steps.push(`place ${width}x${height}`)
       })
       if (registered)
         coordinates.setSizeBeforePlacement(window)
-      coordinates.placeOwnWindow(window, { ...rect, width: 350 })
+      coordinates.placeOwnWindow(window, { ...rect, width })
       await flush()
-      expect(steps).toEqual(registered ? ['size 350x400', 'place 350x400'] : ['place 350x400'])
+      const placed = `place ${width}x400`
+      expect(steps).toEqual(registered ? [`size {"width":${width},"height":400}`, placed] : [placed])
     })
 
     it('never places a window that has not proved its compositor identity', async () => {
