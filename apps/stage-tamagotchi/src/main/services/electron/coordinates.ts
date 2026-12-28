@@ -168,7 +168,8 @@ class LinuxCoordinates {
     return this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow)?.id : undefined
   }
 
-  private kwinRoute(window: object): boolean {
+  /** Whether the app places this window through KWin. It does not wait for the window to prove its compositor identity. */
+  kwinRoute(window: object): boolean {
     if (!this.windows.has(window as BrowserWindow) || (window as BrowserWindow).isDestroyed())
       return false
     return this.bridge.ready() && this.bridge.backend === 'kwin' && getCurrentHostCapabilities().host === 'linux-wayland'
@@ -481,19 +482,20 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
 }
 
 /**
- * Where a pointer drag puts the top left corner of a window.
+ * Where the compositor cursor puts the point of a window that a gesture moves, in whole pixels.
  *
- * `fromRenderer` is the position that the renderer worked out from the screen coordinates of its pointer events. It
- * holds where Electron owns the window rectangle. A native Wayland renderer counts those coordinates from its own
- * window, so a window that follows them moves what it follows, and it swings between the pointer and the screen origin.
- * There the compositor cursor places the window, so that `grip`, the point of the window that the pointer holds, stays
- * under it. `null` while that cursor is not live.
+ * `grip` is the pressed point, measured from the point that the gesture moves: from the top left corner for a drag. A
+ * native Wayland renderer counts its pointer events from its own window, so a window that follows them moves what it
+ * follows, and it swings between the pointer and the screen origin.
+ *
+ * `null` while the compositor cursor is not live: skip the step. `undefined` for a window that the app does not place
+ * through KWin: use the renderer's own values.
  */
-export function readDraggedWindowOrigin(fromRenderer: Point, grip: Point): Point | null {
-  if (owners().windowRect === 'electron')
-    return fromRenderer
+export function readHeldPoint(window: object, grip: Point): Point | null | undefined {
+  if (!linux?.kwinRoute(window))
+    return undefined
   const cursor = readCursor()
-  // Whole pixels, as a renderer sends them. The compositor cursor and the grip can hold fractions.
+  // The compositor cursor and the grip can hold fractions.
   return cursor && { x: Math.round(cursor.x - grip.x), y: Math.round(cursor.y - grip.y) }
 }
 
