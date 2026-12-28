@@ -19,6 +19,9 @@ const isStage = (module: { name: string }) => module.name.startsWith('proj-airi:
 export class StageRegistrations {
   /** By instance id. A Stage that leaves takes its waiting registration with it. */
   private stages = new Map<string, StageRegistration>()
+  /** The Stages whose next announcement is no new connection, because the snapshot before it already counted that. */
+  private counted = new Set<string>()
+  private afterWithdrawal = false
   private listener: ((instanceIds: string[]) => void) | null = null
 
   constructor(private readonly client: Client) {
@@ -30,17 +33,25 @@ export class StageRegistrations {
         const connections = (listed.get(id)?.connections ?? 0) + 1
         listed.set(id, { connections, waiting: known?.waiting || connections > (known?.connections ?? 0) })
       }
+      this.counted = this.countedBy(listed)
+      this.afterWithdrawal = false
       this.stages = listed
       this.handOver()
     })
     // A snapshot comes with each announcement and withdrawal. These two matter only when it was missed.
     client.onEvent('extension:module:announced', ({ data }) => {
-      if (!isStage(data) || this.stages.has(data.identity.id))
+      const { id } = data.identity
+      const counted = this.counted.has(id)
+      this.counted.clear()
+      this.afterWithdrawal = false
+      if (!isStage(data) || counted)
         return
-      this.stages.set(data.identity.id, { connections: 1, waiting: true })
+      this.stages.set(id, { connections: (this.stages.get(id)?.connections ?? 0) + 1, waiting: true })
       this.handOver()
     })
     client.onEvent('extension:module:de-announced', ({ data }) => {
+      this.counted.clear()
+      this.afterWithdrawal = true
       const stage = this.stages.get(data.identity.id)
       if (stage && stage.connections > 1)
         stage.connections -= 1
@@ -49,8 +60,11 @@ export class StageRegistrations {
     })
     client.onConnectionStateChange(({ previousStatus, status }) => {
       // A Stage drops the statuses of a module that disconnects, so every Stage needs the status again.
-      if (previousStatus === 'ready')
+      if (previousStatus === 'ready') {
         this.stages.clear()
+        this.counted.clear()
+        this.afterWithdrawal = false
+      }
       if (status === 'ready')
         this.handOver()
     })
@@ -69,6 +83,21 @@ export class StageRegistrations {
     return () => {
       this.listener = null
     }
+  }
+
+  /**
+   * The server sends the snapshot of a registration directly before its announcement, and the snapshot of a departure
+   * directly after its withdrawal. So a snapshot that adds a connection counts the announcement of that Stage. One that
+   * changes no Stage counts any announcement, because a Stage can announce itself again on the same connection.
+   */
+  private countedBy(listed: ReadonlyMap<string, StageRegistration>): Set<string> {
+    const connectionsIn = (stages: ReadonlyMap<string, StageRegistration>, id: string) => stages.get(id)?.connections ?? 0
+    const added = [...listed.keys()].filter(id => connectionsIn(listed, id) > connectionsIn(this.stages, id))
+    if (added.length > 0)
+      return new Set(added)
+
+    const removed = [...this.stages.keys()].some(id => connectionsIn(this.stages, id) > connectionsIn(listed, id))
+    return new Set(removed || this.afterWithdrawal ? [] : listed.keys())
   }
 
   private handOver() {
