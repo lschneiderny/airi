@@ -27,13 +27,19 @@ const pnpmValueFlags = new Set(['-C', '--dir', '--loglevel', '--reporter', '--wo
 /** Words before the program a command starts: a variable, a flag, or a wrapper that starts the program after it. */
 const commandPrefix = /^(?:\w+=.*|-.*|\/c|cross-env(?:-shell)?|env|exec|time|npx|pnpx|corepack|call|cmd(?:\.exe)?)$/is
 
-/** The words of each command in a script, without their quotes. A separator inside quotes stays in its word. */
+/** Shell words that a command follows. The shell reads one only where a command starts and only without quotes. */
+const controlWord = /^(?:if|then|elif|else|while|until|do|!|\{)$/
+
+/**
+ * The words of each command in a script, without their quotes or leading control words. A separator inside quotes stays
+ * in its word.
+ */
 function commandWords(script: string): string[][] {
   const commands: string[][] = [[]]
   for (const [token] of script.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'&|;()])+|[&|;()\n]/g)) {
     if (/^[&|;()\n]$/.test(token))
       commands.push([])
-    else
+    else if (commands.at(-1)?.length || !controlWord.test(token))
       commands.at(-1)?.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'/g, '$1$2'))
   }
   return commands

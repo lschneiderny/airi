@@ -60,6 +60,11 @@ describe('branch policy', () => {
     'pnpm exec vite.cmd --host',
     'cross-env MODE="a b" pnpm --filter "demo" dev',
     'node scripts/prepare.mjs & pnpm --filter demo dev',
+    'if test -d apps/demo; then pnpm --filter demo dev; fi',
+    'if test -d apps/demo; then node cli; else pnpm --filter demo dev; fi',
+    'for demo in x; do pnpm -F demo dev; done',
+    'if ! pnpm --filter demo build; then exit 1; fi',
+    'until pnpm -F demo dev; do sleep 1; done',
   ])('rejects a root dev script that goes through a shim: %s', (script) => {
     expect(check('package.json', JSON.stringify({ scripts: { 'dev:demo': script } }))).toEqual([expect.stringContaining('dev:demo')])
   })
@@ -73,6 +78,10 @@ describe('branch policy', () => {
     ['dev:demo', 'node scripts/check.mjs --fixture vite.cmd'],
     ['dev:demo', 'node scripts/check.mjs "Do not run; pnpm --filter demo dev"'],
     ['dev:demo', 'node scripts/check.mjs \'Do not run && vite.cmd\''],
+    ['dev:demo', 'node scripts/check.mjs "if x; then pnpm -F demo dev; fi"'],
+    ['dev:demo', 'if test -d apps/demo; then node scripts/dev.mjs apps/demo dev; fi'],
+    ['dev:demo', 'node scripts/check.mjs then pnpm -F demo dev'],
+    ['dev:demo', '"then" pnpm -F demo dev'],
     ['build:demo', 'pnpm --silent --filter demo build'],
   ])('accepts %s as %s', (name, script) => {
     expect(check('package.json', JSON.stringify({ scripts: { [name]: script } }))).toEqual([])
