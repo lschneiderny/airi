@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { electronChatFloatingContentHidden, electronChatFloatingResizeBy } from '../../../shared/eventa'
 import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
-import { onCompositorWindowRect, placeOwnWindow, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
+import { onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf } from './attention-target'
@@ -64,6 +64,7 @@ vi.mock('../../services/electron/coordinates', async (importOriginal) => {
   return {
     ...actual,
     placeOwnWindow: vi.fn(actual.placeOwnWindow),
+    placesThroughKWin: vi.fn(actual.placesThroughKWin),
     readHeldPoint: vi.fn(actual.readHeldPoint),
     readWindowRect: vi.fn(actual.readWindowRect),
     requestKeepAbove: vi.fn(),
@@ -383,7 +384,7 @@ describe('floating chat resized by a held handle', () => {
   afterEach(() => {
     for (const floating of opened.splice(0))
       floating.close()
-    for (const mock of [placeOwnWindow, readHeldPoint, readWindowRect])
+    for (const mock of [placeOwnWindow, placesThroughKWin, readHeldPoint, readWindowRect])
       vi.mocked(mock).mockReset()
   })
 
@@ -416,6 +417,7 @@ describe('floating chat resized by a held handle', () => {
     const { resize } = await openFreeChat()
     vi.mocked(readWindowRect).mockReturnValue(start)
     vi.mocked(placeOwnWindow).mockReturnValue(true)
+    vi.mocked(placesThroughKWin).mockReturnValue(true)
     vi.mocked(readHeldPoint).mockImplementation((_window, held) => ({ x: cursor.x - held.x, y: cursor.y - held.y }))
     vi.mocked(onCompositorWindowRect).mock.lastCall![1]()
     return {

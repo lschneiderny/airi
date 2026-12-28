@@ -33,7 +33,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
-import { displayMatching, onCompositorWindowRect, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
+import { displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
@@ -817,7 +817,7 @@ export function setupFloatingChatWindow(params: {
       // KWin chooses the first place of a free chat without a saved one, and the user can move the chat with KWin's own
       // gestures. A resize starts from this place. A report in another size belongs to an earlier step of a resize.
       const rect = readWindowRect(target)
-      if (params.getPlacement() !== 'attached' && !move && !glideAnimation && rect && rect.width === size.width && rect.height === size.height)
+      if (placesThroughKWin(target) && params.getPlacement() !== 'attached' && !move && !glideAnimation && rect && rect.width === size.width && rect.height === size.height)
         freePosition = { x: rect.x, y: rect.y }
       params.onWindowChange()
     })
