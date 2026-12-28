@@ -220,8 +220,9 @@ class LinuxCoordinates {
       return
     if (sizedBeforePlacement.has(window)) {
       const { width, height } = window.getBounds()
+      // Not `setSize`: it never goes below the minimum size, which for a non-resizable window is its current size.
       if (width !== rect.width || height !== rect.height)
-        window.setSize(rect.width, rect.height)
+        window.setBounds({ width: rect.width, height: rect.height })
     }
     await this.bridge.placeWindow(id, rect)
   }
