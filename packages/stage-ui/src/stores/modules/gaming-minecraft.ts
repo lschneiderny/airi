@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 
 import { getMetadataSourceLabel } from '../../utils/event-source'
 import { useModsServerChannelStore } from '../mods/api/channel-server'
-import { followModuleRegistrations, moduleKey } from '../mods/api/module-registrations'
+import { followModuleRegistrations } from '../mods/api/module-registrations'
 
 export interface MinecraftTrafficEntry {
   id: string
@@ -60,18 +60,16 @@ export const useMinecraftStore = defineStore('minecraft', () => {
   const trafficEntries = ref<MinecraftTrafficEntry[]>([])
   const initialized = ref(false)
   const now = ref(Date.now())
-  /** The registered services, by source key. */
-  const services = ref(new Map<string, { connections: number, healthy: boolean }>())
+  /** Whether each registered service is healthy, by source key. */
+  const services = ref(new Map<string, boolean>())
 
   let disposeContextUpdate: (() => void) | null = null
   let disposeSparkCommand: (() => void) | null = null
   let registrations: ReturnType<typeof followModuleRegistrations> | null = null
-  let disposeRegistryHealthy: (() => void) | null = null
-  let disposeRegistryUnhealthy: (() => void) | null = null
   let runtimeTickTimer: ReturnType<typeof setInterval> | null = null
   let trafficSequence = 0
 
-  const serviceConnected = computed(() => [...services.value.values()].some(({ healthy }) => healthy))
+  const serviceConnected = computed(() => [...services.value.values()].some(healthy => healthy))
   const hasObservedRuntime = computed(() => {
     return services.value.size > 0 || lastRuntimeContextAt.value > 0
   })
@@ -114,22 +112,14 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     })
   }
 
-  function handleRegistration({ key, connections, ...module }: ModuleRegistration) {
+  function handleRegistration({ key, connections, healthy, ...module }: ModuleRegistration) {
     if (!isMinecraftModuleIdentity(module))
       return
 
     if (connections > 0)
-      services.value.set(key, { connections, healthy: true })
+      services.value.set(key, healthy)
     else
       services.value.delete(key)
-  }
-
-  /** Health is about a registered service only. It never registers one, because a late listener can get an old event. */
-  function setHealthy(module: Pick<ModuleRegistration, 'name' | 'identity'>, healthy: boolean) {
-    const service = services.value.get(moduleKey(module))
-    // A health event names no connection. With two, the silent one is the old connection of a service that reconnected.
-    if (service && (healthy || service.connections === 1))
-      service.healthy = healthy
   }
 
   function handleSparkCommand(event: WebSocketBaseEvent<'spark:command', WebSocketEvents['spark:command']>) {
@@ -155,10 +145,7 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     initialized.value = true
     disposeContextUpdate = serverChannelStore.onContextUpdate(handleRuntimeContextUpdate as any)
     disposeSparkCommand = serverChannelStore.onEvent('spark:command', handleSparkCommand as any)
-    // Before the health events, which count only for a service that is known.
     registrations = followModuleRegistrations(serverChannelStore, handleRegistration)
-    disposeRegistryHealthy = serverChannelStore.onEvent('registry:modules:health:healthy', ({ data }) => setHealthy(data, true))
-    disposeRegistryUnhealthy = serverChannelStore.onEvent('registry:modules:health:unhealthy', ({ data }) => setHealthy(data, false))
     runtimeTickTimer = setInterval(() => {
       now.value = Date.now()
     }, RUNTIME_CONTEXT_TICK_MS)
@@ -168,13 +155,9 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     disposeContextUpdate?.()
     disposeSparkCommand?.()
     registrations?.stop()
-    disposeRegistryHealthy?.()
-    disposeRegistryUnhealthy?.()
     disposeContextUpdate = null
     disposeSparkCommand = null
     registrations = null
-    disposeRegistryHealthy = null
-    disposeRegistryUnhealthy = null
 
     if (runtimeTickTimer) {
       clearInterval(runtimeTickTimer)

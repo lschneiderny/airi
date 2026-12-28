@@ -81,6 +81,7 @@ async function createServer(token = '') {
       receive: (event: object) => receive(event),
       /** From now on the server hears nothing from this client, and does not know yet that it is gone. */
       goSilent: () => { halfOpen = true },
+      recover: () => { halfOpen = false },
     }
   }
 
@@ -127,6 +128,11 @@ async function startBridge() {
 function presence() {
   const { configured, serviceConnected } = useMinecraftStore()
   return configured ? serviceConnected ? 'online' : 'offline' : 'absent'
+}
+/** Starts the store again, as a listener that comes late. It has to show what the running store showed. */
+function restartStore() {
+  useMinecraftStore().dispose()
+  useMinecraftStore().initialize()
 }
 const healthEvent = (health: 'healthy' | 'unhealthy') => ({ type: `registry:modules:health:${health}`, data: { name: MINECRAFT, identity: { id: 'minecraft-1', extension: { id: MINECRAFT } } } })
 const contextOf = (id: string) => useSituationStore().state.contexts[`${MINECRAFT}:${id}`]?.text
@@ -245,15 +251,98 @@ describe('minecraft service on the Stage', () => {
     expect(presence()).toBe('online')
     expect(contextOf('minecraft-1')).toBe(ONLINE)
 
-    // A listener that starts now gets no health event of the old connection.
-    useMinecraftStore().dispose()
-    useMinecraftStore().initialize()
+    // A listener that starts now gets no health of the old connection.
+    restartStore()
     expect(presence()).toBe('online')
 
     replacement.drop()
     await settle()
     expect(presence()).toBe('absent')
     expect(contextOf('minecraft-1')).toBeUndefined()
+  })
+
+  it('keeps a silent service offline while other modules change, until it registers again', async () => {
+    const server = await createServer()
+    await connectStage(server)
+    await startBridge()
+    const minecraft = await server.join('minecraft-1')
+    const other = await server.join('other-1', { name: 'other' })
+    minecraft.goSilent()
+    other.goSilent()
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(presence()).toBe('offline')
+    restartStore()
+    expect(presence()).toBe('offline')
+
+    other.drop()
+    await server.join('other-2', { name: 'other' })
+    expect(presence()).toBe('offline')
+    restartStore()
+    expect(presence()).toBe('offline')
+
+    minecraft.recover()
+    minecraft.client.send({ type: 'extension:module:announce', data: { name: MINECRAFT, identity: { id: 'minecraft-1', extension: { id: MINECRAFT } }, possibleEvents: [] } })
+    await settle()
+    expect(presence()).toBe('online')
+    restartStore()
+    expect(presence()).toBe('online')
+  })
+
+  it.each(['before', 'after'])('drops the health of a service that left %s its new registration, when only snapshots report both', async (departure) => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    const old = await server.join('minecraft-1')
+    old.goSilent()
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(presence()).toBe('offline')
+
+    stage.lost.add('extension:module:announced')
+    stage.lost.add('extension:module:de-announced')
+    if (departure === 'before')
+      old.drop()
+    await server.join('minecraft-1')
+    expect(presence()).toBe('online')
+    restartStore()
+    expect(presence()).toBe('online')
+
+    old.drop()
+    await settle()
+    expect(presence()).toBe('online')
+    restartStore()
+    expect(presence()).toBe('online')
+  })
+
+  it('ignores a health event that arrives before the registration of its service', async () => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    stage.receive(healthEvent('unhealthy'))
+    await settle()
+    expect(presence()).toBe('absent')
+
+    stage.lost.add('extension:module:announced')
+    await server.join('minecraft-1')
+    expect(presence()).toBe('online')
+    restartStore()
+    expect(presence()).toBe('online')
+  })
+
+  it('drops the health of an old connection when only a snapshot reports its end', async () => {
+    const server = await createServer()
+    const stage = await connectStage(server)
+    await startBridge()
+    const old = await server.join('minecraft-1')
+    old.goSilent()
+    await vi.advanceTimersByTimeAsync(50_000)
+    await server.join('minecraft-1')
+    stage.lost.add('extension:module:de-announced')
+
+    // The old connection is unhealthy after 60 s and closed after 120 s.
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(presence()).toBe('online')
+    restartStore()
+    expect(presence()).toBe('online')
   })
 
   it('keeps one service when another one leaves', async () => {

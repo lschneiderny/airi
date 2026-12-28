@@ -1051,7 +1051,7 @@
   },
   "packages/stage-ui/src/stores/mods/api/channel-server.ts": {
     "ts/no-explicit-any": {
-      "count": 9
+      "count": 7
     }
   },
   "packages/stage-ui/src/stores/modules/airi-card.ts": {
