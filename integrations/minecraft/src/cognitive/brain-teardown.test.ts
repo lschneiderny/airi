@@ -109,8 +109,6 @@ async function createTrial({ reconnect = false } = {}) {
   const brain = init.mock.contexts[0] as Brain
   const interrupt = vi.spyOn(runtime, 'interrupt')
   cleanups.push(async () => {
-    // A reply to a worker that is still dying would fail on its pipe.
-    await Promise.all(workers().filter(worker => worker.killed && worker.signalCode === null).map(worker => bounded(once(worker, 'exit'))))
     for (const { succeed } of held.runs)
       succeed('released')
     for (const { fail } of model.runs)
@@ -463,7 +461,9 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     }
 
     await tearDown(trial)
-    expect(workers()[0]?.killed).toBe(true)
+    const [worker] = workers()
+    expect(worker?.killed).toBe(true)
+    const reply = vi.spyOn(worker!, 'send')
     const { actionQueue } = trial.brain.getDebugSnapshot()
     await release('while the worker ends')
     await bounded(active)
@@ -476,6 +476,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.walks.runs).toHaveLength(0)
     expect(ended.turnCounter).toBe(1)
     expect(trial.brain.getDebugSnapshot()).toEqual({ ...ended, actionQueue })
+    expect(reply).not.toHaveBeenCalled()
   }, 15_000)
 })
 
