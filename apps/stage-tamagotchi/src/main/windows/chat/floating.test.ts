@@ -5,9 +5,9 @@ import type { ChatAnchor } from './anchor'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { electronChatFloatingContentHidden } from '../../../shared/eventa'
+import { electronChatFloatingContentHidden, electronChatFloatingResizeBy } from '../../../shared/eventa'
 import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
-import { onCompositorWindowRect, readRendererWindowBounds, requestKeepAbove } from '../../services/electron/coordinates'
+import { onCompositorWindowRect, placeOwnWindow, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf } from './attention-target'
@@ -53,18 +53,24 @@ vi.mock('../../libs/electron/location', () => ({
   withHashRoute: (_base: string, route: string) => route,
   load: async () => {},
 }))
-vi.mock('../shared/window', () => ({
+vi.mock('../shared/window', async importOriginal => ({
+  resizeBoundsByDelta: (await importOriginal<typeof import('../shared/window')>()).resizeBoundsByDelta,
   protectPrivilegedWindowNavigation: () => {},
-  resizeBoundsByDelta: (bounds: Rectangle) => bounds,
   transparentWindowConfig: () => ({}),
 }))
 vi.mock('../shared/app-icon', () => ({ showWindowOnAllWorkspaces: () => {} }))
-vi.mock('../../services/electron/coordinates', async importOriginal => ({
-  ...await importOriginal<typeof import('../../services/electron/coordinates')>(),
-  requestKeepAbove: vi.fn(),
-  onCompositorWindowRect: vi.fn(() => () => {}),
-  readRendererWindowBounds: vi.fn((window: { getBounds: () => Rectangle }) => window.getBounds()),
-}))
+vi.mock('../../services/electron/coordinates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/electron/coordinates')>()
+  return {
+    ...actual,
+    placeOwnWindow: vi.fn(actual.placeOwnWindow),
+    readHeldPoint: vi.fn(actual.readHeldPoint),
+    readWindowRect: vi.fn(actual.readWindowRect),
+    requestKeepAbove: vi.fn(),
+    onCompositorWindowRect: vi.fn(() => () => {}),
+    readRendererWindowBounds: vi.fn((window: { getBounds: () => Rectangle }) => window.getBounds()),
+  }
+})
 
 /** A saved chat size at the minimum width, so the chat opens at this size. */
 const chatSize = { width: 440, height: 560 }
@@ -361,6 +367,95 @@ describe('floating chat attached to an anchor', () => {
     expect(first.listenerCount()).toBe(0)
     expect(second.listenerCount()).toBe(1)
     expect(floating.getOpenWindow()!.getBounds().x).toBe(1000 - chatSize.width)
+  })
+})
+
+describe('floating chat resized by a held handle', () => {
+  const start = { x: 600, y: 200, ...chatSize }
+  const grip = { x: 4, y: 100 }
+
+  beforeEach(() => {
+    mocks.handlers.clear()
+    vi.mocked(onCompositorWindowRect).mockClear()
+    Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
+  })
+
+  afterEach(() => {
+    for (const floating of opened.splice(0))
+      floating.close()
+    for (const mock of [placeOwnWindow, readHeldPoint, readWindowRect])
+      vi.mocked(mock).mockReset()
+  })
+
+  async function openFreeChat(saved: Partial<Rectangle> = {}) {
+    const saveBounds = vi.fn()
+    const floating = setupFloatingChatWindow({
+      getMainWindow: () => undefined,
+      getAnchor: () => undefined,
+      getPlacement: () => 'free',
+      getDanmaku: () => false,
+      getPinned: () => true,
+      getBounds: () => ({ ...chatSize, ...saved }),
+      saveBounds,
+      savePlacement: () => {},
+      setupChatInvokes: async () => {},
+      onFoldedChange: () => {},
+      onMagnetChange: () => {},
+      onWindowChange: () => {},
+    })
+    opened.push(floating)
+    await floating.open()
+    saveBounds.mockClear()
+    return { window: floating.getOpenWindow()!, saveBounds, resize: mocks.handlers.get(electronChatFloatingResizeBy)! }
+  }
+
+  /** A chat that KWin put at `start` and reports there, also after later placements. `placed` is what KWin was last asked for. */
+  async function openKwinChat() {
+    let cursor = { x: 0, y: 0 }
+    vi.mocked(readWindowRect).mockReturnValue(null)
+    const { resize } = await openFreeChat()
+    vi.mocked(readWindowRect).mockReturnValue(start)
+    vi.mocked(placeOwnWindow).mockReturnValue(true)
+    vi.mocked(readHeldPoint).mockImplementation((_window, held) => ({ x: cursor.x - held.x, y: cursor.y - held.y }))
+    vi.mocked(onCompositorWindowRect).mock.lastCall![1]()
+    return {
+      /** A step in which the renderer measures no movement, because its coordinates move with the window. */
+      hold(direction: 'e' | 'w', x: number) {
+        cursor = { x, y: start.y + grip.y }
+        resize({ deltaX: 0, deltaY: 0, direction, grip })
+      },
+      placed: () => vi.mocked(placeOwnWindow).mock.lastCall?.[1],
+    }
+  }
+
+  it('keeps the left edge at the KWin cursor and the right edge in place, also while KWin reports an earlier step', async () => {
+    const { hold, placed } = await openKwinChat()
+
+    hold('w', 554)
+    expect(placed()).toEqual({ ...start, x: 550, width: 490 })
+    hold('w', 504)
+    expect(placed()).toEqual({ ...start, x: 500, width: 540 })
+    // Back to where KWin still reports the chat.
+    hold('w', 604)
+    expect(placed()).toEqual(start)
+  })
+
+  it('stops the right edge at the work area when the KWin cursor goes past it, with the left edge in place', async () => {
+    const { hold, placed } = await openKwinChat()
+
+    hold('e', mocks.workArea.width + 300)
+
+    expect(placed()).toEqual({ ...start, width: mocks.workArea.width - start.x })
+  })
+
+  it('resizes by the movement of the renderer on another host, and drops a step without movement', async () => {
+    const { window, saveBounds, resize } = await openFreeChat({ x: start.x, y: start.y })
+
+    resize({ deltaX: -50, deltaY: 0, direction: 'w', grip })
+    resize({ deltaX: 0, deltaY: 0, direction: 'w', grip })
+
+    expect(window.getBounds()).toEqual({ ...start, x: 550, width: 490 })
+    expect(saveBounds).toHaveBeenCalledTimes(1)
   })
 })
 
