@@ -32,7 +32,21 @@ export interface PrivateDataFinding extends ScannedLine {
 const genericNames = new Set(['admin', 'localhost', 'me', 'node', 'root', 'runner', 'ubuntu', 'user'])
 
 /** A home folder of anyone but the reserved `user`. Placeholders such as `<user>` or `$USER` do not match. */
-const homePath = /\/(?:Users|home)\/(?!user\/)[\w.-]+\//g
+const homePath = /(?:\/home|(?<!\b[a-zA-Z]:[\\/]*)\/Users)\/(?!user\/)[\w.-]+\//g
+
+const nameEdge = String.raw`[\p{L}\p{M}\p{N}_]`
+const nameChar = String.raw`[\p{L}\p{M}\p{N}_.-]`
+const windowsUsers = String.raw`[a-z]:[\\/]+Users[\\/]+`
+
+/**
+ * A home folder on a Windows drive, with either slash, also escaped in a source string. A name with spaces counts whole
+ * before a slash or at the end of a quoted path. Elsewhere only its first word counts, because prose may follow it.
+ */
+const windowsHome = new RegExp([
+  String.raw`\b${windowsUsers}(?!user[\\/])${nameChar}+(?: ${nameChar}+)*[\\/]+`,
+  String.raw`(?<=["'\x60])${windowsUsers}[.-]*${nameEdge}${nameChar}*(?: ${nameChar}+)+(?=["'\x60])`,
+  String.raw`\b${windowsUsers}(?!user(?![.-]*${nameEdge}))[.-]*${nameEdge}(?:${nameChar}*${nameEdge})?`,
+].join('|'), 'giu')
 
 /** A mounted volume, such as a NAS share or an external drive. */
 const mountPath = /\/(?:mnt|media|Volumes)\/[\w.-]+/g
@@ -76,7 +90,7 @@ function exceptionProblem(text: string, now: Date): string | null {
 export function findPrivateData(lines: readonly ScannedLine[], identity: LocalIdentity, options: { now: Date, identityOnly?: boolean }): PrivateDataFinding[] {
   const patterns: [PrivateDataRule, RegExp][] = [
     ...identityPatterns(identity).map(pattern => ['local-identity', pattern] as [PrivateDataRule, RegExp]),
-    ...(options.identityOnly ? [] : [['home-path', homePath], ['mount-path', mountPath]] as [PrivateDataRule, RegExp][]),
+    ...(options.identityOnly ? [] : [['home-path', homePath], ['home-path', windowsHome], ['mount-path', mountPath]] as [PrivateDataRule, RegExp][]),
   ]
   const findings: PrivateDataFinding[] = []
   for (const line of lines) {
