@@ -11,5 +11,6 @@
 - Never let lower-priority reflex work preempt a running async behavior.
 - Keep player chat and AIRI commands ahead of stale system feedback.
 - Treat sandbox action enqueue receipts as pending work, not completion evidence.
+- Keep sandbox method restrictions, action limits, cancellation, and cleanup intact.
 - Do not restore the deprecated `actionAgent` pattern. Use `ActionRegistry`.
 - Claim AIRI relay only after successful execution. Offline context cannot establish relay.
