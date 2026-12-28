@@ -38,6 +38,11 @@ const repository = [
   'packages/stranger/data/a.json',
   'packages/stranger/data/b.json',
   'packages/stranger/data/deep/c.json',
+  'packages/stranger/src/both.js',
+  'packages/stranger/src/both.ts',
+  'packages/stranger/src/module.mts',
+  'packages/stranger/src/panel.tsx',
+  'packages/stranger/src/value.ts',
   'packages/stranger/src/view.vue',
 ]
 
@@ -105,9 +110,24 @@ describe('uncoveredTestReads', () => {
     expect(problems(source, ['../stranger/data/a.json', '../stranger/data/deep/c.json'])).toEqual(['4 packages/stranger/data/b.json'])
   })
 
-  it('finds a module by the extension that its import omits', () => {
-    expect(problems(`import { value } from '../../direct/src/value'`)).toEqual([])
-    expect(problems(`export { default } from '../../stranger/src/view.vue'`)).toEqual(['1 packages/stranger/src/view.vue'])
+  // The resolution and the elided imports were measured with Vitest 4.1.
+  it.each([
+    [`import { value } from '../../direct/src/value'`, []],
+    [`export { default } from '../../stranger/src/view.vue'`, ['src/view.vue']],
+    [`import { value } from '../../stranger/src/value.js'`, ['src/value.ts']],
+    [`import { value } from '../../stranger/src/panel.js'`, ['src/panel.tsx']],
+    [`import { value } from '../../stranger/src/panel.jsx'`, ['src/panel.tsx']],
+    [`import { value } from '../../stranger/src/module.mjs'`, ['src/module.mts']],
+    [`import { value } from '../../stranger/src/both.js'`, ['src/both.js']],
+    [`import { value } from '../../stranger/src/module.js'`, []],
+    [`import { type Value } from '../../stranger/src/value'`, []],
+    [`export { type Value } from '../../stranger/src/value'`, []],
+    [`import { type Value, value } from '../../stranger/src/value'`, ['src/value.ts']],
+    [`import value, { type Value } from '../../stranger/src/value'`, ['src/value.ts']],
+    [`import '../../stranger/src/value'`, ['src/value.ts']],
+    [`import {} from '../../stranger/src/value'`, ['src/value.ts']],
+  ])('finds the module that Vitest loads for %s', (source, loaded) => {
+    expect(problems(source)).toEqual(loaded.map(path => `1 packages/stranger/${path}`))
   })
 
   it('reports no path that is not read, and none it cannot resolve', () => {

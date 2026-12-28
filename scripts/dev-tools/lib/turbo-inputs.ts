@@ -32,7 +32,17 @@ const readers = new Set(['access', 'copyFile', 'cp', 'createReadStream', 'exists
 const directoryReaders = new Set(['opendir', 'readdir'])
 
 /** What a relative import may leave out of a file name. */
-const moduleSuffixes = ['', '.ts', '.tsx', '.mts', '.js', '.mjs', '.vue', '/index.ts', '/index.js']
+const moduleSuffixes = ['.ts', '.tsx', '.mts', '.js', '.mjs', '.vue', '/index.ts', '/index.js']
+
+/** The TypeScript files that Vite tries for a specifier with a JavaScript extension when that file does not exist. */
+const typescriptSources: Readonly<Record<string, readonly string[]>> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] }
+
+/** The files that a relative import can mean, the first match first. */
+function moduleCandidates(path: string): string[] {
+  const extension = posix.extname(path)
+  const sources = (typescriptSources[extension] ?? []).map(source => path.slice(0, -extension.length) + source)
+  return [path, ...sources, ...moduleSuffixes.map(suffix => path + suffix)]
+}
 
 /** A stand-in for the checkout, so that `..` can leave the repository instead of stopping at the file system root. */
 const root = '/checkout/repository'
@@ -165,6 +175,18 @@ function pathValue(expression: ts.Expression, test: string, directory: string, c
   return undefined
 }
 
+/**
+ * Whether Vitest drops the statement. An import that names only inline types is dropped unless `verbatimModuleSyntax`
+ * keeps it as a side effect, and ESLint rejects that form (`ts/no-import-type-side-effects`). `import {}` always runs the module.
+ */
+function isTypeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined
+  if (ts.isExportDeclaration(node) ? node.isTypeOnly : clause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
+    return true
+  const names = ts.isExportDeclaration(node) ? node.exportClause : clause?.namedBindings
+  return !clause?.name && !!names && (ts.isNamedImports(names) || ts.isNamedExports(names)) && names.elements.length > 0 && names.elements.every(element => element.isTypeOnly)
+}
+
 /** The relative imports and `fs` reads whose path the test file alone decides. `packages` holds the package directory of each test. */
 function externalReads(packages: ReadonlyMap<string, string>, read: (path: string) => string): ExternalRead[] {
   const tests = new Map([...packages].flatMap(([test, directory]) => {
@@ -195,9 +217,8 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
         reads.push({ test, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1, target, kind })
     }
     const visit = (node: ts.Node) => {
-      const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword : ts.isExportDeclaration(node) && node.isTypeOnly
       let specifier: ts.Expression | undefined
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && !typeOnly)
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && !isTypeOnly(node))
         specifier = node.moduleSpecifier
       else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
         specifier = node.arguments[0]
@@ -265,7 +286,7 @@ export function uncoveredTestReads(tasks: readonly TurboTask[], files: readonly 
     const path = target.slice(root.length + 1)
     let needed: string[]
     if (kind === 'module')
-      needed = moduleSuffixes.map(suffix => path + suffix).filter(candidate => present.has(candidate)).slice(0, 1)
+      needed = moduleCandidates(path).filter(candidate => present.has(candidate)).slice(0, 1)
     else if (kind === 'file')
       needed = present.has(path) ? [path] : []
     else
