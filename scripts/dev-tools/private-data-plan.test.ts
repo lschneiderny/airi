@@ -33,7 +33,7 @@ describe('findPrivateData', () => {
     expect(scan(`${home('user')}x, ${home('<user>')}x, ${home('$USER')}x`)).toEqual([])
   })
 
-  it.each(['sample', '.sample', '-sample', '.sample two', 'user..name', 'user-', 'user two', 'useré'])('checks the complete Windows home name %s', (name) => {
+  it.each(['sample', '.sample', '-sample', '.sample two', 'user..name', 'user-', 'user two', 'user  two', 'useré'])('checks the complete Windows home name %s', (name) => {
     for (const separator of ['\\', '/', '\\\\']) {
       const path = ['z:', 'uSeRs', name, 'src'].join(separator)
       expect(scan(path)).toEqual([{ rule: 'home-path', match: path.slice(0, -3) }])
@@ -56,6 +56,10 @@ describe('findPrivateData', () => {
       [`Open ${path('sample')}.`, path('sample')],
       [`(${path('user.name')})`, path('user.name')],
       [`"${path('user two')}"`, path('user two')],
+      [`"${path('user  two')}"`, path('user  two')],
+      [`"${path('user-')}"`, path('user-')],
+      [`Open ${path('user-')}, then restart.`, path('user-')],
+      [`${path('sample-')}  left`, path('sample-')],
       [`Open ${path('.sample')}, then restart.`, path('.sample')],
       [`"${path('-sample two')}"`, path('-sample two')],
       [`cp ${path('SAMPLE~1')}\\a b`, path('SAMPLE')],
@@ -63,7 +67,7 @@ describe('findPrivateData', () => {
     ]
     for (const [text, match] of flagged)
       expect(scan(text)).toEqual([{ rule: 'home-path', match }])
-    for (const text of [`Use ${path('user')}.`, `Open ${path('...')}`, `${path('user')} is reserved`, `(${path('User')}), "${path('user')}"`, `'${path('user')}' or '${path('%USERNAME%')}'`])
+    for (const text of [`Use ${path('user')}.`, `Open ${path('...')}`, `${path('user')} is reserved`, `${path('user')}  is reserved`, `${path('user')} - reserved`, `(${path('User')}), "${path('user')}"`, `'${path('user')}' or '${path('%USERNAME%')}'`])
       expect(scan(text)).toEqual([])
   })
 

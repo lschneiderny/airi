@@ -35,6 +35,8 @@ const genericNames = new Set(['admin', 'localhost', 'me', 'node', 'root', 'runne
 const homePath = /(?:\/home|(?<!\b[a-zA-Z]:[\\/]*)\/Users)\/(?!user\/)[\w.-]+\//g
 
 const nameEdge = String.raw`[\p{L}\p{M}\p{N}_]`
+/** A name may end in a hyphen. A final dot is read as the end of a sentence. */
+const nameEnd = String.raw`[\p{L}\p{M}\p{N}_-]`
 const nameChar = String.raw`[\p{L}\p{M}\p{N}_.-]`
 const windowsUsers = String.raw`[a-z]:[\\/]+Users[\\/]+`
 
@@ -43,9 +45,9 @@ const windowsUsers = String.raw`[a-z]:[\\/]+Users[\\/]+`
  * before a slash or at the end of a quoted path. Elsewhere only its first word counts, because prose may follow it.
  */
 const windowsHome = new RegExp([
-  String.raw`\b${windowsUsers}(?!user[\\/])${nameChar}+(?: ${nameChar}+)*[\\/]+`,
-  String.raw`(?<=["'\x60])${windowsUsers}[.-]*${nameEdge}${nameChar}*(?: ${nameChar}+)+(?=["'\x60])`,
-  String.raw`\b${windowsUsers}(?!user(?![.-]*${nameEdge}))[.-]*${nameEdge}(?:${nameChar}*${nameEdge})?`,
+  String.raw`\b${windowsUsers}(?!user[\\/])${nameChar}+(?: +${nameChar}+)*[\\/]+`,
+  String.raw`(?<=["'\x60])${windowsUsers}[.-]*${nameEdge}${nameChar}*(?: +${nameChar}+)+(?=["'\x60])`,
+  String.raw`\b${windowsUsers}(?!user(?!\.*${nameEnd}))[.-]*${nameEdge}(?:${nameChar}*${nameEnd})?`,
 ].join('|'), 'giu')
 
 /** A mounted volume, such as a NAS share or an external drive. */
