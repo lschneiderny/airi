@@ -11,7 +11,7 @@ import { vueState } from './scripts/dev-tools/lint/vue-state'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '14' },
+  meta: { name: 'airi', version: '15' },
   rules: {
     'canvas-frame': canvasFrame,
     'no-dynamic-i18n-key': noDynamicI18nKey,
