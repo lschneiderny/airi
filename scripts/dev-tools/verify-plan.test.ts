@@ -69,6 +69,12 @@ describe('planVerify', () => {
     expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual([])
   })
 
+  it('runs the verify test, which reads the support table, when the root README changes or is deleted', () => {
+    for (const deleted of [false, true])
+      expect(planVerify([file('README.md', deleted)], packages).testFiles).toEqual(['scripts/dev-tools/verify.test.ts'])
+    expect(planVerify([file('scripts/dev-tools/README.md')], packages).testFiles).toEqual([])
+  })
+
   it('skips typecheck for a documentation-only change, even in a root dependency', () => {
     const plan = planVerify([file('packages/stage-ui/README.md'), file('packages/root-dependency/docs/notes.mdx')], [...packages, 'packages/root-dependency'], ['packages/root-dependency'])
     expect(plan.typecheck).toEqual({ kind: 'none' })
