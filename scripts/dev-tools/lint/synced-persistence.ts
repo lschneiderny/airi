@@ -70,6 +70,37 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
     return undefined
   }
 
+  /**
+   * The values that a read of a variable can see, judged by position. An assignment statement replaces the earlier
+   * values when its own block also holds the read. Any other assignment, such as one in a branch, only adds a value.
+   */
+  function valuesAt(read: Extract<Node, { type: 'Identifier' }>, variable: Scope.Variable): Node[] {
+    const { variableScope } = variable.scope
+    const [start] = sourceCode.getRange(read)
+    const around = sourceCode.getAncestors(read)
+    // A function declaration can run before the statements above it, so the blocks outside it order nothing.
+    const blocks: Node[] = around.slice(around.findLastIndex(node => node.type === 'FunctionDeclaration') + 1)
+      .filter(node => node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'SwitchCase')
+    // A nested function reads the variable later, and a loop can come back to the read.
+    const readsOnce = sourceCode.getScope(read).variableScope === variableScope && !around.some(node => /^(?:For|While|DoWhile)/.test(node.type))
+
+    const writes = variable.references.flatMap(({ from, identifier, writeExpr }) => {
+      if (!writeExpr || identifier.type !== 'Identifier')
+        return []
+      const [block, statement, assignment] = sourceCode.getAncestors(identifier).slice(-3)
+      const [, end] = sourceCode.getRange(writeExpr)
+      // A nested function can assign at any time.
+      const ordered = from.variableScope === variableScope
+      const replaces = ordered && end <= start && blocks.includes(block) && statement.type === 'ExpressionStatement'
+        && assignment.type === 'AssignmentExpression' && assignment.operator === '=' && assignment.left === identifier
+      return [{ value: writeExpr, end, ordered, replaces }]
+    })
+    const replaced = Math.max(0, ...writes.filter(write => write.replaces).map(write => write.end))
+    return writes
+      .filter(({ end, ordered }) => !ordered || (end >= replaced && (end <= start || !readsOnce)))
+      .map(({ value }) => value)
+  }
+
   /** The node behind constants and properties of constant objects, or the last node that it can reach. */
   function follow(start: Node): Node {
     const node = unwrap(start)
@@ -203,13 +234,14 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
     return returned
   }
 
-  return { follow, importOf, isGlobal, isOn, isTrue, propertiesOf, read, returnsOf, variableOf, walk }
+  return { follow, importOf, isGlobal, isOn, isTrue, isUndefined, propertiesOf, read, returnsOf, valuesAt, variableOf, walk }
 }
 
 /**
  * A store that `pinia-plugin-synced` replicates has one owner for its state. A returned ref that also follows storage
  * changes, or a `storage` listener in the store, gives the same state a second writer in every window. The rule reads
- * one file and leaves out what it cannot trace: a ref or listener inside a helper, and a watcher that copies a value.
+ * one file and leaves out what it cannot trace: a ref or listener inside a helper, and a watcher that copies a value. It
+ * orders assignments by position, so a ref that every branch replaces still counts as returned.
  */
 export const syncedPersistence: Rule.RuleModule = {
   meta: {
@@ -223,7 +255,7 @@ export const syncedPersistence: Rule.RuleModule = {
   },
   create(context) {
     const reader = createReader(context.sourceCode)
-    const { follow, importOf, isGlobal, isOn } = reader
+    const { follow, importOf, isGlobal, isOn, isUndefined } = reader
     const reported = new Set<Node>()
 
     function report(node: Node, descriptor: { messageId: string, data?: Record<string, string> }) {
@@ -234,20 +266,21 @@ export const syncedPersistence: Rule.RuleModule = {
     }
 
     /** The composable that makes this value follow storage changes. */
-    function listeningComposable(start: Node, visited = new Set<Scope.Variable>()): { composable: string, option: string } | undefined {
+    function listeningComposable(start: Node, visited = new Set<Node>()): { composable: string, option: string } | undefined {
       const trace = (node: Node) => listeningComposable(node, visited)
       const value = follow(start)
+      if (visited.has(value))
+        return undefined
+      visited.add(value)
       if (value.type === 'ConditionalExpression')
         return trace(value.consequent) ?? trace(value.alternate)
       if (value.type === 'LogicalExpression')
         return trace(value.left) ?? trace(value.right)
       if (value.type === 'Identifier') {
-        // Not a constant, so any of its assignments can be the returned value.
         const variable = reader.variableOf(value)
-        if (!variable || visited.has(variable) || variable.defs[0]?.type !== 'Variable' || variable.defs[0].node.id.type !== 'Identifier')
+        if (!variable || variable.defs[0]?.type !== 'Variable' || variable.defs[0].node.id.type !== 'Identifier')
           return undefined
-        visited.add(variable)
-        return variable.references.map(({ writeExpr }) => writeExpr ? trace(writeExpr) : undefined).find(Boolean)
+        return reader.valuesAt(value, variable).map(trace).find(Boolean)
       }
       if (value.type !== 'CallExpression' || value.arguments.some(argument => argument.type === 'SpreadElement'))
         return undefined
@@ -293,9 +326,15 @@ export const syncedPersistence: Rule.RuleModule = {
         : event?.type === 'TemplateLiteral' && event.expressions.length === 0 && event.quasis[0].value.cooked === 'storage'
     }
 
+    /** `null` or `undefined`, which clears an event handler. */
+    function isEmpty(node: Node): boolean {
+      const value = follow(node)
+      return isUndefined(value) || (value.type === 'Literal' && value.raw === 'null')
+    }
+
     function isStorageListener(node: Node): boolean {
       if (node.type === 'AssignmentExpression')
-        return node.left.type === 'MemberExpression' && keyOf(node.left) === 'onstorage' && isWindow(node.left.object)
+        return node.left.type === 'MemberExpression' && keyOf(node.left) === 'onstorage' && isWindow(node.left.object) && !isEmpty(node.right)
       if (node.type !== 'CallExpression')
         return false
       const [first, second] = node.arguments

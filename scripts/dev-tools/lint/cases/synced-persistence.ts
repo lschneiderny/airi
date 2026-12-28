@@ -36,6 +36,18 @@ export const syncedPersistence = {
       store(`${listening}\nconst shown = theme\nconst api = { shown }\nreturn { ...api, count: ref(0) }`),
       store('let theme\ntheme = useProfileSetting(\'theme\', \'\')\nreturn { theme }'),
       store(`${listening}\nif (theme.value)\n  return { theme }\nreturn { theme: ref('') }`),
+      // An assignment that does not always run, or that keeps the listening ref, does not replace it.
+      store('let theme = useProfileSetting(\'theme\', \'\')\nif (preview)\n  theme = ref(\'\')\nreturn { theme }'),
+      store('let theme = useProfileSetting(\'theme\', \'\')\nif (preview)\n  theme = ref(\'\')\nelse\n  return { theme }\nreturn {}'),
+      store('let theme = ref(\'\')\ntheme = ref(\'dark\')\nif (stored)\n  theme = useProfileSetting(\'theme\', \'\')\nreturn { theme }'),
+      store('let theme = useProfileSetting(\'theme\', \'\')\ntheme ??= ref(\'\')\nreturn { theme }'),
+      store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = readonly(theme)\nreturn { theme }'),
+      store('let theme = ref(\'\')\ntheme = useProfileSetting(\'theme\', \'\')\nreturn { theme }'),
+      store('let theme = ref(\'\')\nfunction load() { theme = useProfileSetting(\'theme\', \'\') }\ntheme = ref(\'\')\nload()\nreturn { theme }'),
+      // An alias holds the ref that the variable had at that point, and a getter reads the variable later.
+      store('let theme = useProfileSetting(\'theme\', \'\')\nconst held = theme\ntheme = ref(\'\')\nreturn { held }'),
+      store('let theme = ref(\'\')\nconst shown = toRef(() => theme.value)\ntheme = useProfileSetting(\'theme\', \'\')\nreturn { shown }'),
+      store('let theme = ref(\'\')\nlet held\nfor (const key of keys) {\n  held = theme\n  theme = useProfileSetting(key, \'\')\n}\nreturn { held }'),
       // Pinia replicates each of these wrappers.
       store(`${listening}\nreturn { theme: readonly(theme) }`),
       store(`${listening}\nreturn { theme: toRef(() => theme.value) }`),
@@ -47,6 +59,7 @@ export const syncedPersistence = {
       store('useEventListener([\'focus\', \'storage\'], reload)\nreturn {}'),
       store('const target = globalThis\nuseEventListener(target, \'storage\', reload)\nreturn {}'),
       store('window.onstorage = reload\nreturn {}'),
+      store('window.onstorage = enabled ? reload : null\nreturn {}'),
     ],
     accepted: [
       // The store does not replicate its state.
@@ -62,6 +75,13 @@ export const syncedPersistence = {
       store(`${listening}\nconst shown = ref('')\nfunction read() { return { theme } }\nreturn { shown, read }`),
       store(`${listening}\nreturn { theme: computed(() => theme.value), initial: ref(theme.value), draft: refManualReset(theme), resetTheme: theme.reset }`),
       store(`${listening}\nreturn { ...{ theme }, theme: ref('') }`),
+      // An ordinary ref replaces the listening one before the store reads the variable.
+      store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(\'\')\nreturn { theme }'),
+      store('let theme = useProfileSetting(\'theme\', \'\')\ntheme = ref(theme.value)\nconst shown = theme\nif (preview)\n  return { shown: readonly(shown) }\nreturn { shown: toRef(() => theme.value) }'),
+      store('let theme = ref(\'\')\nconst held = theme\ntheme = useProfileSetting(\'theme\', \'\')\nreturn { held }'),
+      // Clearing the handler installs no listener.
+      store('window.onstorage = null\nreturn {}'),
+      store('const none = null\nfunction stop() {\n  window.onstorage = none\n  globalThis.onstorage = undefined\n}\nreturn { stop }'),
       // Unrelated calls.
       store('const theme = useProfileSetting(\'theme\')\nreturn { theme }').replace(', useProfileSetting }', ' }').replace('export', 'function useProfileSetting(key) { return key }\nexport'),
       store('document.addEventListener(\'visibilitychange\', reload)\nbus.addEventListener(\'storage\', reload)\nuseEventListener(bus, \'storage\', reload)\nreturn {}'),
