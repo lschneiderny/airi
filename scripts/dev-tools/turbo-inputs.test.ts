@@ -82,6 +82,9 @@ describe('uncoveredTestReads', () => {
     [`import { readFileSync as load } from 'node:fs'\nload('../stranger/data/a.json')`, 2],
     [`import data from '../../stranger/data/a.json'`, 1],
     [`const text = await import('../../stranger/data/a.json?raw')`, 1],
+    [`const file = '../../stranger/data/a.json?raw'\nconst text = await import(file)`, 2],
+    [`const up = '..'\nconst text = await import(\`\${up}/\${up}/stranger/data/a.json\`)`, 2],
+    [`const text = await import(new URL('../../stranger/data/a.json', import.meta.url).href)`, 1],
   ])('resolves the path in %j', (source, line) => {
     expect(problems(source)).toEqual([`${line} packages/stranger/data/a.json`])
   })

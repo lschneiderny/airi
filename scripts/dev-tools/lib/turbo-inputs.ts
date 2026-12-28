@@ -49,7 +49,7 @@ const root = '/checkout/repository'
 
 /** Whether a test can hold a read that the scan sees, so that TypeScript parses only those. */
 function mayReadOutside(test: string, directory: string, text: string): boolean {
-  return /['"](?:node:)?fs(?:\/promises)?['"]/.test(text)
+  return /['"](?:node:)?fs(?:\/promises)?['"]|\bimport\s*\(/.test(text)
     || [...text.matchAll(/['"`](\.{1,2}\/[^'"`]*)/g)].some(([, path]) => !posix.join(posix.dirname(test), path).startsWith(`${directory}/`))
 }
 
@@ -234,8 +234,12 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
       else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
         specifier = node.arguments[0]
 
-      if (specifier && ts.isStringLiteralLike(specifier) && specifier.text.startsWith('.')) {
-        add(node, 'module', specifier.text.replace(/\?.*$/, ''), posix.dirname(source.fileName))
+      if (specifier) {
+        // Vitest also loads an absolute path and a file URL, as an object or a string. Any other specifier names a package.
+        const value = String(pathValue(specifier, test, directory, checker) ?? '')
+        const path = value.startsWith('file:') ? urlPath(value) : value.replace(/\?.*$/, '')
+        if (path && /^[./]/.test(path))
+          add(node, 'module', path, posix.dirname(source.fileName))
       }
       else if (ts.isCallExpression(node) && node.arguments.length > 0) {
         const called = nodeExport(node.expression, checker)
