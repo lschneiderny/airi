@@ -46,7 +46,8 @@ export function gitCommonDir(root: string): string {
 
 export interface ChangedFile {
   path: string
-  deleted: boolean
+  /** A rename is one deleted and one added file. A mode or type change is `modified`. */
+  status: 'added' | 'modified' | 'deleted'
 }
 
 /** Files that differ between `base` and the working tree: committed, staged, unstaged, and untracked. */
@@ -56,7 +57,7 @@ export function changedFiles(root: string, base: string, tree = workingTreeHash(
   // and keeps the scope and cache key tied to the same content without changing the user's index.
   const diff = git(root, ['diff', '--name-status', '--no-renames', '-z', base, tree]).split('\0').filter(Boolean)
   for (let index = 0; index + 1 < diff.length; index += 2)
-    files.set(diff[index + 1], { path: diff[index + 1], deleted: diff[index] === 'D' })
+    files.set(diff[index + 1], { path: diff[index + 1], status: diff[index] === 'A' ? 'added' : diff[index] === 'D' ? 'deleted' : 'modified' })
   return [...files.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 

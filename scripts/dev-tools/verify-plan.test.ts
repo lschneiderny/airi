@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { fileGuards, followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
 
 const packages = ['packages/stage-ui', 'apps/stage-tamagotchi']
-const file = (path: string, deleted = false) => ({ path, deleted })
+const file = (path: string, deleted = false) => ({ path, status: deleted ? 'deleted' : 'modified' } as const)
 
 describe('planVerify', () => {
   it('typechecks affected packages when only package files changed', () => {

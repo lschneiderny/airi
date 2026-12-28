@@ -412,7 +412,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     out.say(`[${step}] ${changed.length} changed file(s)`)
     if (args.dryRun) {
       for (const file of changed)
-        out.say(`  ${file.deleted ? 'D' : 'M'} ${file.path}`)
+        out.say(`  ${file.status === 'deleted' ? 'D' : 'M'} ${file.path}`)
     }
     if (typeof commands === 'string') {
       finish({ step, status: 'skipped', detail: commands, durationMs: 0 }, history)
