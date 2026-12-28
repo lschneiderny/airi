@@ -296,11 +296,12 @@ const testDataFile = /\.(?:json5?|jsonc|ya?ml)$/
 /** Manifests and compiler configs that no test imports; a change to one alone would only start browsers to find nothing. */
 export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/
 /**
- * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
+ * Files that a test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
  * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
- * README whose support table both of those tests read, and the package tests and Turbo tasks that the Turbo input check
- * compares. `deletions` also runs the test when a guarded file is deleted.
+ * README whose support table both of those tests read, the package tests and Turbo tasks that the Turbo input check
+ * compares, and the launcher that the launcher check test builds. `deletions` also runs the test when a guarded file is
+ * deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
@@ -309,6 +310,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
+  { files: /^apps\/stage-tamagotchi\/src\/launcher\/index\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts' },
 ]
 
 /**

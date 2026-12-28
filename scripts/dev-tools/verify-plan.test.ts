@@ -123,6 +123,12 @@ describe('planVerify', () => {
     expect(planVerify([file('eslint.config.ts', true), file(boundaries, true)], packages).testFiles).toEqual([])
   })
 
+  it('runs the launcher check test in the app when the launcher that it builds changes', () => {
+    const plan = planVerify([file('apps/stage-tamagotchi/src/launcher/index.ts')], packages)
+    expect(plan.testFiles).toContain('apps/stage-tamagotchi/scripts/check-launcher.test.ts')
+    expect(plan.testPackagePaths).toEqual(['apps/stage-tamagotchi'])
+  })
+
   it('runs tests related to changed JSON and YAML data, but not to manifests', () => {
     const plan = planVerify([
       file('packages/stage-ui/src/fixtures/bands.json'),

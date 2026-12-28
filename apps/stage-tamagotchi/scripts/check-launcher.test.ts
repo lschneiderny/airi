@@ -1,0 +1,119 @@
+import type { AfterPackContext } from 'electron-builder'
+
+import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import ErgosphereMain from '@ergosphere-it/electron/vite/main'
+
+import { build } from 'vite'
+import { afterAll, describe, expect, it } from 'vitest'
+
+import electronBuilderConfig from '../electron-builder.config'
+
+import { updateSourceFromEnv } from '../src/shared/update-source'
+import { launcherProblems } from './check-launcher'
+
+const root = await mkdtemp(join(tmpdir(), 'airi-launcher-'))
+afterAll(() => rm(root, { recursive: true, force: true }))
+
+/** The DER form of a public key that nobody has a private key for: its 32 key bytes are a digest. */
+function syntheticDer(seed: string) {
+  return Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), createHash('sha256').update(seed).digest()])
+}
+
+function syntheticKey(seed: string) {
+  return `-----BEGIN PUBLIC KEY-----\n${syntheticDer(seed).toString('base64')}\n-----END PUBLIC KEY-----\n`
+}
+
+function keyIdOf(seed: string) {
+  return createHash('sha256').update(syntheticDer(seed)).digest('hex').slice(0, 16)
+}
+
+/** Builds the app's launcher with the production plugin, in a new project directory. */
+async function buildLauncher(name: string, env: Record<string, string>) {
+  const project = join(root, name)
+  await mkdir(project)
+  await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'launcher-check', type: 'module', version: '1.0.0', main: './out/launcher/index.mjs' }))
+  await writeFile(join(project, 'ergo.config.mjs'), `export default ${JSON.stringify({ channel: 'stable', nativeVersion: 1, ...updateSourceFromEnv(env) })}`)
+  await writeFile(join(project, 'main.mjs'), 'export {}')
+  await build({
+    root: project,
+    configFile: false,
+    logLevel: 'error',
+    plugins: [ErgosphereMain({ root: project, entry: 'main.mjs', launcher: resolve(import.meta.dirname, '../src/launcher/index.ts') })],
+    build: { ssr: true, minify: false, rolldownOptions: { external: ['electron', 'node-macos-disclaim', /^@ergosphere-it\//] } },
+  })
+  return project
+}
+
+/** Runs the hook that electron-builder calls before it packages `out/`. */
+function beforePack(projectDir: string) {
+  return electronBuilderConfig.beforePack({ electronPlatformName: 'test', packager: { projectDir } } as AfterPackContext)
+}
+
+describe('beforePack', () => {
+  it('packages a build without update settings and a build with its own feed and key', async () => {
+    await expect(beforePack(await buildLauncher('default', {}))).resolves.toBeUndefined()
+    await expect(beforePack(await buildLauncher('own', { AIRI_UPDATE_FEED_URL: 'https://updates.example.com', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('own') }))).resolves.toBeUndefined()
+  })
+
+  it.each<{ name: string, env: Record<string, string> }>([
+    { name: 'enabled', env: {} },
+    { name: 'disabled', env: { VITE_DISTRIBUTION: 'steam' } },
+  ])('refuses the upstream feed host while updates are $name', async ({ name, env }) => {
+    const project = await buildLauncher(`host-${name}`, { ...env, AIRI_UPDATE_FEED_URL: 'https://Release-Updates.airi.build./mirror', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('own') })
+
+    await expect(beforePack(project)).rejects.toThrow('the feed host is upstream\'s')
+  })
+
+  it('refuses a project without a launcher', async () => {
+    await expect(beforePack(root)).rejects.toThrow('cannot read')
+  })
+})
+
+describe('launcherProblems', async () => {
+  const project = await buildLauncher('subject', { AIRI_UPDATE_FEED_URL: 'https://updates.example.com', AIRI_UPDATE_PUBLIC_KEY: syntheticKey('subject') })
+  const code = await readFile(join(project, 'out/launcher/index.mjs'), 'utf8')
+  const denied = { feedHosts: [], keyIds: [keyIdOf('subject')] }
+
+  /** Changes the built launcher, and fails when the build no longer holds the text. */
+  function edit(from: string | RegExp, to: string) {
+    const edited = code.replace(from, () => to)
+    expect(edited).not.toBe(code)
+    return edited
+  }
+
+  it('refuses a denied key that declares its own ID', async () => {
+    expect(await launcherProblems(code, denied)).toEqual(['a trusted key declares the ID of an upstream key', 'a trusted key is an upstream key'])
+  })
+
+  it('refuses a denied key behind another ID, and a denied ID on another key', async () => {
+    expect(await launcherProblems(edit(keyIdOf('subject'), keyIdOf('other')), denied)).toEqual(['a trusted key is an upstream key', 'a trusted key does not match its ID'])
+    expect(await launcherProblems(edit(syntheticDer('subject').toString('base64'), syntheticDer('other').toString('base64')), denied))
+      .toEqual(['a trusted key declares the ID of an upstream key', 'a trusted key does not match its ID'])
+  })
+
+  it('refuses a denied key after an allowed one', async () => {
+    const allowed = { keyId: keyIdOf('other'), publicKey: syntheticDer('other').toString('base64') }
+    expect(await launcherProblems(edit('"trustedKeys": [', `"trustedKeys": [${JSON.stringify(allowed)}, `), denied)).toContain('a trusted key is an upstream key')
+  })
+
+  it.each([
+    { name: 'broken code', from: /^/, to: 'var = ;' },
+    { name: 'no launch', from: 'await startLauncher(', to: 'void (' },
+    { name: 'a second launch', from: /$/, to: '\nstartLauncher({})' },
+    { name: 'a feed that replaces the config', from: 'launcherUrl:', to: 'feedUrl: process.env.FEED, launcherUrl:' },
+    { name: 'a locator that replaces the feed', from: 'launcherUrl:', to: 'locate: globalThis.locate, launcherUrl:' },
+    { name: 'a second spread', from: 'launcherUrl:', to: '...globalThis.options, launcherUrl:' },
+    { name: 'a config that changes before the launch', from: 'await startLauncher(', to: 'config_default.feedUrl = process.env.FEED\nawait startLauncher(' },
+    { name: 'a config with a computed feed', from: '"https://updates.example.com"', to: 'process.env.FEED' },
+    { name: 'a feed that is not a URL', from: '"https://updates.example.com"', to: '"updates"' },
+    { name: 'no trusted key', from: /"trustedKeys": \[[^\]]*\]/, to: '"trustedKeys": []' },
+    { name: 'a key that is not Ed25519', from: syntheticDer('subject').toString('base64'), to: 'AAAA' },
+  ])('refuses a launcher with $name, and quotes none of it', async ({ from, to }) => {
+    expect(await launcherProblems(edit(from, to))).toEqual([expect.stringMatching(/^the update config is not (?:certain|readable)$/)])
+  })
+})
