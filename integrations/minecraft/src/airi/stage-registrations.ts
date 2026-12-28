@@ -29,10 +29,6 @@ export class StageRegistrations {
         if (count > (this.connections.get(id) ?? 0))
           this.waiting.add(id)
       }
-      for (const id of this.waiting) {
-        if (!listed.has(id))
-          this.waiting.delete(id)
-      }
       this.connections = listed
       this.handOver()
     })
@@ -46,19 +42,15 @@ export class StageRegistrations {
     })
     client.onEvent('extension:module:de-announced', ({ data }) => {
       const remaining = (this.connections.get(data.identity.id) ?? 0) - 1
-      if (remaining > 0) {
+      if (remaining > 0)
         this.connections.set(data.identity.id, remaining)
-        return
-      }
-      this.connections.delete(data.identity.id)
-      this.waiting.delete(data.identity.id)
+      else
+        this.connections.delete(data.identity.id)
     })
     client.onConnectionStateChange(({ previousStatus, status }) => {
       // A Stage drops the statuses of a module that disconnects, so every Stage needs the status again.
-      if (previousStatus === 'ready') {
+      if (previousStatus === 'ready')
         this.connections.clear()
-        this.waiting.clear()
-      }
       if (status === 'ready')
         this.handOver()
     })
@@ -75,10 +67,12 @@ export class StageRegistrations {
   }
 
   private handOver() {
-    if (!this.listener || !this.client.isReady || this.waiting.size === 0)
+    if (!this.listener || !this.client.isReady)
       return
-    const instanceIds = [...this.waiting]
+    // A Stage can leave while it waits.
+    const instanceIds = [...this.waiting].filter(id => this.connections.has(id))
     this.waiting.clear()
-    this.listener(instanceIds)
+    if (instanceIds.length > 0)
+      this.listener(instanceIds)
   }
 }
