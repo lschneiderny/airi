@@ -65,6 +65,7 @@ export const useMinecraftStore = defineStore('minecraft', () => {
 
   let disposeContextUpdate: (() => void) | null = null
   let disposeSparkCommand: (() => void) | null = null
+  let disposeDisconnect: (() => void) | null = null
   let registrations: ReturnType<typeof followModuleRegistrations> | null = null
   let runtimeTickTimer: ReturnType<typeof setInterval> | null = null
   let trafficSequence = 0
@@ -146,6 +147,7 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     disposeContextUpdate = serverChannelStore.onContextUpdate(handleRuntimeContextUpdate as any)
     disposeSparkCommand = serverChannelStore.onEvent('spark:command', handleSparkCommand as any)
     registrations = followModuleRegistrations(serverChannelStore, handleRegistration)
+    disposeDisconnect = serverChannelStore.onDisconnect(clearServices)
     runtimeTickTimer = setInterval(() => {
       now.value = Date.now()
     }, RUNTIME_CONTEXT_TICK_MS)
@@ -154,9 +156,11 @@ export const useMinecraftStore = defineStore('minecraft', () => {
   function dispose() {
     disposeContextUpdate?.()
     disposeSparkCommand?.()
+    disposeDisconnect?.()
     registrations?.stop()
     disposeContextUpdate = null
     disposeSparkCommand = null
+    disposeDisconnect = null
     registrations = null
 
     if (runtimeTickTimer) {
@@ -169,11 +173,16 @@ export const useMinecraftStore = defineStore('minecraft', () => {
     initialized.value = false
   }
 
+  /** Forgets every service. The next change of the registry reports them again. */
+  function clearServices() {
+    services.value.clear()
+    registrations?.forget()
+  }
+
   function clearRuntimeState() {
     latestRuntimeContextText.value = ''
     lastRuntimeContextAt.value = 0
-    services.value.clear()
-    registrations?.forget()
+    clearServices()
     trafficEntries.value = []
     trafficSequence = 0
   }

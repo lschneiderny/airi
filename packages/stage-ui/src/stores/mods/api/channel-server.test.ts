@@ -382,6 +382,41 @@ describe('channel-server store reconnect', () => {
     expect(store.connected).toBe(true)
   })
 
+  it.each(['reconnecting', 'closed', 'failed'])('empties the module registry when its connection is %s, and ignores a connection that was replaced', async (ended) => {
+    const store = useModsServerChannelStore()
+    const registered = () => [...store.getModuleRegistrations().values()].map(({ name }) => name)
+    const snapshot = (name: string) => ({ type: 'registry:modules:sync', data: { modules: [{ name, identity: { id: name, extension: { id: name } } }] } })
+    const onDisconnect = vi.fn(() => expect(registered()).toEqual([]))
+    const stop = store.onDisconnect(onDisconnect)
+    void store.initialize({ token: 'first' })
+    const old = serverSdkMocks.MockClient.instances.at(-1)!
+    old.options.onAnyMessage(snapshot('one'))
+    old.simulateReady()
+    // An error alone does not end the connection.
+    old.simulateError(new Error('invalid event'))
+    expect(registered()).toEqual(['one'])
+    expect(onDisconnect).not.toHaveBeenCalled()
+
+    old.simulateStateChange('ready', ended)
+    expect(registered()).toEqual([])
+    expect(onDisconnect).toHaveBeenCalledOnce()
+
+    void store.initialize({ token: 'second' })
+    const replacement = serverSdkMocks.MockClient.instances.at(-1)!
+    expect(replacement).not.toBe(old)
+    replacement.options.onAnyMessage(snapshot('two'))
+    onDisconnect.mockClear()
+    old.options.onAnyMessage(snapshot('one'))
+    old.simulateStateChange('ready', ended)
+    expect(registered()).toEqual(['two'])
+    expect(onDisconnect).not.toHaveBeenCalled()
+
+    stop()
+    store.dispose()
+    expect(registered()).toEqual([])
+    expect(onDisconnect).not.toHaveBeenCalled()
+  })
+
   it('keeps the initialize lock on recoverable onError so auto-reconnect does not spawn a second client', () => {
     const store = useModsServerChannelStore()
     const consoleDebugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})

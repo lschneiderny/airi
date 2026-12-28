@@ -64,6 +64,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
   const pendingSend = ref<Array<WebSocketEvent>>([])
   const pendingSendCount = computed(() => pendingSend.value.length)
   const readyCallbacks = new Set<() => void>()
+  const disconnectCallbacks = new Set<() => void>()
 
   const defaultWebSocketUrl = import.meta.env.VITE_AIRI_WS_URL || 'ws://localhost:6121/ws'
   const websocketUrl = useDeviceSetting('connection.websocket-url', defaultWebSocketUrl)
@@ -144,7 +145,8 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
         },
         possibleEvents,
         onAnyMessage: (event) => {
-          moduleRegistry.receive(event)
+          if (attempt === connectionAttempt)
+            moduleRegistry.receive(event)
           useWebSocketInspectorStore(pinia).add('incoming', event)
         },
         onAnySend: (event) => {
@@ -156,7 +158,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
 
           connected.value = false
           // Do not clear the listeners or the module registry here.
-          // onError may be recoverable while the SDK is reconnecting.
+          // The connection may still be open. `onStateChange` reports its end.
           if (import.meta.env.DEV) {
             console.info('WebSocket server connection error:', {
               message: errorMessageFrom(error) ?? 'Unknown websocket error',
@@ -180,6 +182,9 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
         onStateChange: ({ status }) => {
           if (attempt !== connectionAttempt)
             return
+
+          if (status === 'reconnecting' || status === 'closed' || status === 'failed')
+            endModuleRegistrations()
 
           if (status === 'failed') {
             // SDK entered terminal state (auth terminal / retries exhausted / autoReconnect disabled).
@@ -349,6 +354,23 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     }
   }
 
+  /**
+   * Runs `callback` when a connection ends: it drops, the SDK gives up, or the channel is disposed. The module registry
+   * is empty then, because it belongs to the connection. The next connection brings its own.
+   */
+  function onDisconnect(callback: () => void) {
+    disconnectCallbacks.add(callback)
+    return () => {
+      disconnectCallbacks.delete(callback)
+    }
+  }
+
+  function endModuleRegistrations() {
+    moduleRegistry.clear()
+    for (const callback of disconnectCallbacks)
+      callback()
+  }
+
   function sendContextUpdate(message: InputContextUpdate) {
     const id = nanoid()
     send({
@@ -365,12 +387,12 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     connected.value = false
     initializing.value = null
     clearListeners()
-    moduleRegistry.clear()
 
     if (client.value) {
       client.value.close()
       client.value = undefined
     }
+    endModuleRegistrations()
   }
 
   /** Forgets the server address and the token. A connection that is open or opening reconnects to the default address. */
@@ -405,6 +427,7 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
     onContextUpdate,
     onEvent,
     onReady,
+    onDisconnect,
     /** The registered modules and their health. `followModuleRegistrations` reports their changes. */
     getModuleRegistrations: () => moduleRegistry.current,
     getPendingSendSnapshot: () => [...pendingSend.value],
