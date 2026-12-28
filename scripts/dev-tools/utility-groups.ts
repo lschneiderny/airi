@@ -30,6 +30,8 @@ interface Attribute {
   readonly kind: 'element' | 'component' | 'unknown'
   /** What the file's script binds or registers a component tag to. `undefined` for an element or a global component. */
   readonly binding: string | undefined
+  /** Whether the component comes from an import, which the change can leave without its file. */
+  readonly imported: boolean
   readonly name: string
   readonly value: string
   /** The attribute as written, which is what UnoCSS scans. */
@@ -55,7 +57,7 @@ function staticAttributes(file: ChangedComponent, text: string): Attribute[] {
       if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
         continue
       const value = prop.value.content.trim().split(/\s+/).join(' ')
-      found.push({ file, text, line: prop.loc.start.line, tag, kind, binding: binding?.source, name: prop.name, value, source: prop.loc.source })
+      found.push({ file, text, line: prop.loc.start.line, tag, kind, binding: binding?.source, imported: binding?.imported ?? false, name: prop.name, value, source: prop.loc.source })
     }
     for (const child of node.children)
       visit(child)
@@ -146,8 +148,9 @@ export async function utilityGroupProblems(root: string, files: readonly Changed
   }
 
   const groups = fresh.filter(item => isGroup(item) === true)
-  // An old binding that no longer resolves, for example to a component that the change deletes, counts as a group.
-  const moved = old.filter(item => isGroup(item) ?? item.binding !== undefined)
+  // An old import that no longer resolves, for example of a component that the change deletes, counts as a group. Any
+  // other component that the types cannot read, such as an inline registration, could have taken the attribute as a prop.
+  const moved = old.filter(item => isGroup(item) ?? item.imported)
   // Files outside the fork's rules take their copies first, so the rest are the fork's own.
   const ordered = [...groups.filter(item => !item.file.inFork), ...groups.filter(item => item.file.inFork)]
   return without(ordered, moved).filter(item => item.file.inFork).map(({ file, line, tag, name, value }) => `${file.path}:${line} <${tag} ${name}="${value}"> adds a UnoCSS attribute group. Bind the classes as a grouped :class array.`)
