@@ -280,6 +280,8 @@ export class Brain {
   private debugService: DebugService
   private readonly repl = new JavaScriptPlanner()
   private paused = false
+  /** Set for good by `destroy`. A new connection gets a new brain. */
+  private destroyed = false
 
   // State
   private queue: QueuedEvent[] = []
@@ -422,6 +424,7 @@ export class Brain {
   }
 
   public destroy(): void {
+    this.destroyed = true
     this.deps.minecraftContextService.unbindBot()
     if (this.unsubscribeEventBus) {
       this.unsubscribeEventBus()
@@ -437,6 +440,8 @@ export class Brain {
     }
     this.cancelInFlightLlm('Brain destroyed')
     this.repl.destroy()
+    for (const { resolve } of this.queue.splice(0))
+      resolve()
     this.currentCancellationToken?.cancel()
     this.clearPendingControlActions('cancelled')
     this.activeControlAction = null
@@ -1569,6 +1574,10 @@ export class Brain {
   // --- Event Queue Logic ---
 
   private async enqueueEvent(bot: MineflayerWithAgents, event: BotEvent): Promise<void> {
+    // Work that ends during or after teardown still reports here. Its feedback must not start another turn.
+    if (this.destroyed)
+      return
+
     return new Promise((resolve, reject) => {
       this.queue.push({ event, resolve, reject })
       this.trimEventQueueOverflow()
@@ -1847,6 +1856,10 @@ export class Brain {
     let capturedReasoning: string | undefined
     let lastError: unknown
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // A teardown during the backoff ends the turn. Nothing can abort a request that starts after it.
+      if (this.destroyed)
+        return
+
       // Check pause at start of each retry attempt
       if (this.paused) {
         this.appendLlmLog({
