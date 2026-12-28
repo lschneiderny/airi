@@ -18,7 +18,10 @@ export function inFork(path: string, kept: readonly string[]): boolean {
   return /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/.test(path) || !kept.some(prefix => path === prefix || path.startsWith(`${prefix}/`))
 }
 
-/** The router skips `components/` folders. A component beside a page still counts as a page here. */
+/**
+ * The router configs of the desktop app and the stage-pages tests skip `components/` folders, and route a component beside
+ * a page. The desktop app also skips the stage-pages files it replaces, which are still pages in the other config.
+ */
 function isSettingsPage(path: string): boolean {
   return pageFolder.test(path) && !path.includes('/components/')
 }
@@ -80,8 +83,10 @@ function componentProblems(path: string, text: string): string[] {
     const routes = descriptor.customBlocks.filter(block => block.type === 'route')
     const route = routes[0]
     const doc = route?.lang === 'yaml' ? parseDocument(route.content) : undefined
-    if (routes.length !== 1 || !doc || doc.errors.length || doc.getIn(['meta', 'layout']) !== 'settings')
-      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings.`)
+    const layout = routes.length === 1 && doc && !doc.errors.length ? doc.getIn(['meta', 'layout']) : undefined
+    // The message names the layout, so an existing alternate layout excuses only itself.
+    if (layout !== 'settings')
+      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings (found: ${layout ?? 'none'}). If it is not a page, move it into a components/ folder, which the router skips.`)
   }
   return problems
 }
@@ -118,7 +123,7 @@ export function projectProblems(changes: readonly ChangedFile[], read: (path: st
       problems.push(`${path} needs a kebab-case filename.`)
     if (path.endsWith('.vue')) {
       const violations = componentProblems(path, read(path) ?? '')
-      // A few existing pages use a dedicated plain layout. Reject only regressions.
+      // A few existing pages use another layout. Reject only new problems.
       if (violations.length) {
         const existing = status === 'added' ? [] : componentProblems(path, original(path))
         problems.push(...violations.filter(message => !existing.includes(message)))

@@ -33,6 +33,23 @@ describe('branch policy', () => {
     expect(check('apps/stage-tamagotchi/src/renderer/pages/devtools/index.vue', template)).toHaveLength(1)
   })
 
+  it('rejects a page that leaves its alternate layout for anything but settings', () => {
+    const plain = route.replace('layout: settings', 'layout: plain')
+    expect(check(settings, template + plain.replace('plain', 'stage'), template + plain)).toHaveLength(1)
+    expect(check(settings, template, template + plain)).toHaveLength(1)
+    expect(check(settings, template + route, template + plain)).toEqual([])
+  })
+
+  it('counts a component beside a page as a route, as the router does, and names the folder that the router skips', () => {
+    const pages = 'apps/stage-tamagotchi/src/renderer/pages/settings/connection'
+    const card = `${pages}/server-channel-qr-card.vue`
+    const typed = `<script setup lang="ts">const size = 1</script>${template}`
+    expect(check(card, typed, template)).toEqual([])
+    expect(check(card, typed)).toEqual([expect.stringContaining('components/')])
+    expect(check(`${pages}/components/server-channel-qr-card.vue`, typed)).toEqual([])
+    expect(check(`${pages}/components/tabs/address.vue`, template)).toEqual([])
+  })
+
   it('accepts scriptless templates and typed setup scripts', () => {
     const path = 'packages/ui/src/sheet.vue'
     expect(check(path, template)).toEqual([])
