@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { nodeCommandChunkLimitsFor } from './lib/exec'
-import { readLastPass } from './verify-last-pass'
+import { readLastPass, writeLastPass } from './verify-last-pass'
 
 const exec = promisify(execFile)
 
@@ -265,6 +265,92 @@ describe('verify step execution', () => {
     })
     expect(existsSync(join(root, 'receipts.jsonl'))).toBe(false)
   }, 20_000)
+
+  describe('project policy', () => {
+    const branch = 'user/feat/demo'
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+
+    function write(path: string, text: string) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), text)
+    }
+
+    function commit(subject: string) {
+      git('add', '.')
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(root, '.git/hooks')}`, 'commit', '-m', subject)
+    }
+
+    function history(): { step: string, status: string }[] {
+      return JSON.parse(`[${readFileSync(join(root, '.git/airi-verify/runs.jsonl'), 'utf8').trim().split('\n').join(',')}]`)
+    }
+
+    beforeEach(() => {
+      // Every tool of the lint step passes, so only the policy can fail it.
+      write('node_modules/@moeru/eslint-config/src/moeru-lint.js', '')
+      write('node_modules/@x18n/cli/bin.mjs', '')
+      write('node_modules/tsx/package.json', '{"name":"tsx","type":"module","exports":"./index.js"}')
+      write('node_modules/tsx/index.js', '')
+      write('scripts/dev-tools/private-data.ts', '')
+      write('README.md', '| `packages/kept` | Kept | example |\n')
+      write('packages/ui/package.json', '{"name":"ui"}')
+      write('packages/ui/README.md', '# ui\n')
+      write('packages/ui/AGENTS.md', '# rules\n')
+      write('packages/ui/CLAUDE.md', '@AGENTS.md\n')
+      git('switch', '--quiet', 'main')
+      commit('chore: fixture')
+      git('switch', '--quiet', '--create', branch)
+    })
+
+    it('fails the lint step, records it, skips the later steps and prints the summary', async () => {
+      write('scripts/package.json', '{}')
+      const failure = await verifyFails([])
+      expect(failure.code).toBe(1)
+      expect(failure.stdout).toContain('Remove scripts/package.json.')
+      expect(failure.stdout).toMatch(/verify summary\n {2}lint {6}failed .*project policy: 1 problem\n {2}typecheck skipped not run: lint failed\n {2}test {6}skipped not run: lint failed\n/)
+      expect(history().map(({ step, status }) => [step, status])).toEqual([['lint', 'fail'], ['typecheck', 'skipped'], ['test', 'skipped']])
+      expect(readLastPass(join(root, '.git/airi-verify'), branch)).toBeNull()
+      expect(existsSync(join(root, 'receipts.jsonl'))).toBe(false)
+    }, 20_000)
+
+    it('passes a clean branch, and then rejects a companion and a README that a later change deletes', async () => {
+      write('packages/ui/src/card.ts', 'export const card = true\n')
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+
+      rmSync(join(root, 'packages/ui/CLAUDE.md'))
+      rmSync(join(root, 'packages/ui/README.md'))
+      const failure = await verifyFails(['--only', 'lint'])
+      expect(failure.stdout).toContain('[lint] scope: incremental')
+      expect(failure.stdout).toContain('packages/ui needs both AGENTS.md and a CLAUDE.md')
+      expect(failure.stdout).toContain('packages/ui needs a README.md.')
+    }, 20_000)
+
+    it('checks the whole branch when the last lint pass already holds the deletion', async () => {
+      rmSync(join(root, 'packages/ui/CLAUDE.md'))
+      commit('fix: drop the companion')
+      const entry = { tree: git('rev-parse', 'HEAD^{tree}'), head: git('rev-parse', 'HEAD'), recordedAt: '2026-01-01T00:00:00.000Z' }
+      writeLastPass(join(root, '.git/airi-verify'), branch, { mergeBase: git('rev-parse', 'main'), steps: { lint: entry }, testLabels: {} })
+      const failure = await verifyFails(['--only', 'lint'])
+      expect(failure.stdout).toContain('[lint] 0 changed file(s)')
+      expect(failure.stdout).toContain('packages/ui needs both AGENTS.md and a CLAUDE.md')
+    }, 20_000)
+
+    it('checks the branch name and commit subjects in the lint step only', async () => {
+      git('switch', '--quiet', '--create', 'demo')
+      write('notes.md', 'notes\n')
+      commit('wip')
+      const failure = await verifyFails(['--only', 'lint'])
+      expect(failure.stdout).toContain('Branch demo: use username/type/short-name')
+      expect(failure.stdout).toContain('Commit "wip": use a Conventional Commit subject')
+      await verify(['--only', 'test'])
+    }, 20_000)
+
+    it('exempts an upstream sync', async () => {
+      git('branch', '--force', syncBranch, 'main')
+      git('switch', '--quiet', syncBranch)
+      write('scripts/package.json', '{}')
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+    }, 20_000)
+  })
 
   it('compares with local main without origin/main, with origin/main once it exists, and says how far main is behind', async () => {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()

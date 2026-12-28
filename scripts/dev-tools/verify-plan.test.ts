@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { fileGuards, followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
+import { fileGuards, fixedWaitProblems, followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, protectedFileProblems, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
 
 const packages = ['packages/stage-ui', 'apps/stage-tamagotchi']
 const file = (path: string, deleted = false) => ({ path, status: deleted ? 'deleted' : 'modified' } as const)
@@ -175,6 +175,27 @@ describe('parseVerifyArgs', () => {
     expect(parseVerifyArgs(['--wait', '17-42', '--timeout', '30'])).toMatchObject({ ok: true, args: { wait: { id: '17-42', timeoutMs: 30_000 } } })
     expect(parseVerifyArgs(['--wait', '--gate']).ok).toBe(false)
     expect(parseVerifyArgs(['--wait', '--timeout', 'soon']).ok).toBe(false)
+  })
+})
+
+describe('branch lint', () => {
+  it('keeps baseline edits and deletions exclusive to upstream syncs', () => {
+    for (const deleted of [false, true]) {
+      const changed = [file('.x18n/check-baseline.json', deleted)]
+      expect(protectedFileProblems(changed, null)).toHaveLength(1)
+      expect(protectedFileProblems(changed, 'user/chore/upstream-sync')).toEqual([])
+    }
+  })
+
+  it('flags fixed browser waits without rejecting bounded event waits or task yields', () => {
+    const lines = [
+      '  await new Promise<void>(resolve => setTimeout(resolve, 50))',
+      'await page.waitForTimeout(100)',
+      'await new Promise(resolve => setTimeout(resolve, 0))',
+      'await Promise.race([done, delay(1000)])',
+      'await vi.waitFor(() => expect(state.ready).toBe(true))',
+    ].map((text, index) => ({ path: 'packages/stage-ui/src/example.browser.test.ts', line: index + 1, text }))
+    expect(fixedWaitProblems(lines)).toEqual([expect.stringContaining(':1:'), expect.stringContaining(':2:')])
   })
 })
 

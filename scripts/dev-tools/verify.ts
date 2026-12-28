@@ -1,11 +1,12 @@
 import type { GatedRun } from './lib/gated-tests'
+import type { ChangedFile } from './lib/git'
 import type { VerifyRun } from './verify-history'
 import type { GateNeed, GateQaOutcome, LastVerifyPass, VerifiedTree, VerifyArgs, VerifyStep } from './verify-plan'
 
 import process from 'node:process'
 
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { delimiter, join, relative } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
@@ -17,9 +18,11 @@ import { compileCacheEnv } from './lib/compile-cache'
 import { capture, chunkByLength, nodeCommandChunkLimitsFor, run, shimCommandChunkLimits } from './lib/exec'
 import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './lib/gated-tests'
 import { changedFiles, defaultBaseRef, git, gitCommonDir, localMainLag, repoRoot, workingTreeHash } from './lib/git'
+import { addedLines } from './private-data-plan'
+import { addedSourceProblems, historyProblems, inFork, projectProblems, upstreamPaths } from './project-policy'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats, verifyHistoryDir } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
-import { advanceLastPass, advanceTestLabel, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, passedTestLabels, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, toolingFile, typecheckFilters, verifyUsage } from './verify-plan'
+import { advanceLastPass, advanceTestLabel, defaultWaitSeconds, fixedWaitProblems, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, passedTestLabels, planVerify, protectedFileProblems, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, toolingFile, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
 
 interface Command {
@@ -309,6 +312,37 @@ async function main(): Promise<number> {
   return code
 }
 
+/** The files that `addedSourceProblems` and `fixedWaitProblems` read. */
+const policySources = ['AGENTS.md', '*/AGENTS.md', 'package.json', '*/package.json', '*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.jsx', '*.mjs', '*.cjs', '*.vue', '*.css', '*.scss']
+
+/**
+ * Project policy over the whole branch, `base` to `tree`, whatever the lint step's own scope is: an incremental run must
+ * still see a companion file that an earlier commit deleted.
+ */
+function policyProblems(root: string, { base, tree, head, branch, changes }: { base: string, tree: string, head: string, branch: string | null, changes: readonly ChangedFile[] }): string[] {
+  if (isUpstreamSyncBranch(branch))
+    return []
+  const tracked = new Set(git(root, ['ls-tree', '-r', '-z', '--name-only', tree]).split('\0'))
+  const read = (path: string) => {
+    if (!tracked.has(path))
+      return undefined
+    const file = join(root, path)
+    return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, 'utf8') : undefined
+  }
+  const kept = upstreamPaths(read('README.md') ?? '')
+  const subjects = git(root, ['log', '--first-parent', '--no-merges', '--format=%s', `${base}..${head}`]).split('\n').filter(Boolean)
+  // Renames are found, so moving a file does not count its old lines as additions.
+  const diff = git(root, ['-c', 'core.quotePath=false', 'diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', base, tree, '--', ...policySources])
+  const additions = addedLines(diff).filter(line => inFork(line.path, kept))
+  return [
+    ...protectedFileProblems(changes, branch),
+    ...projectProblems(changes.filter(file => inFork(file.path, kept)), read, path => git(root, ['show', `${base}:${path}`])),
+    ...historyProblems(branch, subjects),
+    ...addedSourceProblems(additions, read),
+    ...fixedWaitProblems(additions),
+  ]
+}
+
 async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, historyDir: string, out: Reporter): Promise<number> {
   const baseRef = args.base ?? defaultBaseRef(root)
   let base: string
@@ -413,6 +447,25 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     if (args.dryRun) {
       for (const file of changed)
         out.say(`  ${file.status === 'deleted' ? 'D' : 'M'} ${file.path}`)
+    }
+    if (step === 'lint' && !args.dryRun) {
+      const started = Date.now()
+      let problems: string[]
+      try {
+        problems = policyProblems(root, { base, tree, head, branch, changes: branchChanges })
+      }
+      catch (error) {
+        finish({ step, status: 'failed', detail: 'project policy could not run', durationMs: Date.now() - started }, history)
+        throw error
+      }
+      if (problems.length) {
+        out.say(`\n[lint] project policy, over the whole branch:`)
+        for (const problem of problems)
+          out.say(`  ${problem}`)
+        finish({ step, status: 'failed', detail: `project policy: ${problems.length} problem${problems.length === 1 ? '' : 's'}`, durationMs: Date.now() - started }, history)
+        lintFailed = true
+        continue
+      }
     }
     if (typeof commands === 'string') {
       finish({ step, status: 'skipped', detail: commands, durationMs: 0 }, history)

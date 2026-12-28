@@ -1,5 +1,6 @@
 import type { GatedRun } from './lib/gated-tests'
 import type { ChangedFile } from './lib/git'
+import type { ScannedLine } from './private-data-plan'
 import type { VerifyStatsOptions } from './verify-history'
 
 import { renderLoopPaths, testFile } from '../../packages/qa-tools/src/track/paths'
@@ -101,6 +102,23 @@ export function passedTestLabels(labels: readonly string[], context: VerifyConte
       passed.add(label)
   }
   return passed
+}
+
+/** The x18n baseline belongs to upstream. A local edit can silently hide newly missing translations. */
+export function protectedFileProblems(changes: readonly ChangedFile[], branch: string | null): string[] {
+  if (isUpstreamSyncBranch(branch))
+    return []
+  return changes.filter(file => file.path === '.x18n/check-baseline.json')
+    .map(file => `${file.path} changes only during an upstream sync. Fix the reported translation key.`)
+}
+
+export const browserTest = /^(?:apps|packages)\/.+\.browser\.(?:test|spec)\.ts$/
+
+/** Target the common one-line sleep. A zero-delay task yield or a timeout racing a signal is separate. */
+export function fixedWaitProblems(lines: readonly ScannedLine[]): string[] {
+  const sleep = /^\s*await\s+(?:(?:\w+\.)?(?:sleep|delay|waitForTimeout)\(\s*[1-9]|new Promise(?:<void>)?\(\s*\(?(\w+)\)?\s*=>\s*(?:window\.)?setTimeout\(\s*\1\s*,\s*[1-9])/
+  return lines.filter(line => browserTest.test(line.path) && sleep.test(line.text))
+    .map(line => `${line.path}:${line.line}: wait for the observable state or use a controlled clock.`)
 }
 
 const upstreamSyncBranch = /^[^/]+\/chore\/upstream-sync$/
@@ -284,7 +302,7 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 export const fileGuards: readonly { files: RegExp, test: string }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
-  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts' },
+  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts' },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
 
