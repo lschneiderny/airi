@@ -223,8 +223,18 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     return offscreen
   }
 
-  /** Follows a name to its value: the path that names it, and the last expression that the file tells. */
-  function trace(start: Node): { path: string | undefined, value: Node } {
+  /** Whether the function that reads a field writes this value to it later, so the field still held another one. */
+  function isReadBefore(node: MemberExpression, value: Node): boolean {
+    const [start] = sourceCode.getRange(value)
+    const reader = sourceCode.getAncestors(node).findLast(ancestor => isFunction(ancestor) || ancestor.type === 'Program')
+    return sourceCode.getRange(node)[1] <= start && reader !== undefined && start < sourceCode.getRange(reader)[1]
+  }
+
+  /**
+   * Follows a name to its value: the path that names it, and the last expression that the file tells. `earlier` is the
+   * field on the way that the code reads before it gets that value.
+   */
+  function trace(start: Node): { path: string | undefined, value: Node, earlier?: string } {
     const node = unwrap(start)
     if (node.type === 'LogicalExpression') {
       const left = trace(node.left)
@@ -242,7 +252,8 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     following.add(path)
     const target = trace(value)
     following.delete(path)
-    return { path: target.path ?? path, value: target.value }
+    const earlier = node.type === 'MemberExpression' && isReadBefore(node, value) ? path : target.earlier
+    return { path: target.path ?? path, value: target.value, earlier }
   }
 
   for (const node of nodes) {
@@ -278,14 +289,16 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
     key: string
     /** The expression that made the canvas, or the last one that the file tells. */
     value: Node
+    /** The field that held another canvas when the code read it, as `trace` tells. */
+    earlier?: string
   }
 
   /** `x.canvas` is the canvas of the context `x`. */
   function canvasOf(node: Node): Canvas | undefined {
-    const { path, value } = trace(node)
+    const { path, value, earlier } = trace(node)
     if (value.type === 'MemberExpression' && keyOf(value) === 'canvas')
       return contextOf(value.object)
-    return path === undefined ? undefined : { key: path, value }
+    return path === undefined ? undefined : { key: path, value, earlier }
   }
 
   /** One value of a context that the file sets more than once, if every value belongs to the same canvas. */
@@ -302,7 +315,7 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
         .map(option => ({ option, canvas: contextOf(option) }))
         .filter(({ canvas }) => canvas?.key !== `${path}.canvas`)
       const [first] = contexts
-      if (first?.canvas && !names.isReassigned(first.canvas.value) && contexts.every(({ canvas }) => canvas?.key === first.canvas?.key))
+      if (first?.canvas && !names.isReassigned(first.canvas.value) && contexts.every(({ canvas }) => canvas?.key === first.canvas?.key && canvas?.earlier === first.canvas?.earlier))
         sharedContexts.set(path, first.option)
     }
     return sharedContexts.get(path)
