@@ -110,7 +110,7 @@ The web app left code behind in shared packages: the web stage branches and the 
 
 ## Getting started
 
-The fork's [GitHub releases](https://github.com/lschneiderny/airi/releases) carry Linux and macOS installers, built by hand with `pnpm release`. An installed build does not update itself; install a newer release by hand. To run it from source, you need [Git](https://git-scm.com/downloads) and [mise](https://mise.jdx.dev/installing-mise.html), which installs the Node.js and pnpm versions pinned in [`.tool-versions`](./.tool-versions).
+The fork's [GitHub releases](https://github.com/lschneiderny/airi/releases) carry Linux and macOS installers, built by hand with `pnpm release`. An installed release does not update itself; install a newer release by hand. To keep your own Linux build current from your own feed, see [`pnpm publish-update`](scripts/dev-tools/README.md#pnpm-publish-update). To run it from source, you need [Git](https://git-scm.com/downloads) and [mise](https://mise.jdx.dev/installing-mise.html), which installs the Node.js and pnpm versions pinned in [`.tool-versions`](./.tool-versions).
 
 ```shell
 git clone https://github.com/lschneiderny/airi.git

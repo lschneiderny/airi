@@ -10,6 +10,7 @@ Root commands for working on this repository with many worktrees and parallel ag
 | `pnpm qa:display up \| down \| status \| env \| run \| shot` | Runs a headless, GPU-accelerated KWin session on Linux, so agents can run the Electron app and live QA without touching the user's desktop. |
 | `pnpm qa:kwin-probe [--seconds N] [--cursor] [--bus <address>]` | Loads the AIRI KWin bridge into a QA session's KWin, prints its messages as JSON lines, then unloads it and confirms KWin no longer has the scripts. |
 | `pnpm release <year>.<month>.<n> [--dry-run]` | Builds this machine's desktop installers for a fork release and uploads them to a draft GitHub release. See [`pnpm release`](#pnpm-release). |
+| `pnpm publish-update --store <directory> [--dry-run]` | Builds `main` as an update bundle, signs it, and writes it to the release store that a private update feed serves. See [`pnpm publish-update`](#pnpm-publish-update). |
 | `pnpm qa:test:model` | Runs the test files gated on `AIRI_QA_*` variables, such as the MMD runner, Live2D rig, and mocap reference tests, with `.env.qa` loaded. `pnpm verify` skips these files and names this command. |
 | `pnpm check:bundle` | Builds the Electron app and fails if the main window loads three, three-mmd, three-vrm, Tres, or the motion library at startup, if the build holds a motion data file, or if any renderer chunk contains the dev-only motion QA bridge. |
 | `pnpm test:run` | Runs the `test:run` script of every workspace package through Turbo, one package at a time, each with its node and browser projects. Turbo first builds the packages a test depends on, and it skips a package whose inputs match a cached pass. A failed package does not stop the others. Extra arguments go to Turbo, for example `pnpm test:run --force` to ignore the cache. See [`pnpm test:run`](#pnpm-testrun). |
@@ -264,6 +265,27 @@ Then publish with `gh release edit v<version> --repo lschneiderny/airi --draft=f
 On Linux, the packaging step sets `TMPDIR` to `node_modules/.cache/release-tmp` in the checkout and empties it before and after. The rpm step stages the unpacked app twice there, about 4 GB, which a RAM-backed `/tmp` with a user quota cannot always hold: on 2026-11-15 it failed with `Disk quota exceeded - copy_file_range` after an interrupted run left its copies in `/tmp`.
 
 On Fedora, electron-builder's bundled `fpm` needs `libcrypt.so.1` to build the deb. Install `libxcrypt-compat` once if the deb step fails with `ruby: error while loading shared libraries: libcrypt.so.1`.
+
+## `pnpm publish-update`
+
+`pnpm publish-update --store <directory>` keeps installed Linux builds current from a feed that you host. It writes the `nightly` channel of an ergosphere-it release store. Serve that directory over HTTPS; the command does not upload it.
+
+Set these variables. The feed address stays out of the repository:
+
+- `AIRI_UPDATE_FEED_URL` and `AIRI_UPDATE_PUBLIC_KEY`: the feed and the key that the installed build was built with.
+- `ERGOSPHERE_IT_SIGNING_KEY`: the private key of that public key. The smoke and the build start without it.
+
+`HEAD` must match `origin/main`, and a detached checkout is fine. The command then does one of these:
+
+| State of the store | Result |
+| --- | --- |
+| The channel does not serve this commit | Builds the workspace packages, runs the clean-start smoke, the app build and the [bundle check](#pnpm-checkbundle), then publishes the bundle. |
+| The channel serves this commit | Signs the channel file again. Installed apps refuse a channel file 14 days after it was signed. |
+| This commit was withdrawn with `ergosphere-it withdraw` | Nothing. The next commit on `main` is published. |
+
+A bundle cannot replace Electron or the packages in `dependencies` of the app. The command fails when their locked versions differ from `installerModules` in `apps/stage-tamagotchi/native-version.ts`. Raise `nativeVersion` and update that record in one change, then install a new installer by hand. Two kinds of change are not detected, and also reach an app only with a new installer: the Godot sidecar, and workspace packages in `dependencies`.
+
+`--dry-run` prints the decision and needs no signing key.
 
 ## `pnpm wt`
 
