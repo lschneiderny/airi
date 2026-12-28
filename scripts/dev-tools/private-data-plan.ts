@@ -107,24 +107,31 @@ export function findPrivateData(lines: readonly ScannedLine[], identity: LocalId
   return findings
 }
 
-/** The lines a `git diff --unified=0 --no-color --src-prefix=a/ --dst-prefix=b/` adds, with their new line numbers. */
+/** The lines a `git diff --no-color --src-prefix=a/ --dst-prefix=b/` adds, with their new line numbers. */
 export function addedLines(diff: string): ScannedLine[] {
   const lines: ScannedLine[] = []
   let path: string | null = null
   let next = 0
+  let remaining = 0
   for (const text of diff.split('\n')) {
-    if (text.startsWith('+++ ')) {
-      path = text === '+++ /dev/null' ? null : text.slice('+++ b/'.length)
+    // Only additions and context consume the destination range. An addition may itself look like a +++ header.
+    if (remaining > 0) {
+      if (text.startsWith('+') && path !== null)
+        lines.push({ path, line: next, text: text.slice(1) })
+      if (text.startsWith('+') || text.startsWith(' ')) {
+        next++
+        remaining--
+      }
       continue
     }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text)
+    if (text.startsWith('+++ ')) {
+      path = text === '+++ /dev/null' ? null : text.slice('+++ b/'.length).replace(/\t$/, '')
+      continue
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(text)
     if (hunk) {
       next = Number(hunk[1])
-      continue
-    }
-    if (path !== null && text.startsWith('+')) {
-      lines.push({ path, line: next, text: text.slice(1) })
-      next++
+      remaining = Number(hunk[2] ?? 1)
     }
   }
   return lines
