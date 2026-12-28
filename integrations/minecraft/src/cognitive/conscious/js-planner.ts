@@ -790,15 +790,18 @@ export class JavaScriptPlanner {
       throw error
     }
     finally {
-      this.persistedMem = cloneStructured(state.mem)
-      this.persistedLastRun = {
-        actions: cloneStructured(run.executed),
-        logs: cloneStructured(state.logs),
-        returnRaw: typeof result === 'undefined' ? undefined : cloneStructured(result),
+      // A run that `destroy` cancels leaves the history of the run before it.
+      if (!this.lifetime.signal.aborted) {
+        this.persistedMem = cloneStructured(state.mem)
+        this.persistedLastRun = {
+          actions: cloneStructured(run.executed),
+          logs: cloneStructured(state.logs),
+          returnRaw: typeof result === 'undefined' ? undefined : cloneStructured(result),
+        }
+        this.persistedLastAction = run.executed.at(-1)
+          ? cloneStructured(run.executed.at(-1) as ActionRuntimeResult)
+          : null
       }
-      this.persistedLastAction = run.executed.at(-1)
-        ? cloneStructured(run.executed.at(-1) as ActionRuntimeResult)
-        : null
       run.ended = true
     }
   }
@@ -1448,8 +1451,8 @@ delete globalThis.__plannerLog
       runtimeResult = { action, ok: false, error: errorMessageFrom(error) ?? 'Unknown action error' }
     }
 
-    // An action that misses its deadline belongs to no run, also while its script goes on.
-    if (!run.ended && !deadline.aborted)
+    // An action that misses its deadline belongs to no run, also while its script goes on. Nor does one that `destroy` cut off.
+    if (!run.ended && !deadline.aborted && !this.lifetime.signal.aborted)
       run.executed.push(runtimeResult)
     return runtimeResult
   }

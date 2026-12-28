@@ -194,6 +194,26 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(isGone(workers()[0])).toBe(true)
   }, 15_000)
 
+  it.each(['succeeds', 'fails'])('keeps the history of the last script when a held action %s while the worker ends', async (outcome) => {
+    const trial = await createTrial()
+    const history = () => trial.brain.getReplState().variables.filter(({ name }) => ['prevRun', 'lastAction', 'mem'].includes(name))
+    await bounded(trial.brain.executeDebugRepl(`mem.place = 'home'; await chat({ message: 'earlier' })`))
+    const earlier = history()
+    const script = trial.brain.executeDebugRepl(`mem.place = 'away'; await equip({ item_name: 'stick' })`)
+    await trial.held.started(1)
+
+    await tearDown(trial)
+    expect(workers()[1]?.killed).toBe(true)
+    if (outcome === 'succeeds')
+      trial.held.runs[0]?.succeed('late result')
+    else
+      trial.held.runs[0]?.fail(new Error('late failure'))
+    await bounded(script)
+
+    expect(earlier).toMatchObject([{ preview: expect.stringContaining(`tool: 'chat'`) }, { preview: `{ place: 'home' }` }, { preview: expect.stringContaining('actions: [') }])
+    expect(history()).toEqual(earlier)
+  }, 15_000)
+
   it('refuses new work', async () => {
     const trial = await createTrial()
     await tearDown(trial)
