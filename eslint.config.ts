@@ -14,7 +14,7 @@ import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '20' },
+  meta: { name: 'airi', version: '21' },
   rules: {
     'canvas-frame': canvasFrame,
     'no-dynamic-i18n-key': noDynamicI18nKey,
@@ -583,7 +583,7 @@ export default defineConfig({
 }, {
   // A wait between clearing a visible canvas and drawing it shows an empty frame.
   name: 'airi/canvas-frame',
-  files: ['{apps,packages,plugins}/*/src/**/*.{ts,vue}'],
+  files: ['{apps,packages,plugins}/*/src/**/*.{ts,vue}', 'plugins/airi-plugin-web-extension/entrypoints/**/*.{ts,vue}'],
   ignores: ['**/*.{test,spec,story}.{ts,vue}', ...keptFromUpstream],
   plugins: { airi: airiPlugin },
   rules: {
