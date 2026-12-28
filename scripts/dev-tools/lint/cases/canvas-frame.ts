@@ -19,6 +19,11 @@ function reread(before: string, body: string) {
   return `export async function draw(canvas: HTMLCanvasElement) {\n${before}\n${body}\n${decode}\npen.drawImage(image, 0, 0)\n}`
 }
 
+/** A gap on a new canvas inside a fragment, with the code that runs before and after the gap. */
+function fragment(before: string, after = '', create = 'document.createDocumentFragment()') {
+  return `export async function draw() {\nconst fragment = ${create}\n${made}\nfragment.append(tile)\n${before}\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n${after}\n}`
+}
+
 /** The same gap on the 2D context or canvas that `params` declares. */
 function drawTyped(params: string, body = '') {
   return `export async function draw(${params}) {\n${body}\n${clear}\n${decode}\n${show}\n}`
@@ -64,6 +69,10 @@ export const canvasFrame = {
       `let pen: CanvasRenderingContext2D | null\nexport async function draw() {\npen = pen!.canvas.getContext('2d')\npen!.reset()\n${decode}\npen!.drawImage(image, 0, 0)\n}`,
       // The new canvas is on the page before the clear.
       `export async function draw() {\n${made}\ndocument.body.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\n}`,
+      // Its fragment is on the page before the clear, on every path or on one, directly or inside another fragment.
+      fragment('document.body.append(fragment)'),
+      fragment('if (ready)\n  document.body.append(fragment)'),
+      fragment('const outer = document.createDocumentFragment()\nouter.append(fragment)\ndocument.body.append(outer)'),
       // A helper that draws after the wait comes too late.
       draw(`${clear}\n${decode}\npaint(ctx)\n${show}`),
       // A buffer type that also allows a visible canvas, and a buffer that a visible canvas can replace.
@@ -107,6 +116,10 @@ export const canvasFrame = {
       // Canvases that nobody sees yet.
       `export async function draw() {\n${made}\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\ndocument.body.append(tile)\n}`,
       `export async function draw() {\nconst figure = document.createElement('figure')\n${made}\nfigure.append(tile)\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nreturn figure\n}`,
+      fragment('', 'document.body.append(fragment)'),
+      fragment('', 'document.body.append(fragment)', 'new DocumentFragment()'),
+      // The fragment is empty when it reaches the page, because the canvas moved to another one.
+      fragment('const later = document.createDocumentFragment()\nlater.append(tile)\ndocument.body.append(fragment)', 'document.body.append(later)'),
       `const ctx = new OffscreenCanvas(8, 8).getContext('2d')!\nexport async function draw() {\n${clear}\n${decode}\n${show}\n}`,
       `${made}\nexport async function draw(ctx: CanvasRenderingContext2D) {\ntile.width = 8\n${decode}\ntile.getContext('2d')!.drawImage(image, 0, 0)\nctx.drawImage(tile, 0, 0)\n}`,
       // Buffers that a parameter declares, also through an alias, a field, and the canvas of a context.
