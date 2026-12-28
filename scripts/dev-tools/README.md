@@ -144,7 +144,7 @@ Exit codes: 0 every step passed, 1 a step failed, or a waited run failed or died
 
 ## `pnpm private-data`
 
-The fork is public, so the root `AGENTS.md` forbids private data in commits. This check enforces the part a pattern can find. It reads the local identity at run time, so the repository never names it: the login name and the first label of the host name as whole words, and the Git author email. It also flags home folders other than the reserved `/home/user`, and paths under `/mnt`, `/media`, and `/Volumes`. Only added lines count, so existing text fails only when a change adds it again.
+The fork is public, so the root `AGENTS.md` forbids private data in commits. This check enforces the part a pattern can find. It reads the local identity at run time, so the repository never names it: the login name and the first label of the host name as whole words, and the Git author email. It also flags Unix and Windows home folders other than that of the reserved `user` account, and paths under `/mnt`, `/media`, and `/Volumes`. Only added lines count, so existing text fails only when a change adds it again.
 
 - The `pre-commit` hook runs `--staged`. During a merge it checks only the identity, because upstream's additions name upstream contributors' own, already public paths.
 - The `commit-msg` hook runs `--message`, skipping the `#` lines Git strips.
