@@ -303,7 +303,7 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
-  { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
+  { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|utility-groups|private-data(?:-plan)?|lib\/(?:git|vue-attributes))\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]

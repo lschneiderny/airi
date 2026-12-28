@@ -321,7 +321,7 @@ const policySources = ['AGENTS.md', '*/AGENTS.md', 'package.json', '*/package.js
  * Project policy over the whole branch, `base` to `tree`, whatever the lint step's own scope is: an incremental run must
  * still see a companion file that an earlier commit deleted.
  */
-function policyProblems(root: string, { base, tree, head, branch, changes }: { base: string, tree: string, head: string, branch: string | null, changes: readonly ChangedFile[] }): string[] {
+async function policyProblems(root: string, { base, tree, head, branch, changes }: { base: string, tree: string, head: string, branch: string | null, changes: readonly ChangedFile[] }): Promise<string[]> {
   if (isUpstreamSyncBranch(branch))
     return []
   const tracked = new Set(git(root, ['ls-tree', '-r', '-z', '--name-only', tree]).split('\0'))
@@ -336,12 +336,21 @@ function policyProblems(root: string, { base, tree, head, branch, changes }: { b
   // Renames are found, so moving a file does not count its old lines as additions.
   const diff = git(root, ['-c', 'core.quotePath=false', 'diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', base, tree, '--', ...policySources])
   const additions = addedLines(diff).filter(line => inFork(line.path, kept))
+  const components = changes.filter(file => file.path.endsWith('.vue')).map(({ path, status }) => ({
+    path,
+    before: status === 'added' ? undefined : git(root, ['show', `${base}:${path}`]),
+    after: status === 'deleted' ? undefined : read(path),
+    inFork: inFork(path, kept),
+  }))
+  // Loaded on demand: the UnoCSS config and TypeScript are slow to start, and most changes touch no component.
+  const groupProblems = components.length ? await (await import('./utility-groups')).utilityGroupProblems(root, components) : []
   return [
     ...protectedFileProblems(changes, branch),
     ...projectProblems(changes.filter(file => inFork(file.path, kept)), path => tracked.has(path), read, path => git(root, ['show', `${base}:${path}`])),
     ...historyProblems(branch, subjects),
     ...addedSourceProblems(additions, read),
     ...fixedWaitProblems(additions),
+    ...groupProblems,
   ]
 }
 
@@ -454,7 +463,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       const started = Date.now()
       let problems: string[]
       try {
-        problems = policyProblems(root, { base, tree, head, branch, changes: branchChanges })
+        problems = await policyProblems(root, { base, tree, head, branch, changes: branchChanges })
       }
       catch (error) {
         finish({ step, status: 'failed', detail: 'project policy could not run', durationMs: Date.now() - started }, history)
