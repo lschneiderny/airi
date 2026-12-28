@@ -134,35 +134,59 @@ describe('setupApp websocket liveness', () => {
   })
 
   it('broadcasts extension module unhealthy events from better-ws liveness checks', () => {
-    const runtime = setupApp({ heartbeat: { readTimeout: 20_000 } })
-    const handler = wsHandler()
-    const observer = createPeer('observer')
-    const modulePeer = createPeer('module-peer')
+    let silentFor: number | undefined
+    const runtime = setupApp({
+      auth: { token: 'fixture' },
+      heartbeat: { readTimeout: 22_000 },
+      routing: {
+        middleware: [({ peers }) => {
+          silentFor = peers.get('module-peer')?.missedHeartbeats
+        }],
+      },
+    })
+    try {
+      const handler = wsHandler()
+      const observer = createPeer('observer')
+      const modulePeer = createPeer('module-peer')
+      const guest = createPeer('guest')
+      const routeRequest = () => sendEvent(handler, observer.peer, { type: 'asset:get:request', data: { ref: 'airi-asset:abc' } } as WebSocketEvent)
 
-    handler.open?.(observer.peer)
-    handler.open?.(modulePeer.peer)
-    sendEvent(handler, modulePeer.peer, createExtensionModuleAnnounceEvent())
-    observer.sent.length = 0
+      for (const { peer } of [observer, modulePeer, guest])
+        handler.open?.(peer)
+      for (const { peer } of [observer, modulePeer])
+        sendEvent(handler, peer, { type: 'module:authenticate', data: { token: 'fixture' } } as WebSocketEvent)
+      sendEvent(handler, modulePeer.peer, createExtensionModuleAnnounceEvent())
+      observer.sent.length = 0
 
-    vi.advanceTimersByTime(25_000)
+      // Checks run every 5 s, so the first check past the 22 s timeout is at 25 s.
+      vi.advanceTimersByTime(24_999)
+      routeRequest()
+      expect(silentFor).toBe(0)
+      expect(observer.sent).toEqual([])
 
-    expect(decodeEvents(observer.sent)).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: 'registry:modules:health:unhealthy',
-        data: {
-          name: 'memory',
-          identity: {
-            id: 'memory-module-1',
-            extension: {
-              id: 'extension-1',
+      vi.advanceTimersByTime(1)
+      routeRequest()
+      expect(silentFor).toBe(25_000)
+      expect(decodeEvents(observer.sent)).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          type: 'registry:modules:health:unhealthy',
+          data: {
+            name: 'memory',
+            identity: {
+              id: 'memory-module-1',
+              extension: {
+                id: 'extension-1',
+              },
             },
+            reason: 'heartbeat late',
           },
-          reason: 'heartbeat late',
-        },
-      }),
-    ]))
-
-    runtime.dispose()
+        }),
+      ]))
+      expect(guest.sent).toEqual([])
+    }
+    finally {
+      runtime.dispose()
+    }
   })
 
   it('de-announces expired extension modules when better-ws removes stale peers', () => {
@@ -237,6 +261,41 @@ describe('setupApp websocket liveness', () => {
 describe('setupApp event forwarding', () => {
   beforeEach(() => {
     h3Mocks.handlers.clear()
+  })
+
+  it.each([false, true])('excludes unauthenticated recipients with devtools bypass set to %s', (bypass) => {
+    // Without the bypass, the decision targets the guest by id. With it, the runtime broadcasts.
+    const middleware = vi.fn(() => ({ type: 'targets' as const, targetIds: new Set(['observer', 'guest']) }))
+    const runtime = setupApp({ auth: { token: 'fixture' }, routing: { middleware: [middleware] } })
+    const handler = wsHandler()
+    const sender = createPeer('sender')
+    const observer = createPeer('observer')
+    const guest = createPeer('guest')
+    try {
+      for (const { peer } of [sender, observer, guest])
+        handler.open?.(peer)
+      for (const { peer } of [sender, observer])
+        sendEvent(handler, peer, { type: 'module:authenticate', data: { token: 'fixture' } } as WebSocketEvent)
+
+      const announcement = createExtensionModuleAnnounceEvent()
+      if (announcement.type === 'extension:module:announce')
+        announcement.data.identity.extension.labels = { devtools: 'true' }
+      sendEvent(handler, sender.peer, announcement)
+      middleware.mockClear()
+      observer.sent.length = 0
+      sendEvent(handler, sender.peer, {
+        type: 'asset:get:request',
+        data: { ref: 'airi-asset:abc' },
+        route: { bypass },
+      } as WebSocketEvent)
+
+      expect(middleware).toHaveBeenCalledTimes(bypass ? 0 : 1)
+      expect(decodeEvents(observer.sent)).toMatchObject([{ type: 'asset:get:request' }])
+      expect(guest.sent).toEqual([])
+    }
+    finally {
+      runtime.dispose()
+    }
   })
 
   it('stamps the sending connection on a forwarded event and replaces a claimed sender', () => {
