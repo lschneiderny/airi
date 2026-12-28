@@ -15,7 +15,7 @@ meta:
 </route>
 ```
 
-Before adding a settings or devtools page, read the settings page rule under CONVENTIONS in the [root `AGENTS.md`](../../AGENTS.md#conventions).
+Every new settings or devtools page needs this block with `layout: settings`, which gives it the settings header and scroll area. A few existing pages keep `plain`, such as the card editor. The router makes a page of every `.vue` file in the pages folders except those in a `components/` folder, so put a component that only one page uses in a `components/` folder beside that page.
 
 Import other code through a subpath in the `exports` of `package.json`. The root entry exports nothing and logs a warning.
 
