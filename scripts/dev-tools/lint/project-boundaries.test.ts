@@ -23,6 +23,8 @@ interface Boundary {
 }
 
 const app = 'apps/stage-tamagotchi/src'
+const mmd = 'packages/stage-ui-mmd/src/composables/mmd'
+const dynamicLayers = 'const layers = (await import(\'@proj-airi/motion-driver-humanoid/performance\')).createPerformanceLayers(options)'
 const vue = (code: string) => `<script setup lang="ts">\n${code}\n</script>\n`
 const writeFeatures = (list: string) => `app.commandLine.appendSwitch('enable-features', ${list})`
 const joined = writeFeatures('enabledFeatures.join(\',\')')
@@ -89,18 +91,25 @@ const boundaries: Record<string, Boundary> = {
   },
   'performer layers loaded at run time': {
     path: 'packages/stage-ui-mmd/src/scene.ts',
-    rule: 'no-restricted-syntax',
-    rejected: [
-      'const { createPerformanceLayers: create } = await import(\'@proj-airi/motion-driver-humanoid/performance\')',
-      'const layers = (await import(\'@proj-airi/motion-driver-humanoid/performance\')).createPerformanceLayers(options)',
-    ],
+    rule: 'no-restricted-properties',
+    rejected: ['const { createPerformanceLayers: create } = await import(\'@proj-airi/motion-driver-humanoid/performance\')', dynamicLayers],
     accepted: ['const { BODY_TICK } = await import(\'@proj-airi/motion-driver-humanoid/performance\')'],
   },
+  'performer layers in the frame pipeline, which writes morphs': {
+    path: `${mmd}/frame-pipeline.ts`,
+    rule: 'no-restricted-properties',
+    rejected: [dynamicLayers],
+    accepted: ['mesh.morphTargetInfluences[0] = 1'],
+  },
   'performer layers inside MMDBody': {
-    path: 'packages/stage-ui-mmd/src/composables/mmd/body/index.ts',
+    path: `${mmd}/body/index.ts`,
     rule: 'ts/no-restricted-imports',
     rejected: ['import type { X } from \'@proj-airi/stage-ui-live2d\''],
-    accepted: ['import { createPerformanceLayers } from \'@proj-airi/motion-driver-humanoid/performance\''],
+    accepted: [
+      'import { createPerformanceLayers } from \'@proj-airi/motion-driver-humanoid/performance\'',
+      'import * as performance from \'@proj-airi/motion-driver-humanoid/performance\'\nperformance.createPerformanceLayers(options)',
+      dynamicLayers,
+    ],
   },
   'mmd takes no Live2D code': {
     path: 'packages/stage-ui-mmd/src/scene.ts',
@@ -342,6 +351,9 @@ describe('restrictions that a narrower block must keep', () => {
     ['packages/motion-driver-humanoid/src/x.ts', ['read(global)', 'setTimeout(run, 10)'], 'no-restricted-globals'],
     ['packages/stage-ui-live2d/src/composables/live2d/natural-motion/a.ts', ['read(localStorage)', 'read(self)'], 'no-restricted-globals'],
     ['packages/stage-ui-mmd/src/scene.ts', [constEnum, storage], 'no-restricted-syntax'],
+    ['packages/stage-ui-mmd/src/scene.ts', [prototype], 'no-restricted-properties'],
+    [`${mmd}/frame-pipeline.ts`, [constEnum, storage], 'no-restricted-syntax'],
+    [`${mmd}/body/index.ts`, [constEnum, storage, 'mesh.morphTargetInfluences[0] = 1'], 'no-restricted-syntax'],
     ['packages/stage-ui-spine/src/stores/spine.ts', [constEnum, storage], 'no-restricted-syntax'],
     ['packages/stage-ui-three/src/components/Model/VRMModel.vue', [vue(storage)], 'no-restricted-syntax'],
     ['packages/stage-shared/src/expression-performance/index.ts', [constEnum, storage], 'no-restricted-syntax'],

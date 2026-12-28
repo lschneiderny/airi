@@ -535,10 +535,6 @@ export default defineConfig({
     }, {
       selector: 'MemberExpression[object.property.name="physics"][property.name="bodies"], MemberExpression[object.name="physics"][property.name="bodies"]',
       message: 'Read pose data from the frame pipeline. Ammo bodies are private to the physics service.',
-    }, {
-      // The import rule below sees static imports. These are the two ways to take the factory from an `import()`.
-      selector: 'MemberExpression[property.name="createPerformanceLayers"], ObjectPattern > Property[key.name="createPerformanceLayers"]',
-      message: performanceLayersMessage,
     }, ...mmdRestrictedPatterns.map(restrictDynamicImport)],
   },
 }, {
@@ -554,6 +550,8 @@ export default defineConfig({
         message: performanceLayersMessage,
       }],
     }],
+    // The import rule sees static imports. This one sees the factory taken from an `import()`.
+    'no-restricted-properties': ['error', ...presetRestrictedProperties, { property: 'createPerformanceLayers', message: performanceLayersMessage }],
   },
 }, {
   name: 'airi/transient-model-state',
