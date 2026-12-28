@@ -301,8 +301,9 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
  * README whose support table both of those tests and the Turbo input check read, the package tests and Turbo tasks that
  * the Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
- * configs that decide what it holds, and the packaging config that checks it. `deletions` also runs the test when a
- * guarded file is deleted.
+ * configs that decide what it holds, and the packaging config that checks it. Two more are not read from disk by a
+ * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, and the Minecraft
+ * sandbox worker, which is started by its path. `deletions` also runs the test when a guarded file is deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
@@ -312,6 +313,8 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
   { files: /^apps\/stage-tamagotchi\/(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:build|check)-launcher|src\/(?:launcher\/index|shared\/update-source))\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
+  { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts' },
+  { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts' },
 ]
 
 /**

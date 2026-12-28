@@ -154,6 +154,14 @@ describe('planVerify', () => {
     }
   })
 
+  it.each([
+    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
+    ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts'],
+    ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts'],
+  ])('runs the test of %s, which Vitest does not link to it', (path, test) => {
+    expect(planVerify([file(path)], packages).testFiles).toContain(test)
+  })
+
   it('runs tests related to changed JSON and YAML data, but not to manifests', () => {
     const plan = planVerify([
       file('packages/stage-ui/src/fixtures/bands.json'),
