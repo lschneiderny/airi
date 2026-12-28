@@ -123,11 +123,18 @@ describe('planVerify', () => {
     expect(planVerify([file('eslint.config.ts', true), file(boundaries, true)], packages).testFiles).toEqual([])
   })
 
-  it('runs the launcher check test in the app when the launcher that it builds changes or is deleted', () => {
-    const check = 'apps/stage-tamagotchi/scripts/check-launcher.test.ts'
+  it.each([
+    'electron-builder.config.ts',
+    'electron.vite.config.ts',
+    'ergo.config.ts',
+    'scripts/build-launcher.ts',
+    'scripts/check-launcher.ts',
+    'src/launcher/index.ts',
+    'src/shared/update-source.ts',
+  ])('runs the launcher check test in the app when %s, which decides what the launcher holds or whether it ships, changes or is deleted', (path) => {
     for (const deleted of [false, true]) {
-      const plan = planVerify([file('apps/stage-tamagotchi/src/launcher/index.ts', deleted)], packages)
-      expect(plan.testFiles).toContain(check)
+      const plan = planVerify([file(`apps/stage-tamagotchi/${path}`, deleted)], packages)
+      expect(plan.testFiles).toContain('apps/stage-tamagotchi/scripts/check-launcher.test.ts')
       expect(plan.testPackagePaths).toEqual(['apps/stage-tamagotchi'])
     }
   })
