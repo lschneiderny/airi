@@ -33,7 +33,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
-import { displayMatching, onCompositorWindowRect, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, windowOriginTrusted } from '../../services/electron/coordinates'
+import { displayMatching, onCompositorWindowRect, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
@@ -742,6 +742,7 @@ export function setupFloatingChatWindow(params: {
       },
       ...transparentWindowConfig(),
     })
+    setSizeBeforePlacement(target)
 
     // The saved position may be on a display that is gone or smaller now.
     if (windowOriginTrusted() && params.getPlacement() !== 'attached' && saved.x != null && saved.y != null) {
