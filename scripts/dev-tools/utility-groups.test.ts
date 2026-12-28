@@ -100,4 +100,19 @@ describe('utilityGroupProblems', () => {
       { path: 'new.vue', after: other, inFork: true },
     ])).toHaveLength(1)
   }, 60_000)
+
+  it('checks unchanged markup again only when its script binds the tag to another component', async () => {
+    const view = (imports: string, template: string) => `<script setup lang="ts">\n${imports}\n</script>\n<template>${template}</template>\n`
+    const label = `import { Label as Badge } from './components'`
+    const panel = `import { Panel as Badge } from './components'`
+    const badge = (text: string) => `<Badge text="${text}" />`
+    const problems = await utilityGroupProblems(root, [
+      { path: 'prop-to-group.vue', before: view(label, badge('sm')), after: view(panel, badge('sm')), inFork: true },
+      { path: 'group-to-group.vue', before: view(panel, badge('xl')), after: view(`import Badge from './panel.vue'`, badge('xl')), inFork: true },
+      { path: 'group-to-prop.vue', before: view(panel, badge('xs')), after: view(label, badge('xs')), inFork: true },
+      { path: 'group-to-unknown.vue', before: view(panel, badge('lg')), after: view(`import Badge from './missing.vue'`, badge('lg')), inFork: true },
+      { path: 'same-binding.vue', before: view(panel, badge('base')), after: view(`import { Label, Panel as Badge } from './components'`, `${badge('base')}<Label />`), inFork: true },
+    ])
+    expect(problems).toEqual([expect.stringContaining('prop-to-group.vue:4 <Badge text="sm">')])
+  }, 60_000)
 })
