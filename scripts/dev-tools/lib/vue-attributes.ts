@@ -159,7 +159,7 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
       `import type {} from 'vue-router'`,
       `import type {} from 'vue-i18n'`,
       `import type { GlobalComponents as ProbeGlobals } from 'vue'`,
-      `type ProbeProps<T> = T extends new (...args: any[]) => { $props: infer P } ? P : T extends (props: infer P, ...args: any[]) => any ? P : unknown`,
+      `type ProbeProps<T> = T extends new (...args: never[]) => { $props: infer P } ? P : T extends (props: infer P, ...args: never[]) => unknown ? P : unknown`,
       ...tags.flatMap((tag, index) => [
         ...tagNames(tag).map((name, form) => /^[A-Z_$][\w$]*$/i.test(name) ? `type ProbeLocal${index}_${form} = ProbeProps<typeof ${name}>` : ''),
         `type ProbeGlobal${index} = ProbeProps<ProbeGlobals[${JSON.stringify(capitalize(camelize(tag)))}]>`,
