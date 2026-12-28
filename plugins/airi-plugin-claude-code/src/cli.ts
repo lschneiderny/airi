@@ -1,7 +1,5 @@
 import type { Buffer } from 'node:buffer'
 
-import type { HookInput } from '@anthropic-ai/claude-code'
-
 import { argv, exit, stdin } from 'node:process'
 
 import { Format, LogLevel, LogLevelString, useLogg } from '@guiiai/logg'
@@ -68,9 +66,16 @@ cli
       throw new Error('`send` received empty stdin input, Claude Code hooks events are expected to be piped to this command.')
     }
 
-    const hookEvent = JSON.parse(stdinInput) as HookInput
+    const hookEvent: unknown = JSON.parse(stdinInput)
+    if (typeof hookEvent !== 'object' || hookEvent === null || !('hook_event_name' in hookEvent) || typeof hookEvent.hook_event_name !== 'string') {
+      throw new Error('`send` expects a Claude Code hook event with a string `hook_event_name`.')
+    }
 
     if (hookEvent.hook_event_name === 'UserPromptSubmit') {
+      if (!('prompt' in hookEvent) || typeof hookEvent.prompt !== 'string') {
+        throw new Error('`send` expects a UserPromptSubmit event with a string `prompt`.')
+      }
+
       const channelServer = new Client({ name: 'proj-airi:plugin-claude-code', autoConnect: false })
       await channelServer.connect()
 
