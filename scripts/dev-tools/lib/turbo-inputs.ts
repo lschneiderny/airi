@@ -22,10 +22,11 @@ export interface UncoveredRead {
 }
 
 /**
- * The files `pnpm verify` runs the check for (`fileGuards` in `verify-plan.ts`): the tests it reads, and the task
- * and workspace definitions that decide what Turbo hashes for them.
+ * The files `pnpm verify` runs the check for (`fileGuards` in `verify-plan.ts`): the tests it reads, the task and
+ * workspace definitions that decide what Turbo hashes for them, and the root README's support table and its parser, which
+ * decide which tests the fork owns.
  */
-export const turboInputsGuarded = /^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:turbo|package)\.json$|^pnpm-workspace\.yaml$/
+export const turboInputsGuarded = /^(?:README\.md|scripts\/dev-tools\/project-policy\.ts)$|^(?!scripts\/).*\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:turbo|package)\.json$|^pnpm-workspace\.yaml$/
 
 /** `fs` functions that read their first argument, without the `Sync` suffix. */
 const readers = new Set(['access', 'copyFile', 'cp', 'createReadStream', 'exists', 'lstat', 'open', 'opendir', 'readFile', 'readdir', 'stat'])
@@ -265,17 +266,18 @@ function externalReads(packages: ReadonlyMap<string, string>, read: (path: strin
  * itself or of a task it depends on, directly or not: a changed dependency hash changes the task's hash. A declared
  * dependency whose task does not hash the file is not enough.
  *
- * `files` are the repository paths that Git does not ignore, and `read` returns the text of one.
+ * `files` are the repository paths that Git does not ignore, and `read` returns the text of one. Only the tests that
+ * `checked` accepts can report a read. `tasks` and `files` stay complete, because such a test may depend on any package.
  *
  * It sees relative imports and `fs` calls in the test file whose path that file alone decides. It does not see a read
  * inside a helper or another module, a path from a loop, parameter, or imported constant, `import.meta.glob`, a URL
  * that a browser test fetches, or an ignored file, which Turbo does not hash unless `turbo.json` names it.
  */
-export function uncoveredTestReads(tasks: readonly TurboTask[], files: readonly string[], read: (path: string) => string): UncoveredRead[] {
+export function uncoveredTestReads(tasks: readonly TurboTask[], files: readonly string[], read: (path: string) => string, checked: (test: string) => boolean): UncoveredRead[] {
   const byId = new Map(tasks.map(task => [task.taskId, task]))
   const testTasks = tasks.filter(task => task.task === 'test:run')
   const owners = new Map<string, TurboTask>()
-  for (const file of files.filter(path => testFile.test(path))) {
+  for (const file of files.filter(path => testFile.test(path) && checked(path))) {
     // Packages nest, so the deepest directory owns the file. A test outside every package has no cached result.
     const owner = testTasks.filter(task => file.startsWith(`${task.directory}/`)).sort((a, b) => b.directory.length - a.directory.length)[0]
     if (owner)

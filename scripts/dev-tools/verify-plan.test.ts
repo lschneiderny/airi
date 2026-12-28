@@ -70,8 +70,8 @@ describe('planVerify', () => {
     expect(planVerify([cli, file('scripts/dev-tools/verify.test.ts', true)], packages).testFiles).toEqual([])
   })
 
-  it('runs the verify and boundary tests, which read the support table, when the root README or its parser changes or is deleted', () => {
-    const readers = ['scripts/dev-tools/verify.test.ts', 'scripts/dev-tools/lint/project-boundaries.test.ts']
+  it('runs the verify, boundary and Turbo input tests, which read the support table, when the root README or its parser changes or is deleted', () => {
+    const readers = ['scripts/dev-tools/verify.test.ts', 'scripts/dev-tools/lint/project-boundaries.test.ts', 'scripts/dev-tools/turbo-inputs.test.ts']
     for (const path of ['README.md', 'scripts/dev-tools/project-policy.ts']) {
       expect(planVerify([file(path)], packages).testFiles).toEqual(expect.arrayContaining(readers))
       expect(planVerify([file(path, true)], packages).testFiles).toEqual(readers)
