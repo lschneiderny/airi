@@ -138,8 +138,8 @@ describe('branch policy', () => {
     expect(check('package.json', JSON.stringify({ scripts: { [name]: script } }))).toEqual([])
   })
 
-  it('excludes upstream paths on directory boundaries, but never instruction files, which the fork owns', () => {
-    const kept = upstreamPaths('| `packages/a`, `packages/b` | Kept | example |\n| `evals/*` | Kept | suites |\n| `packages/c` | Supported | example |')
+  it.each(['| Kept |', '|  Kept  |', '|Kept|'])('excludes upstream paths marked %s on directory boundaries, but never instruction files, which the fork owns', (status) => {
+    const kept = upstreamPaths(`| \`packages/a\`, \`packages/b\` ${status} example |\n| \`evals/*\` ${status} suites |\n| \`packages/c\` | Supported | Kept |`)
     expect(inFork('evals/demo/package.json', kept)).toBe(false)
     expect(inFork('packages/c/src/new.ts', kept)).toBe(true)
     expect(inFork('packages/b/CLAUDE.md', kept)).toBe(true)

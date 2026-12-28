@@ -15,7 +15,7 @@ const generated = /\/(?:generated|vendor|addons|__fixtures__)\/|\.(?:gen|d)\.ts$
 
 /** The paths the README's support table keeps from upstream. A row such as `evals/*` names the directory. */
 export function upstreamPaths(readme: string): string[] {
-  return readme.split('\n').filter(row => row.includes('| Kept |')).flatMap(row => [...row.split('|')[1].matchAll(/`([^`]+)`/g)].map(match => match[1].replace(/\/\*$/, '')))
+  return readme.split('\n').map(row => row.split('|')).filter(cells => cells[2]?.trim() === 'Kept').flatMap(cells => [...cells[1].matchAll(/`([^`]+)`/g)].map(match => match[1].replace(/\/\*$/, '')))
 }
 
 /** Whether the fork's rules cover `path`. The fork owns every instruction file, also under a path kept from upstream. */

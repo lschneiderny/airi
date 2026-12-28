@@ -297,13 +297,13 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 /**
  * Files that a root test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
- * the verify test starts as processes, and the ESLint config that ESLint itself loads for the project boundary test.
- * `deletions` also runs the test when a guarded file is deleted.
+ * the verify test starts as processes, the root README whose support table it reads, and the ESLint config that ESLint
+ * itself loads for the project boundary test. `deletions` also runs the test when a guarded file is deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
-  { files: /^scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
+  { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|private-data(?:-plan)?|lib\/git)\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: /^(?:eslint\.config|scripts\/dev-tools\/lint\/[^/.]+)\.ts$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
