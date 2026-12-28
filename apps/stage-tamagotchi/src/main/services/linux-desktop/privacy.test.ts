@@ -206,10 +206,11 @@ describe('linux desktop privacy', () => {
     }
   }
 
-  async function sway(): Promise<Compositor> {
+  /** `malformedTitle` is the title of an unreadable tree that Sway answers from the start. */
+  async function sway(malformedTitle?: string): Promise<Compositor> {
     const rect = { x: 0, y: 0, width: 800, height: 600 }
     const tree = (pid: unknown, title: string) => ({ id: 1, type: 'root', rect, nodes: [{ id: 9, type: 'con', pid, name: title, app_id: 'org.example.editor', rect, focused: true }] })
-    const reply = { tree: tree(process.pid, 'AIRI'), outputs: [{ name: 'HEADLESS-1', active: true, rect, scale: 1 }] }
+    const reply = { tree: malformedTitle === undefined ? tree(process.pid, 'AIRI') : tree('not a pid', malformedTitle), outputs: [{ name: 'HEADLESS-1', active: true, rect, scale: 1 }] }
     const path = join(root, 'run', 'sway.sock')
     await sockets.sway(path, reply)
     const send = (next: typeof reply.tree) => {
@@ -221,7 +222,12 @@ describe('linux desktop privacy', () => {
     return {
       env: { SWAYSOCK: path },
       focus: ({ pid, title }) => send(tree(pid, title)),
-      sendMalformed: title => send(tree('not a pid', title)),
+      // Sway answers after the event, and an unreadable tree ends the backend.
+      async sendMalformed(title) {
+        const failed = state('failed')
+        await send(tree('not a pid', title))
+        await failed
+      },
       exit: () => sockets.disconnect(),
     }
   }
@@ -254,7 +260,7 @@ describe('linux desktop privacy', () => {
 
   it.each([
     ['kwin', kwin],
-    ['sway', sway],
+    ['sway', () => sway()],
     ['hyprland', hyprland],
   ])('gives a %s title to an authorized read and to no log or file, through a malformed reading, a failure and a stop', async (backend, start) => {
     const compositor = await start()
@@ -281,9 +287,7 @@ describe('linux desktop privacy', () => {
   })
 
   it('logs a failed start with its error and without the title that broke it', async () => {
-    const compositor = await sway()
-    await compositor.sendMalformed(`${TITLE} malformed`)
-    await connect(compositor)
+    await connect(await sway(`${TITLE} malformed`))
     await bridge.start()
 
     expect(await sessionLog()).toContain('linux-desktop: startup failed')
