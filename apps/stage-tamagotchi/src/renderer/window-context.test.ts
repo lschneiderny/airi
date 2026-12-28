@@ -43,6 +43,7 @@ describe('resolveRendererWindowContext', () => {
     expect(resolveRendererWindowContext('?synced-leader=true').stageRuntime).toBe('full')
     expect(resolveRendererWindowContext('?synced-leader=false').stageRuntime).toBe('full')
     expect(resolveRendererWindowContext('?synced-leader=false&stage-runtime=minimal').stageRuntime).toBe('minimal')
+    expect(() => resolveRendererWindowContext('?synced-leader=true&stage-runtime=minimal')).toThrow('minimal renderer')
   })
 
   it('enables the motion QA bridge only for the explicit query', () => {
