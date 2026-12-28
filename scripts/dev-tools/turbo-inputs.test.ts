@@ -4,10 +4,12 @@ import process from 'node:process'
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 
+import { runnerClosure } from '../../packages/qa-tools/src/t2-3d/affected'
+import { testFile } from '../../packages/qa-tools/src/track/paths'
 import { capture } from './lib/exec'
 import { uncoveredTestReads } from './lib/turbo-inputs'
 import { inFork, upstreamPaths } from './project-policy'
@@ -177,9 +179,12 @@ describe('the repository', () => {
   const owned = (test: string) => inFork(test, upstreamPaths(read('README.md')))
   const transcripts = 'packages/lab-tools/model-eval/sets/legacy-2026-10-27-mac-m2/transcripts.jsonl'
 
-  it('gives Turbo every file outside its package that a package test is seen to read', () => {
-    const tasks = resolvedTasks()
+  let tasks: TurboTask[]
+  beforeAll(() => {
+    tasks = resolvedTasks()
+  }, 60_000)
 
+  it('gives Turbo every file outside its package that a package test is seen to read', () => {
     // Add a file named here to the test:run inputs of its test's package in turbo.json.
     expect(uncoveredTestReads(tasks, files, read, owned).map(({ test, line, path }) => `${test}:${line} reads ${path}`)).toEqual([])
 
@@ -188,4 +193,14 @@ describe('the repository', () => {
     const undeclared = tasks.map(task => ({ ...task, inputs: Object.fromEntries(Object.entries(task.inputs).filter(([path]) => !path.endsWith(transcripts.replace('packages/', '')))) }))
     expect(uncoveredTestReads(undeclared, [reader, transcripts], read, owned).map(({ path }) => path)).toEqual([transcripts])
   }, 60_000)
+
+  it('gives Turbo exactly the root developer tools that the qa-tools tests load, directly or through another module', () => {
+    const task = tasks.find(({ taskId }) => taskId === '@proj-airi/qa-tools#test:run')!
+    const hashed = Object.keys(task.inputs).map(path => posix.join(task.directory, path)).filter(path => path.startsWith('scripts/dev-tools/'))
+    const source = { paths: new Set(files), read: (paths: readonly string[]) => new Map(paths.map(path => [path, read(path)])) }
+    const loaded = runnerClosure(source, files.filter(path => path.startsWith(`${task.directory}/`) && testFile.test(path))).files
+
+    // Add or remove a file named here in the test:run inputs of qa-tools in turbo.json. Every test task hashes the setup file.
+    expect(hashed.sort()).toEqual([...loaded, 'scripts/dev-tools/vitest-isolate-host-session.ts'].filter(path => path.startsWith('scripts/dev-tools/')).sort())
+  })
 })
