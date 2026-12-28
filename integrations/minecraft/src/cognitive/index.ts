@@ -1,3 +1,4 @@
+import type { ClientCommand } from '../debug'
 import type { MineflayerPlugin } from '../libs/mineflayer'
 import type { CognitiveEngineOptions, MineflayerWithAgents } from './types'
 
@@ -11,6 +12,8 @@ export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlug
   let container: ReturnType<typeof createAgentContainer>
   let spawnHandler: (() => void) | null = null
   let mcpReplServer: McpReplServer | null = null
+  /** Aborts with the connection. The debug service outlives it. */
+  let debugCommands: AbortController | null = null
   let started = false
 
   return {
@@ -38,15 +41,20 @@ export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlug
         mcpReplServer.start()
       }
 
-      debugService.onCommand('request_repl_state', () => {
+      debugCommands = new AbortController()
+      const { signal } = debugCommands
+      const onDebugCommand = (type: ClientCommand['type'], handler: (command: ClientCommand) => void) =>
+        signal.addEventListener('abort', debugService.onCommand(type, handler), { once: true })
+
+      onDebugCommand('request_repl_state', () => {
         debugService.emit('debug:repl_state', brain.getReplState())
       })
 
-      debugService.onCommand('request_conversation', () => {
+      onDebugCommand('request_conversation', () => {
         brain.broadcastConversationState()
       })
 
-      debugService.onCommand('execute_repl', async (command) => {
+      onDebugCommand('execute_repl', async (command) => {
         if (command.type !== 'execute_repl')
           return
 
@@ -65,6 +73,10 @@ export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlug
         }
 
         const result = await brain.executeDebugRepl(code)
+        // The connection that ran the script is gone. The client talks to the next one.
+        if (signal.aborted)
+          return
+
         debugService.emit('debug:repl_result', result)
       })
 
@@ -150,6 +162,9 @@ export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlug
     },
 
     async beforeCleanup(bot) {
+      debugCommands?.abort()
+      debugCommands = null
+
       if (mcpReplServer) {
         mcpReplServer.stop()
         mcpReplServer = null
