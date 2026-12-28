@@ -91,9 +91,13 @@ describe('speechInput writes', () => {
   it.each<[string, Partial<TranscriptSegment>]>([
     ['text', { text: 'airy' }],
     ['tokens', { tokens: [{ text: 'ai', start: 0, end: 2 }, { text: 'r', start: 2, end: 3 }] }],
+    ['token range', { tokens: [{ text: 'ai', start: 0, end: 2 }] }],
     ['finality', { final: true }],
     ['revision to a lower one', { revision: 0 }],
   ])('changes nothing for a segment that changes its %s without a newer revision', (_, change) => {
+    // The same change is valid at a newer segment revision, so only the old revision can refuse it.
+    expect(() => openInput().input.accept({ type: 'update', revision: 4, segments: [{ ...words, ...change, revision: 2 }] })).not.toThrow()
+
     const { input, trace } = openInput()
     const before = visible(input)
 
@@ -110,6 +114,16 @@ describe('speechInput writes', () => {
     expect(input.patch('user', { edits: [{ ...rename.edits[0], segmentId: 'gone' }], evidenceIds: [] }, true)).toEqual({ status: 'rejected', reason: 'stale' })
     expect(input.patch('user', rename, true)).toEqual({ status: 'rejected', reason: 'conflict' })
     expect(input.patch('plugin', rename)).toEqual({ status: 'rejected', reason: 'denied' })
+
+    expect(visible(input)).toEqual(before)
+    expect(trace).toEqual([])
+  })
+
+  it('changes nothing for speaker evidence with a negative duration', () => {
+    const { input, trace } = openInput()
+    const before = visible(input)
+
+    expect(() => input.updateSpeakers({ ...alice, voicedMs: -1 })).toThrow('Invalid speaker evidence')
 
     expect(visible(input)).toEqual(before)
     expect(trace).toEqual([])
