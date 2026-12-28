@@ -157,6 +157,9 @@ async function nextTurn() {
     await setImmediate()
 }
 
+/** An answer after which the brain asks again, 150 ms later. */
+const overloaded = () => new Response('synthetic', { status: 503 })
+
 type Trial = Awaited<ReturnType<typeof createTrial>>
 
 /** `destroy` alone leaves the executor and the event bus running. The bot ends in the order of the production engine. */
@@ -203,5 +206,57 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.model.runs).toHaveLength(0)
     expect(trial.walks.runs).toHaveLength(0)
     expect(workers()).toHaveLength(0)
+  }, 15_000)
+
+  it('asks the model nothing more after it ends a script with another message queued', async () => {
+    const trial = await createTrial()
+    const active = trial.ask('wait')
+    await trial.model.started(1)
+    trial.answer(0, `await botCall('waitForChunksToLoad')`)
+    await trial.held.started(1)
+    const queued = trial.ask('come here')
+
+    await tearDown(trial)
+    await bounded(active)
+    await nextTurn()
+
+    expect(trial.model.runs).toHaveLength(1)
+    await bounded(queued)
+    expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
+  }, 15_000)
+
+  it('aborts the running model request and asks nothing more', async () => {
+    const trial = await createTrial()
+    const active = trial.ask('wait')
+    await trial.model.started(1)
+    const queued = trial.ask('come here')
+
+    await tearDown(trial)
+    expect(trial.model.runs[0]?.action.params.signal).toMatchObject({ aborted: true })
+    await bounded(active)
+    await nextTurn()
+
+    expect(trial.model.runs).toHaveLength(1)
+    await bounded(queued)
+  }, 15_000)
+
+  it('does not repeat a model request that failed before the teardown', async () => {
+    const trial = await createTrial()
+    const active = trial.ask('wait')
+    await trial.model.started(1)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    trial.model.runs[0]?.succeed(overloaded())
+    await nextTurn()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(trial.model.runs).toHaveLength(2)
+
+    trial.model.runs[1]?.succeed(overloaded())
+    await nextTurn()
+    await tearDown(trial)
+    await vi.advanceTimersByTimeAsync(150)
+    await nextTurn()
+
+    expect(trial.model.runs).toHaveLength(2)
+    await bounded(active)
   }, 15_000)
 })
