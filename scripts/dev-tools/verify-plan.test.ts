@@ -51,7 +51,8 @@ describe('planVerify', () => {
   it('skips typecheck and package tests for root-only code', () => {
     const plan = planVerify([file('scripts/dev-tools/verify.ts')], packages)
     expect(plan.typecheck).toEqual({ kind: 'none' })
-    expect(plan.testFiles).toEqual(['scripts/dev-tools/verify.ts'])
+    // The verify test starts the CLI as a process, so no import links the two.
+    expect(plan.testFiles).toEqual(['scripts/dev-tools/verify.ts', 'scripts/dev-tools/verify.test.ts'])
     expect(plan.testPackagePaths).toEqual([])
   })
 
