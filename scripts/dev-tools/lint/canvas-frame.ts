@@ -106,7 +106,7 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
   const variableIds = new Map<Scope.Variable, string>()
   const memberValues = new Map<string, Node[]>()
   const following = new Set<string>()
-  const checking = new Set<Node>()
+  const checking = new Set<Node | Scope.Variable>()
 
   function variableOf(node: Extract<Node, { type: 'Identifier' }>): Scope.Variable | undefined {
     for (let scope: Scope.Scope | null = sourceCode.getScope(node); scope; scope = scope.upper) {
@@ -180,21 +180,29 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
 
   /**
    * Whether a parameter is an offscreen canvas, or its 2D context, by its declared type. A union with a visible type is
-   * not. Without a type, the default value tells it. A caller may pass a canvas that `transferControlToOffscreen` tied to
-   * the page, which the type does not tell.
+   * not. Without a type, the default value and every later one tell it. A canvas that `transferControlToOffscreen` tied
+   * to the page is not offscreen, but the type does not tell when a caller passes one.
    */
   function isOffscreenParameter(node: Node): boolean {
-    const definition = node.type === 'Identifier' ? variableOf(node)?.defs[0] : undefined
-    if (definition?.type !== 'Parameter')
+    const variable = node.type === 'Identifier' ? variableOf(node) : undefined
+    const definition = variable?.defs[0]
+    if (!variable || definition?.type !== 'Parameter')
       return false
+    // In `buffer = buffer ?? other`, the parameter itself adds no other canvas.
+    if (checking.has(variable))
+      return true
     const name = definition.name as Node
     const [owner, pattern] = sourceCode.getAncestors(name).slice(-2)
     const fallback = pattern?.type === 'AssignmentPattern' && (isFunction(owner) || isParameterProperty(owner)) ? pattern.right : undefined
     const [, ...annotation] = sourceCode.getText(name).split(':')
-    if (fallback && (!annotation.length || isTransferred(fallback)))
-      return isOffscreen(fallback)
     const types = annotation.join(':').split('|').map(type => type.trim()).filter(type => type !== 'null' && type !== 'undefined')
-    return types.length > 0 && types.every(type => type === 'OffscreenCanvas' || type === 'OffscreenCanvasRenderingContext2D')
+    const isDeclared = types.length > 0 && types.every(type => type === 'OffscreenCanvas' || type === 'OffscreenCanvasRenderingContext2D')
+    // The default value is one of these.
+    const values = variable.references.flatMap(({ writeExpr }) => writeExpr ?? [])
+    checking.add(variable)
+    const offscreen = fallback && !annotation.length ? values.every(isOffscreen) : isDeclared && !values.some(isTransferred)
+    checking.delete(variable)
+    return offscreen
   }
 
   /** The canvas of a `getContext` call, or the value itself. */
