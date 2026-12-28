@@ -5,12 +5,18 @@ import { defineConfig } from '@moeru/eslint-config'
 
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
+import { syncedPersistence } from './scripts/dev-tools/lint/synced-persistence'
 import { vueState } from './scripts/dev-tools/lint/vue-state'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '6' },
-  rules: { 'no-dynamic-i18n-key': noDynamicI18nKey, 'single-feature-switch': singleFeatureSwitch, 'vue-state': vueState },
+  meta: { name: 'airi', version: '7' },
+  rules: {
+    'no-dynamic-i18n-key': noDynamicI18nKey,
+    'single-feature-switch': singleFeatureSwitch,
+    'synced-persistence': syncedPersistence,
+    'vue-state': vueState,
+  },
 }
 
 /** `no-restricted-imports` does not see `import()`, so a boundary that a run-time import can cross adds this selector. */
@@ -556,6 +562,15 @@ export default defineConfig({
     }],
     // The import rule sees static imports. This one sees the factory taken from an `import()`.
     'no-restricted-properties': ['error', ...presetRestrictedProperties, { property: 'createPerformanceLayers', message: performanceLayersMessage }],
+  },
+}, {
+  // Two-way persistence of replicated state gives it a second writer. See docs/ai/context/state-persistence.md.
+  name: 'airi/synced-persistence',
+  files: ['{apps,packages}/*/src/**/*.{ts,vue}'],
+  ignores: ['**/*.{test,spec,story}.{ts,vue}'],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/synced-persistence': 'error',
   },
 }, {
   name: 'airi/transient-model-state',
