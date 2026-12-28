@@ -57,25 +57,31 @@ function descendants(node: SyntaxNode): SyntaxNode[] {
  * Reads the update config of a generated launcher, or returns nothing when the config is not certain. The launcher must
  * have the shape that `src/launcher/index.ts` builds to:
  *
+ *   import { startLauncher } from "@ergosphere-it/electron/launcher"
  *   var config = { ...JSON... }
  *   startLauncher({ ...config, disabled: <expression>, launcherUrl: <expression> })
  *
- * Any other option of the call, and any other use of `config`, could replace the feed or the keys at run time.
+ * A `startLauncher` from another module, any other option of the call, an accessor or a method as an option, and any other
+ * use of `config` could replace the feed or the keys at run time.
  */
 function readLauncherConfig(code: string) {
   const program: unknown = parseAst(code)
   const nodes = isNode(program) ? descendants(program) : []
   const uses = (name: unknown) => nodes.filter(node => node.type === 'Identifier' && node.name === name)
 
+  const imports = nodes
+    .filter(node => node.type === 'ImportDeclaration' && (node.source as SyntaxNode).value === '@ergosphere-it/electron/launcher')
+    .flatMap(node => node.specifiers as SyntaxNode[])
+    .filter(specifier => specifier.type === 'ImportSpecifier' && (specifier.imported as SyntaxNode).name === 'startLauncher' && (specifier.local as SyntaxNode).name === 'startLauncher')
   const calls = nodes.filter(node => node.type === 'CallExpression' && (node.callee as SyntaxNode).name === 'startLauncher')
   const [options, ...otherArguments] = calls.flatMap(call => call.arguments as SyntaxNode[])
   // The import specifier has two identifiers, its imported and its local name. The call is the only other use.
-  if (calls.length !== 1 || uses('startLauncher').length !== 3 || otherArguments.length > 0 || options?.type !== 'ObjectExpression')
+  if (imports.length !== 1 || calls.length !== 1 || uses('startLauncher').length !== 3 || otherArguments.length > 0 || options?.type !== 'ObjectExpression')
     return
 
   const [spread, ...overrides] = options.properties as SyntaxNode[]
-  const overridden = overrides.map(property => property.type === 'Property' && !property.computed && (property.key as SyntaxNode).name)
-  if (spread?.type !== 'SpreadElement' || overridden.some(name => name !== 'disabled' && name !== 'launcherUrl'))
+  const overridden = overrides.map(property => property.type === 'Property' && property.kind === 'init' && !property.method && !property.computed && (property.key as SyntaxNode).name)
+  if (spread?.type !== 'SpreadElement' || new Set(overridden).size !== overridden.length || overridden.some(name => name !== 'disabled' && name !== 'launcherUrl'))
     return
 
   const config = spread.argument as SyntaxNode
