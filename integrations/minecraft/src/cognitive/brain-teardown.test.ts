@@ -1,0 +1,207 @@
+import type { Client } from '@proj-airi/server-sdk'
+import type { Bot } from 'mineflayer'
+
+import { EventEmitter, once } from 'node:events'
+import { setImmediate } from 'node:timers/promises'
+
+import minecraftData from 'minecraft-data'
+import mineflayer from 'mineflayer'
+
+import { Vec3 } from 'vec3'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { StageRegistrations } from '../airi/stage-registrations'
+import { config } from '../composables/config'
+import { Mineflayer } from '../libs/mineflayer'
+import { TaskExecutor } from './action/task-executor'
+import { Brain } from './conscious/brain'
+import { bounded, createActionControl, isGone, trackSandboxWorkers } from './conscious/js-planner-worker-test-support'
+import { CognitiveEngine } from './index'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:child_process')>()
+  return { ...original, fork: vi.fn(original.fork) }
+})
+
+const workers = trackSandboxWorkers()
+const cleanups: (() => unknown)[] = []
+let trials = 0
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse())
+    await cleanup()
+  vi.restoreAllMocks()
+})
+
+const walk = `await goToPlayer({ player_name: 'Alex', closeness: 2 })`
+
+/** The bot of the production engine, with a synthetic connection and a model that answers when the test says so. */
+async function createTrial() {
+  // A brain keeps the address it started with, so a request of an earlier trial cannot count in this one.
+  const baseUrl = `https://example.com/${++trials}/`
+  config.openai = { apiKey: 'synthetic', baseUrl, model: 'synthetic', reasoningModel: 'synthetic' }
+
+  /** Requests to the model, walks, which an interrupt ends, and bot methods that go on until the test releases them. */
+  const model = createActionControl()
+  const walks = createActionControl()
+  const held = createActionControl()
+  vi.stubGlobal('fetch', async ({ url, signal }: Request) => {
+    if (!url.startsWith(baseUrl))
+      throw new Error('This request belongs to an earlier trial')
+    const aborted = once(signal, 'abort').then(() => Promise.reject(signal.reason))
+    return Promise.race([model.execute({ tool: 'model', params: { signal } }), aborted])
+  })
+
+  const events = new EventEmitter()
+  const player = (id: number, username: string) => ({ username, entity: { id, username, position: new Vec3(id, 64, 0) } })
+  const bot = Object.assign(events, {
+    username: 'airi-bot',
+    registry: minecraftData('1.20'),
+    entity: player(0, 'airi-bot').entity,
+    entities: {},
+    players: { Alex: player(9, 'Alex') },
+    inventory: { items: () => [{ name: 'stick', count: 1 }], slots: [] },
+    health: 20,
+    food: 20,
+    time: { timeOfDay: 1000 },
+    game: { gameMode: 'survival' },
+    chat: vi.fn(),
+    quit: vi.fn(),
+    lookAt: async () => {},
+    blockAt: () => null,
+    findBlocks: () => [],
+    clearControlStates: () => {},
+    equip: () => held.execute({ tool: 'equip', params: {} }),
+    waitForChunksToLoad: () => held.execute({ tool: 'waitForChunksToLoad', params: {} }),
+    pathfinder: {
+      setMovements: () => {},
+      isMining: () => false,
+      isBuilding: () => false,
+      setGoal: () => void walks.execute({ tool: 'setGoal', params: {} }),
+      stop: () => events.emit('path_stop'),
+    },
+  }) as unknown as Bot
+  vi.spyOn(mineflayer, 'createBot').mockReturnValue(bot)
+  const init = vi.spyOn(Brain.prototype, 'init')
+  const execute = vi.spyOn(TaskExecutor.prototype, 'executeActionWithResult')
+
+  const airiClient = Object.assign({} as Client, { isReady: false, onEvent: () => {}, offEvent: () => {}, onConnectionStateChange: () => {}, send: () => {} })
+  const runtime = await Mineflayer.asyncBuild({
+    botConfig: { username: 'airi-bot' },
+    plugins: [CognitiveEngine({ airiClient, stageRegistrations: new StageRegistrations(airiClient) })],
+    reconnect: { enabled: false },
+  })
+  const brain = init.mock.contexts[0] as Brain
+  const interrupted = vi.fn()
+  runtime.on('interrupt', interrupted)
+  cleanups.push(async () => {
+    // A reply to a worker that is still dying would fail on its pipe.
+    await Promise.all(workers().filter(worker => worker.killed && worker.signalCode === null).map(worker => bounded(once(worker, 'exit'))))
+    for (const { succeed } of held.runs)
+      succeed('released')
+    for (const { fail } of model.runs)
+      fail(new Error('The trial is over'))
+    await runtime.stop()
+  })
+
+  return {
+    brain,
+    runtime,
+    model,
+    walks,
+    held,
+    execute,
+    interrupted,
+    say: (message: string) => bot.emit('chat', 'Alex', message, null, null as never, null),
+    /** Resolves when the brain is done with the message, or has dropped it. */
+    ask: (message: string) => brain.injectDebugEvent({
+      type: 'perception',
+      payload: { type: 'chat_message', description: message, sourceId: 'Alex', confidence: 1, timestamp: 0, metadata: { username: 'Alex', message } },
+      source: { type: 'minecraft', id: 'Alex' },
+      timestamp: 0,
+    }),
+    /** Answers model request number `index` with `script`. */
+    answer(index: number, script: string) {
+      const chunk = { choices: [{ index: 0, delta: { content: script }, finish_reason: 'stop' }] }
+      model.runs[index]?.succeed(new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }))
+    },
+  }
+}
+
+describe('brain stop', () => {
+  it('goes on after a script stops the running and the queued action', async () => {
+    const trial = await createTrial()
+    trial.say('come here')
+    await trial.model.started(1)
+    trial.answer(0, `${walk}\n${walk}`)
+    await trial.walks.started(1)
+
+    trial.say('stop')
+    await trial.model.started(2)
+    trial.answer(1, 'await stop()')
+    await trial.model.started(3)
+    expect(trial.brain.getDebugSnapshot().actionQueue).toMatchObject({ counts: { total: 0 }, recent: [{ id: 2, state: 'cancelled' }, { id: 1, state: 'cancelled' }] })
+    await expect(trial.execute.mock.results[0]?.value).resolves.toMatchObject({ reason: 'interrupted' })
+    expect(trial.walks.runs).toHaveLength(1)
+
+    trial.answer(2, walk)
+    await trial.walks.started(2)
+    expect(workers().map(worker => worker.signalCode)).toEqual([null, null, null])
+    expect(isGone(workers()[0])).toBe(true)
+  }, 15_000)
+})
+
+/** Long enough for a brain that goes on to take the next event and ask the model: both only wait for the event loop. */
+async function nextTurn() {
+  for (let count = 0; count < 5; count++)
+    await setImmediate()
+}
+
+type Trial = Awaited<ReturnType<typeof createTrial>>
+
+/** `destroy` alone leaves the executor and the event bus running. The bot ends in the order of the production engine. */
+describe.each<[string, (trial: Trial) => void | Promise<void>]>([
+  ['the brain alone', ({ brain }) => brain.destroy()],
+  ['the whole bot', ({ runtime }) => runtime.stop()],
+])('teardown of %s', (_, tearDown) => {
+  it('ends the sandbox worker while its bot call is still held', async () => {
+    const trial = await createTrial()
+    trial.say('wait')
+    await trial.model.started(1)
+    trial.answer(0, `await botCall('waitForChunksToLoad')`)
+    await trial.held.started(1)
+    const [worker] = workers()
+
+    await tearDown(trial)
+
+    expect(worker?.killed).toBe(true)
+    expect(await bounded(once(worker!, 'exit'))).toEqual([null, 'SIGKILL'])
+    expect(isGone(worker)).toBe(true)
+  }, 15_000)
+
+  it('ends a debug script whose action is still held by the executor', async () => {
+    const trial = await createTrial()
+    const script = trial.brain.executeDebugRepl(`await equip({ item_name: 'stick' })`)
+    await trial.held.started(1)
+
+    await tearDown(trial)
+
+    expect(workers()[0]?.killed).toBe(true)
+    await expect(bounded(script)).resolves.toMatchObject({ actions: [], error: 'The operation was aborted' })
+    expect(isGone(workers()[0])).toBe(true)
+  }, 15_000)
+
+  it('refuses new work', async () => {
+    const trial = await createTrial()
+    await tearDown(trial)
+
+    trial.say('come here')
+    await expect(trial.ask('come here')).rejects.toThrow('Brain runtime is not initialized yet')
+    await expect(trial.brain.executeDebugRepl(walk)).resolves.toMatchObject({ error: 'The planner was destroyed', actions: [] })
+    await nextTurn()
+
+    expect(trial.model.runs).toHaveLength(0)
+    expect(trial.walks.runs).toHaveLength(0)
+    expect(workers()).toHaveLength(0)
+  }, 15_000)
+})

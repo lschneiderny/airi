@@ -695,6 +695,7 @@ function isSyntacticallyValidScript(candidate: string): boolean {
 
 export class JavaScriptPlanner {
   private readonly bridgeTimeoutMs: number
+  private readonly lifetime = new AbortController()
   private readonly maxActionsPerTurn: number
   private readonly maxBridgeCalls: number
   private persistedLastAction: ActionRuntimeResult | null = null
@@ -711,12 +712,19 @@ export class JavaScriptPlanner {
     this.memoryLimitMb = options.memoryLimitMb ?? 32
   }
 
+  /** Ends every running evaluation without waiting for its host actions, and refuses new ones. */
+  public destroy(): void {
+    this.lifetime.abort(new Error('The planner was destroyed'))
+  }
+
   public async evaluate(
     content: string,
     availableActions: Action[],
     globals: RuntimeGlobals,
     executeAction: (action: ActionInstruction) => Promise<unknown>,
   ): Promise<JavaScriptRunResult> {
+    this.lifetime.signal.throwIfAborted()
+
     const script = extractJavaScriptCandidate(content)
 
     // Firewall: reject natural-language replies before they reach the sandbox, with a directive
@@ -750,6 +758,7 @@ export class JavaScriptPlanner {
           bridgeTimeoutMs: this.bridgeTimeoutMs,
           maxBridgeCalls: this.maxBridgeCalls,
           onBridgeRequest: (method, args) => this.handleBridgeRequest(run, method, args, globals),
+          signal: this.lifetime.signal,
         },
       )
       state = { logs: workerResult.logs, mem: workerResult.mem }
