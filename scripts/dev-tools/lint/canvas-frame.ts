@@ -231,11 +231,22 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
     return offscreen
   }
 
+  function readerOf(node: Node): Node | undefined {
+    return sourceCode.getAncestors(node).findLast(ancestor => isFunction(ancestor) || ancestor.type === 'Program')
+  }
+
   /** Whether the function that reads a field writes this value to it later, so the field still held another one. */
   function isReadBefore(node: MemberExpression, value: Node): boolean {
     const [start] = sourceCode.getRange(value)
-    const reader = sourceCode.getAncestors(node).findLast(ancestor => isFunction(ancestor) || ancestor.type === 'Program')
+    const reader = readerOf(node)
     return sourceCode.getRange(node)[1] <= start && reader !== undefined && start < sourceCode.getRange(reader)[1]
+  }
+
+  /** Whether one function reads a field twice and writes it between the reads. The order of two functions is unknown. */
+  function isWrittenBetween(first: MemberExpression, second: MemberExpression): boolean {
+    const [start] = sourceCode.getRange(second)
+    const values = memberValues.get(ownPath(first) ?? '') ?? []
+    return readerOf(first) === readerOf(second) && values.some(value => isReadBefore(first, value) && sourceCode.getRange(value)[1] <= start)
   }
 
   /**
@@ -283,7 +294,7 @@ function createNames(sourceCode: SourceCode, nodes: readonly Node[]) {
       memberValues.set(path, [...memberValues.get(path) ?? [], value])
   }
 
-  return { isOffscreen, isReassigned, ownPath, pathOfVariable, trace, valuesOf, variableOf }
+  return { isOffscreen, isReassigned, isWrittenBetween, ownPath, pathOfVariable, trace, valuesOf, variableOf }
 }
 
 /** Finds the canvas behind an expression. */
@@ -299,13 +310,17 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
     value: Node
     /** The field that held another canvas when the code read it, as `trace` tells. */
     earlier?: string
+    /** The read of a field `canvas` that gave the canvas, when the file does not tell one value for that field. */
+    read?: MemberExpression
   }
 
-  /** `x.canvas` is the canvas of the context `x`. */
+  /** `x.canvas` is the canvas of the context `x`, or a field of another object. */
   function canvasOf(node: Node): Canvas | undefined {
     const { path, value, earlier } = trace(node)
-    if (value.type === 'MemberExpression' && keyOf(value) === 'canvas')
-      return contextOf(value.object)
+    if (value.type === 'MemberExpression' && keyOf(value) === 'canvas') {
+      const canvas = contextOf(value.object)
+      return canvas && { read: value, ...canvas }
+    }
     return path === undefined ? undefined : { key: path, value, earlier }
   }
 
@@ -323,7 +338,9 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
         .map(option => ({ option, canvas: contextOf(option) }))
         .filter(({ canvas }) => canvas?.key !== `${path}.canvas`)
       const [first] = contexts
-      if (first?.canvas && !names.isReassigned(first.canvas.value) && contexts.every(({ canvas }) => canvas?.key === first.canvas?.key && canvas?.earlier === first.canvas?.earlier))
+      const reads = contexts.flatMap(({ canvas }) => canvas?.read ?? [])
+      const isSwapped = reads.some(read => reads.some(later => names.isWrittenBetween(read, later)))
+      if (first?.canvas && !isSwapped && !names.isReassigned(first.canvas.value) && contexts.every(({ canvas }) => canvas?.key === first.canvas?.key && canvas?.earlier === first.canvas?.earlier))
         sharedContexts.set(path, first.option)
     }
     return sharedContexts.get(path)
