@@ -298,7 +298,7 @@ function createCanvases(sourceCode: SourceCode, nodes: readonly Node[]) {
       sharedContexts.set(path, undefined)
       const contexts = values
         .map(unwrap)
-        .flatMap(option => option.type === 'LogicalExpression' ? [option.left, option.right] : [option])
+        .flatMap<Node>(option => option.type === 'LogicalExpression' ? [option.left, option.right] : [option])
         .map(option => ({ option, canvas: contextOf(option) }))
         .filter(({ canvas }) => canvas?.key !== `${path}.canvas`)
       const [first] = contexts
