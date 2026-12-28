@@ -27,6 +27,8 @@ const log = useLogg('linux-desktop').useGlobalConfig()
 const cursorLoops = new Set<object>()
 const rectListeners = new WeakMap<object, Set<() => void>>()
 const placementSettleMs = 1000
+/** Windows that {@link setSizeBeforePlacement} registered. */
+const sizedBeforePlacement = new WeakSet<object>()
 let linux: LinuxCoordinates | undefined
 
 function owners() {
@@ -214,8 +216,14 @@ class LinuxCoordinates {
 
   private async applyPlacement(window: BrowserWindow, rect: Rectangle) {
     const id = this.kwinTarget(window)
-    if (id)
-      await this.bridge.placeWindow(id, rect)
+    if (!id)
+      return
+    if (sizedBeforePlacement.has(window)) {
+      const { width, height } = window.getBounds()
+      if (width !== rect.width || height !== rect.height)
+        window.setSize(rect.width, rect.height)
+    }
+    await this.bridge.placeWindow(id, rect)
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
@@ -384,6 +392,15 @@ export function requestKeepAbove(window: object, on: boolean) {
  */
 export function placeOwnWindow(window: object, rect: Rectangle): boolean {
   return linux?.placeOwnWindow(window, rect) ?? false
+}
+
+/**
+ * Registers a window whose size changes although it is not resizable. KWin keeps such a window at the size that its
+ * client asks for and refuses any other, so each KWin placement of it asks Electron for a new size first. Call it once,
+ * when the window is created. It changes nothing for a window that Electron places.
+ */
+export function setSizeBeforePlacement(window: object) {
+  sizedBeforePlacement.add(window)
 }
 
 /**
