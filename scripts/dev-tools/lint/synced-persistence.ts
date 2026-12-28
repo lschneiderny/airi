@@ -58,8 +58,21 @@ function keyOf(node: Property | Extract<Node, { type: 'MemberExpression' }>): st
 
 /** Reads values and calls of one file through constants and aliases. It does not follow a call into its function. */
 function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
-  // Guards against a constant that names itself.
-  const following = new Set<Scope.Variable>()
+  // Guards against a constant that names itself, directly, through a property, or through a spread.
+  const following = new Set<Scope.Variable | Node>()
+
+  /** Runs a step of a trace, or gives `repeated` when the trace is already inside that step. */
+  function guard<T>(step: Scope.Variable | Node, run: () => T, repeated: T): T {
+    if (following.has(step))
+      return repeated
+    following.add(step)
+    try {
+      return run()
+    }
+    finally {
+      following.delete(step)
+    }
+  }
 
   function variableOf(node: Extract<Node, { type: 'Identifier' }>): Scope.Variable | undefined {
     for (let scope: Scope.Scope | null = sourceCode.getScope(node); scope; scope = scope.upper) {
@@ -105,9 +118,11 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
   function follow(start: Node): Node {
     const node = unwrap(start)
     if (node.type === 'MemberExpression') {
-      const key = keyOf(node)
-      const value = key === undefined ? undefined : read(node.object, key)
-      return value ? follow(value) : node
+      return guard(node, () => {
+        const key = keyOf(node)
+        const value = key === undefined ? undefined : read(node.object, key)
+        return value ? follow(value) : node
+      }, node)
     }
     if (node.type !== 'Identifier')
       return node
@@ -115,21 +130,17 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
     const definition = variable?.defs[0]
     if (definition?.type === 'FunctionName')
       return definition.node
-    if (!variable || definition?.type !== 'Variable' || definition.parent.kind !== 'const' || !definition.node.init || following.has(variable))
+    if (!variable || definition?.type !== 'Variable' || definition.parent.kind !== 'const' || !definition.node.init)
       return node
-    following.add(variable)
-    try {
-      const { id, init } = definition.node
+    const { id, init } = definition.node
+    return guard(variable, () => {
       if (id.type === 'Identifier')
         return follow(init)
       const property = id.type === 'ObjectPattern' ? id.properties.find(property => property.type === 'Property' && property.value === definition.name) : undefined
       const key = property?.type === 'Property' ? keyOf(property) : undefined
       const value = key === undefined ? undefined : read(init, key)
       return value ? follow(value) : node
-    }
-    finally {
-      following.delete(variable)
-    }
+    }, node)
   }
 
   /**
@@ -142,7 +153,7 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
     for (const property of object.properties) {
       const key = property.type === 'Property' ? keyOf(property) : undefined
       const spread = property.type === 'SpreadElement' ? follow(property.argument) : undefined
-      const inner = spread?.type === 'ObjectExpression' ? propertiesOf(spread) : undefined
+      const inner = spread?.type === 'ObjectExpression' ? guard(object, () => propertiesOf(spread), undefined) : undefined
       if (key === undefined && (!inner || inner.open)) {
         open = true
         named.forEach(entry => entry.certain = false)
@@ -234,7 +245,7 @@ function createReader(sourceCode: Rule.RuleContext['sourceCode']) {
     return returned
   }
 
-  return { follow, importOf, isGlobal, isOn, isTrue, isUndefined, propertiesOf, read, returnsOf, valuesAt, variableOf, walk }
+  return { follow, guard, importOf, isGlobal, isOn, isTrue, isUndefined, propertiesOf, read, returnsOf, valuesAt, variableOf, walk }
 }
 
 /**
@@ -255,7 +266,7 @@ export const syncedPersistence: Rule.RuleModule = {
   },
   create(context) {
     const reader = createReader(context.sourceCode)
-    const { follow, importOf, isGlobal, isOn, isUndefined } = reader
+    const { follow, guard, importOf, isGlobal, isOn, isUndefined } = reader
     const reported = new Set<Node>()
 
     function report(node: Node, descriptor: { messageId: string, data?: Record<string, string> }) {
@@ -302,10 +313,8 @@ export const syncedPersistence: Rule.RuleModule = {
 
     function checkState(start: Node) {
       const state = follow(start)
-      if (state.type === 'ConditionalExpression') {
-        checkState(state.consequent)
-        checkState(state.alternate)
-      }
+      if (state.type === 'ConditionalExpression')
+        guard(state, () => [state.consequent, state.alternate].forEach(checkState), undefined)
       if (state.type !== 'ObjectExpression')
         return
       for (const [name, { property }] of reader.propertiesOf(state).named) {
@@ -320,7 +329,7 @@ export const syncedPersistence: Rule.RuleModule = {
     function isStorageEvent(start: Node | undefined): boolean {
       const event = start && follow(start)
       if (event?.type === 'ArrayExpression')
-        return event.elements.some(element => element && isStorageEvent(element))
+        return guard(event, () => event.elements.some(element => element && isStorageEvent(element)), false)
       return event?.type === 'Literal'
         ? event.value === 'storage'
         : event?.type === 'TemplateLiteral' && event.expressions.length === 0 && event.quasis[0].value.cooked === 'storage'

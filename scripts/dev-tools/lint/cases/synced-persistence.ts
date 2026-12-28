@@ -60,6 +60,11 @@ export const syncedPersistence = {
       store('const target = globalThis\nuseEventListener(target, \'storage\', reload)\nreturn {}'),
       store('window.onstorage = reload\nreturn {}'),
       store('window.onstorage = enabled ? reload : null\nreturn {}'),
+      // An incomplete edit can leave a constant that names itself. The rule still reads the rest of the file.
+      `const options = { ...options, synced: {} }\n${store(`${listening}\nreturn { theme }`, 'options')}`,
+      `const options = { actions: options.actions, synced: {} }\n${store(`${listening}\nreturn { theme, actions: options.actions }`, 'options')}`,
+      store(`${listening}\nconst state = preview ? state : { theme }\nreturn state`),
+      store('const more = [events]\nconst events = [more, \'storage\']\nuseEventListener(events, reload)\nreturn {}'),
     ],
     accepted: [
       // The store does not replicate its state.
@@ -69,6 +74,7 @@ export const syncedPersistence = {
       store(`${listening}\nreturn { theme }`, '{}'),
       // One-way settings.
       store('const oneWay = { listenToChanges: false }\nconst theme = useProfileSetting(\'theme\', \'\', oneWay)\nconst size = useDeviceSetting(\'size\', 1, { deep: true, ...oneWay })\nreturn { theme, size }'),
+      store('const oneWay = { listenToChanges: false }\nconst theme = useProfileSetting(\'theme\', \'\', { listenToChanges: true, ...oneWay, deep: true, ...oneWay })\nreturn { theme }'),
       store('const cards = useProfileCharactersRef({ listenToChanges: false })\nreturn { cards }'),
       store('return { theme: useStorage(\'theme\', \'\', undefined, { listenToStorageChanges: false }) }'),
       // Private refs, and returned values that Pinia does not replicate from them.

@@ -10,7 +10,7 @@ import { vueState } from './scripts/dev-tools/lint/vue-state'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '8' },
+  meta: { name: 'airi', version: '9' },
   rules: {
     'no-dynamic-i18n-key': noDynamicI18nKey,
     'single-feature-switch': singleFeatureSwitch,
