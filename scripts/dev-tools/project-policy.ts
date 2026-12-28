@@ -1,8 +1,13 @@
 import type { ChangedFile } from './lib/git'
 import type { ScannedLine } from './private-data-plan'
 
-import { parse as parseVue } from 'vue/compiler-sfc'
+import { babelParse, parse as parseVue } from 'vue/compiler-sfc'
 import { parseDocument } from 'yaml'
+
+type Statement = ReturnType<typeof babelParse>['program']['body'][number]
+type Expression = Extract<Statement, { type: 'ExpressionStatement' }>['expression']
+type ObjectProperty = Extract<Extract<Expression, { type: 'ObjectExpression' }>['properties'][number], { type: 'ObjectProperty' }>
+type Value = ObjectProperty['value'] | Extract<Expression, { type: 'CallExpression' }>['arguments'][number]
 
 const pageFolder = /^(?:packages\/stage-pages\/src|apps\/stage-tamagotchi\/src\/renderer)\/pages\/(?:settings|devtools)(?:\/|\.vue$)/
 const source = /^(?:packages\/[^/]+\/src|apps\/(?:stage-tamagotchi|stage-web-host|motion-review)\/src|scripts|engines\/stage-tamagotchi-godot|integrations\/minecraft\/src|plugins\/airi-plugin-web-extension\/src)\//
@@ -73,6 +78,32 @@ function startsThroughShim(words: readonly string[]): boolean {
   return false
 }
 
+/** The value of a property that an object literal names directly. A later duplicate wins, as it does at run time. */
+function objectValue(node: Value | undefined, name: string): Value | undefined {
+  const properties = node?.type === 'ObjectExpression' ? node.properties : []
+  return properties.flatMap(property => property.type === 'ObjectProperty' && !property.computed ? [property] : [])
+    .findLast(({ key }) => (key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' && key.value) === name)
+    ?.value
+}
+
+/**
+ * The layout in the page's `definePage` macro, as source text when it is not a string. The router reads the macro only
+ * as a top-level statement. A spread, a computed key, or a `meta` that is not an object literal is not followed.
+ */
+function macroLayout(script: string): string | undefined {
+  if (!script.includes('definePage'))
+    return undefined
+  const { body } = babelParse(script, { sourceType: 'module', plugins: ['typescript'], errorRecovery: true }).program
+  for (const statement of body) {
+    const call = statement.type === 'ExpressionStatement' ? statement.expression : undefined
+    if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'definePage')
+      continue
+    const layout = objectValue(objectValue(call.arguments[0], 'meta'), 'layout')
+    return layout?.type === 'StringLiteral' ? layout.value : layout && script.slice(layout.start ?? 0, layout.end ?? 0)
+  }
+  return undefined
+}
+
 function componentProblems(path: string, text: string): string[] {
   const { descriptor } = parseVue(text, { filename: path })
   const problems: string[] = []
@@ -83,10 +114,13 @@ function componentProblems(path: string, text: string): string[] {
     const routes = descriptor.customBlocks.filter(block => block.type === 'route')
     const route = routes[0]
     const doc = route?.lang === 'yaml' ? parseDocument(route.content) : undefined
-    const layout = routes.length === 1 && doc && !doc.errors.length ? doc.getIn(['meta', 'layout']) : undefined
+    const block = routes.length === 1 && doc && !doc.errors.length ? doc.getIn(['meta', 'layout']) : undefined
+    // The router merges the macro over the block, but a macro cannot replace a missing or wrong block.
+    const macro = macroLayout((descriptor.scriptSetup ?? descriptor.script)?.content ?? '')
+    const layout = macro === undefined || macro === 'settings' ? block : macro
     // The message names the layout, so an existing alternate layout excuses only itself.
     if (layout !== 'settings')
-      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings (found: ${layout ?? 'none'}). If it is not a page, move it into a components/ folder, which the router skips.`)
+      problems.push(`${path} needs a <route lang="yaml"> block with meta.layout set to settings, and no other layout in definePage (found: ${layout ?? 'none'}). If it is not a page, move it into a components/ folder, which the router skips.`)
   }
   return problems
 }
