@@ -1,3 +1,4 @@
+import type { WebSocketEvent } from '@proj-airi/server-sdk'
 import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
@@ -8,6 +9,7 @@ import { nextTick } from 'vue'
 
 import { useSituationStore } from '..'
 import { endTenures, holdTenure } from '../../../test/leader-tenure'
+import { ModuleRegistry } from '../../mods/api/module-registrations'
 import { useMinecraftStore } from '../../modules/gaming-minecraft'
 import { MINECRAFT_CONTEXT_SOURCE_KEY, minecraftContextText, startMinecraftSensor } from './minecraft'
 
@@ -26,6 +28,7 @@ type Listener = (event: unknown) => void
 
 const T0 = Date.UTC(2026, 9, 20, 9, 0, 0)
 const listeners = new Map<string, Set<Listener>>()
+const moduleRegistry = new ModuleRegistry()
 
 function listen(eventName: string, listener: Listener) {
   const set = listeners.get(eventName) ?? new Set<Listener>()
@@ -35,6 +38,7 @@ function listen(eventName: string, listener: Listener) {
 }
 
 function emit(eventName: string, event: unknown) {
+  moduleRegistry.receive(event as WebSocketEvent)
   for (const listener of listeners.get(eventName) ?? [])
     listener(event)
 }
@@ -44,6 +48,7 @@ vi.mock('../../mods/api/channel-server', () => ({
   useModsServerChannelStore: () => ({
     onContextUpdate: (listener: Listener) => listen('context:update', listener),
     onEvent: (eventName: string, listener: Listener) => listen(eventName, listener),
+    getModuleRegistrations: () => moduleRegistry.current,
   }),
 }))
 
@@ -95,6 +100,7 @@ describe('minecraft sensor', () => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
     listeners.clear()
+    moduleRegistry.clear()
     pinia = createPinia()
     setActivePinia(pinia)
   })

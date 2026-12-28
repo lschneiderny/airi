@@ -1,4 +1,4 @@
-import type { WebSocketEvents } from '@proj-airi/server-sdk'
+import type { WebSocketEvent, WebSocketEvents } from '@proj-airi/server-sdk'
 
 import type { useModsServerChannelStore } from './channel-server'
 
@@ -19,53 +19,122 @@ export function moduleKey({ name, identity }: RegisteredModule): string {
 }
 
 /**
- * Follows which modules the AIRI server has registered, and calls `onChange` when a module registers or a connection of
- * it ends.
+ * The modules that the AIRI server has registered, from every message that the server channel receives.
+ *
+ * A snapshot is the full registry and replaces everything here. The server sends one after it authenticates this window
+ * and with every change. Announcements and withdrawals change the count only while the snapshot of that change is missing.
+ *
+ * The channel owns one registry, so a listener that starts late gets the changes that followed the last snapshot too.
+ */
+export class ModuleRegistry {
+  private registrations = new Map<string, ModuleRegistration>()
+  private previousType?: WebSocketEvent['type']
+  /** The modules whose announcement the message before already counted. Empty unless that message was a snapshot. */
+  private counted = new Set<string>()
+
+  get current(): ReadonlyMap<string, ModuleRegistration> {
+    return this.registrations
+  }
+
+  /** Expects every message in the order of arrival, because the order shows which snapshot belongs to an announcement. */
+  receive(event: WebSocketEvent) {
+    const { counted, previousType } = this
+    this.counted = new Set()
+    this.previousType = event.type
+
+    switch (event.type) {
+      case 'registry:modules:sync':
+        this.replace(event.data.modules, previousType === 'extension:module:de-announced')
+        break
+      case 'extension:module:announced': {
+        const key = moduleKey(event.data)
+        this.set(event.data, this.connectionsOf(key) + (counted.has(key) ? 0 : 1))
+        break
+      }
+      case 'extension:module:de-announced':
+        this.set(event.data, this.connectionsOf(moduleKey(event.data)) - 1)
+        break
+    }
+  }
+
+  clear() {
+    this.registrations.clear()
+    this.counted.clear()
+    this.previousType = undefined
+  }
+
+  /**
+   * The server sends the snapshot of a registration directly before its announcement, and the snapshot of a departure
+   * directly after its withdrawal. So a snapshot that adds a connection counts the announcement of that module. One that
+   * changes nothing counts any announcement, because a module can announce itself again on the same connection.
+   */
+  private replace(modules: RegisteredModule[], afterWithdrawal: boolean) {
+    const listed = Map.groupBy(modules, moduleKey)
+    const added = [...listed].filter(([key, { length }]) => length > this.connectionsOf(key)).map(([key]) => key)
+    const removed = [...this.registrations.values()].some(({ key, connections }) => connections > (listed.get(key)?.length ?? 0))
+
+    if (added.length > 0)
+      this.counted = new Set(added)
+    else if (!removed && !afterWithdrawal)
+      this.counted = new Set(listed.keys())
+
+    this.registrations.clear()
+    for (const [module, ...others] of listed.values())
+      this.set(module, others.length + 1)
+  }
+
+  private connectionsOf(key: string) {
+    return this.registrations.get(key)?.connections ?? 0
+  }
+
+  private set({ name, identity }: RegisteredModule, connections: number) {
+    const key = moduleKey({ name, identity })
+    if (connections > 0)
+      this.registrations.set(key, { key, name, identity, connections })
+    else
+      this.registrations.delete(key)
+  }
+}
+
+/**
+ * Follows which modules the AIRI server has registered. Calls `onChange` for each registered module at the start, and
+ * then when a module registers or a connection of it ends.
  *
  * The server sends a withdrawal for each connection that ends, also when the module already has a new connection under
  * the same id. So a withdrawal alone does not mean that the module left: `connections` does.
  *
- * `forget` drops what is known, and the next snapshot reports every module again.
+ * `forget` drops what was reported, and the next change of the registry reports every module again.
  */
 export function followModuleRegistrations(
-  channel: Pick<ReturnType<typeof useModsServerChannelStore>, 'onEvent'>,
+  channel: Pick<ReturnType<typeof useModsServerChannelStore>, 'onEvent' | 'getModuleRegistrations'>,
   onChange: (registration: ModuleRegistration) => void,
 ): { stop: () => void, forget: () => void } {
-  const known = new Map<string, ModuleRegistration>()
+  const reported = new Map<string, ModuleRegistration>()
 
-  function update({ name, identity }: RegisteredModule, connections: number) {
-    const registration = { key: moduleKey({ name, identity }), name, identity, connections }
-    if (connections > 0)
-      known.set(registration.key, registration)
-    else
-      known.delete(registration.key)
-    onChange(registration)
+  function report(announced?: string) {
+    const current = channel.getModuleRegistrations()
+    for (const module of [...reported.values()].filter(({ key }) => !current.has(key))) {
+      reported.delete(module.key)
+      onChange({ ...module, connections: 0 })
+    }
+    for (const module of current.values()) {
+      if (module.key === announced || module.connections !== reported.get(module.key)?.connections) {
+        reported.set(module.key, module)
+        onChange(module)
+      }
+    }
   }
 
   const stops = [
-    // The full registry. The server sends it after it authenticates this window and after every change.
-    channel.onEvent('registry:modules:sync', ({ data }) => {
-      const listed = Map.groupBy(data.modules, moduleKey)
-      for (const module of [...known.values()].filter(({ key }) => !listed.has(key)))
-        update(module, 0)
-      for (const [key, modules] of listed) {
-        if (known.get(key)?.connections !== modules.length)
-          update(modules[0], modules.length)
-      }
-    }),
-    // A snapshot comes with each announcement and withdrawal. The counts here matter only when it was missed.
-    channel.onEvent('extension:module:announced', ({ data }) => {
-      update(data, known.get(moduleKey(data))?.connections ?? 1)
-    }),
-    channel.onEvent('extension:module:de-announced', ({ data }) => {
-      const registration = known.get(moduleKey(data))
-      if (registration)
-        update(registration, registration.connections - 1)
-    }),
+    channel.onEvent('registry:modules:sync', () => report()),
+    // An announcement is a new registration, also when the number of connections stays the same.
+    channel.onEvent('extension:module:announced', ({ data }) => report(moduleKey(data))),
+    channel.onEvent('extension:module:de-announced', () => report()),
   ]
+  report()
 
   return {
     stop: () => stops.forEach(stop => stop()),
-    forget: () => known.clear(),
+    forget: () => reported.clear(),
   }
 }
