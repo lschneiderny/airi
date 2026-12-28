@@ -335,6 +335,25 @@ describe('verify step execution', () => {
       expect(failure.stdout).toContain('packages/ui needs both AGENTS.md and a CLAUDE.md')
     }, 20_000)
 
+    it('accepts an edit to a page that already lacks the settings layout, and rejects a new page without it', async () => {
+      const pages = 'packages/stage-pages/src/pages/settings'
+      const page = (text: string) => `<template><p>${text}</p></template>\n`
+      git('switch', '--quiet', 'main')
+      write(`${pages}/card.vue`, page('before'))
+      commit('chore: add the card')
+      git('switch', '--quiet', '--force-create', branch)
+
+      write(`${pages}/card.vue`, page('after'))
+      write(`${pages}/components/row.vue`, page('row'))
+      write(`${pages}/account.vue`, `${page('account')}<route lang="yaml">\nmeta:\n  layout: settings\n</route>\n`)
+      expect((await verify(['--only', 'lint'])).stdout).toMatch(/ {2}lint {6}passed/)
+
+      write(`${pages}/account.vue`, page('account'))
+      const failure = await verifyFails(['--only', 'lint'])
+      expect(failure.stdout).toContain(`${pages}/account.vue needs a <route lang="yaml"> block`)
+      expect(failure.stdout).toContain('project policy: 1 problem')
+    }, 20_000)
+
     it('checks the branch name and commit subjects in the lint step only', async () => {
       git('switch', '--quiet', '--create', 'demo')
       write('notes.md', 'notes\n')
