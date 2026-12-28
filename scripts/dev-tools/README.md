@@ -140,7 +140,7 @@ An `upstream-sync` branch is exempt. The paths that the root README's support ta
 | Fonts | Added lines | No `package.json` adds `@fontsource`. A `.vue`, `.css`, or `.scss` file has no `@font-face`, Google Fonts URL, or literal `font-family`, except in a story or a `scenarios-*` package. |
 | Audio | Added lines | A `.vue` file other than a story creates no analyser node. |
 | Browser tests | Added lines | A test has no one-line fixed sleep. |
-| UnoCSS attribute groups | Changed `.vue` files | A template gains no static attribute with a value that the root UnoCSS config turns into CSS, such as `px="2"`. Equal groups are counted over all changed files by tag, name, and value, so moved or split markup passes and an extra copy fails. |
+| UnoCSS attribute groups | Changed `.vue` files | A template gains no static attribute with a value that the root UnoCSS config turns into CSS, such as `px="2"`. Equal groups are counted over all changed files by tag, name, and value, so moved or split markup passes and an extra copy fails. Unchanged markup is checked again when the file's own script binds its tag to another component. |
 
 These checks match common spellings and have limits.
 
@@ -148,7 +148,7 @@ These checks match common spellings and have limits.
 - They cannot tell whether a NOTICE explains its workaround.
 - They miss a divider of other characters, a reordered day constant, and a sleep behind a helper.
 - They accept an attribute that HTML, SVG, or `v-motion` defines, or that the component declares or passes on as a prop. For a component, any HTML or SVG attribute name passes.
-- They miss an attribute group on a component whose props TypeScript cannot read, such as a dynamic component, one that `app.component` registers, one that reads `$attrs` itself, or one that renders its slot in place of an element (`<Transition>`, `as-child`). They also miss a group without a value (`flex`), a bound one (`:px`), and one outside a Vue template.
+- They miss an attribute group on a component whose props TypeScript cannot read, such as a dynamic component, one that `app.component` registers, one that reads `$attrs` itself, or one that renders its slot in place of an element (`<Transition>`, `as-child`). They also miss a group without a value (`flex`), a bound one (`:px`), and one outside a Vue template. They do not check unchanged markup again when the component itself drops a prop, when a module that re-exports it changes, or when another local name stands between the import and the tag.
 - They read only what Git would commit, so an edit to ignored WXT output passes.
 
 #### Settings page layout

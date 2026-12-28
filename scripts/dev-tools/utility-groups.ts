@@ -10,7 +10,7 @@ import { parse } from 'vue/compiler-sfc'
 
 import unoConfig from '../../uno.config'
 
-import { componentProps, nativeAttributes, rendersUnknownTarget } from './lib/vue-attributes'
+import { componentProps, nativeAttributes, rendersUnknownTarget, tagBindings } from './lib/vue-attributes'
 
 /** A changed `.vue` file. `before` is missing for an added file, and `after` for a deleted one. */
 export interface ChangedComponent {
@@ -29,6 +29,8 @@ interface Attribute {
   readonly tag: string
   /** `unknown` is a component whose undeclared attributes can reach any other component. */
   readonly kind: 'element' | 'component' | 'unknown'
+  /** What the file's script binds a component tag to. `undefined` for an element or a global component. */
+  readonly binding: string | undefined
   readonly name: string
   readonly value: string
   /** The attribute as written, which is what UnoCSS scans. */
@@ -39,25 +41,27 @@ interface Attribute {
 const motionAttributes = new Set(['delay', 'duration'])
 
 /** The static attributes with a value, of every element and component in the template. */
-function staticAttributes(file: ChangedComponent, text: string | undefined): Attribute[] {
+function staticAttributes(file: ChangedComponent, text: string): Attribute[] {
   const found: Attribute[] = []
+  const bindingOf = tagBindings(file.path, text)
   function visit(node: TemplateNode | ElementNode) {
     if (!('tag' in node))
       return
     const { tag, tagType } = node
     const motion = node.props.some(prop => prop.type === 7 && prop.name.startsWith('motion'))
     const kind = tagType === 0 ? 'element' : rendersUnknownTarget(node) ? 'unknown' : 'component'
+    const binding = tagType === 0 ? undefined : bindingOf(tag)
     // A <slot> passes its attributes to the slot content, and a <template> renders none.
     for (const prop of tagType === 0 || tagType === 1 ? node.props : []) {
       if (prop.type !== 6 || !prop.value?.content.trim() || prop.name.startsWith('data-') || (motion && motionAttributes.has(prop.name)))
         continue
       const value = prop.value.content.trim().split(/\s+/).join(' ')
-      found.push({ file, text: text ?? '', line: prop.loc.start.line, tag, kind, name: prop.name, value, source: prop.loc.source })
+      found.push({ file, text, line: prop.loc.start.line, tag, kind, binding, name: prop.name, value, source: prop.loc.source })
     }
     for (const child of node.children)
       visit(child)
   }
-  for (const node of text === undefined ? [] : parse(text, { filename: file.path }).descriptor.template?.ast?.children ?? [])
+  for (const node of parse(text, { filename: file.path }).descriptor.template?.ast?.children ?? [])
     visit(node)
   return found
 }
@@ -66,14 +70,19 @@ function groupKey({ tag, name, value }: Attribute): string {
   return JSON.stringify([tag, name, value])
 }
 
+/** Tells a component from another one that takes over its tag in the same file, whose props can differ. */
+function boundKey(item: Attribute): string {
+  return JSON.stringify([groupKey(item), item.binding])
+}
+
 /** The items left after each item of `others` takes away one with the same key. */
-function without(items: readonly Attribute[], others: readonly Attribute[]): Attribute[] {
+function without(items: readonly Attribute[], others: readonly Attribute[], key = groupKey): Attribute[] {
   const counts = new Map<string, number>()
   for (const item of others)
-    counts.set(groupKey(item), (counts.get(groupKey(item)) ?? 0) + 1)
+    counts.set(key(item), (counts.get(key(item)) ?? 0) + 1)
   return items.filter((item) => {
-    const left = counts.get(groupKey(item)) ?? 0
-    counts.set(groupKey(item), left - 1)
+    const left = counts.get(key(item)) ?? 0
+    counts.set(key(item), left - 1)
     return left <= 0
   })
 }
@@ -92,10 +101,10 @@ export async function utilityGroupProblems(root: string, files: readonly Changed
   const added: Attribute[] = []
   const removed: Attribute[] = []
   for (const file of files) {
-    const before = staticAttributes(file, file.before)
-    const after = staticAttributes(file, file.after)
-    added.push(...without(after, before))
-    removed.push(...without(before, after))
+    const before = file.before === undefined ? [] : staticAttributes(file, file.before)
+    const after = file.after === undefined ? [] : staticAttributes(file, file.after)
+    added.push(...without(after, before, boundKey))
+    removed.push(...without(before, after, boundKey))
   }
   if (!added.some(item => item.file.inFork))
     return []

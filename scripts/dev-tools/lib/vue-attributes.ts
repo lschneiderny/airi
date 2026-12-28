@@ -197,3 +197,32 @@ export function componentProps(uses: readonly ComponentUse[]): ComponentProps {
 function tagNames(tag: string): string[] {
   return [tag, camelize(tag), capitalize(camelize(tag))]
 }
+
+/**
+ * What the scripts bind a tag to: the imported name with its module, or the text of the declaration. `undefined` when
+ * they bind nothing. Two equal results need not name the same component, because the binding itself is not resolved.
+ */
+export function tagBindings(path: string, text: string): (tag: string) => string | undefined {
+  const { script, scriptSetup } = parse(text, { filename: path }).descriptor
+  const source = ts.createSourceFile(`${path}.ts`, `${script?.content ?? ''}\n${scriptSetup?.content ?? ''}`, ts.ScriptTarget.ESNext)
+  const bindings = new Map<string, string>()
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      const { importClause, moduleSpecifier } = statement
+      const from = moduleSpecifier.getText(source).slice(1, -1)
+      if (importClause?.name)
+        bindings.set(importClause.name.text, `default from ${from}`)
+      if (importClause?.namedBindings && ts.isNamedImports(importClause.namedBindings)) {
+        for (const { name, propertyName } of importClause.namedBindings.elements)
+          bindings.set(name.text, `${(propertyName ?? name).text} from ${from}`)
+      }
+    }
+    else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name))
+          bindings.set(declaration.name.text, declaration.getText(source))
+      }
+    }
+  }
+  return tag => tagNames(tag).map(name => bindings.get(name)).find(binding => binding !== undefined)
+}
