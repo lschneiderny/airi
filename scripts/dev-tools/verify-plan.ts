@@ -301,10 +301,11 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
  * README whose support table both of those tests and the Turbo input check read, the package tests and Turbo tasks that
  * the Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
- * configs that decide what it holds, and the packaging config that checks it. Two more are not read from disk by a
- * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, and the Minecraft
- * sandbox worker, which its own test and the planner's test start by its path. `deletions` also runs the test when a
- * guarded file is deleted.
+ * configs that decide what it holds, and the packaging config that checks it. Three more are not read from disk by a
+ * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, the Minecraft sandbox
+ * worker, which its own test and the planner's test start by its path, and the server runtime, which the Minecraft
+ * integration does not depend on but its status replay test loads. `deletions` also runs the test when a guarded file is
+ * deleted.
  */
 export const fileGuards: readonly { files: RegExp, test: string, deletions?: true }[] = [
   { files: policyDocsGuarded, test: 'scripts/dev-tools/policy-docs.test.ts' },
@@ -317,6 +318,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts', deletions: true },
+  { files: /^packages\/server-runtime\/src\/(?!.*\.test\.ts$).+\.ts$/, test: 'integrations/minecraft/src/airi/status-replay.test.ts', deletions: true },
 ]
 
 /**

@@ -173,6 +173,14 @@ describe('planVerify', () => {
     }
   })
 
+  it('runs the Minecraft status replay test, which loads the server runtime by path, when that runtime changes', () => {
+    const replay = 'integrations/minecraft/src/airi/status-replay.test.ts'
+    const workspaces = [...packages, 'packages/server-runtime', 'integrations/minecraft']
+    for (const deleted of [false, true])
+      expect(planVerify([file('packages/server-runtime/src/middlewares/route/match-expression.ts', deleted)], workspaces)).toMatchObject({ testFiles: expect.arrayContaining([replay]), testPackagePaths: expect.arrayContaining(['integrations/minecraft']) })
+    expect(planVerify([file('packages/server-runtime/src/server.test.ts')], workspaces).testFiles).not.toContain(replay)
+  })
+
   it.each([
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/actuator-scripts.ts',
     'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/sway/bridge-script.js',
