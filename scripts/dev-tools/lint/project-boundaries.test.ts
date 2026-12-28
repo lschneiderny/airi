@@ -40,9 +40,13 @@ const boundaries: Record<string, Boundary> = {
       'for (const feature of enabledFeatures)\n  app.commandLine.appendSwitch(\'enable-features\', feature)',
       `for (const feature of enabledFeatures) {\n  if (feature)\n    ${joined}\n}`,
       `while (${joined}) {}`,
+      writeFeatures('enabledFeatures.join(\';\')'),
+      `const separator = ' '\n${writeFeatures('enabledFeatures.join(separator)')}`,
     ],
     accepted: [
       joined,
+      writeFeatures('enabledFeatures.join()'),
+      writeFeatures('[...enabledFeatures, extra].join(`,`)'),
       `for (const feature of enabledFeatures) {\n  app.on(feature, () => ${joined})\n}`,
       `for (${joined}; ready; next()) {}`,
       `app.commandLine.appendSwitch('enable-unsafe-webgpu')\n${joined}\napp.commandLine.appendSwitch('ozone-platform-hint', 'auto')`,
