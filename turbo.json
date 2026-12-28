@@ -99,7 +99,7 @@
         "$TURBO_ROOT$/tsconfig.json",
         "$TURBO_ROOT$/uno.config.ts",
         "$TURBO_ROOT$/vitest.dom-storage.ts",
-        "$TURBO_ROOT$/scripts/dev-tools/vitest-isolate-host-session.ts",
+        "$TURBO_ROOT$/scripts/dev-tools/**/*.ts",
         "$TURBO_ROOT$/packages/lab-tools/model-eval/sets/legacy-2026-10-27-mac-m2/transcripts.jsonl"
       ]
     },
