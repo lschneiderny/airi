@@ -1292,8 +1292,20 @@ export interface ProtocolEvents<C = undefined> {
   'extension:announce': ExtensionAnnounceEvent
   'extension:announced': ExtensionAnnounceEvent
   'extension:de-announced': ExtensionAnnounceEvent & { reason?: string }
+  /**
+   * A module asks the server to register it. The server can reject the request, so it does not show that the module is
+   * present.
+   */
   'extension:module:announce': ExtensionModuleAnnounceEvent<C>
+  /**
+   * Sent to all authenticated peers when the server has registered a module.
+   */
   'extension:module:announced': ExtensionModuleAnnounceEvent<C>
+  /**
+   * Sent to all authenticated peers when a registration ends (disconnect, heartbeat expiry, error, etc). The server
+   * sends one for each connection. A module that already registered again under the same id is still in the next
+   * `registry:modules:sync`.
+   */
   'extension:module:de-announced': ExtensionModuleAnnounceEvent<C> & { reason?: string }
   'extension:kit:announce': ExtensionKitAnnounceEvent
   'extension:kit:announced': ExtensionKitAnnounceEvent
@@ -1310,8 +1322,8 @@ export interface ProtocolEvents<C = undefined> {
    */
   'module:compatibility:result': ModuleCompatibilityResultEvent
   /**
-   * Server-side registry sync for known online modules.
-   * Sent to newly authenticated peers to bootstrap module discovery.
+   * The full list of registered modules, one entry for each connection.
+   * Sent to a newly authenticated peer, and to all authenticated peers when a module registers or leaves.
    */
   'registry:modules:sync': RegistryModulesSyncEvent
   /**
@@ -1323,13 +1335,12 @@ export interface ProtocolEvents<C = undefined> {
    */
   'registry:modules:health:healthy': RegistryModulesHealthHealthyEvent
   /**
-   * Broadcast to all peers when a module announces itself, with its identity, static metadata, and declared dependencies.
-   * Host can use this to decide when to prepare/configure modules based on their needs and capabilities.
-   * Module that registering self can use this to declare its presence and what it offers, and to trigger orchestration flows in the host or other modules.
+   * Older request of a module, with its identity, static metadata, and declared dependencies. The server does not
+   * register the sender. It forwards the message like any other. `extension:module:announce` registers a module.
    *
-   *
-   * NOTICE: Modules that would love to discover peers SHOULD NOT wait or listen to this event, instead
-   * module:announced or module:de-announced, or registry:modules:sync and registry:modules:health:* events for more reliable discovery and tracking.
+   * NOTICE: Do not discover peers by waiting for this event. Use `registry:modules:sync`, `extension:module:announced`
+   * and `extension:module:de-announced` instead. `registry:modules:health:*` reports the health of a registered module
+   * and does not register one.
    */
   'module:announce': ModuleAnnounceEvent<C>
   'module:permissions:declare': ModulePermissionsDeclareEvent
@@ -1338,11 +1349,11 @@ export interface ProtocolEvents<C = undefined> {
   'module:permissions:denied': ModulePermissionsDeniedEvent
   'module:permissions:current': ModulePermissionsCurrentEvent
   /**
-   * Broadcast to all peers when a module successfully announces.
+   * Older form of `extension:module:announced`. The server does not send it.
    */
   'module:announced': ModuleAnnouncedEvent
   /**
-   * Broadcast to all peers when a module is unregistered (disconnect, heartbeat expiry, error, etc).
+   * Older form of `extension:module:de-announced`. The server does not send it.
    */
   'module:de-announced': ModuleDeAnnouncedEvent
   /**
