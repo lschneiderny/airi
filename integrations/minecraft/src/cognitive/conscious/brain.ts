@@ -1930,6 +1930,9 @@ export class Brain {
         const traceStart = Date.now()
 
         const llmResult = await this.callLLM(messages)
+        // `destroy` ends the turn. A reply that it overtakes changes and publishes nothing.
+        if (this.destroyed)
+          return
 
         const content = llmResult.text
         const reasoning = llmResult.reasoning
@@ -2003,6 +2006,10 @@ export class Brain {
         break // Success, exit retry loop
       }
       catch (err) {
+        // The abort by `destroy` is no failure of the model, and another failure comes too late to report.
+        if (this.destroyed)
+          return
+
         if (this.paused && this.isAbortError(err)) {
           this.appendLlmLog({
             turnId,
@@ -2137,6 +2144,9 @@ export class Brain {
           return this.deps.taskExecutor.executeActionWithResult(action)
         },
       )
+      // `destroy` ends the turn. A result that it overtakes changes and publishes nothing.
+      if (this.destroyed)
+        return
 
       this.lastReplOutcome = {
         actionCount: runResult.actions.length,
@@ -2221,6 +2231,10 @@ export class Brain {
       this.emitConversationUpdate(false)
     }
     catch (err) {
+      // The abort by `destroy` is no failure of the script, and another failure comes too late to report.
+      if (this.destroyed)
+        return
+
       this.deps.logger.withError(err).error('Brain: Failed to execute decision')
       this.appendLlmLog({
         turnId,

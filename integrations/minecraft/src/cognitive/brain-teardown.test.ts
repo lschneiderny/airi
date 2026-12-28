@@ -12,10 +12,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { StageRegistrations } from '../airi/stage-registrations'
 import { config } from '../composables/config'
+import { DebugServer } from '../debug/server'
 import { Mineflayer } from '../libs/mineflayer'
 import { TaskExecutor } from './action/task-executor'
 import { Brain } from './conscious/brain'
+import { JavaScriptPlanner } from './conscious/js-planner'
 import { bounded, createActionControl, isGone, trackSandboxWorkers } from './conscious/js-planner-worker-test-support'
+import { LLMAgent } from './conscious/llm-agent'
 import { CognitiveEngine } from './index'
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -84,6 +87,7 @@ async function createTrial() {
   vi.spyOn(mineflayer, 'createBot').mockReturnValue(bot)
   const init = vi.spyOn(Brain.prototype, 'init')
   const execute = vi.spyOn(TaskExecutor.prototype, 'executeActionWithResult')
+  const broadcast = vi.spyOn(DebugServer.prototype, 'broadcast')
 
   const airiClient = Object.assign({} as Client, { isReady: false, onEvent: () => {}, offEvent: () => {}, onConnectionStateChange: () => {}, send: () => {} })
   const runtime = await Mineflayer.asyncBuild({
@@ -111,6 +115,13 @@ async function createTrial() {
     held,
     execute,
     interrupt,
+    /** What a turn leaves behind: the records of the brain, and the events for the debug dashboard. An idle brain may say so. */
+    traces() {
+      const { conversationHistory, llmLogEntries } = brain.getDebugSnapshot()
+      const events = broadcast.mock.calls.map(([event]) => event.type === 'brain_state' ? event.payload.status : event.type)
+        .filter(name => !['log', 'reflex', 'idle'].includes(name))
+      return { conversationHistory, llmLogEntries, events }
+    },
     say: (message: string) => bot.emit('chat', 'Alex', message, null, null as never, null),
     /** Resolves when the brain is done with the message, or has dropped it. */
     ask: (message: string) => brain.injectDebugEvent({
@@ -236,6 +247,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     const queued = trial.ask('come here')
 
     await tearDown(trial)
+    const ended = trial.traces()
     expect(workers()[0]?.killed).toBe(true)
     await bounded(active)
     await nextTurn()
@@ -243,6 +255,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.model.runs).toHaveLength(1)
     await bounded(queued)
     expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
+    expect(trial.traces()).toEqual(ended)
   }, 15_000)
 
   it('aborts the running model request and asks nothing more', async () => {
@@ -252,6 +265,7 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     const queued = trial.ask('come here')
 
     await tearDown(trial)
+    const ended = trial.traces()
     expect(trial.model.runs[0]?.action.params.signal).toMatchObject({ aborted: true })
     await bounded(active)
     await nextTurn()
@@ -259,6 +273,47 @@ describe.each<[string, (trial: Trial) => void | Promise<void>]>([
     expect(trial.model.runs).toHaveLength(1)
     await bounded(queued)
     expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
+    expect(trial.traces()).toEqual(ended)
+  }, 15_000)
+
+  // The model and the planner can settle just before the teardown, while the brain still waits to hear of it.
+  it.each<[string, (trial: Trial) => void]>([
+    ['reply of the model', trial => trial.answer(0, `await chat({ message: 'too late' })`)],
+    ['refusal of the model', trial => trial.model.runs[0]?.succeed(new Response('synthetic', { status: 401 }))],
+    ['result of the script', trial => trial.answer(0, `await chat({ message: 'in time' })`)],
+    ['error of the script', trial => trial.answer(0, `throw new Error('synthetic')`)],
+  ])('drops the %s that it overtakes', async (what, settle) => {
+    const trial = await createTrial()
+    let ended: ReturnType<typeof trial.traces> | undefined
+    const overtake = async <T>(outcome: Promise<T>): Promise<T> => {
+      await Promise.allSettled([outcome])
+      await tearDown(trial)
+      ended = trial.traces()
+      return outcome
+    }
+    const { callLLM } = LLMAgent.prototype
+    const { evaluate } = JavaScriptPlanner.prototype
+    if (what.endsWith('model')) {
+      vi.spyOn(LLMAgent.prototype, 'callLLM').mockImplementationOnce(function (this: LLMAgent, ...args) {
+        return overtake(callLLM.apply(this, args))
+      })
+    }
+    else {
+      vi.spyOn(JavaScriptPlanner.prototype, 'evaluate').mockImplementationOnce(function (this: JavaScriptPlanner, ...args) {
+        return overtake(evaluate.apply(this, args))
+      })
+    }
+    const active = trial.ask('wait')
+    await trial.model.started(1)
+    settle(trial)
+
+    await expect(bounded(active)).resolves.toBeUndefined()
+    await nextTurn()
+
+    expect(ended?.events).not.toEqual([])
+    expect(trial.traces()).toEqual(ended)
+    expect(trial.brain.getDebugSnapshot()).toMatchObject({ isProcessing: false, queueLength: 0, turnCounter: 1 })
+    expect(workers()).toHaveLength(what.endsWith('model') ? 0 : 1)
   }, 15_000)
 
   it('does not repeat a model request that failed before the teardown', async () => {
