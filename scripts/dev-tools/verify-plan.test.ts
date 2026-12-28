@@ -98,10 +98,11 @@ describe('planVerify', () => {
     expect(planVerify([file('apps/stage-tamagotchi/src/main/index.ts')], packages).testFiles).toEqual(['apps/stage-tamagotchi/src/main/index.ts', 'scripts/dev-tools/recorded-motion.test.ts'])
   })
 
-  it('runs the Turbo input check when a package test or a file that decides what Turbo hashes changes', () => {
+  it('runs the Turbo input check when a package test or a file that decides what Turbo hashes changes, or a package turbo.json is deleted', () => {
     const check = 'scripts/dev-tools/turbo-inputs.test.ts'
     for (const path of ['packages/stage-ui/src/a.browser.test.ts', 'turbo.json', 'packages/stage-ui/package.json', 'pnpm-workspace.yaml'])
       expect(planVerify([file(path)], packages).testFiles).toContain(check)
+    expect(planVerify([file('packages/stage-ui/turbo.json', true)], packages).testFiles).toEqual([check])
     for (const path of ['packages/stage-ui/src/a.ts', 'scripts/dev-tools/wt-plan.test.ts', 'packages/stage-ui/README.md'])
       expect(planVerify([file(path)], packages).testFiles).not.toContain(check)
   })
