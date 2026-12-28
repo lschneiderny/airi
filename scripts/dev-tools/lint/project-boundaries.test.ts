@@ -349,6 +349,24 @@ describe.each(Object.entries(boundaries))('%s', (_, { path, rule, rejected, acce
   }, 60_000)
 })
 
+// The README's support table names the paths. Its file rows cover one module, and its folder rows cover what is inside.
+describe('rules that leave upstream code alone', () => {
+  const [gap] = canvasFrame['a visible canvas keeps its frame across a wait'].rejected
+  const [twoOwners] = syncedPersistence['replicated state has one owner'].rejected
+  const constEnum = 'export const enum Mode { On }'
+
+  it.each([
+    ['airi/canvas-frame', 'plugins/airi-plugin-claude-code/src/probe.ts', 'plugins/airi-plugin-web-extension/src/probe.ts', gap],
+    ['airi/canvas-frame', 'packages/ui-timeline/src/components/probe.ts', 'packages/ui/src/components/probe.ts', gap],
+    ['airi/synced-persistence', 'packages/stage-ui/src/stores/modules/artistry.ts', 'packages/stage-ui/src/stores/modules/artistry-probe.ts', twoOwners],
+    ['airi/synced-persistence', 'packages/stage-pages/src/pages/v2/probe.ts', 'packages/stage-pages/src/pages/probe.ts', twoOwners],
+  ])('%s skips %s but not %s', async (rule, kept, supported, code) => {
+    expect(await reported(supported, code)).toEqual([rule])
+    expect(await reported(kept, code)).toEqual([])
+    expect(await reported(kept, constEnum)).toEqual(['no-restricted-syntax'])
+  }, 60_000)
+})
+
 // A flat config rule entry replaces an earlier one, so each block that narrows a rule must restate what it replaces.
 describe('restrictions that a narrower block must keep', () => {
   const constEnum = 'export const enum Mode { On }'
