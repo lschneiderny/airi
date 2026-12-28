@@ -33,11 +33,13 @@ function staticText(node: Expression | undefined, sourceCode: Rule.RuleContext['
   return undefined
 }
 
-function isJoinedList(node: Expression | undefined): boolean {
+/** Whether the value joins a list with commas. A separator known only at run time passes. */
+function isJoinedList(node: Expression | undefined, sourceCode: Rule.RuleContext['sourceCode']): boolean {
   return node?.type === 'CallExpression'
     && node.callee.type === 'MemberExpression'
-    && node.callee.object.type === 'Identifier'
+    && ['Identifier', 'ArrayExpression'].includes(node.callee.object.type)
     && propertyName(node.callee) === 'join'
+    && (staticText(node.arguments[0], sourceCode) ?? ',') === ','
 }
 
 /** Whether a loop repeats the call. A function between the two is not followed, because it runs when it is called. */
@@ -62,7 +64,7 @@ export const singleFeatureSwitch: Rule.RuleModule = {
     schema: [{ type: 'object', properties: { owner: { type: 'boolean' } }, additionalProperties: false }],
     messages: {
       elsewhere: 'Add the Chromium feature to enabledFeatures in main/index.ts. A second enable-features write replaces the first.',
-      separate: 'Add the feature to the list that the one enable-features write joins. A separate write replaces the others.',
+      separate: 'Write one enable-features list, joined with commas. A separate write replaces the others.',
       repeated: 'The enable-features switch is already written in this file, and this write replaces it. Keep one combined write.',
       looped: 'Each pass of the loop replaces the enable-features switch. Write the combined list once, outside the loop.',
     },
@@ -78,7 +80,7 @@ export const singleFeatureSwitch: Rule.RuleModule = {
           return
         if (!owner)
           context.report({ node, messageId: 'elsewhere' })
-        else if (!isJoinedList(node.arguments[1]))
+        else if (!isJoinedList(node.arguments[1], context.sourceCode))
           context.report({ node, messageId: 'separate' })
         else if (written)
           context.report({ node, messageId: 'repeated' })

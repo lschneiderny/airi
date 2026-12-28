@@ -8,7 +8,7 @@ import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-swi
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '4' },
+  meta: { name: 'airi', version: '5' },
   rules: { 'no-dynamic-i18n-key': noDynamicI18nKey, 'single-feature-switch': singleFeatureSwitch },
 }
 
