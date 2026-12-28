@@ -338,7 +338,7 @@ function policyProblems(root: string, { base, tree, head, branch, changes }: { b
   const additions = addedLines(diff).filter(line => inFork(line.path, kept))
   return [
     ...protectedFileProblems(changes, branch),
-    ...projectProblems(changes.filter(file => inFork(file.path, kept)), read, path => git(root, ['show', `${base}:${path}`])),
+    ...projectProblems(changes.filter(file => inFork(file.path, kept)), path => tracked.has(path), read, path => git(root, ['show', `${base}:${path}`])),
     ...historyProblems(branch, subjects),
     ...addedSourceProblems(additions, read),
     ...fixedWaitProblems(additions),

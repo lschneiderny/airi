@@ -7,7 +7,8 @@ const route = '<route lang="yaml">\nmeta:\n  layout: settings\n</route>'
 const template = '<template><div /></template>'
 
 function check(path: string, text: string | undefined, previous?: string, siblings: Record<string, string> = {}) {
-  return projectProblems([{ path, status: text === undefined ? 'deleted' : previous === undefined ? 'added' : 'modified' }], name => name === path ? text : siblings[name], () => previous ?? '')
+  const read = (name: string) => name === path ? text : siblings[name]
+  return projectProblems([{ path, status: text === undefined ? 'deleted' : previous === undefined ? 'added' : 'modified' }], name => read(name) !== undefined, read, () => previous ?? '')
 }
 
 describe('branch policy', () => {
