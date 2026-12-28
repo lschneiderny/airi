@@ -388,12 +388,13 @@ describe('floating chat resized by a held handle', () => {
       vi.mocked(mock).mockReset()
   })
 
-  async function openFreeChat(saved: Partial<Rectangle> = {}) {
+  async function openChat(saved: Partial<Rectangle> = {}, anchor?: ChatAnchor) {
     const saveBounds = vi.fn()
+    const main = new FakeBrowserWindow()
     const floating = setupFloatingChatWindow({
-      getMainWindow: () => undefined,
-      getAnchor: () => undefined,
-      getPlacement: () => 'free',
+      getMainWindow: () => main as never,
+      getAnchor: () => anchor,
+      getPlacement: () => anchor ? 'attached' : 'free',
       getDanmaku: () => false,
       getPinned: () => true,
       getBounds: () => ({ ...chatSize, ...saved }),
@@ -411,10 +412,10 @@ describe('floating chat resized by a held handle', () => {
   }
 
   /** A chat that KWin put at `start` and reports there, also after later placements. `placed` is what KWin was last asked for. */
-  async function openKwinChat() {
+  async function openKwinChat(anchor?: ChatAnchor) {
     let cursor = { x: 0, y: 0 }
     vi.mocked(readWindowRect).mockReturnValue(null)
-    const { resize } = await openFreeChat()
+    const { resize } = await openChat({}, anchor)
     vi.mocked(readWindowRect).mockReturnValue(start)
     vi.mocked(placeOwnWindow).mockReturnValue(true)
     vi.mocked(placesThroughKWin).mockReturnValue(true)
@@ -442,6 +443,16 @@ describe('floating chat resized by a held handle', () => {
     expect(placed()).toEqual(start)
   })
 
+  it('resizes an attached chat from where KWin reports it after its anchor loses its rectangle', async () => {
+    const manual = createManualAnchor(homeAt(start.x + start.width))
+    const { hold, placed } = await openKwinChat(manual.anchor)
+    manual.moveTo(null)
+
+    hold('w', 554)
+
+    expect(placed()).toEqual({ ...start, x: 550, width: 490 })
+  })
+
   it('stops the right edge at the work area when the KWin cursor goes past it, with the left edge in place', async () => {
     const { hold, placed } = await openKwinChat()
 
@@ -451,7 +462,7 @@ describe('floating chat resized by a held handle', () => {
   })
 
   it('resizes by the movement of the renderer on another host, and drops a step without movement', async () => {
-    const { window, saveBounds, resize } = await openFreeChat({ x: start.x, y: start.y })
+    const { window, saveBounds, resize } = await openChat({ x: start.x, y: start.y })
 
     resize({ deltaX: -50, deltaY: 0, direction: 'w', grip })
     resize({ deltaX: 0, deltaY: 0, direction: 'w', grip })

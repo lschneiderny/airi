@@ -169,7 +169,7 @@ export function setupFloatingChatWindow(params: {
   let resizeEdges: readonly ResizeDirection[] = allResizeEdges
   let attachedOffset: Point | undefined
   let offset: Point | undefined
-  /** Where a `free` chat is meant to be. */
+  /** Where a `free` chat is meant to be, or an attached one while its anchor cannot be read. */
   let freePosition: Point = { x: 0, y: 0 }
   let move: ChatMove | undefined
   const glide = { x: 0, y: 0 }
@@ -814,10 +814,11 @@ export function setupFloatingChatWindow(params: {
     // Electron emits no `move` for a native Wayland window. KWin reports its rectangle there, the first one only after
     // the shown window binds, so the stage would not see an opened chat until something else moved.
     onCompositorWindowRect(target, () => {
-      // KWin chooses the first place of a free chat without a saved one, and the user can move the chat with KWin's own
-      // gestures. A resize starts from this place. A report in another size belongs to an earlier step of a resize.
+      // KWin chooses the first place of a chat without a saved one, and the user can move the chat with KWin's own
+      // gestures. A resize starts from this place. An attached chat needs it too, for when its anchor cannot be read.
+      // A report in another size belongs to an earlier step of a resize.
       const rect = readWindowRect(target)
-      if (placesThroughKWin(target) && params.getPlacement() !== 'attached' && !move && !glideAnimation && rect && rect.width === size.width && rect.height === size.height)
+      if (placesThroughKWin(target) && !move && !glideAnimation && rect && rect.width === size.width && rect.height === size.height)
         freePosition = { x: rect.x, y: rect.y }
       params.onWindowChange()
     })
