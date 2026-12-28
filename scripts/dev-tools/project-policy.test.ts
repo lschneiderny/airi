@@ -44,10 +44,32 @@ describe('branch policy', () => {
     const page = (code: string, block = route) => `<script setup lang="ts">\n${code}\n</script>${template}${block}`
     const plain = 'definePage({ meta: { layout: \'plain\' } })'
     expect(check(settings, page(plain))).toEqual([expect.stringContaining('found: plain')])
-    expect(check(settings, page('definePage({ \'meta\': { layout: LAYOUT } })'))).toHaveLength(1)
+    for (const conflict of [
+      'definePage({ \'meta\': { layout: \'plain\' }, props: true })',
+      'definePage({ meta: { layout: \'settings\', [\'layout\']: \'plain\' } })',
+      'definePage({ meta: { layout: \'settings\', ...{ layout: \'plain\' } } })',
+      'definePage({ meta: { layout: settings } })',
+    ])
+      expect(check(settings, page(conflict)), conflict).toHaveLength(1)
     expect(check(settings, page(plain), page(plain))).toEqual([])
-    expect(check(settings, page(plain.replace('plain', 'settings'), route.replace('settings', 'plain')))).toHaveLength(1)
-    for (const valid of [plain.replace('plain', 'settings'), 'definePage({ name: \'plain\', meta: { title: \'plain\' } })', `// ${plain}`, `const example = "${plain}"`, `router.${plain}`, `function later() {\n  ${plain}\n}`])
+    const plainRoute = route.replace('settings', 'plain')
+    expect(check(settings, page(plain.replace('plain', 'settings'), plainRoute))).toHaveLength(1)
+    // An existing conflict in one source excuses only that source.
+    expect(check(settings, page(plain, plainRoute), page(plain))).toEqual([expect.stringContaining('<route lang="yaml">')])
+    expect(check(settings, page(plain, plainRoute), page('', plainRoute))).toEqual([expect.stringContaining('definePage')])
+    expect(check(settings, page('', plainRoute), page(plain, plainRoute))).toEqual([])
+    for (const valid of [
+      'definePage({ \'meta\': { layout: \'plain\' } })',
+      'definePage({ meta: { layout: `settings` } })',
+      'definePage({ meta: { layout: \'settings\' as const } })',
+      'definePage({ meta: { layout: \'plain\', ...{ layout: \'settings\' } } })',
+      plain.replace('plain', 'settings'),
+      'definePage({ name: \'plain\', meta: { title: \'plain\' } })',
+      `// ${plain}`,
+      `const example = "${plain}"`,
+      `router.${plain}`,
+      `function later() {\n  ${plain}\n}`,
+    ])
       expect(check(settings, page(valid)), valid).toEqual([])
   })
 
