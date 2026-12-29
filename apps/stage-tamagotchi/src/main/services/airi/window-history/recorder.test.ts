@@ -309,6 +309,12 @@ describe('window history under load', () => {
     expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'window-changed', 'recording-stopped'])
     expect(records[4]).toMatchObject({ dropped: 3, from: { at: '2026-12-28T09:00:00.001Z' }, to: { at: '2026-12-28T09:00:00.003Z' } })
     expect(recorder.status()).toMatchObject({ failure: null, unreported: [] })
+
+    await recorder.start('recording-enabled')
+    disk.full = true
+    await recorder.stop()
+    // Without a lost change, only the failure says that the end is missing.
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'stop', reason: 'write-failed', retrying: false }, unreported: [] })
   })
 
   it('goes on after a disk that was full for 14 days, and counts what became too old to store', async () => {
