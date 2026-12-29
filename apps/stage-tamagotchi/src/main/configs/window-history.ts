@@ -6,7 +6,8 @@ import { createConfig } from '../libs/electron/persistence'
 export function createWindowHistoryConfig() {
   const config = createConfig('window-history', 'options.json', object({ enabled: boolean() }), {
     default: { enabled: false },
-    autoHeal: true,
+    // The repair of an invalid file runs beside `store` and could replace a newer choice. The next choice replaces it.
+    autoHeal: false,
   })
   config.setup()
   return config
