@@ -18,7 +18,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
 import { displayMatching, readPrimaryDisplay, readWindowRect, setSizeBeforePlacement } from '../../services/electron/coordinates'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPlacement } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { placeControlsMenu } from './placement'
 import { setupControlsMenuWindowInvokes } from './rpc/index.electron'
@@ -190,7 +190,7 @@ export function setupControlsMenuWindowManager(params: {
       menuZoom: window.webContents.getZoomFactor(),
       workAreaOf: rectangle => displayMatching(rectangle).workArea,
     })
-    placeWindow(window, placement.bounds)
+    requestPlacement(window, placement.bounds)
     await windowPage.show({ ...request, anchor: placement.anchor })
 
     // A request while a menu shows replaces it. The earlier request ends without an action.

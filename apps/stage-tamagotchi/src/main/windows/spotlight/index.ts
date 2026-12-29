@@ -27,7 +27,7 @@ import { createReusableWindow } from '../../libs/electron/window-manager'
 import { displayNearestPoint, readCursor, readPrimaryDisplay } from '../../services/electron/coordinates'
 import { excludeWindowFromTaskbar } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPlacement } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, transparentWindowConfig } from '../shared/window'
 
 const SPOTLIGHT_WINDOW_WIDTH = 720
@@ -132,7 +132,7 @@ export function setupSpotlightWindowManager(params: {
 
   async function show() {
     const window = await reusable.getWindow()
-    placeWindow(window, resolveSpotlightBounds())
+    requestPlacement(window, resolveSpotlightBounds())
     if (focusWindow(window))
       window.webContents.focus()
   }

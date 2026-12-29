@@ -22,7 +22,7 @@ import {
 } from '../../../shared/eventa'
 import { onAppBeforeQuit, onAppWindowAllClosed } from '../../libs/bootkit/lifecycle'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
-import { placeWindow } from '../../windows/shared/placement'
+import { requestPlacement } from '../../windows/shared/placement'
 import { resizeWindowByDelta, setWindowAlwaysOnTop } from '../../windows/shared/window'
 import { readRendererWindowBounds } from './coordinates'
 
@@ -126,7 +126,7 @@ export function createWindowService(params: {
 
   defineInvokeHandler(params.context, electron.window.setBounds, (newBounds, options) => {
     if (newBounds && params.window.webContents.id === options?.raw.ipcMainEvent.sender.id) {
-      placeWindow(params.window, newBounds[0])
+      requestPlacement(params.window, newBounds[0])
     }
   })
 

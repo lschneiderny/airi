@@ -30,7 +30,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { displayForWindow, displayMatching, onCompositorWindowRect, readPrimaryDisplay, readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPlacement, requestSize } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, spotlightLikeWindowConfig, transparentWindowConfig } from '../shared/window'
 import { createWidgetIframeRequestCoordinator } from './iframe-request-coordinator'
 import { setupWidgetsWindowInvokes } from './rpc/index.electron'
@@ -394,7 +394,7 @@ export function setupWidgetsWindowManager(params: {
     if (!windowOriginTrusted()) {
       const work = readPrimaryDisplay().workArea
       const size = saved ?? computeDefaultBounds()
-      window.setSize(Math.min(size.width, work.width), Math.min(size.height, work.height))
+      requestSize(window, Math.min(size.width, work.width), Math.min(size.height, work.height))
       windowContext.restorePending = saved?.x !== undefined && saved.y !== undefined
       return
     }
@@ -411,11 +411,11 @@ export function setupWidgetsWindowManager(params: {
         width,
         height,
       }
-      placeWindow(window, clamped)
+      requestPlacement(window, clamped)
       return
     }
 
-    placeWindow(window, computeDefaultBounds())
+    requestPlacement(window, computeDefaultBounds())
   }
 
   function applyWindowLayout(windowContext: WidgetWindowContext, window: BrowserWindow, snapshot?: Pick<WidgetSnapshot, 'windowSize'>) {
@@ -442,10 +442,10 @@ export function setupWidgetsWindowManager(params: {
     window.setMinimumSize(minWidth, minHeight)
     window.setMaximumSize(maxWidth, maxHeight)
     if (!currentBounds) {
-      window.setSize(width, height)
+      requestSize(window, width, height)
       return
     }
-    placeWindow(window, {
+    requestPlacement(window, {
       x: clamp(currentBounds.x, work.x, work.x + work.width - width),
       y: clamp(currentBounds.y, work.y, work.y + work.height - height),
       width,

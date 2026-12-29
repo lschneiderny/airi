@@ -16,7 +16,7 @@ interface WindowMovementOptions {
 }
 
 /** A movement without an end signal ends when neither a change nor a step of its cause came for this long. */
-const QUIET_MS = 250
+export const MOVEMENT_QUIET_MS = 250
 
 /**
  * Sums up every drag, resize and animation of one window as its first and its last geometry. It keeps no step in
@@ -27,7 +27,9 @@ const QUIET_MS = 250
  */
 export class WindowMovement {
   #last: WindowGeometry
-  #open: { cause: GeometryChange['cause'], from: WindowGeometry, startedMs: number, changed: boolean, signaled: boolean } | undefined
+  #open: { cause: GeometryChange['cause'], from: WindowGeometry, startedMs: number, changed: boolean, signaled: boolean, operation: number | null } | undefined
+  /** The operation that moves the window now. */
+  #operation: number | null = null
   #timer: NodeJS.Timeout | undefined
 
   constructor(private readonly options: WindowMovementOptions) {
@@ -71,6 +73,33 @@ export class WindowMovement {
     this.#waitForQuiet()
   }
 
+  /**
+   * Names `operation` as what moves the window from now on. A movement under way is not its work and ends here, unless
+   * the operation completes the gesture that moves the window.
+   */
+  attribute(operation: number, completesGesture: boolean): void {
+    this.update()
+    if (this.#open && !completesGesture)
+      this.#finish('signal')
+    this.#operation = operation
+    if (this.#open)
+      this.#open.operation = operation
+  }
+
+  /**
+   * The operation is over. Once a reading confirmed it, its movement is over too, so that a later change shows as one
+   * of its own.
+   */
+  release(operation: number, confirmed: boolean): void {
+    if (this.#operation === operation)
+      this.#operation = null
+    if (!confirmed)
+      return
+    this.update()
+    if (this.#open?.operation === operation)
+      this.#finish('signal')
+  }
+
   /** Reports a movement that can go no further, because its window closed or nobody observes it any longer. */
   cut(): void {
     this.#finish('signal', 'cancelled')
@@ -82,12 +111,12 @@ export class WindowMovement {
   }
 
   #opened(cause: GeometryChange['cause']) {
-    return { cause, from: this.#last, startedMs: this.options.elapsedMs(), changed: false, signaled: false }
+    return { cause, from: this.#last, startedMs: this.options.elapsedMs(), changed: false, signaled: false, operation: this.#operation }
   }
 
   #waitForQuiet(): void {
     clearTimeout(this.#timer)
-    this.#timer = setTimeout(() => this.#finish(this.#open?.signaled ? 'signal' : 'quiet'), QUIET_MS)
+    this.#timer = setTimeout(() => this.#finish(this.#open?.signaled ? 'signal' : 'quiet'), MOVEMENT_QUIET_MS)
   }
 
   #finish(endedBy: GeometryChange['endedBy'], outcome?: 'cancelled'): void {
@@ -103,7 +132,7 @@ export class WindowMovement {
       endedBy,
       outcome: outcome ?? (this.#last.position === 'unavailable' ? 'unverifiable' : 'succeeded'),
       durationMs: this.options.elapsedMs() - movement.startedMs,
-      operation: null,
+      operation: movement.operation,
     })
   }
 }

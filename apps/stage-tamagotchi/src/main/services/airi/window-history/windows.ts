@@ -12,15 +12,17 @@ import { isEqual } from 'es-toolkit'
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
 import { onWindowMovement } from '../../../windows/shared/window-movement'
+import { observeWindowOperations } from '../../../windows/shared/window-operation'
 import { onCoordinatesChange, placesThroughKWin, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
 import { WindowMovement } from './movement'
+import { WindowOperations } from './operations'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -42,6 +44,7 @@ interface EventState {
 interface TrackedWindow {
   state: EventState
   movement: WindowMovement
+  operations: WindowOperations
   /** Compares the facts that no event of the window reports on every host. */
   compare: () => void
   untrack: () => void
@@ -97,6 +100,8 @@ export class WindowObservations {
   readonly #tracked = new Map<BrowserWindow, TrackedWindow>()
   /** Electron's display ids can identify a monitor, so records use numbers of this session. */
   readonly #displayNumbers = new Map<number, number>()
+  /** The last operation number of the session. */
+  #operations = 0
   /**
    * Windows whose constructor still runs. Electron announces a window before the constructor returns, so before its
    * role is registered. Such a window is in no snapshot, and `window-created` holds its state from after the constructor.
@@ -134,12 +139,16 @@ export class WindowObservations {
     )
     let displays = this.#displays()
     this.#stoppers.push(onWindowMovement((moving, cause) => {
-      const movement = this.#tracked.get(moving as BrowserWindow)?.movement
+      const tracked = this.#tracked.get(moving as BrowserWindow)
+      if (!tracked)
+        return
+      if (cause === 'drag' || cause === 'resize')
+        tracked.operations.yieldTo(cause)
       if (cause)
-        movement?.begin(cause)
+        tracked.movement.begin(cause)
       else
-        movement?.end()
-    }), onCoordinatesChange(() => {
+        tracked.movement.end()
+    }), observeWindowOperations((window, request, step) => this.#tracked.get(window as BrowserWindow)?.operations.begin(request, step)), onCoordinatesChange(() => {
       const next = this.#displays()
       if (!isEqual(next, displays)) {
         displays = next
@@ -154,12 +163,14 @@ export class WindowObservations {
   }
 
   /**
-   * Reports each movement under way as cancelled. Call it before a `stop` whose history should hold them, and before a
-   * clear, so that no later record holds a place from before it.
+   * Reports each movement and each operation under way as cancelled. Call it before a `stop` whose history should hold
+   * them, and before a clear, so that no later record holds a place or names an operation from before it.
    */
   cutMovements(): void {
-    for (const { movement } of this.#tracked.values())
+    for (const { movement, operations } of this.#tracked.values()) {
+      operations.cut()
       movement.cut()
+    }
   }
 
   /** Removes every listener. `observe` is not called again. */
@@ -202,11 +213,18 @@ export class WindowObservations {
     const displays = readVerifiedDisplays()
     if (!displays)
       return 'unavailable'
-    return displays.map(({ id, bounds, workArea, scaleFactor }) => {
-      const number = this.#displayNumbers.get(id) ?? this.#displayNumbers.size + 1
-      this.#displayNumbers.set(id, number)
-      return { id: number, bounds: rectangleOf(bounds), workArea: workArea ? rectangleOf(workArea) : 'unavailable' as const, scale: scaleFactor }
-    }).sort((a, b) => a.id - b.id)
+    return displays.map(({ id, bounds, workArea, scaleFactor }) => ({
+      id: this.#displayNumberOf(id),
+      bounds: rectangleOf(bounds),
+      workArea: workArea ? rectangleOf(workArea) : 'unavailable' as const,
+      scale: scaleFactor,
+    })).sort((a, b) => a.id - b.id)
+  }
+
+  #displayNumberOf(id: number): number {
+    const number = this.#displayNumbers.get(id) ?? this.#displayNumbers.size + 1
+    this.#displayNumbers.set(id, number)
+    return number
   }
 
   #openWindows(): BrowserWindow[] {
@@ -237,20 +255,36 @@ export class WindowObservations {
       elapsedMs: () => this.#session.now().elapsedMs,
       reportsLate: () => placesThroughKWin(window),
       report: (summary) => {
-        this.#observe?.({ type: 'geometry-changed', ...this.#session.now(), window: windowIdentityOf(window), ...summary })
+        // The last step of a resize by hand becomes its operation here, before the record that names it.
+        const operation = summary.operation ?? (summary.cause === 'resize' ? this.#tracked.get(window)?.operations.completeGesture() : null) ?? null
+        this.#observe?.({ type: 'geometry-changed', ...this.#session.now(), window: windowIdentityOf(window), ...summary, operation })
       },
     })
+    const operations = new WindowOperations({
+      window,
+      movement,
+      nextNumber: () => this.#operations += 1,
+      displayNumberOf: id => this.#displayNumberOf(id),
+      elapsedMs: () => this.#session.now().elapsedMs,
+      report: facts => this.#observe?.({ ...facts, ...this.#session.now(), window: windowIdentityOf(window) }),
+    })
+    /** The movement reads first, so that it holds the change that confirms an operation. */
+    const updateGeometry = (): void => {
+      movement.update()
+      operations.update()
+    }
     let alwaysOnTop = readAlwaysOnTop(window)
     const compare = (): void => {
       if (window.isDestroyed())
         return
       movement.update()
       const next = readAlwaysOnTop(window)
-      if (next === alwaysOnTop)
-        return
-      alwaysOnTop = next
-      if (next !== null)
-        change(next ? 'always-on-top-enabled' : 'always-on-top-disabled')
+      if (next !== alwaysOnTop) {
+        alwaysOnTop = next
+        if (next !== null)
+          change(next ? 'always-on-top-enabled' : 'always-on-top-disabled')
+      }
+      operations.update()
     }
 
     const windowListeners = {
@@ -265,12 +299,18 @@ export class WindowObservations {
       'enter-full-screen': () => change('fullscreen-entered'),
       'leave-full-screen': () => change('fullscreen-left'),
       'always-on-top-changed': compare,
-      'move': () => movement.update(),
-      'resize': () => movement.update(),
+      'move': updateGeometry,
+      'resize': updateGeometry,
       // macOS and Windows announce each step by the user's hand. Only the end of a resize has its own event on both:
       // on macOS, `moved` is another name for `move`.
-      'will-move': () => movement.begin('drag'),
-      'will-resize': () => movement.begin('resize'),
+      'will-move': () => {
+        operations.yieldTo('drag')
+        movement.begin('drag')
+      },
+      'will-resize': () => {
+        operations.yieldTo('resize')
+        movement.begin('resize')
+      },
       'resized': () => movement.end(),
       'unresponsive': () => {
         state.responsive = false
@@ -337,14 +377,17 @@ export class WindowObservations {
       offWindow()
       offContents()
       this.#tracked.delete(window)
+      operations.cut()
       movement.cut()
       change('closed')
     })
     this.#tracked.set(window, {
       state,
       movement,
+      operations,
       compare,
       untrack: () => {
+        operations.dispose()
         movement.dispose()
         offClosed()
         offWindow()

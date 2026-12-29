@@ -11,7 +11,7 @@ import { createReusableWindow } from '../../libs/electron/window-manager'
 import { createWindowService } from '../../services/electron'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPlacement } from '../shared/placement'
 
 export interface OpenDevtoolsWindowParams extends Partial<Electron.Rectangle> {
   key: string
@@ -85,7 +85,7 @@ export function setupDevtoolsWindow(): DevtoolsWindowManager {
         bounds.x = params.x
       if (params.y !== undefined)
         bounds.y = params.y
-      placeWindow(window, bounds)
+      requestPlacement(window, bounds)
     }
 
     return window
