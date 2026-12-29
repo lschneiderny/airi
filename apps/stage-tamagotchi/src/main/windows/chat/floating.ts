@@ -38,6 +38,7 @@ import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
+import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 import { defaultAttachedOffset, followingOffset, keepChatOnDisplay, wholePixels } from './floating-placement'
 
 type EventaContext = ReturnType<typeof createContext>['context']
@@ -389,6 +390,9 @@ export function setupFloatingChatWindow(params: {
     const to = place()
     glide.x = from.x - to.x
     glide.y = from.y - to.y
+    // A glide of the magnet during a drag is a part of the drag.
+    if (!move)
+      beginWindowMovement(target, 'animation')
     glideAnimation = animate(glide, {
       x: 0,
       y: 0,
@@ -399,6 +403,8 @@ export function setupFloatingChatWindow(params: {
         glideAnimation = undefined
         attaching = false
         settle(target)
+        if (!move)
+          endWindowMovement(target)
       },
     })
   }
@@ -618,6 +624,7 @@ export function setupFloatingChatWindow(params: {
   function moveTo(target: BrowserWindow, pointer: Point) {
     if (!windowOriginTrusted())
       return
+    beginWindowMovement(target, 'drag')
     const placed = keepChatOnDisplay({ ...pointer, ...size }, readDisplays())
     move ??= { hand: pointer, offset: { x: 0, y: 0 }, attaches: true }
     const hand = { x: pointer.x + move.offset.x, y: pointer.y + move.offset.y }
@@ -676,6 +683,7 @@ export function setupFloatingChatWindow(params: {
   function endMove(target: BrowserWindow) {
     if (!move)
       return
+    endWindowMovement(target)
     const before = boundsOf(target)
     move = undefined
     offset = undefined
@@ -701,6 +709,7 @@ export function setupFloatingChatWindow(params: {
       return
 
     stopGlide()
+    beginWindowMovement(target, 'resize')
     const bounds = from ?? boundsOf(target)
     const resized = resizeBoundsByDelta(bounds ?? { x: 0, y: 0, ...size }, {
       ...delta,

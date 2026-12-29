@@ -49,6 +49,7 @@ import { setupSettingsPageInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared'
 import { centerWindowOnDisplay, computeCenteredWindowBounds } from '../shared/display'
 import { registerWindowRole } from '../shared/identity'
+import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 import { hideOnClose } from './hide-on-close'
 import { mainWindowQuery } from './query'
 import { setupMainWindowElectronInvokes } from './rpc/index.electron'
@@ -297,6 +298,7 @@ export async function setupMainWindow(params: {
     function handleStartDraggingWindow() {
       try {
         const windowId = window.getNativeWindowHandle()
+        beginWindowMovement(window, 'drag')
         clickDragPlugin.startDrag(windowId)
       }
       catch (error) {
@@ -393,6 +395,8 @@ export async function setupMainWindow(params: {
           delay: delay ?? 0,
           ease: curve ? cubicBezier(...curve) : 'outCubic',
           modifier: utils.round(0),
+          // After the delay, so that the movement does not end by itself before it starts.
+          onBegin: () => beginWindowMovement(window, 'animation'),
           onRender: () => {
             // NOTICE:
             // Above 100% scaling on Windows, `setPosition` reuses the rounded window size, so each call changes it a
@@ -405,6 +409,7 @@ export async function setupMainWindow(params: {
           onComplete: () => {
             if (fullscreenGlide === glide)
               fullscreenGlide = undefined
+            endWindowMovement(window)
             resolve()
           },
         }),

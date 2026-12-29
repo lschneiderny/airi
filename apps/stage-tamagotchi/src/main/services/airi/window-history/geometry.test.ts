@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { encodeWindowHistoryRecord, parseWindowHistoryRecord } from '../../../../shared/window-history/recording'
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { Animator } from '../../../windows/shared/animator'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { beginWindowMovement, endWindowMovement } from '../../../windows/shared/window-movement'
 import { attachLinuxCoordinates, requestKeepAbove } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { WindowHistorySession } from './session'
@@ -356,6 +358,41 @@ describe('movements', () => {
     window.setSize(700, 500)
     vi.advanceTimersByTime(250)
     expect(movements()).toMatchObject([{ to: { size: { width: 700, height: 500 }, position: 'unavailable' }, outcome: 'unverifiable' }])
+  })
+
+  it('attributes an animation of AIRI from its start to its last frame', async () => {
+    // The animation library keeps the clock that it finds at import, so this test runs in real time.
+    vi.useRealTimers()
+    useHost('linux-x11')
+    const window = open('main', { x: 100, y: 100, width: 640, height: 480 })
+    const animator = new Animator(window as never)
+
+    await new Promise<void>((resolve) => {
+      observations.start((observation) => {
+        observed.push(observation)
+        resolve()
+      })
+      animator.windowBoundsAnimateTo({ x: 900, y: 300, width: 700, height: 500 }, { duration: 40 })
+    })
+
+    expect(movements()).toMatchObject([{ cause: 'animation', from: at(100, 100), to: at(900, 300, { width: 700, height: 500 }), endedBy: 'signal', outcome: 'succeeded' }])
+  })
+
+  it('waits after the end of a drag for the last place that KWin reports', async () => {
+    const kwin = startKwin()
+    const { window, id } = kwin.open('floating-chat', { x: 300, y: 620, width: 640, height: 480 })
+    await settled()
+    record()
+
+    beginWindowMovement(window, 'drag')
+    kwin.change(id, { x: 350 })
+    endWindowMovement(window)
+    vi.advanceTimersByTime(40)
+    kwin.change(id, { x: 400 })
+    expect(observed).toEqual([])
+    vi.advanceTimersByTime(250)
+
+    expect(movements()).toMatchObject([{ cause: 'drag', from: at(300, 620), to: at(400, 620), endedBy: 'signal', durationMs: 290 }])
   })
 
   it('records an unfinished move before its window closes, and nothing after a stop', () => {
