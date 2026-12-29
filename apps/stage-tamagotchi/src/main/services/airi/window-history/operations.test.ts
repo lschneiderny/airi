@@ -1,19 +1,16 @@
-import type { WindowObservation } from './windows'
-
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { encodeWindowHistoryRecord, parseWindowHistoryRecord } from '../../../../shared/window-history/recording'
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { requestPin } from '../../../windows/shared/pin'
 import { requestPlacement } from '../../../windows/shared/placement'
+import { resizeWindowByDelta } from '../../../windows/shared/window'
 import { attachLinuxCoordinates } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
-import { WindowHistorySession } from './session'
-import { WindowObservations } from './windows'
+import { RecordedHistory } from './recorded-history.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 // The Linux bridge reports only on Linux, and these tests simulate it on every runner.
@@ -21,18 +18,15 @@ vi.mock('node:process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:process')>()
   return { ...actual, default: { ...actual, platform: 'linux' } }
 })
+// The barrel loads native modules that a resize does not use.
+vi.mock('../../electron', () => ({}))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 
 const home = { x: 100, y: 100, width: 640, height: 480 }
 const away = { x: 900, y: 300, width: 700, height: 500 }
 
-let observations: WindowObservations
-let observed: WindowObservation[]
+let history: RecordedHistory
 let detach: (() => void) | undefined
-
-function record() {
-  observations.start(observation => observed.push(observation))
-}
 
 function useHost(host: 'linux-x11' | 'macos' | 'linux-wayland') {
   Object.assign(getCurrentHostCapabilities(), capabilitiesForHost(host))
@@ -57,32 +51,8 @@ function open(role: Parameters<typeof registerWindowRole>[1], bounds = home) {
   return window
 }
 
-/** Every observation as a reader of the file gets it. */
-function decoded() {
-  return observed.map((observation, index) => parseWindowHistoryRecord(JSON.parse(encodeWindowHistoryRecord({ ...observation, seq: index + 1 })))!)
-}
-
-interface Short {
-  asked?: number
-  ended?: number
-  moved?: number | null
-  [fact: string]: unknown
-}
-
-/** The operations in short, numbered from 1, because the numbers count on through the session. */
-function operations(): Short[] {
-  const numbers = new Map<number, number>()
-  const short = (operation: number) => numbers.get(operation) ?? numbers.set(operation, numbers.size + 1).size
-  return decoded().flatMap((fact): Short[] => {
-    if (fact.type === 'operation-requested')
-      return [{ asked: short(fact.operation), action: fact.action, target: fact.target }]
-    if (fact.type === 'operation-finished')
-      return [{ ended: short(fact.operation), action: fact.action, outcome: fact.outcome, observed: fact.observed, durationMs: fact.durationMs }]
-    if (fact.type === 'geometry-changed')
-      return [{ moved: fact.operation === null ? null : short(fact.operation), outcome: fact.outcome, to: fact.to.position }]
-    return []
-  })
-}
+const operations = () => history.operations()
+const ends = () => history.ends()
 
 const bounds = (rect: typeof home) => ({ property: 'bounds', ...rect })
 const pinned = (enabled: boolean) => ({ property: 'always-on-top', enabled })
@@ -94,12 +64,11 @@ beforeEach(() => {
   getCurrentHostCapabilities()
   reportLinuxDesktop({ backend: 'none', bridge: 'starting', geometryVerified: false, cursorVerified: false, keepAboveVerified: false })
   electronHost().displays.splice(0, Infinity, ...electronDisplays as never[])
-  observed = []
-  observations = new WindowObservations(new WindowHistorySession({ stageMode: 'window' }))
+  history = new RecordedHistory()
 })
 
 afterEach(() => {
-  observations.stop()
+  history.observations.stop()
   for (const window of BrowserWindow.getAllWindows())
     window.close()
   detach?.()
@@ -112,7 +81,7 @@ describe('a placement', () => {
   it('succeeds once the window reads back where AIRI asked for it, and names the movement that it caused', () => {
     useHost('linux-x11')
     const window = open('settings')
-    record()
+    history.start()
 
     requestPlacement(window, away)
     window.setPosition(5, 5)
@@ -130,7 +99,7 @@ describe('a placement', () => {
 
   it('is no success when KWin only accepts the request, and one when KWin shows the window there', async () => {
     const { kwin, window, id } = await openInKwin('main')
-    record()
+    history.start()
 
     requestPlacement(window, away)
     await vi.advanceTimersByTimeAsync(999)
@@ -146,14 +115,14 @@ describe('a placement', () => {
     requestPlacement(window, home)
     await vi.advanceTimersByTimeAsync(40)
     kwin.change(id, home)
-    expect(operations().filter(fact => 'ended' in fact).slice(1)).toEqual([
+    expect(ends().slice(1)).toEqual([
       { ended: 2, action: 'place', outcome: 'succeeded', observed: bounds(home), durationMs: 40 },
     ])
   })
 
   it('fails when KWin refuses it, without the error', async () => {
     const { kwin, window } = await openInKwin('main')
-    record()
+    history.start()
     kwin.placeWindow.mockRejectedValueOnce(new Error(KWIN_CANARY))
 
     requestPlacement(window, away)
@@ -164,12 +133,12 @@ describe('a placement', () => {
       { asked: 1, action: 'place', target: bounds(away) },
       { ended: 1, action: 'place', outcome: 'failed', observed: bounds(home), durationMs: 0 },
     ])
-    expect(JSON.stringify(decoded())).not.toMatch(new RegExp(KWIN_CANARY))
+    expect(JSON.stringify(history.records())).not.toMatch(new RegExp(KWIN_CANARY))
   })
 
   it('gives way to a newer one, whose outcome a late answer to the older one does not touch', async () => {
     const { kwin, window, id } = await openInKwin('main')
-    record()
+    history.start()
     const older = Promise.withResolvers<void>()
     kwin.placeWindow.mockReturnValueOnce(older.promise)
 
@@ -188,14 +157,14 @@ describe('a placement', () => {
     older.reject(new Error(KWIN_CANARY))
     await settled()
     kwin.change(id, home)
-    expect(operations().filter(fact => 'ended' in fact).slice(1)).toEqual([
+    expect(ends().slice(1)).toEqual([
       { ended: 2, action: 'place', outcome: 'succeeded', observed: bounds(home), durationMs: 0 },
     ])
   })
 
   it('takes a size alone from Electron, also where KWin places the window', async () => {
     const { kwin, window, id } = await openInKwin('devtools')
-    record()
+    history.start()
 
     requestPlacement(window, { width: 700 })
     expect(operations()).toEqual([{ asked: 1, action: 'resize', target: { property: 'size', width: 700, height: 480 } }])
@@ -208,7 +177,7 @@ describe('a placement', () => {
   it('is unverifiable where nobody can vouch for a position, and never shows the one that Electron makes up', async () => {
     useHost('linux-wayland')
     const window = open('settings')
-    record()
+    history.start()
 
     requestPlacement(window, away)
     await vi.advanceTimersByTimeAsync(1000)
@@ -221,7 +190,7 @@ describe('a placement', () => {
     const { kwin, window } = await openInKwin('main')
     const other = kwin.open('chat', home)
     await settled()
-    record()
+    history.start()
     const answers = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     for (const { promise } of answers)
       kwin.placeWindow.mockReturnValueOnce(promise)
@@ -230,7 +199,7 @@ describe('a placement', () => {
     window.close()
     requestPlacement(other.window, away)
     await vi.advanceTimersByTimeAsync(10)
-    observations.cutMovements()
+    history.observations.cutMovements()
     expect(operations()).toEqual([
       { asked: 1, action: 'place', target: bounds(away) },
       { ended: 1, action: 'place', outcome: 'cancelled', observed: 'unavailable', durationMs: 0 },
@@ -238,38 +207,38 @@ describe('a placement', () => {
       { ended: 2, action: 'place', outcome: 'cancelled', observed: bounds(home), durationMs: 10 },
     ])
 
-    const count = observed.length
+    const count = history.observed.length
     for (const { resolve } of answers)
       resolve()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(observed).toHaveLength(count)
+    expect(history.observed).toHaveLength(count)
 
     requestPlacement(other.window, away)
-    observations.stop()
+    history.observations.stop()
     kwin.change(other.id, away)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(observed.slice(count).map(({ type }) => type)).toEqual(['operation-requested'])
+    expect(history.observed.slice(count).map(({ type }) => type)).toEqual(['operation-requested'])
 
-    record()
+    history.start()
     requestPlacement(other.window, { x: Number.NaN, y: 0, width: 1, height: 1 })
-    expect(observed).toHaveLength(count + 1)
+    expect(history.observed).toHaveLength(count + 1)
   })
 })
 
 describe('a pin', () => {
   it('succeeds only when KWin shows it for that window, and does not disturb a placement', async () => {
     const { kwin, window, id } = await openInKwin('main')
-    record()
+    history.start()
 
     requestPlacement(window, away)
     requestPin(window, true, () => window.setAlwaysOnTop(true))
     window.emit('always-on-top-changed', {}, true)
     await vi.advanceTimersByTimeAsync(20)
-    expect(operations().filter(fact => 'ended' in fact)).toEqual([])
+    expect(ends()).toEqual([])
     kwin.change(id, { keepAbove: true })
     kwin.change(id, away)
 
-    expect(operations().filter(fact => !('moved' in fact))).toEqual([
+    expect(operations().filter(fact => fact.moved === undefined)).toEqual([
       { asked: 1, action: 'place', target: bounds(away) },
       { asked: 2, action: 'pin', target: pinned(true) },
       { ended: 2, action: 'pin', outcome: 'succeeded', observed: pinned(true), durationMs: 20 },
@@ -280,13 +249,13 @@ describe('a pin', () => {
   it('takes Electron\'s word on macOS, and nobody\'s on Wayland without KWin', async () => {
     useHost('macos')
     const window = open('caption')
-    record()
+    history.start()
     requestPin(window, true, () => window.setAlwaysOnTop(true))
     useHost('linux-wayland')
     requestPin(window, false, () => window.setAlwaysOnTop(false))
     await vi.advanceTimersByTimeAsync(1000)
 
-    expect(operations().filter(fact => 'ended' in fact)).toEqual([
+    expect(ends()).toEqual([
       { ended: 1, action: 'pin', outcome: 'succeeded', observed: pinned(true), durationMs: 0 },
       { ended: 2, action: 'pin', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 },
     ])
@@ -295,12 +264,52 @@ describe('a pin', () => {
   it('fails when Electron throws, and the caller still gets the error', () => {
     useHost('macos')
     const window = open('caption')
-    record()
+    history.start()
     const refuse = () => {
       throw new Error(KWIN_CANARY)
     }
 
     expect(() => requestPin(window, true, refuse)).toThrow(KWIN_CANARY)
     expect(operations().at(-1)).toMatchObject({ outcome: 'failed', observed: pinned(false) })
+  })
+})
+
+describe('a resize by hand', () => {
+  const step = (window: FakeBrowserWindow, deltaX: number) => resizeWindowByDelta({ window: window as never, deltaX, deltaY: 0, direction: 'e' })
+
+  it('is one operation for its last step, which KWin has to show', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+
+    for (const width of [651, 662, 700]) {
+      step(window, 11)
+      kwin.change(id, { width })
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(operations()).toEqual([])
+    await vi.advanceTimersByTimeAsync(150)
+    // KWin stopped at a width that AIRI did not ask for.
+    expect(operations()).toEqual([
+      { asked: 1, action: 'resize', target: bounds({ ...home, width: 673 }) },
+      { moved: 1, outcome: 'succeeded', to: { x: 100, y: 100 } },
+    ])
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(ends()).toEqual([{ ended: 1, action: 'resize', outcome: 'timed-out', observed: bounds({ ...home, width: 700 }), durationMs: 1000 }])
+    expect(JSON.stringify(history.records())).not.toMatch(/651|662/)
+  })
+
+  it('fails when KWin refuses the last step, also without any movement', async () => {
+    const { kwin, window } = await openInKwin('chat')
+    history.start()
+    kwin.placeWindow.mockRejectedValue(new Error(KWIN_CANARY))
+
+    step(window, 11)
+    await vi.advanceTimersByTimeAsync(250)
+
+    expect(operations()).toEqual([
+      { asked: 1, action: 'resize', target: bounds({ ...home, width: 651 }) },
+      { ended: 1, action: 'resize', outcome: 'failed', observed: bounds(home), durationMs: 0 },
+    ])
   })
 })
