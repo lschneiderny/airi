@@ -4,7 +4,7 @@ import { Dialog } from '@proj-airi/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { cdp, page, userEvent } from 'vitest/browser'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 
 import 'virtual:uno.css'
 
@@ -74,15 +74,15 @@ function setReducedMotion(reduced: boolean) {
   return cdp().send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : '' }] })
 }
 
-async function renderDialog(props: { lazyPortal: boolean, instantOpen?: boolean }, onPick = () => {}) {
+async function renderDialog(props: { lazyPortal: boolean, instantOpen?: boolean }, onPick = () => {}, pickable = ref(true)) {
   const open = ref(false)
   await render(defineComponent({
     components: { Dialog },
-    setup: () => ({ open, props, onPick }),
+    setup: () => ({ open, props, onPick, pickable }),
     template: `
       <Dialog v-model="open" v-bind="props" title="Models">
         <template #trigger><button>Choose</button></template>
-        <button @click="onPick(); open = false">Pick</button>
+        <button v-if="pickable" @click="onPick(); open = false">Pick</button>
       </Dialog>
     `,
   }))
@@ -125,20 +125,26 @@ describe.each([false, true])('dialog content with lazyPortal %s', (lazyPortal) =
   })
 
   it('keeps the element when it reopens during the exit', async () => {
-    const open = await renderDialog({ lazyPortal })
+    const pickable = ref(true)
+    const open = await renderDialog({ lazyPortal }, undefined, pickable)
     open.value = true
     await content.reached('opened')
 
     open.value = false
     await content.reached('closing')
+    // The control that had focus goes in an update of its own. Reka moves focus only if it goes while the dialog is open.
+    pickable.value = false
+    await nextTick()
     open.value = true
     await content.reached('opened', 2)
     expect(content.steps()).toEqual(['mounted', 'opened', 'closing', 'opened'])
+    const focused = document.activeElement
 
     open.value = false
     await content.reached('removed')
     expect(content.steps().slice(4)).toEqual(['closing', 'exited', 'removed'])
     expect(content.nodes().size).toBe(1)
+    expect(focused).toBe([...content.nodes()][0])
   })
 
   it('ignores input during the exit and takes it again after it reopens', async () => {

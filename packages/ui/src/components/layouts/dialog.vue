@@ -66,16 +66,20 @@ const emit = defineEmits<{
 
 const open = defineModel<boolean>({ default: false })
 
-/** The last element in the content that had focus. Kept through the exit and cleared at unmount, so removed content can be freed. */
+/** The last element in the content that had focus, and the content. Kept through the exit and cleared at unmount, so removed content can be freed. */
 let lastFocused: HTMLElement | undefined
+let content: HTMLElement | undefined
 
-function rememberFocus({ target }: FocusEvent) {
-  if (target instanceof HTMLElement)
+function rememberFocus({ target, currentTarget }: FocusEvent) {
+  if (target instanceof HTMLElement && currentTarget instanceof HTMLElement) {
     lastFocused = target
+    content = currentTarget
+  }
 }
 
 function forgetFocus() {
   lastFocused = undefined
+  content = undefined
 }
 
 // Closing content is inert, but it keeps focus until the next frame, and a key before that frame would still activate
@@ -85,9 +89,17 @@ watch(open, async (isOpen) => {
     lastFocused?.blur()
     return
   }
+  // Only content that stayed through its exit still remembers its focus.
+  if (!lastFocused)
+    return
   await nextTick()
-  if (lastFocused?.isConnected)
+  if (!content || content.contains(document.activeElement))
+    return
+  if (content.contains(lastFocused))
     lastFocused.focus({ preventScroll: true })
+  // A control that was removed or disabled during the exit does not take focus.
+  if (!content.contains(document.activeElement))
+    content.focus({ preventScroll: true })
 })
 
 const sizeClasses: Record<DialogSize, string> = {
