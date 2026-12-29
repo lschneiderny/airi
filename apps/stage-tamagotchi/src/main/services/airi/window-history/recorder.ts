@@ -8,6 +8,7 @@ import type { WindowObservation, WindowObservations } from './windows'
 import { millisecondsInSecond } from 'date-fns/constants'
 import { sumBy } from 'es-toolkit'
 
+import { isSegmentExpired } from '../../../../shared/window-history/recording'
 import { WindowHistoryStorageFailure } from './failure'
 import { WindowHistoryStorage } from './storage'
 
@@ -114,7 +115,7 @@ export class WindowHistoryRecorder {
     this.#storage = new WindowHistoryStorage({
       directory: options.directory,
       session: { id, os, displayBackend, stageMode },
-      observe: () => this.#observation(),
+      observe: () => this.#oldestWaiting() ?? this.#observation(),
       onRetention: failure => this.#setRetentionFailure(failure),
       fs: options.fs,
     })
@@ -256,6 +257,18 @@ export class WindowHistoryRecorder {
   #observation(instant: WindowHistoryInstant = this.options.session.now()): WindowHistoryObservation {
     const { windows, displays, externalStage } = this.options.windows.snapshot()
     return { at: instant.at, elapsedMs: instant.elapsedMs, build: this.options.session.context().build, snapshot: { windows, displays, externalStage } }
+  }
+
+  /**
+   * The first observation that still waits for its write and is not too old for it. When the timer replaces the open
+   * segment, the new one starts here: with a newer baseline, this observation would need yet another segment.
+   */
+  #oldestWaiting(): WindowHistoryObservation | undefined {
+    const nowMs = Date.now()
+    // The entry in flight comes first. A clear can have taken it out of the queue.
+    return [this.#inFlight, ...this.#queue]
+      .flatMap(item => item?.observation ?? [])
+      .find(({ at }) => !isSegmentExpired(at, nowMs))
   }
 
   #stop(reason: QueuedStop['reason']): Promise<void> {
