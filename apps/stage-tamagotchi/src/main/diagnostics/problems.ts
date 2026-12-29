@@ -23,6 +23,7 @@ export function noticeText(notice: HistoryNotice): string {
       return `${segments(notice.first, notice.last)} of session ${notice.session} ${notice.first === notice.last ? 'is' : 'are'} not in this recording.`
     }
     case 'incomplete-tail': return `Segment ${notice.segment} of session ${notice.session} ends in an incomplete line, which is left out.`
+    case 'incomplete-segment': return `Segment ${notice.segment} of session ${notice.session} has no baseline or marker, so it does not show the windows at its start.`
     case 'expired-segments': return `${notice.count === 1 ? '1 segment' : `${notice.count} segments`} of session ${notice.session} passed the retention limit and ${notice.count === 1 ? 'is' : 'are'} left out.`
     case 'removed-segment': return `Segment ${notice.segment} of session ${notice.session} was removed during the read.`
   }
