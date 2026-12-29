@@ -139,7 +139,29 @@ const operationValue = variant('property', [
   strictObject({ property: literal('fullscreen'), enabled: boolean() }),
   strictObject({ property: literal('always-on-top'), enabled: boolean() }),
 ])
-const operationAction = picklist(['place', 'display-hand-off', 'floating-chat-move', 'resize', 'fullscreen', 'pin', 'tray-layout'])
+type OperationProperty = InferOutput<typeof operationValue>['property']
+
+const OPERATION_ACTIONS = ['place', 'display-hand-off', 'floating-chat-move', 'resize', 'fullscreen', 'pin', 'tray-layout'] as const
+type OperationAction = typeof OPERATION_ACTIONS[number]
+const operationAction = picklist(OPERATION_ACTIONS)
+
+/** The properties that each action sets. A request asks for one of them, and only a read of one of them confirms success. */
+const ACTION_PROPERTIES: Record<OperationAction, readonly OperationProperty[]> = {
+  'place': ['position', 'bounds'],
+  'display-hand-off': ['display'],
+  'floating-chat-move': ['position', 'bounds'],
+  'resize': ['size', 'bounds'],
+  'fullscreen': ['fullscreen'],
+  'pin': ['always-on-top'],
+  'tray-layout': ['position', 'size', 'bounds'],
+}
+const GEOMETRY_PROPERTIES: readonly OperationProperty[] = ['position', 'size', 'bounds']
+
+/** Whether `property` can be what a trusted read found after `action`. Without success, any geometry explains a geometry action. */
+function canObserve(action: OperationAction, property: OperationProperty, succeeded: boolean): boolean {
+  const properties = ACTION_PROPERTIES[action]
+  return properties.includes(property) || (!succeeded && properties.includes('bounds') && GEOMETRY_PROPERTIES.includes(property))
+}
 
 /** `seq` counts the records of a session, `at` is the UTC time, and `elapsedMs` is the monotonic age of the session. */
 const envelope = { seq: positiveInteger, at: timestamp, elapsedMs: milliseconds }
@@ -242,7 +264,10 @@ const bodyRecords = variant('type', [
   strictObject({ type: literal('displays-changed'), ...envelope, displays }),
   strictObject({ type: literal('external-stage-changed'), ...envelope, state: picklist(EXTERNAL_STAGE_STATES) }),
 
-  strictObject({ type: literal('operation-requested'), ...envelope, operation: positiveInteger, action: operationAction, window: usableWindowReference, target: operationValue }),
+  pipe(
+    strictObject({ type: literal('operation-requested'), ...envelope, operation: positiveInteger, action: operationAction, window: usableWindowReference, target: operationValue }),
+    check(({ action, target }) => ACTION_PROPERTIES[action].includes(target.property)),
+  ),
   pipe(
     strictObject({
       type: literal('operation-finished'),
@@ -254,7 +279,9 @@ const bodyRecords = variant('type', [
       durationMs: milliseconds,
       observed: union([operationValue, unavailable]),
     }),
-    check(record => record.outcome !== 'succeeded' || record.observed !== 'unavailable'),
+    check(({ action, outcome, observed }) => observed === 'unavailable'
+      ? outcome !== 'succeeded'
+      : canObserve(action, observed.property, outcome === 'succeeded')),
   ),
 
   strictObject({ type: literal('navigation'), ...envelope, window: usableWindowReference, destination: picklist(DESTINATIONS), outcome }),
