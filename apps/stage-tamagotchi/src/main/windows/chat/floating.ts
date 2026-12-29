@@ -35,7 +35,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
-import { displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
+import { acceptCurrentPlace, displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
 import { requestPin } from '../shared/pin'
@@ -225,8 +225,8 @@ export function setupFloatingChatWindow(params: {
     const operation = destination && isEqual(destination.bounds, bounds) ? destination.operation : undefined
     if (always || current.x !== x || current.y !== y || current.width !== size.width || current.height !== size.height)
       placeWindow(target, bounds, operation)
-    else
-      operation?.applied()
+    else if (operation)
+      acceptCurrentPlace(target, operation)
   }
 
   /** Where the chat is meant to be. A place on an arc has fractions, and a window takes whole pixels. */

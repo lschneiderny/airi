@@ -305,6 +305,41 @@ describe('the fullscreen mode in window history', () => {
       ])
     })
 
+    it('is not confirmed by the KWin window that a hide ended, neither on the way in nor on the way out', () => {
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      window.hide()
+      kwin.unmap(window)
+      kwin.change(id, output)
+      vi.advanceTimersByTime(1000)
+      exit()
+      kwin.change(id, place)
+      vi.advanceTimersByTime(1000)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'unverifiable', observed: 'unavailable' },
+        { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
+      ])
+    })
+
+    it('does not know the place before the mode from a KWin window that a hide ended', async () => {
+      window.hide()
+      kwin.unmap(window)
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      window.show()
+      id = kwin.adopt(window, output)
+      await vi.advanceTimersByTimeAsync(0)
+      exit()
+      kwin.change(id, place)
+      vi.advanceTimersByTime(1000)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'succeeded', observed: mode(true) },
+        { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
+      ])
+    })
+
     it('is cancelled on the way out when a reloaded page takes the mode up again, and still knows the old place', () => {
       enter()
       setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
