@@ -89,13 +89,13 @@ class SegmentListing {
 
   /**
    * Scans the folder unless nothing was added, renamed or removed since the last scan, and returns whether it did. A
-   * reader can therefore ask at every gap and at the end of every session.
+   * reader can therefore ask at every gap. Two changes can share one time, so only a forced scan proves that nothing came.
    */
-  async refresh(): Promise<boolean> {
+  async refresh({ force = false } = {}): Promise<boolean> {
     try {
       // Taken before the scan, so a change during the scan leads to another one.
       const { mtimeNs } = await stat(this.directory, { bigint: true })
-      if (mtimeNs === this.#changedNs)
+      if (!force && mtimeNs === this.#changedNs)
         return false
       for (const entry of await readdir(this.directory, { withFileTypes: true })) {
         const file = entry.isFile() ? parseSegmentFileName(entry.name) : null
@@ -296,12 +296,28 @@ async function* readSession(directory: string, session: string, listing: Segment
   let expired = 0
   let listed = listing.segments(session)
   let cursor = 0
+  // A session is one run of the app, so nothing follows its quit.
+  let quit = false
   for (let next = 1; ; next += 1) {
-    // Before a segment counts as missing or as the last one, look for files that a scan missed during a rename and for
-    // those that came later. A clear can leave a gap in front of them.
+    // Before a segment counts as missing, look for files that a scan missed during a rename and for those that came later.
     if (listed[cursor] !== next && await listing.refresh()) {
       listed = listing.segments(session, next)
       cursor = 0
+    }
+    let opened: Awaited<ReturnType<typeof openSegment>> = null
+    if (cursor === listed.length) {
+      // The recorder can have started the next segment since the scan. Only a listed one is reported as unreadable.
+      opened = await openSegment(directory, session, next).catch(() => null)
+      if (!opened) {
+        if (quit)
+          break
+        // This number, or a later one behind the gap of a clear, can have come since that attempt.
+        await listing.refresh({ force: true })
+        listed = listing.segments(session, next)
+        cursor = 0
+        if (!listed.length)
+          break
+      }
     }
     const known = listed[cursor]
     if (known !== undefined) {
@@ -311,19 +327,20 @@ async function* readSession(directory: string, session: string, listing: Segment
       cursor += 1
     }
     try {
-      const opened = await openSegment(directory, session, next)
+      opened ??= await openSegment(directory, session, next)
       if (!opened) {
-        if (known === undefined)
-          break
         yield { kind: 'notice', notice: { code: 'removed-segment', session, segment: next } }
         continue
       }
       try {
         for await (const event of readSegment(opened.handle, opened.file, retentionAtMs)) {
-          if (event.kind === 'expired')
+          if (event.kind === 'expired') {
             expired += 1
-          else
-            yield event
+            continue
+          }
+          if (event.kind === 'entry')
+            quit = event.entry.record.type === 'recording-stopped' && event.entry.record.reason === 'app-quit'
+          yield event
         }
       }
       finally {
