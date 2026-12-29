@@ -523,6 +523,48 @@ describe('window history limits', () => {
     expect((await readBack(['--session', FIXTURE_SESSION])).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4])
   })
 
+  it('gives up its own older segment before newer ones after the clock moved back', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    const activeBytes = (await stat(join(history, `${FIXTURE_SESSION}-000001.active.jsonl`))).size
+    const eventBytes = Buffer.byteLength(HISTORY_LINES[2]!) + 1
+    const newer = await seed(1, '2026-12-20T11:00:00.000Z', { bytes: 100 * MIB })
+    await seed(2, '2026-12-20T12:00:00.000Z', { bytes: 156 * MIB - activeBytes - eventBytes - 50 })
+    // This one still fits, and the next one does not.
+    await storage.append(BLURRED, observation())
+    await storage.append(BLURRED, observation('2026-12-20T10:00:01.000Z'))
+
+    expect(await segmentsLeft()).toEqual([1, 2])
+    const kept = await readBack(['--session', FIXTURE_SESSION])
+    expect(headersOf(kept)).toEqual([[2, 'size-limit']])
+    expect(kept.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed'])
+
+    // Now even the room of the open segment is not enough. The limit holds, and the newer evidence stays.
+    await truncate(newer, 100 * MIB + activeBytes)
+    await expect(storage.append(BLURRED, observation('2026-12-20T10:00:02.000Z'))).rejects.toMatchObject({ reason: 'storage-limit', outdated: true })
+    expect(await segmentsLeft()).toEqual([1, 2])
+    const sizes = await Promise.all((await readdir(history)).map(async name => (await stat(join(history, name))).size))
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(256 * MIB)
+
+    // Once the clock is past them, the oldest one makes room again.
+    await storage.append(BLURRED, observation('2026-12-20T11:00:00.001Z'))
+    expect(await segmentsLeft()).toEqual([2])
+  })
+
+  it('keeps the limit on its timer although its own segment is the oldest', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    await seed(1, '2026-12-20T10:30:00.000Z', { bytes: 256 * MIB })
+
+    await vi.waitFor(async () => {
+      passTime('2026-12-20T11:00:00.000Z')
+      expect(headersOf(await readBack(['--session', FIXTURE_SESSION]))).toEqual([[2, 'size-limit']])
+    })
+
+    expect(await segmentsLeft()).toEqual([])
+    expect(failures).toEqual([])
+  })
+
   it('counts segments that are put back while it records, and reads each header once', async () => {
     const headerReads: string[] = []
     const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
