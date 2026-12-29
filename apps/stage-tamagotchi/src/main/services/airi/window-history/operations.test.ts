@@ -314,6 +314,25 @@ describe('a resize by hand', () => {
       { ended: 1, action: 'resize', outcome: 'failed', observed: bounds(home), durationMs: 0 },
     ])
   })
+
+  it.each([
+    { by: 'a newer placement', interrupt: (window: FakeBrowserWindow) => requestPlacement(window, away), outcome: 'superseded' },
+    { by: 'the end of the recording', interrupt: () => history.observations.cutMovements(), outcome: 'cancelled' },
+  ])('is $outcome by $by before it ends, also when its last step already shows', ({ interrupt, outcome }) => {
+    useHost('linux-x11')
+    const window = open('chat')
+    history.start()
+
+    step(window, 11)
+    vi.advanceTimersByTime(100)
+    interrupt(window)
+
+    const there = bounds({ ...home, width: 651 })
+    expect(operations().filter(fact => fact.moved === undefined).slice(0, 2)).toEqual([
+      { asked: 1, action: 'resize', target: there },
+      { ended: 1, action: 'resize', outcome, observed: there, durationMs: 0 },
+    ])
+  })
 })
 
 describe('a display hand-off', () => {
