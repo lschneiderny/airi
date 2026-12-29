@@ -1509,7 +1509,7 @@ devtools:
         invalid-range: Choose a start that is before the end.
         utc:
           label: Include dates, times and versions
-          description: They show when you used AIRI. Without them, the report counts time from its start or its marker, and names the build by its commit.
+          description: They show when you used AIRI. Without them, the report counts time from its start or its marker, and names AIRI's build by its commit if it is known.
         preview: Preview
         content: Content of the report
         events: 1 event, and the state of AIRI's windows | {count} events, and the state of AIRI's windows
