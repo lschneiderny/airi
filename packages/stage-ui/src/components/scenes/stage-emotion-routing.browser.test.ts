@@ -249,6 +249,16 @@ function renderHistory() {
   })
 }
 
+/** Records each Live2D motion group the stage requests, synchronously, so a repeated group is still counted. */
+function recordMotionGroups() {
+  const params = live2d.useLive2dParams()
+  const motionGroups = shallowRef<string[]>([])
+  watch(() => params.currentMotion, (motion) => {
+    motionGroups.value = [...motionGroups.value, motion.group]
+  }, { flush: 'sync' })
+  return { params, motionGroups }
+}
+
 async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   const pinia = createTestPinia()
   // The stage creates the chat store, which hands its controls to the situation store as it is created.
@@ -301,11 +311,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
     idleDrives.value = [...idleDrives.value, drive]
     forwardIdleDrive(drive)
   }
-  // Recorded synchronously so a repeated group that replaces an equal value is still counted.
-  const motionGroups = shallowRef<string[]>([])
-  watch(() => params.currentMotion, (motion) => {
-    motionGroups.value = [...motionGroups.value, motion.group]
-  }, { flush: 'sync' })
+  const { motionGroups } = recordMotionGroups()
 
   return { params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, playCard: onAct.mock.calls[0][0], override: useNaturalPerformanceOverride() }
 }
@@ -1509,6 +1515,35 @@ describe('stage performance routing on MMD', () => {
     await delivered
 
     expect(actions.value).toEqual([['wave', { kind: 'nod', count: 2 }]])
+  })
+
+  it('routes the rest of an ACT cue to the renderer that is selected when each part plays', async () => {
+    await renderMMD()
+    const { params, motionGroups } = recordMotionGroups()
+    const original = StagePerformanceConductor.prototype.gesture
+    vi.spyOn(StagePerformanceConductor.prototype, 'gesture').mockImplementation(function (this: StagePerformanceConductor, ...args: Parameters<StagePerformanceConductor['gesture']>) {
+      original.apply(this, args)
+      useSettingsStageModel().setStageModelRenderer('live2d')
+    })
+    const action = vi.spyOn(StagePerformanceConductor.prototype, 'action')
+
+    await useLlmStreamingControlStore().dispatchWith('<|ACT {"emotion":"happy","motion":"Nod","gesture":"nod","action":"wave"}|>')
+
+    // MMD plays no motion group, so the Live2D emotion that follows still picks its own group.
+    expect(action).not.toHaveBeenCalled()
+    expect(motionGroups.value).toEqual(['Happy'])
+    expect(params.currentMotion).toEqual({ group: 'Happy' })
+  })
+
+  it('requests an exposed MMD action once when the action itself selects a VRM that has no viewer yet', async () => {
+    await renderMMD()
+    const action = vi.spyOn(StagePerformanceConductor.prototype, 'action').mockImplementation(() => {
+      useSettingsStageModel().setStageModelRenderer('vrm')
+    })
+    const parsed = await useLlmStreamingControlStore().dispatchWith('<|ACT {"action":"wave"}|>')
+
+    expect(parsed).toBe(true)
+    expect(action.mock.calls).toEqual([['wave', undefined]])
   })
 
   it('offers no body port and registers no body tools in the classic window mode', async () => {
