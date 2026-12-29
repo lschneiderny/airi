@@ -59,9 +59,11 @@ export class FakeBrowserWindow extends EventEmitter {
   readonly #webContents = Object.assign(new EventEmitter(), {
     id: this.id,
     mainFrame: {},
+    getURL: vi.fn(() => 'http://localhost/'),
     send: vi.fn(),
     focus: vi.fn(),
     openDevTools: vi.fn(),
+    setWindowOpenHandler: vi.fn(),
     isDestroyed: vi.fn(() => this.destroyed),
     isCrashed: vi.fn(() => false),
     isLoadingMainFrame: vi.fn(() => false),

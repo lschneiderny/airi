@@ -1,3 +1,5 @@
+import type { BrowserWindow } from 'electron'
+
 import type { FullscreenPack } from '../../../shared/eventa'
 
 /**
@@ -11,6 +13,8 @@ export interface FullscreenPlace {
   close: () => Promise<boolean>
   /** Shows what another place packed. */
   open: (pack: FullscreenPack) => Promise<void>
+  /** The window whose page shows settings now, or `undefined` when the place is closed or shows something else. */
+  settingsShownIn: () => BrowserWindow | undefined
 }
 
 /**

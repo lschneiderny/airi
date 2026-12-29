@@ -39,6 +39,6 @@ export async function setupControlsMenuWindowInvokes(params: {
 
   defineInvokeHandler(context, electronControlsMenuPageMounted, () => params.onPageMounted())
   defineInvokeHandler(context, electronControlsMenuClosed, action => params.onClosed(action))
-  defineInvokeHandler(context, electronOpenSettings, payload => params.settingsWindow.openWindow(payload?.route))
+  defineInvokeHandler(context, electronOpenSettings, payload => params.settingsWindow.openWindow(payload?.route, { by: params.window }))
   defineInvokeHandler(context, noticeWindowEventa.openWindow, payload => params.noticeWindow.open(payload))
 }

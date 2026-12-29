@@ -1,15 +1,18 @@
 import type { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import type { FullscreenPlace } from '../shared/fullscreen'
+import type { UiAction } from '../shared/ui-action'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { electronFullscreenExit, electronMainWindowEnterFullscreen, electronMainWindowSetFullscreenBounds } from '../../../shared/eventa'
+import { electronFullscreenExit, electronFullscreenSetMode, electronFullscreenSurfaceChanged, electronMainWindowEnterFullscreen, electronMainWindowSetFullscreenBounds } from '../../../shared/eventa'
 import { electronHost, FakeBrowserWindow as FakeWindow } from '../../libs/electron/testing/electron-host'
 import { electronDisplays, FakeKwin } from '../../services/airi/window-history/fake-kwin.test-helper'
 import { afterBusy, RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
 import { attachLinuxCoordinates, readWindowRect } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../services/electron/host-capabilities'
+import { followSettings } from '../settings/open-settings'
 import { setupMainWindow } from './index'
 
 const mocks = vi.hoisted(() => ({
@@ -58,7 +61,7 @@ vi.mock('@moeru/eventa', async importOriginal => ({
 }))
 vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
 vi.mock('@proj-airi/electron-screen-capture/main', () => ({ initScreenCaptureForWindow: () => {} }))
-vi.mock('../../libs/electron/window-context', () => ({ createWindowContext: () => ({ context: {} }) }))
+vi.mock('../../libs/electron/window-context', () => ({ createWindowContext: () => ({ context: { emit: () => {} } }) }))
 vi.mock('../../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
 vi.mock('../../libs/electron/persistence', () => ({
   createConfig: () => ({ setup: () => {}, get: () => ({ windows: [{ title: 'AIRI', tag: 'main', x: 100, y: 200, width: 450, height: 600 }] }), update: () => {} }),
@@ -89,6 +92,8 @@ describe('the fullscreen mode in window history', () => {
 
   let history: RecordedHistory
   let window: FakeBrowserWindow
+  let place: FullscreenPlace
+  let openSurface: (surface: 'settings' | 'chat', route?: string, action?: UiAction) => boolean
 
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -99,6 +104,8 @@ describe('the fullscreen mode in window history', () => {
       controlsMenuWindow: { prepare: async () => {} },
       inlayWindow: async () => new FakeWindow(),
       chatWindow: { attachFullscreen: () => () => {}, setMainWindowCovered: () => {} },
+      onFullscreenPlace: (next: FullscreenPlace) => place = next,
+      onFullscreenOpener: (open: typeof openSurface) => openSurface = open,
     } as never) as never
     history = new RecordedHistory()
     history.start()
@@ -135,6 +142,31 @@ describe('the fullscreen mode in window history', () => {
       { ended: 2, action: 'fullscreen', outcome: 'succeeded', observed: mode(false), durationMs: 0 },
     ])
     expect(JSON.stringify(history.records())).not.toContain('canary')
+  })
+
+  // Catches settings that count as open while the window still grows, or while the chat shows in their place.
+  it('opens settings only when the page shows them, with the time that the steps of the mode need', async () => {
+    const show = (surface: 'settings' | 'chat') => mocks.handlers.get(electronFullscreenSurfaceChanged)!({ surface, mounted: [surface] })
+    const outcomes = () => history.records().flatMap(record => record.type === 'action' ? [`${record.outcome} after ${record.durationMs}`] : [])
+    const open = () => followSettings({ route: '/settings', asked: { by: window }, shownIn: () => place.settingsShownIn(), open: action => void openSurface('settings', '/settings', action) })
+    await mocks.handlers.get(electronFullscreenSetMode)!({ mode: 'single-window' })
+    await open()
+    window.webContents.getURL.mockReturnValue('http://localhost/index.html#/settings')
+    history.observations.receivePageReport(window as never, { sequence: 1, type: 'navigation', destination: 'settings', outcome: 'succeeded' })
+    enter()
+    vi.advanceTimersByTime(900)
+    void setBounds({ bounds: workArea, duration: 350 })
+    vi.advanceTimersByTime(900)
+    expect(outcomes()).toEqual([])
+    show('settings')
+    expect(outcomes()).toEqual(['succeeded after 1800'])
+
+    show('chat')
+    await open()
+    vi.advanceTimersByTime(1000)
+    await open()
+    exit()
+    expect(outcomes().slice(1)).toEqual(['timed-out after 1000', 'cancelled after 0'])
   })
 
   it('begins the way out before the first step back, and ends it only with the mode', () => {

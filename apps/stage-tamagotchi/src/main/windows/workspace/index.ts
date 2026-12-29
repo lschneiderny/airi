@@ -10,7 +10,9 @@ import type { GlobalShortcutService } from '../../services/electron/global-short
 import type { ChatWindowManager } from '../chat'
 import type { DevtoolsWindowManager } from '../devtools'
 import type { EditorWindowManager } from '../editor'
+import type { OpenSettings } from '../settings/open-settings'
 import type { FullscreenPlace } from '../shared/fullscreen'
+import type { UiAction } from '../shared/ui-action'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
 
@@ -46,7 +48,7 @@ const WORKSPACE_PAGE = '/workspace'
 /** The window of the `multi-window` fullscreen mode. */
 export interface WorkspaceWindowManager {
   /** Shows a surface in the window, creating the window when there is none. `route` goes to the surface, such as a settings page. */
-  open: (surface: FullscreenSurfaceId, route?: string) => Promise<void>
+  open: (surface: FullscreenSurfaceId, request?: { route?: string, action?: UiAction }) => Promise<void>
   /** The window as a place of the fullscreen mode, so the mode can move here and away. */
   place: FullscreenPlace
 }
@@ -83,7 +85,7 @@ export function setupWorkspaceWindowManager(params: {
   getMainWindow: () => BrowserWindow | undefined
   isActive: () => boolean
   /** Opens settings where the fullscreen mode says, for a link inside the window. */
-  openSettings: (route?: string) => Promise<void>
+  openSettings: OpenSettings
   onWindowCreated?: (window: BrowserWindow) => void
   /** Reports when the window opens and closes. */
   onOpenChange?: (open: boolean) => void
@@ -101,6 +103,8 @@ export function setupWorkspaceWindowManager(params: {
   let shown: FullscreenSurfaceId | undefined
   /** The surfaces that the page keeps mounted, shown or hidden, as it reports them. */
   let mounted: readonly FullscreenSurfaceId[] = []
+  /** The latest request of the user for a surface, which ends with the window. */
+  let opening: UiAction | undefined
 
   const reusable = createReusableWindow(async () => {
     const mainWindow = params.getMainWindow()
@@ -163,13 +167,14 @@ export function setupWorkspaceWindowManager(params: {
     defineInvokeHandler(windowContext, electronFullscreenSurfaceChanged, (payload) => {
       shown = payload?.surface
       mounted = payload?.mounted ?? []
+      opening?.check()
     })
     defineInvokeHandler(windowContext, electronFullscreenExit, () => reusable.close())
     const requestPack = defineInvoke(windowContext, electronFullscreenPack)
     const requestClose = defineInvoke(windowContext, electronFullscreenRequestClose)
     requests = { pack: () => requestPack(), close: () => requestClose() }
     // The chat shows here too, so the window answers what a chat renderer asks.
-    defineInvokeHandler(windowContext, electronOpenSettings, payload => params.openSettings(payload?.route))
+    defineInvokeHandler(windowContext, electronOpenSettings, payload => params.openSettings(payload?.route, { by: window }))
     defineInvokeHandler(windowContext, electronOpenMainDevtools, () => window.webContents.openDevTools({ mode: 'detach' }))
     const detachChat = params.chatWindow.attachFullscreen({
       window,
@@ -184,6 +189,7 @@ export function setupWorkspaceWindowManager(params: {
       requests = undefined
       shown = undefined
       mounted = []
+      opening?.end('cancelled')
       params.onOpenChange?.(false)
     })
     // A page that stopped cannot show the mode, so the mode ends with the window, as it ends in the main window. The
@@ -203,7 +209,8 @@ export function setupWorkspaceWindowManager(params: {
     return window
   })
 
-  async function open(next: FullscreenSurfaceId, route?: string, pack?: FullscreenPack) {
+  async function open(next: FullscreenSurfaceId, { route, pack, action }: { route?: string, pack?: FullscreenPack, action?: UiAction } = {}) {
+    opening = action
     const existing = reusable.getOpenWindow()
     if (existing && context) {
       context.emit(electronFullscreenOpen, { surface: next, route, pack })
@@ -232,7 +239,8 @@ export function setupWorkspaceWindowManager(params: {
       }
       return requests.close()
     },
-    open: pack => open(pack.surface, undefined, pack),
+    open: pack => open(pack.surface, { pack }),
+    settingsShownIn: () => shown === 'settings' ? reusable.getOpenWindow() : undefined,
   }
 
   return { open, place }

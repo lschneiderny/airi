@@ -12,10 +12,12 @@ import { isEqual } from 'es-toolkit'
 
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
+import { observeUiActions } from '../../../windows/shared/ui-action'
 import { onWindowMovement } from '../../../windows/shared/window-movement'
 import { observeWindowOperations } from '../../../windows/shared/window-operation'
 import { onCoordinatesChange, onPlacementSent, placesThroughKWin, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
+import { UiActions } from './actions'
 import { WindowMovement } from './movement'
 import { WindowOperations } from './operations'
 import { WindowPages } from './pages'
@@ -24,7 +26,7 @@ type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHist
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished' | 'navigation' | 'dialog'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished' | 'navigation' | 'dialog' | 'action'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -101,6 +103,12 @@ export class WindowObservations {
   readonly #stoppers: (() => void)[] = []
   readonly #tracked = new Map<BrowserWindow, TrackedWindow>()
   readonly #pages = new WindowPages()
+  readonly #actions = new UiActions({
+    now: () => this.#session.now(),
+    destinationOf: window => this.#pages.stateOf(window as BrowserWindow).destination,
+    report: record => this.#observe?.(record),
+  })
+
   /** Electron's display ids can identify a monitor, so records use numbers of this session. */
   readonly #displayNumbers = new Map<number, number>()
   /** The last operation number of the session. */
@@ -151,7 +159,7 @@ export class WindowObservations {
         tracked.movement.begin(cause)
       else
         tracked.movement.end()
-    }), observeWindowOperations((window, request, step) => this.#tracked.get(window as BrowserWindow)?.operations.begin(request, step)), onPlacementSent((window, rect, operation) => this.#tracked.get(window as BrowserWindow)?.operations.sent(rect, operation)), onCoordinatesChange(() => {
+    }), observeUiActions(request => this.#actions.begin(request)), observeWindowOperations((window, request, step) => this.#tracked.get(window as BrowserWindow)?.operations.begin(request, step)), onPlacementSent((window, rect, operation) => this.#tracked.get(window as BrowserWindow)?.operations.sent(rect, operation)), onCoordinatesChange(() => {
       const next = this.#displays()
       if (!isEqual(next, displays)) {
         displays = next
@@ -166,10 +174,11 @@ export class WindowObservations {
   }
 
   /**
-   * Reports each movement and each operation under way as cancelled. Call it before a `stop` whose history should hold
+   * Reports each action, operation and movement under way as cancelled. Call it before a `stop` whose history should hold
    * them, and before a clear, so that no later record holds a place or names an operation from before it.
    */
   cutMovements(): void {
+    this.#actions.cut()
     for (const { movement, operations } of this.#tracked.values()) {
       operations.cut()
       movement.cut()
@@ -179,6 +188,7 @@ export class WindowObservations {
   /** Removes every listener. `observe` is not called again. */
   stop(): void {
     this.#observe = undefined
+    this.#actions.dispose()
     this.#unsubscribeExternalStage?.()
     this.#unsubscribeExternalStage = undefined
     for (const stop of this.#stoppers.splice(0))
@@ -206,6 +216,7 @@ export class WindowObservations {
       return
     const { sequence: _, ...facts } = report
     this.#observe?.({ ...this.#session.now(), window: windowIdentityOf(window), ...facts })
+    this.#actions.update()
   }
 
   /** The state of every open window now, also while nothing is recorded. */
@@ -256,6 +267,7 @@ export class WindowObservations {
     const { webContents } = window
     const change = (change: WindowChange): void => {
       this.#observe?.({ type: 'window-changed', ...this.#session.now(), window: windowIdentityOf(window), change })
+      this.#actions.update()
     }
     const loaded = (outcome: RecordOf<'window-loaded'>['outcome']): void => {
       this.#observe?.({ type: 'window-loaded', ...this.#session.now(), window: windowIdentityOf(window), outcome })
@@ -355,6 +367,8 @@ export class WindowObservations {
         state.load = 'loading'
         change('load-started')
       },
+      // The page can go to another parameter of the same page, which it does not report.
+      'did-navigate-in-page': () => this.#actions.update(),
       'did-finish-load': () => {
         // After a failure, this is Chromium's own error page.
         if (state.load === 'failed')

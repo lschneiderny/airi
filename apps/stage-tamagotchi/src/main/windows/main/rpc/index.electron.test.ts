@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { electronCenterMainWindow } from '../../../../shared/eventa'
+import { electronCenterMainWindow, electronOpenSettings } from '../../../../shared/eventa'
 import { centerWindowOnDisplay } from '../../shared/display'
 import { centerUserFacingWindow, markStageWindow } from '../../stage/identity'
 import { setupMainWindowElectronInvokes } from './index.electron'
@@ -36,13 +36,13 @@ vi.mock('../../../services/airi/perf-recording/register', () => ({
   registerPerfRecording: vi.fn(() => vi.fn()),
 }))
 
-async function setup(window: BrowserWindow) {
+async function setup(window: BrowserWindow, openSettings = vi.fn()) {
   type Params = Parameters<typeof setupMainWindowElectronInvokes>[0]
   return setupMainWindowElectronInvokes({
     window,
     controlsMenu: {} as Params['controlsMenu'],
     editorWindow: {} as Params['editorWindow'],
-    settingsWindow: {} as Params['settingsWindow'],
+    settingsWindow: { openWindow: openSettings } as unknown as Params['settingsWindow'],
     chatWindow: {
       open: vi.fn(),
       toggle: vi.fn(),
@@ -101,4 +101,14 @@ describe('main window electronCenterMainWindow', () => {
     expect(centerWindowOnDisplay).toHaveBeenCalledWith(main)
     main.close()
   })
+})
+
+it('opens settings for the window that asked', async () => {
+  const main = new BrowserWindow()
+  const openSettings = vi.fn()
+  await setup(main, openSettings)
+  invokeHandlers.get(electronOpenSettings)?.({ route: '/settings/models' })
+  expect(openSettings).toHaveBeenCalledWith('/settings/models', { by: main })
+  main.close()
+  invokeHandlers.clear()
 })

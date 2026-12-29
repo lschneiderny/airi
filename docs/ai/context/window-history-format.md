@@ -196,7 +196,7 @@ Main writes these from fixed codes that a page of AIRI or main itself sends. It 
 | --- | --- |
 | `navigation` | `window`, `destination`, `outcome` |
 | `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
-| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes it yet. |
+| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes the last two yet. |
 
 - Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
 - Dialogs: `bug-report`, `unsaved-changes`, `delete-confirmation`
@@ -235,6 +235,25 @@ In a snapshot, `destination` is the last page that the window reached. It is kno
 A record never holds what the dialog says or which button the user pressed. No other dialog is recorded, and neither is a delete button that asks for a second press. Two dialogs of one kind in a window count as one.
 
 In a snapshot, `dialogs` lists the kinds that are open. It is known as soon as the page reported anything, and it becomes `unavailable` together with `destination`. A dialog whose page goes away gets no `closed`.
+
+### Actions
+
+An `action` is one record at the end of something that the user asked for. `window` is the window with the control that they pressed, and `durationMs` counts from the press.
+
+| `action` | `succeeded` when |
+| --- | --- |
+| `open-settings` | The window that shows settings in the current fullscreen mode is visible, its page is `settings` or `developers`, and it is the page that the user asked for. |
+
+| `outcome` | Meaning |
+| --- | --- |
+| `succeeded` | A reading of the window and its page showed the result in time. |
+| `failed` | AIRI could not do its part, such as loading the window. The record never holds the error. |
+| `timed-out` | The time was up, and the window showed something else, for example a page that asks about unsaved changes. |
+| `superseded` | The user asked for the same kind of thing again. |
+| `cancelled` | The window closed, the fullscreen mode ended, or recording stopped. |
+| `unverifiable` | The time was up and the page had not reported where it is, or the result showed only after it. |
+
+The time is 1 second after AIRI did its part, so the load of a new window does not count. The way into the fullscreen mode has the length of each step and 1 second. A load has no limit of its own, so an action can also end with a later request or with the recording. AIRI compares the page that the user asked for in memory, and no record names it. When AIRI moves settings to another window because the fullscreen mode changed, that is no action.
 
 ## Limits of the evidence
 
