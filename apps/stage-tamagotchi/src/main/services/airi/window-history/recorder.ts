@@ -46,6 +46,8 @@ interface QueuedStop {
   type: 'stop'
   reason: 'disabled' | 'app-quit'
   observation: WindowHistoryObservation
+  /** Everything that was lost had one more try at the time of the stop. There is no other one. */
+  lossesRetried: boolean
   bytes: number
   done: PromiseWithResolvers<void>
 }
@@ -281,7 +283,7 @@ export class WindowHistoryRecorder {
     const observation = this.#observation()
     this.#stopObserving()
     this.#makeRoomForStop(observation)
-    const item: QueuedStop = { type: 'stop', reason, observation, bytes: bytesOf(observation), done: Promise.withResolvers() }
+    const item: QueuedStop = { type: 'stop', reason, observation, lossesRetried: false, bytes: bytesOf(observation), done: Promise.withResolvers() }
     this.#queue.push(...this.#takeGaps(observation), item)
     this.#runNow()
     this.#notify()
@@ -454,6 +456,11 @@ export class WindowHistoryRecorder {
         await this.#storage.start(item.reason, item.observation ?? this.#begin(item))
         break
       case 'stop':
+        if (this.#losses.length) {
+          // With an end, the recording would look complete although nothing in it reports these losses.
+          await this.#storage.interrupt()
+          throw new WindowHistoryStorageFailure(this.#failure?.reason ?? 'write-failed')
+        }
         await this.#storage.stop(item.reason, item.observation)
         break
       case 'clear':
@@ -518,8 +525,10 @@ export class WindowHistoryRecorder {
         return false
       // A stop does not wait for the disk to recover. One more try stores the losses, or the next recording does.
       this.#loseUntil(stop, reason)
-      if (item.event.type !== 'gap')
+      if (!stop.lossesRetried) {
+        stop.lossesRetried = true
         this.#queue.unshift(...this.#takeGaps(stop.observation))
+      }
       this.#notify()
       return true
     }
