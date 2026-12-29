@@ -303,7 +303,7 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
  * verify test, the project boundary test and the Turbo input check read, the package tests and Turbo tasks that the
  * Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
  * configs that decide what it holds, and the packaging config that checks it. The diagnostic wrapper test builds that
- * launcher and the wrapper, and starts the wrapper as a process. Five more are not read from disk by a
+ * launcher, the diagnostic command and the wrapper, and starts the shell command and the wrapper as processes. Five more are not read from disk by a
  * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, the Minecraft sandbox
  * worker, which its own test, the planner's test and the teardown test start by its path, the server runtime, which the
  * status replay test of the Minecraft integration and the Minecraft service test of stage-ui load, although neither
@@ -319,7 +319,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
   { files: /^apps\/stage-tamagotchi\/(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:build|check)-launcher|src\/(?:launcher\/index|shared\/update-source))\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
-  { files: /^apps\/stage-tamagotchi\/(?:scripts\/(?:(?:build|check)-launcher|build-diagnostics-wrapper|diagnostics-wrapper-guard)|src\/(?:diagnostics-wrapper\/.+|launcher\/index|shared\/(?:diagnostics-command|update-source)))\.(?:ts|mjs)$/, test: 'apps/stage-tamagotchi/scripts/build-diagnostics-wrapper.test.ts', deletions: true },
+  { files: /^apps\/stage-tamagotchi\/(?:build\/airi-diagnostics|(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:(?:build|check)-launcher|build-diagnostics-wrapper|diagnostics-(?:imports|wrapper-guard))|src\/(?:diagnostics-wrapper\/.+|launcher\/index|main\/diagnostics(?:\/(?!.*\.test(?:-helper)?\.ts$).+)?|shared\/(?:diagnostics-(?:command|profile)|update-source|window-history\/recording)))\.(?:ts|mjs))$/, test: 'apps/stage-tamagotchi/scripts/build-diagnostics-wrapper.test.ts', deletions: true },
   { files: /^apps\/stage-tamagotchi\/src\/main\/services\/linux-desktop\/backends\/kwin\/(?:bridge|cursor)-script\.js$/, test: 'apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', deletions: true },
   { files: /^integrations\/minecraft\/src\/cognitive\/conscious\/js-planner-worker\.ts$/, test: 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts', deletions: true },

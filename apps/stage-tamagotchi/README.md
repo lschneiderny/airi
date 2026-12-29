@@ -105,7 +105,20 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 
 ## Window history command
 
-`src/main/diagnostics.ts` is the entry of `airi-diagnostics`, a command that reads window history without starting AIRI. Packaged builds do not include it yet, and AIRI does not record window history yet. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
+`airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. It needs no source checkout and no Node.js installation. AIRI does not record window history yet. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
+
+| Platform | Command |
+| --- | --- |
+| Linux, deb or rpm | `airi-diagnostics` |
+| macOS | `/Applications/AIRI.app/Contents/Resources/airi-diagnostics` |
+
+On macOS, a link gives the command a short name. Choose a folder that is in your `PATH`:
+
+```sh
+ln -s /Applications/AIRI.app/Contents/Resources/airi-diagnostics ~/.local/bin/airi-diagnostics
+```
+
+An AIRI installed before this command existed needs a new installer once. A bundle update cannot add the command. Later bundle updates also update its code, where AIRI updates itself.
 
 | Command | Prints |
 | --- | --- |
@@ -120,8 +133,7 @@ airi-diagnostics history --since 2026-12-28T09:00:00Z --until 2026-12-28T10:00:0
 airi-diagnostics history --recording ./copied-history --session 0123456789abcdef --json
 ```
 
-- The default source is the profile in `APP_USER_DATA_PATH`, else `ai.moeru.airi` in the user configuration folder of Linux or macOS. `--profile <folder>` names another profile. The command leaves out segments of a profile that are 14 days old.
-- `--profile <folder>` reads the history of that profile. Without it, the command uses `APP_USER_DATA_PATH`, then the profile of the installed app: `ai.moeru.airi` in `$XDG_CONFIG_HOME` or `~/.config` on Linux, and in `~/Library/Application Support` on macOS. A name that starts with a dash needs `--profile=<folder>`.
+- `--profile <folder>` reads the history of that profile. Without it, the command uses `APP_USER_DATA_PATH`, then the profile of the installed app: `ai.moeru.airi` in `$XDG_CONFIG_HOME` or `~/.config` on Linux, and in `~/Library/Application Support` on macOS. A name that starts with a dash needs `--profile=<folder>`. The command leaves out segments of a profile that are 14 days old.
 - `--recording <folder>` reads copied segments of any age. It changes only which data is read.
 - `--since` is inclusive and `--until` is exclusive. An event with a duration counts when any part of it is in the range. The header of a segment comes along with its first matching event, because it names the build.
 - `--role` keeps events that concern no single window, such as gaps and display changes.
@@ -282,12 +294,13 @@ Windows is planned, not checked: no Windows installer is built or tested (see [P
 
 ### Diagnostic command wrapper
 
-`buildDiagnosticsWrapper` in `scripts/build-diagnostics-wrapper.ts` writes `out/diagnostics/index.mjs`, which starts the diagnostic command of the bundle that AIRI uses in a profile. No packaging command calls it yet, and no bundle holds a command yet. Call it after the app build. It takes the trusted keys and the other update settings from the built launcher, after the check of its feed host and keys.
+`buildDiagnosticsWrapper` in `scripts/build-diagnostics-wrapper.ts` writes `out/diagnostics/index.mjs`, which starts the [diagnostic command](#window-history-command) of the bundle that AIRI uses in a profile. The `beforePack` hook of `electron-builder.config.ts` calls it, so every installer has the wrapper. It takes the trusted keys and the other update settings from the built launcher, after the check of its feed host and keys.
 
-Only an installer replaces the wrapper. The command, `main/diagnostics.mjs`, ships in the bundle and can come with a bundle update. It exports `run`, as `src/shared/diagnostics-command.ts` describes, and may import only Node.js built-ins and `.mjs` files that its own bundle lists.
+Only an installer replaces the wrapper. The command, `main/diagnostics.mjs`, ships in the bundle and can come with a bundle update. It exports `run`, as `src/shared/diagnostics-command.ts` describes, and may import only Node.js built-ins and `.mjs` files that its own bundle lists. `scripts/diagnostics-imports.ts` stops the app build on any other import.
 
-- Start the wrapper with the AIRI executable and `ELECTRON_RUN_AS_NODE=1`. Clear `NODE_OPTIONS` first, because Node.js applies it before the wrapper runs.
-- The profile is the directory of `--profile <directory>`, else `APP_USER_DATA_PATH`, else the default profile of the packaged app. A directory name that starts with a dash needs `--profile=<directory>`. No other argument affects which command runs.
+- The shell command, `build/airi-diagnostics`, is in the resources folder of the Linux and macOS apps. It starts the wrapper with the AIRI executable and `ELECTRON_RUN_AS_NODE=1`. It passes on only the variables that select the profile and tell who updates the app, because Node.js and Electron apply others, such as `NODE_OPTIONS`, before the wrapper runs.
+- The deb and rpm packages also install `build/linux/airi-diagnostics` as `/usr/bin/airi-diagnostics`, which starts the one in `/opt/AIRI/resources`.
+- The profile also selects the bundle. No other argument affects which command runs.
 - With updates off, the command comes from the installer, and the update state is not read. Otherwise the updater's own client chooses the bundle and checks its signature, without updates that wait for the next start. The wrapper also rejects an update whose signed manifest names another release. The wrapper writes nothing and opens no connection.
 - The wrapper compares every main-process file of the chosen bundle with its listed hash, then runs those same bytes. It refuses a file that a link places outside the bundle. The installer's file list has no signature, so this check finds damage there, and does not stop someone who can write to the installation.
 - Without `--json`, standard error names each update that the updater would not run, with a fixed reason. It also says when AIRI may still be running such an update, during the last launch that an unconfirmed update gets.

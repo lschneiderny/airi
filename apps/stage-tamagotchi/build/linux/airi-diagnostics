@@ -1,0 +1,3 @@
+#!/bin/sh
+# The deb and rpm packages install this file as /usr/bin/airi-diagnostics.
+exec /opt/AIRI/resources/airi-diagnostics "$@"

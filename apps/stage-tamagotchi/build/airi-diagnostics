@@ -1,0 +1,29 @@
+#!/bin/sh
+# Reads AIRI's saved window history. It starts the installed app as Node.js, so no window opens.
+#
+# This file is `airi-diagnostics` in the resources folder of the app. Links to it work.
+
+self=$0
+while [ -L "$self" ]; do
+  target=$(command -p readlink "$self") || exit 1
+  case $target in
+    /*) self=$target ;;
+    *) self=${self%/*}/$target ;;
+  esac
+done
+resources=${self%/*}
+
+app=$resources/../airi
+if [ -x "$resources/../MacOS/airi" ]; then
+  app=$resources/../MacOS/airi
+fi
+
+# Node.js and Electron read many variables before the first line of the command runs. Some load code or write files.
+# Only the variables that select the profile and tell who updates the app pass, and an unset one stays unset.
+exec /usr/bin/env -i ELECTRON_RUN_AS_NODE=1 \
+  ${HOME+"HOME=$HOME"} \
+  ${APP_USER_DATA_PATH+"APP_USER_DATA_PATH=$APP_USER_DATA_PATH"} \
+  ${XDG_CONFIG_HOME+"XDG_CONFIG_HOME=$XDG_CONFIG_HOME"} \
+  ${FLATPAK_ID+"FLATPAK_ID=$FLATPAK_ID"} \
+  ${AIRI_DISTRIBUTION+"AIRI_DISTRIBUTION=$AIRI_DISTRIBUTION"} \
+  "$app" "$resources/app.asar/out/diagnostics/index.mjs" "$@"

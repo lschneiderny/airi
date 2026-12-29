@@ -166,12 +166,20 @@ describe('planVerify', () => {
   })
 
   it.each([
+    'build/airi-diagnostics',
+    'electron-builder.config.ts',
+    'electron.vite.config.ts',
     'scripts/build-diagnostics-wrapper.ts',
     'scripts/check-launcher.ts',
+    'scripts/diagnostics-imports.ts',
     'scripts/diagnostics-wrapper-guard.mjs',
     'src/diagnostics-wrapper/selection.ts',
     'src/launcher/index.ts',
+    'src/main/diagnostics.ts',
+    'src/main/diagnostics/command.ts',
     'src/shared/diagnostics-command.ts',
+    'src/shared/diagnostics-profile.ts',
+    'src/shared/window-history/recording.ts',
   ])('runs the diagnostic wrapper test in the app when %s, which it builds or loads outside its imports, changes or is deleted', (path) => {
     for (const deleted of [false, true])
       expect(planVerify([file(`apps/stage-tamagotchi/${path}`, deleted)], packages).testFiles).toContain('apps/stage-tamagotchi/scripts/build-diagnostics-wrapper.test.ts')
