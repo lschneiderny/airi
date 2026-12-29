@@ -1,0 +1,83 @@
+import type { WindowReportFileReview } from '../../../../shared/eventa'
+
+import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import { windowReportChooseFile, windowReportDecideFile } from '../../../../shared/eventa'
+import { useReportFiles } from './use-report-files'
+
+const openContext = () => createContext()
+const main = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> })
+
+vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
+  ...await importOriginal<typeof import('@proj-airi/electron-vueuse')>(),
+  useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
+}))
+
+const decisions: { id: string, approved: boolean }[] = []
+/** What happens to the answer of main after it took the decision. */
+let answer: () => boolean
+
+beforeEach(() => {
+  main.context = openContext()
+  decisions.length = 0
+  answer = () => true
+  let chosen = 0
+  defineInvokeHandler(main.context, windowReportChooseFile, (): WindowReportFileReview => {
+    chosen += 1
+    return { status: 'review', id: `file-${chosen}`, kind: 'log', bytes: new TextEncoder().encode('canary'), hidden: [] }
+  })
+  defineInvokeHandler(main.context, windowReportDecideFile, (decision) => {
+    decisions.push(decision)
+    return answer()
+  })
+})
+
+function lose(): never {
+  throw new Error('no answer')
+}
+
+it('leaves a file out when the answer to its approval is lost, and takes the approval back', async () => {
+  const { choose, decide, approved, files, reviewed, refusal } = useReportFiles(() => 'report')
+  expect(approved.value).toEqual([])
+  await choose()
+  expect(approved.value).toBeNull()
+  answer = lose
+  await decide(true)
+
+  expect(files.value).toEqual([])
+  expect(approved.value).toEqual([])
+  expect(reviewed.value).toBeNull()
+  expect(refusal.value).toBe('failed')
+  await vi.waitFor(() => expect(decisions).toEqual([{ id: 'file-1', approved: true }, { id: 'file-1', approved: false }]))
+})
+
+it('leaves a removed file out of the next save, also when main does not answer', async () => {
+  const { choose, decide, remove, approved, files } = useReportFiles(() => 'report')
+  for (let count = 0; count < 2; count += 1) {
+    await choose()
+    await decide(true)
+  }
+  expect(approved.value).toEqual(['file-1', 'file-2'])
+  answer = lose
+  remove('file-1')
+  expect(approved.value).toEqual(['file-2'])
+  expect(files.value.map(({ id }) => id)).toEqual(['file-2'])
+  await vi.waitFor(() => expect(decisions.at(-1)).toEqual({ id: 'file-1', approved: false }))
+})
+
+it('names the files that a save could not copy again, and no used or dropped approval', async () => {
+  const { choose, decide, settle, approved } = useReportFiles(() => 'report')
+  for (let count = 0; count < 5; count += 1) {
+    await choose()
+    await decide(true)
+  }
+  settle([
+    { id: 'file-1', status: 'saved', name: 'airi-window-report-log.txt' },
+    { id: 'file-2', status: 'changed' },
+    { id: 'file-3', status: 'unreadable' },
+    { id: 'file-4', status: 'failed' },
+    { id: 'file-5', status: 'gone' },
+  ])
+  expect(approved.value).toEqual(['file-3', 'file-4'])
+})

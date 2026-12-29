@@ -16,8 +16,8 @@ export type WindowReportView
     | { state: 'refused', reason: Exclude<WindowReportPreview['status'], 'ready' | 'superseded'> | 'gone' | 'failed' }
 
 /**
- * The report that the user reviews. Main holds the content, and a save sends only its ID, so the file always has the
- * text that `view` shows.
+ * The report that the user reviews. Main holds the content, and a save sends only its ID and the IDs of the private files
+ * to copy, so the file always has the text that `view` shows.
  */
 export function useWindowReport() {
   const requestPreview = useElectronEventaInvoke(windowReportPreview)
@@ -44,13 +44,14 @@ export function useWindowReport() {
       view.value = { state: 'refused', reason: answer.status === 'superseded' ? 'gone' : answer.status }
   }
 
-  async function save(): Promise<void> {
+  /** `files` are the IDs of the private files that the user sees as approved. */
+  async function save(files: string[]): Promise<void> {
     const reviewed = view.value
     if (reviewed.state !== 'ready' || reviewed.saving)
       return
     const saving = { ...reviewed, saving: true, saved: null, copies: [] }
     view.value = saving
-    const { status: saved, files: copies } = await requestSave({ id: reviewed.id }).catch(() => ({ status: 'failed' as const, files: [] }))
+    const { status: saved, files: copies } = await requestSave({ id: reviewed.id, files }).catch(() => ({ status: 'failed' as const, files: [] }))
     if (view.value !== saving)
       return
     view.value = saved === 'gone' ? { state: 'refused', reason: 'gone' } : { ...reviewed, saved, copies }

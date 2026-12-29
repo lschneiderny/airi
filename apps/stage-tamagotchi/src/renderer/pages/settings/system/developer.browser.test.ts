@@ -274,7 +274,7 @@ describe('developer settings page: window report', () => {
       await expect.element(report).toHaveTextContent(text(`result.${result}`))
       expect(content.element().textContent).toBe(json)
     }
-    expect(invokeMocks.windowReportSave.mock.calls).toEqual([[{ id: 'first' }], [{ id: 'first' }], [{ id: 'first' }]])
+    expect(invokeMocks.windowReportSave.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ id: 'first', files: [] }]))
   })
 
   it('drops a report that no longer fits the choice, and never shows a late answer', async () => {
@@ -351,6 +351,7 @@ describe('developer settings page: window report', () => {
     await expect.element(report).toHaveTextContent('Saved as airi-window-report-trace.jsonl')
     await expect.element(report).toHaveTextContent(text('result.saved'))
     await expect.element(button('files.remove')).not.toBeInTheDocument()
+    expect(invokeMocks.windowReportSave.mock.calls).toEqual([[{ id: 'report', files: ['second'] }], [{ id: 'report', files: ['second'] }]])
 
     // The next preview starts without files.
     await button('preview').click()

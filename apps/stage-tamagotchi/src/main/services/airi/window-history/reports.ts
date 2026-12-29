@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 
 import { millisecondsInSecond } from 'date-fns/constants'
 import { BrowserWindow, dialog } from 'electron'
-import { boolean, integer, maxValue, minValue, number, parse, pipe, regex, strictObject, string, union } from 'valibot'
+import { array, boolean, integer, maxValue, minValue, number, parse, pipe, regex, strictObject, string, union } from 'valibot'
 
 import { parseWindowHistoryRecord, WINDOW_HISTORY_FORMAT, WINDOW_HISTORY_VERSION } from '../../../../shared/window-history/recording'
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
@@ -30,6 +30,7 @@ const requestSchema = union([
   strictObject({ sinceMs: instantMs, untilMs: instantMs, utc: boolean() }),
 ])
 const idSchema = strictObject({ id: string() })
+const saveSchema = strictObject({ id: string(), files: array(string()) })
 const decisionSchema = strictObject({ id: string(), approved: boolean() })
 
 /** The windows that can show Settings > Developers. */
@@ -111,14 +112,15 @@ export class WindowReports {
     report.lifetime.abort()
   }
 
-  /** A second press while the dialog is open gets the result of the first one. */
-  save(input: { id: string }, owner: BrowserWindow): Promise<WindowReportSaved> {
-    const { id } = parse(idSchema, input)
-    if (!this.#held(id, owner))
+  /** A second press while the dialog is open gets the result of the first one, with the files of the first one. */
+  save(input: { id: string, files: string[] }, owner: BrowserWindow): Promise<WindowReportSaved> {
+    const { id, files } = parse(saveSchema, input)
+    const report = this.#held(id, owner)
+    if (!report)
       return Promise.resolve({ status: 'gone', files: [] })
     if (this.#saving?.id === id)
       return this.#saving.done
-    const saving = { id, done: this.#save(id, owner).finally(() => {
+    const saving = { id, done: this.#save(id, owner, report.files.select(files)).finally(() => {
       if (this.#saving === saving)
         this.#saving = null
     }) }
@@ -126,7 +128,7 @@ export class WindowReports {
     return saving.done
   }
 
-  async #save(id: string, owner: BrowserWindow): Promise<WindowReportSaved> {
+  async #save(id: string, owner: BrowserWindow, files: ReturnType<WindowReportFiles['select']>): Promise<WindowReportSaved> {
     try {
       const { canceled, filePath } = await dialog.showSaveDialog(owner, {
         defaultPath: FILE_NAME,
@@ -143,7 +145,7 @@ export class WindowReports {
       if (await report.files.isSource(filePath))
         return { status: 'source', files: [] }
       await replaceFile(filePath, report.json)
-      return { status: 'saved', files: await report.files.copyTo(dirname(filePath)) }
+      return { status: 'saved', files: await report.files.copyTo(dirname(filePath), files) }
     }
     catch {
       // The error can name a path.

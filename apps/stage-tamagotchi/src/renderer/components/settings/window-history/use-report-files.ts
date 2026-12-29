@@ -1,7 +1,7 @@
 import type { WindowReportFileCopy, WindowReportFileKind, WindowReportFileReview } from '../../../../shared/eventa'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 
 import { windowReportChooseFile, windowReportDecideFile } from '../../../../shared/eventa'
 
@@ -27,6 +27,13 @@ export function useReportFiles(report: () => string) {
   const refusal = shallowRef<Exclude<WindowReportFileReview['status'], 'review' | 'cancelled'> | null>(null)
   /** Main has not answered yet, for example because the file dialog is open. */
   const waiting = ref(false)
+  /**
+   * The files that a save copies, which are the ones that the list shows as approved. Main copies no other file. It is
+   * `null` while a file waits for the dialog or for a decision.
+   */
+  const approved = computed(() => waiting.value || reviewed.value
+    ? null
+    : files.value.filter(({ copy }) => !copy || copy.status === 'unreadable' || copy.status === 'failed').map(({ id }) => id))
 
   async function choose(): Promise<void> {
     if (waiting.value || reviewed.value)
@@ -41,29 +48,35 @@ export function useReportFiles(report: () => string) {
       refusal.value = answer.status
   }
 
-  async function decide(approved: boolean): Promise<void> {
+  async function decide(isApproved: boolean): Promise<void> {
     const file = reviewed.value
     if (!file || waiting.value)
       return
     waiting.value = true
-    const held = await requestDecision({ id: file.id, approved }).catch(() => false)
+    const held = await requestDecision({ id: file.id, approved: isApproved }).catch(() => null)
     waiting.value = false
     reviewed.value = null
     // Main never saves a file without an approval, so a rejection that did not reach it changes nothing.
-    if (!approved)
+    if (!isApproved)
       return
-    if (held)
+    if (held) {
       files.value.push({ id: file.id, kind: file.kind, sizeBytes: file.bytes.length, copy: null })
-    else
-      refusal.value = 'gone'
+      return
+    }
+    refusal.value = held === null ? 'failed' : 'gone'
+    // Without an answer, main can hold the approval. No save names the file, and main need not keep it.
+    if (held === null)
+      drop(file.id)
   }
 
-  async function remove(id: string): Promise<void> {
-    const removed = await requestDecision({ id, approved: false }).catch(() => false)
-    if (removed)
-      files.value = files.value.filter(file => file.id !== id)
-    else
-      refusal.value = 'failed'
+  function remove(id: string): void {
+    // No save names the file from here on, also when main does not hear of it.
+    files.value = files.value.filter(file => file.id !== id)
+    drop(id)
+  }
+
+  function drop(id: string): void {
+    void requestDecision({ id, approved: false }).catch(() => {})
   }
 
   /** Takes over what a save did. */
@@ -72,5 +85,5 @@ export function useReportFiles(report: () => string) {
       file.copy = copies.find(({ id }) => id === file.id) ?? file.copy
   }
 
-  return { reviewed, files, refusal, waiting, choose, decide, remove, settle }
+  return { reviewed, files, approved, refusal, waiting, choose, decide, remove, settle }
 }

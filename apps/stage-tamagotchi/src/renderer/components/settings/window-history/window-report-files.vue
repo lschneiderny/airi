@@ -18,14 +18,14 @@ const props = defineProps<{
   /** What the last save did with the approved files. */
   copies: WindowReportFileCopy[]
 }>()
-/** A file waits for the dialog or for a decision, so a save would leave it out. */
-const undecided = defineModel<boolean>('undecided', { required: true })
+/** The files that a save copies, or `null` while one waits for the dialog or for a decision. */
+const approved = defineModel<string[] | null>('approved', { required: true })
 
 const { t } = useI18n()
-const { reviewed, files, refusal, waiting, choose, decide, remove, settle } = useReportFiles(() => props.report)
+const { reviewed, files, approved: shownAsApproved, refusal, waiting, choose, decide, remove, settle } = useReportFiles(() => props.report)
 
 watch(() => props.copies, settle)
-watch(() => waiting.value || reviewed.value !== null, value => undecided.value = value, { immediate: true, flush: 'sync' })
+watch(shownAsApproved, value => approved.value = value, { immediate: true, flush: 'sync' })
 
 const refusals: Record<NonNullable<typeof refusal.value>, { textKey: string }> = {
   'gone': { textKey: 'tamagotchi.settings.devtools.pages.window-history.report.refused.gone' },

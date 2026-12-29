@@ -60,8 +60,8 @@ function startApp() {
     markers: defineInvoke(context, windowHistoryMarkers),
     clear: defineInvoke(context, windowHistoryClear),
     erase: defineInvoke(context, windowHistoryErase),
-    save: async (id: string, window = settings) => (await save({ id }, messageFrom(window))).status,
-    saveWithFiles: (id: string) => save({ id }, messageFrom(settings)),
+    save: async (id: string, window = settings) => (await save({ id, files: [] }, messageFrom(window))).status,
+    saveWithFiles: (id: string, files: string[] = []) => save({ id, files }, messageFrom(settings)),
     chooseFile: (id: string, window = settings) => chooseFile({ id }, messageFrom(window)),
     decideFile: (id: string, approved: boolean, window = settings) => decideFile({ id, approved }, messageFrom(window)),
     discard: (window = settings) => discard(undefined, messageFrom(window)),
@@ -356,7 +356,7 @@ describe('window report', () => {
 
     const { id } = ready(await running.preview(LATEST))
     const save = defineInvoke(running.context, windowReportSave)
-    const forged = { id, path: join(profile, 'forged.json'), json: 'canary' }
+    const forged = { id, files: [], path: join(profile, 'forged.json'), json: 'canary' }
     await expect(save(forged, messageFrom(settings))).rejects.toThrow()
     for (const request of [{ ...LATEST, directory: '/home/user' }, { ...LATEST, sinceMs: Number.NaN }, { marker: `../${MARKER}`, minutes: 5, utc: false }, { marker: MARKER, minutes: 0, utc: false }])
       await expect(running.preview(request)).rejects.toThrow()
@@ -624,7 +624,7 @@ describe('private files of a window report', () => {
     expect(showOpenDialog.mock.calls[0]).toEqual([settings, { filters: [{ name: 'PNG, log, JSON Lines', extensions: ['png', 'log', 'txt', 'jsonl'] }], properties: ['openFile', 'dontAddToRecent'] }])
     expect(await readdir(target)).toEqual([])
 
-    expect(await running.saveWithFiles(id)).toEqual({
+    expect(await running.saveWithFiles(id, [reviewed.id, log, trace])).toEqual({
       status: 'saved',
       files: [
         { id: reviewed.id, status: 'saved', name: 'airi-window-report-image.png' },
@@ -638,9 +638,9 @@ describe('private files of a window report', () => {
     expect(await readFile(join(target, 'airi-window-report-trace.jsonl'))).toEqual(TRACE)
 
     // Neither the same report nor the next one has them again.
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    expect(await running.saveWithFiles(id, [log])).toEqual({ status: 'saved', files: [{ id: log, status: 'gone' }] })
     ;({ id } = ready(await running.preview(LATEST)))
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    expect(await running.saveWithFiles(id, [trace])).toEqual({ status: 'saved', files: [{ id: trace, status: 'gone' }] })
     expect(await readdir(target)).toHaveLength(4)
   })
 
@@ -714,17 +714,40 @@ describe('private files of a window report', () => {
     const removed = await approve('removed.log', LOG)
     await running.decideFile(removed, false)
     const { id: replaced } = await review('replaced.log', LOG)
-    await review('undecided.log', LOG)
+    const { id: undecided } = await review('undecided.log', LOG)
     expect(await running.decideFile(replaced, true)).toBe(false)
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    const refused = [rejected, removed, replaced, undecided]
+    expect(await running.saveWithFiles(id, refused)).toEqual({ status: 'saved', files: refused.map(file => ({ id: file, status: 'gone' })) })
     expect(await readdir(target)).toEqual(['report.json'])
     await rm(join(target, 'report.json'))
 
     const kept = await approve('kept.log', LOG)
     showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' })
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'cancelled', files: [] })
+    expect(await running.saveWithFiles(id, [kept])).toEqual({ status: 'cancelled', files: [] })
     expect(await readdir(target)).toEqual([])
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: kept, status: 'saved', name: 'airi-window-report-log.txt' }] })
+    expect(await running.saveWithFiles(id, [kept])).toEqual({ status: 'saved', files: [{ id: kept, status: 'saved', name: 'airi-window-report-log.txt' }] })
+  })
+
+  it('copies only the files that the page names, and only with an approval from before the save', async () => {
+    const shown = await approve('shown.log', LOG)
+    // The page did not get the answer to this approval, so it does not show the file as approved.
+    await approve('unknown.jsonl', TRACE)
+    const removed = await approve('removed.log', LOG)
+    const { id: late } = await review('late.png', png())
+    showSaveDialog.mockImplementation(async () => {
+      expect(await running.decideFile(late, true)).toBe(true)
+      await running.decideFile(removed, false)
+      return { canceled: false, filePath: join(target, 'report.json') }
+    })
+    expect(await running.saveWithFiles(id, [shown, removed, late, shown])).toEqual({
+      status: 'saved',
+      files: [
+        { id: shown, status: 'saved', name: 'airi-window-report-log.txt' },
+        { id: removed, status: 'gone' },
+        { id: late, status: 'gone' },
+      ],
+    })
+    expect((await readdir(target)).sort()).toEqual(['airi-window-report-log.txt', 'report.json'])
   })
 
   it('names each file that it could not save, never saves a changed one, and tries the others again', async () => {
@@ -737,7 +760,7 @@ describe('private files of a window report', () => {
     await rm(join(sources, 'missing.log'))
     await rm(join(sources, 'linked.log'))
     await symlink('good.jsonl', join(sources, 'linked.log'))
-    expect(await running.saveWithFiles(id)).toEqual({
+    expect(await running.saveWithFiles(id, [changed, missing, linked, good])).toEqual({
       status: 'saved',
       files: [
         { id: changed, status: 'changed' },
@@ -750,7 +773,7 @@ describe('private files of a window report', () => {
 
     await writeFile(join(sources, 'changed.log'), LOG)
     await writeFile(join(sources, 'missing.log'), LOG)
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: missing, status: 'saved', name: 'airi-window-report-log.txt' }] })
+    expect(await running.saveWithFiles(id, [missing])).toEqual({ status: 'saved', files: [{ id: missing, status: 'saved', name: 'airi-window-report-log.txt' }] })
   })
 
   it('never puts the report in the place of a file that the user added, also under another name for it', async () => {
@@ -762,7 +785,7 @@ describe('private files of a window report', () => {
     await symlink(join(sources, 'approved.log'), join(target, 'link.json'))
     for (const place of [join(sources, 'approved.log'), join(sources, 'rejected.log'), join(profile, 'same-folder', 'approved.log'), join(target, 'hard-link.json'), join(target, 'link.json')]) {
       showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: place })
-      expect(await running.saveWithFiles(id)).toEqual({ status: 'source', files: [] })
+      expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'source', files: [] })
       expect(await readFile(place)).toEqual(LOG)
     }
     expect((await readdir(target)).sort()).toEqual(['hard-link.json', 'link.json'])
@@ -770,7 +793,7 @@ describe('private files of a window report', () => {
 
     // The user confirmed in the dialog that another file can go. The approval is still there for this save.
     await writeFile(join(target, 'report.json'), 'an older report')
-    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }] })
+    expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'saved', files: [{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }] })
     expect(await readFile(join(target, 'report.json'), 'utf8')).toBe(json)
 
     // The copy used up the approval, and the source is still the user's file.
@@ -785,7 +808,7 @@ describe('private files of a window report', () => {
     await symlink(outside, join(target, 'airi-window-report-log-2.txt'))
     const first = await approve('first.log', LOG)
     const second = await approve('second.log', TRACE)
-    expect((await running.saveWithFiles(id)).files).toEqual([
+    expect((await running.saveWithFiles(id, [first, second])).files).toEqual([
       { id: first, status: 'saved', name: 'airi-window-report-log-3.txt' },
       { id: second, status: 'saved', name: 'airi-window-report-log-4.txt' },
     ])
@@ -814,7 +837,7 @@ describe('private files of a window report', () => {
       registerWindowRole(window, 'settings')
     expect(await running.decideFile(approved, true, window)).toBe(false)
     const next = ready(await running.preview(LATEST, window))
-    expect(await defineInvoke(running.context, windowReportSave)({ id: next.id }, messageFrom(window))).toEqual({ status: 'saved', files: [] })
+    expect(await defineInvoke(running.context, windowReportSave)({ id: next.id, files: [approved] }, messageFrom(window))).toEqual({ status: 'saved', files: [{ id: approved, status: 'gone' }] })
     expect(await readdir(target)).toEqual(['report.json'])
   })
 
@@ -841,6 +864,8 @@ describe('private files of a window report', () => {
     await expect(decideFile(forgedDecision, messageFrom(settings))).rejects.toThrow()
     expect(showOpenDialog).not.toHaveBeenCalled()
 
+    const forgedSave = { id, files: [], path: join(sources, 'own.log') }
+    await expect(defineInvoke(running.context, windowReportSave)(forgedSave, messageFrom(settings))).rejects.toThrow()
     expect((await running.saveWithFiles(id)).files).toEqual([])
     expect(await running.decideFile(file, true)).toBe(true)
   })

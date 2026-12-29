@@ -21,8 +21,8 @@ const minutes = ref(5)
 const from = ref<string>()
 const to = ref<string>()
 const utc = ref(false)
-/** A private file still needs a decision. */
-const undecided = ref(false)
+/** The private files that a save copies, or `null` while one still needs a decision. */
+const approvedFiles = ref<string[] | null>(null)
 
 const MINUTES = [1, 5, 30, 120]
 const FIELD_TIME = 'yyyy-MM-dd\'T\'HH:mm'
@@ -136,7 +136,7 @@ const result = computed(() => {
         />
         <WindowReportFiles
           :key="view.id"
-          v-model:undecided="undecided"
+          v-model:approved="approvedFiles"
           :report="view.id"
           :saving="view.saving"
           :copies="view.copies"
@@ -160,9 +160,9 @@ const result = computed(() => {
       <Button
         color="primary"
         variant="primary"
-        :disabled="view.state !== 'ready' || undecided"
+        :disabled="view.state !== 'ready' || !approvedFiles"
         :loading="view.state === 'ready' && view.saving"
-        @click="save"
+        @click="approvedFiles && save(approvedFiles)"
       >
         {{ t('tamagotchi.settings.devtools.pages.window-history.report.save') }}
       </Button>
