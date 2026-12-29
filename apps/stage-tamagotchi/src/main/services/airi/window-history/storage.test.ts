@@ -275,6 +275,8 @@ describe('window history whose files are replaced while it records', () => {
   const OLD = 'bbbbbbbbbbbbbbbb'
   let copy: string
   let storage: WindowHistoryStorage
+  /** Runs once, before the storage hears that a file is deleted. */
+  let duringDelete: (() => Promise<void>) | null
 
   /** Everything that a recorder could change in a folder. */
   async function stateOf(directory: string): Promise<unknown> {
@@ -310,7 +312,14 @@ describe('window history whose files are replaced while it records', () => {
     await mkdir(history, { mode: 0o700 })
     const at = '2026-12-06T10:00:00.001Z'
     await writeSegment(history, 1, [headerLine(1, { session: OLD, at }), BASELINE_LINE], { session: OLD })
-    storage = await openStorage()
+    duringDelete = null
+    const rm: typeof nodeFs.rm = async (...args) => {
+      await nodeFs.rm(...args)
+      const change = duringDelete
+      duringDelete = null
+      await change?.()
+    }
+    storage = await openStorage({ fs: { ...nodeFs, rm } })
     await storage.start('app-start', observation())
     await storage.append(BLURRED, observation())
     // The old segment is due, so every operation has something to delete.
@@ -367,19 +376,23 @@ describe('window history whose files are replaced while it records', () => {
     expect((await readdir(profile)).sort()).toEqual(['copy', 'moved', 'moved-again'])
   })
 
-  it('never adds to an open segment whose length changed in place', async () => {
+  it.each(['before an append', 'while an append makes room'] as const)('never adds to an open segment whose length changed in place %s', async (moment) => {
     const active = join(history, `${FIXTURE_SESSION}-000001.active.jsonl`)
     // An earlier copy, cut off within its last line, that is written over the same file.
     const restored = `${HEADER_LINE}\n${BASELINE_LINE}\n${HISTORY_LINES[2]!.slice(0, 40)}`
-    await writeFile(active, restored)
+    const restore = (): Promise<void> => writeFile(active, restored)
+    if (moment === 'before an append')
+      await restore()
+    else
+      duringDelete = restore
 
     await storage.append(BLURRED, observation())
 
     const result = await readBack()
+    expect(result.entries.filter(({ record }) => record.type === 'window-changed')).toMatchObject([{ segment: 2, record: { seq: 6 } }])
     expect(await readFile(join(history, `${FIXTURE_SESSION}-000001.interrupted.jsonl`), 'utf8')).toBe(restored)
     expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'incomplete-tail', segment: 1 }] })
     expect(headersOf(result)).toEqual([[1, 'recording-enabled'], [2, 'storage-recovered']])
-    expect(result.entries.at(-1)?.record).toMatchObject({ type: 'window-changed', seq: 6 })
   })
 })
 

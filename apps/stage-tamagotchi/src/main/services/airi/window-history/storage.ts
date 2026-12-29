@@ -214,7 +214,9 @@ export class WindowHistoryStorage {
     const reason = rotationReason(active, observation, bytes, this.#now())
       // After the clock moved back, the open segment can be the oldest one. Then it has to go before the others.
       ?? (await this.#makeRoom(bytes, segment => isOlder(segment, active)) ? null : 'size-limit')
-      // The clock can jump while room is made. Nothing may wait between this check and the write.
+      // The file can change while room is made. The new segment then starts by recovering this one.
+      ?? (await hasOwnLength(active) ? null : 'storage-recovered')
+      // The clock can jump during all of the above. Nothing may wait between this check and the write.
       ?? rotationReason(active, observation, bytes, this.#now())
     if (reason)
       return this.#begin(reason, observation, [event])
@@ -464,6 +466,11 @@ function storedSegmentOf({ file, startedAt, bytes, changedNs, dev, ino }: Active
 /** The order in which segments go. The numbers decide between segments of one session that start together. */
 function isOlder(a: StoredSegment, b: StoredSegment): boolean {
   return a.startedAt < b.startedAt || (a.startedAt === b.startedAt && a.file.segment <= b.file.segment)
+}
+
+/** Whether the open file still has the length that the recorder gave it. */
+async function hasOwnLength({ handle, bytes }: ActiveSegment): Promise<boolean> {
+  return (await orFail('write-failed', () => handle.stat())).size === bytes
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
