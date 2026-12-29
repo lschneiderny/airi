@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import type { MindStageHandle, PerformerReport } from '@proj-airi/character-mind'
-import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd, TurnRef } from '@proj-airi/core-agent'
+import type { ChatStreamEventContext, TurnRef } from '@proj-airi/core-agent'
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { AudioPlayback, ReadyAudio } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
@@ -25,12 +24,11 @@ import type { ChatActivity, ChatComposerReport } from './chat-activity'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom, sleep } from '@moeru/std'
-import { BrowserPlayback } from '@proj-airi/audio/browser'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
-import { SPEECH_LEAD_LIMIT_MS, turnKey } from '@proj-airi/core-agent'
+import { turnKey } from '@proj-airi/core-agent'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
-import { normalizeActPayload, Playback } from '@proj-airi/pipelines-audio'
+import { normalizeActPayload } from '@proj-airi/pipelines-audio'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
 import { idleDriveOf, MOOD_CUE_MARKER, pepOf } from '@proj-airi/stage-shared/character-state'
 import { initialOccasionMemory, resolveOccasions } from '@proj-airi/stage-shared/expression-performance'
@@ -57,7 +55,6 @@ import StageAvatarModelMissing from './stage-avatar-model-missing.vue'
 import StageRenderError from './stage-render-error.vue'
 
 import { useHostDataDeletion } from '../../composables/host-data-deletion'
-import { SpeechActing } from '../../composables/performance/speech-acting'
 import { SpeechOutputHost } from '../../composables/performance/speech-output-host'
 import { StageDirector } from '../../composables/performance/stage-director'
 import { useIdleProps } from '../../composables/performance/use-idle-props'
@@ -1007,40 +1004,19 @@ const connectSpeech = (node: AudioNode) => voice.connectSpeechNode(node)
 watch(speechVolume, (volume) => {
   speechDestination.gain.setTargetAtTime(volume, audioContext.currentTime, 0.05)
 }, { immediate: true })
-const browserPlayback = new BrowserPlayback(audioContext, { destination: speechDestination })
-const playback = new Playback(browserPlayback)
-const speechOutputHost = new SpeechOutputHost({ voice, playback })
 /**
- * The playback of one response. Its group plays behind a gate of its own, which the voice host's stop worker can
- * withdraw on the audio thread while a render frame holds this page, so a Stop pressed before her first sound keeps
- * the reply silent. Without a loaded gate the group plays as before.
+ * Plays the replies, and times Natural's library speech acting on MMD and VRM to the played speech. Every other renderer
+ * and mode has no acting body, so its speech plays as before.
  */
-function responsePlayback(turn: TurnRef): AudioPlayback<AudioNode> {
-  return {
-    nowMs: () => playback.nowMs(),
-    output: playback.output,
-    connect: playback.connect,
-    openGroup: (label) => {
-      const gate = browserPlayback.openGate()
-      if (!gate)
-        return playback.openGroup(label)
-      voice.openSpeechGate(turn, gate.remote())
-      return playback.openGroup(label, { gate })
-    },
-  }
-}
-/**
- * Times Natural's library speech acting on MMD and VRM to the played speech: a turn's first sound may wait up to
- * `SPEECH_LEAD_LIMIT_MS` for an opening beat to prepare, and the body follows the stresses on the playback clock.
- * Every other renderer and mode has no acting body, so its speech plays as before.
- */
-const speechActing = new SpeechActing({
+const speechOutputHost = new SpeechOutputHost({
+  audioContext,
+  destination: speechDestination,
+  voice,
+  conductor: performanceConductor,
   body: () => stageModelRenderer.value === 'mmd'
     ? mmdSceneRef.value?.speechActing() ?? null
     : stageModelRenderer.value === 'vrm' ? vrmViewerRef.value?.speechActing() ?? null : null,
-  nowMs: () => playback.nowMs(),
-  allowanceMs: SPEECH_LEAD_LIMIT_MS,
-  onReport: report => void speechActingReports.trigger(report),
+  onActingReport: report => void speechActingReports.trigger(report),
 })
 
 function resetSpeakingState() {
@@ -1048,8 +1024,7 @@ function resetSpeakingState() {
   mouthOpenSize.value = 0
 }
 
-/** The playing clips that the body on stage acts to: those of a stage session. */
-const actedClips = new Set<string>()
+speechOutputHost.trackActedClips()
 
 /** Ends the look and the speech leases of each turn that no longer moves the character on stage. */
 function syncStageTurns() {
@@ -1061,7 +1036,7 @@ function syncStageTurns() {
 watch(() => voice.activeTurns, (turns) => {
   if (turns.length === 0) {
     speechVoicing.value = false
-    speechActing.clear()
+    speechOutputHost.clearActing()
   }
   syncStageTurns()
 })
@@ -1069,8 +1044,7 @@ watch(() => voice.activeTurns, (turns) => {
 // Another character took the stage. The voice of the previous one plays on, with its captions and lip sync, but the
 // body stops acting to it, and no clip that still plays reports its end.
 watch(() => cards.activeCardId, () => {
-  speechActing.clear()
-  actedClips.clear()
+  speechOutputHost.releaseActing()
   syncStageTurns()
 })
 
@@ -1089,50 +1063,27 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
     await speechStore.loadVoicesForCharacter(provider, model || undefined)
 }, { immediate: true })
 const disconnectVoiceOutput = speechOutputHost.connect({
-  openOutput: (turn, userStop) => {
-    // A Stop clears the caption at once. A clip can still report its start while the playback stops, and that start must
-    // not bring the text back, but the mouth and the playback state follow it.
-    const showText = (text: string) => {
-      if (!userStop.aborted)
-        showSpeechText(turn, text)
+  movesStage,
+  playSpecial: (special, turn) => void playSpecialToken(special, turn),
+  showText: showSpeechText,
+  clearText: (turn) => {
+    try {
+      postCaption({ type: 'caption-assistant', text: '', turnKey: turnKey(turn) })
     }
-    userStop.addEventListener('abort', () => {
-      try {
-        postCaption({ type: 'caption-assistant', text: '', turnKey: turnKey(turn) })
-      }
-      catch (error) {
-        console.warn('[Stage] Failed to clear the caption of a stopped turn (channel may be closed)', { error })
-      }
-    }, { once: true })
-    return {
-      playback: responsePlayback(turn),
-      onSpecial: (special: string) => void playSpecialToken(special, turn),
-      // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
-      onDisplayText: showText,
-      onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => movesStage(turn.sessionId) ? speechActing.ready(id, audio) : undefined,
-      onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
-        if (movesStage(turn.sessionId)) {
-          actedClips.add(id)
-          speechActing.started(id, startedAtMs)
-          performanceConductor.clipStart(turn.turnId, id, sentenceStart)
-        }
-        playingCount += 1
-        nowSpeaking.value = true
-        speechVoicing.value = true
-        showText(text)
-      },
-      onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
-        speechActing.ended(id, end.status)
-        // The end of a clip cues a pause gesture, so only a clip that she acted to reports it.
-        if (actedClips.delete(id))
-          performanceConductor.clipEnd(turn.turnId, id, end.status)
-        playingCount -= 1
-        if (playingCount === 0)
-          resetSpeakingState()
-      },
-      // A clip stopped during its lead-in was never heard: nothing was announced, and its prepared beat eases out.
-      onPlaybackWithdrawn: ({ id }: SpeechClip) => speechActing.ended(id, 'withdrawn'),
+    catch (error) {
+      console.warn('[Stage] Failed to clear the caption of a stopped turn (channel may be closed)', { error })
     }
+  },
+  clipStarted: (showText, text) => {
+    playingCount += 1
+    nowSpeaking.value = true
+    speechVoicing.value = true
+    showText(text)
+  },
+  clipEnded: () => {
+    playingCount -= 1
+    if (playingCount === 0)
+      resetSpeakingState()
   },
   selectProvider: (turn, output) => {
     if (speechMuted.value)
