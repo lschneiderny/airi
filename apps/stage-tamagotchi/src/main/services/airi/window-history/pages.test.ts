@@ -10,7 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { setupWindowHistory } from '.'
 import { installPageReports } from '../../../../renderer/bridges/window-history'
-import { windowHistoryPageReport, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryMarkers, windowHistoryPageReport, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { runCommand, temporaryDirectory } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
@@ -254,5 +254,42 @@ describe('page reports that main refuses', () => {
     sendFrom(settings, report)
     sendFrom(settings, { ...report, sequence: 4, destination: 'chat' })
     expect((await navigations()).map(({ destination }) => destination)).toEqual(['settings'])
+  })
+})
+
+describe('markers in window history', () => {
+  // Catches a marker that lacks what the page reported while history was off, takes in what it reports after the press,
+  // or cannot be read beside the records of the pages.
+  it('hold the page and the open dialogs of the press, while history is off and on', async () => {
+    const settings = openWindow('settings')
+    const { router, dialogs } = loadPage(settings)
+    await router.push(`/settings/airi-card/${CANARY}/edit?q=${CANARY}`)
+    const closeUnsaved = dialogs.opened('unsaved-changes')
+    sendFrom(settings, { sequence: 9, type: 'dialog', dialog: CANARY, change: 'opened' })
+    const whileOff = airi.service.markers.mark('tray')
+    closeUnsaved()
+    await router.push('/settings/system/developer')
+    expect(await whileOff).toBe(true)
+
+    const closeBug = dialogs.opened('bug-report')
+    await airi.setEnabled(true)
+    const whileOn = airi.service.markers.mark('developers')
+    closeBug()
+    await router.push('/chat')
+    expect(await whileOn).toBe(true)
+
+    const { records, text } = await history()
+    expect(records.map(({ type }) => type)).toEqual(['header', 'marker', 'header', 'baseline', 'marker', 'dialog', 'navigation', 'recording-stopped'])
+    expect(records.filter(({ type }) => type === 'marker')).toMatchObject([
+      { source: 'tray', windows: [{ role: 'settings', destination: 'settings', dialogs: ['unsaved-changes'] }] },
+      { source: 'developers', windows: [{ role: 'settings', destination: 'developers', dialogs: ['bug-report'] }] },
+    ])
+    expect(text).toMatch(/marked problem from tray\n.* showing settings, dialog unsaved-changes\n/)
+
+    const { code, stdout } = await runCommand(['markers', '--profile', profile, '--json'], { nowMs: Date.now() })
+    expect(code).toBe(0)
+    const listed = await defineInvoke(airi.context, windowHistoryMarkers)()
+    expect(listed).toMatchObject({ total: 2, incomplete: false })
+    expect(JSON.parse(stdout).markers.map(({ id }: { id: string }) => id)).toEqual(listed!.markers.map(({ id }) => id).toReversed())
   })
 })

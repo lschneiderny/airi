@@ -1479,7 +1479,7 @@ devtools:
         unknown: Unknown
       marker:
         title: Mark window problem
-        description: Saves the time and the state of AIRI's windows at this moment, also while recording is off. The AIRI menu in the system tray has the same action, for a problem that goes away when you open Settings. Opening that menu can also move the focus or close a popover.
+        description: Saves the time and the state of AIRI's windows at this moment, with the kind of page that each one shows and any open bug report, unsaved changes, or delete dialog. It also works while recording is off. The AIRI menu in the system tray has the same action, for a problem that goes away when you open Settings. Opening that menu can also move the focus or close a popover.
         button: Mark
         result:
           saving: Saving the marker from {time}
