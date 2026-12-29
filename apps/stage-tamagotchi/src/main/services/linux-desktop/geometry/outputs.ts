@@ -24,6 +24,12 @@ function byPosition(a: Rect, b: Rect) {
   return (a.x - b.x) || (a.y - b.y)
 }
 
+function isSameMode(display: DisplayGeometry, output: BridgeOutput) {
+  return Math.abs(output.width - display.bounds.width) <= sizeTolerancePx
+    && Math.abs(output.height - display.bounds.height) <= sizeTolerancePx
+    && Math.abs(output.scale - display.scaleFactor) <= scaleTolerance
+}
+
 /**
  * Moves every display into the compositor's coordinate space.
  *
@@ -38,9 +44,7 @@ export function mapDisplaysToOutputs<D extends DisplayGeometry>(displays: readon
   const available = [...outputs].sort(byPosition)
   const paired = new Map<D, BridgeOutput>()
   for (const display of [...displays].sort((a, b) => byPosition(a.bounds, b.bounds))) {
-    const index = available.findIndex(output => Math.abs(output.width - display.bounds.width) <= sizeTolerancePx
-      && Math.abs(output.height - display.bounds.height) <= sizeTolerancePx
-      && Math.abs(output.scale - display.scaleFactor) <= scaleTolerance)
+    const index = available.findIndex(output => isSameMode(display, output))
     if (index < 0)
       return null
     paired.set(display, available.splice(index, 1)[0]!)
@@ -55,4 +59,15 @@ export function mapDisplaysToOutputs<D extends DisplayGeometry>(displays: readon
       workArea: { ...display.workArea, x: display.workArea.x + dx, y: display.workArea.y + dy },
     }
   })
+}
+
+/**
+ * The same mapping, or `null` when any display could be more than one output. The positional order that
+ * {@link mapDisplaysToOutputs} falls back on there compares origins that Electron makes up on native Wayland. It is good
+ * enough to place a window, but it does not prove which display is which.
+ */
+export function mapDisplaysWithoutTies<D extends DisplayGeometry>(displays: readonly D[], outputs: readonly BridgeOutput[]): D[] | null {
+  return displays.every(display => outputs.filter(output => isSameMode(display, output)).length === 1)
+    ? mapDisplaysToOutputs(displays, outputs)
+    : null
 }

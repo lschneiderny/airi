@@ -83,9 +83,9 @@ export class FakeKwin implements LinuxCoordinateBridge {
     this.#events.emit('own', own)
   }
 
-  /** Moves the outputs, in the order of {@link electronDisplays}. */
-  rearrange(rects: { x: number, y: number, width: number, height: number }[]) {
-    this.#outputs = (this.#outputs ?? []).map((output, index) => ({ ...output, ...rects[index] }))
+  /** Changes the outputs, in the order of {@link electronDisplays}. */
+  rearrange(outputs: { x: number, y: number, width: number, height: number, scale?: number }[]) {
+    this.#outputs = (this.#outputs ?? []).map((output, index) => ({ ...output, ...outputs[index] }))
     this.#events.emit('outputs', this.#outputs)
   }
 
