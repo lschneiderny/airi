@@ -2,6 +2,8 @@ import type { WindowHistoryLoss, WindowReportRequest } from '../../../../shared/
 import type { WindowHistoryHeader, WindowHistoryRecord } from '../../../../shared/window-history/recording'
 import type { HistoryError, HistoryNotice } from '../../../diagnostics/reader'
 
+import { Buffer } from 'node:buffer'
+
 import { addMinutes, parseISO, subMinutes } from 'date-fns'
 import { isEqual } from 'es-toolkit'
 
@@ -38,7 +40,7 @@ export type WindowReport
  * More than 20,000 window changes. Main and the page each hold the whole report, and a person has to review it. A longer one is
  * refused, never cut.
  */
-const REPORT_MAX_LENGTH = 4 * 1024 * 1024
+const REPORT_MAX_BYTES = 4 * 1024 * 1024
 
 /**
  * A segment that ends at midnight shows the time of day, and one that ends at its size limit can be told apart from it.
@@ -117,18 +119,18 @@ class ReportFacts {
   }
 }
 
-/** Counts the length of the report while it grows, so that a long range ends the read early. */
+/** Counts the size of the file while the report grows, so that a long range ends the read early. */
 class ReportLines {
   readonly #parts: string[] = []
-  #length = 0
+  #bytes = 0
 
   add(part: string): void {
-    this.#length += part.length
+    this.#bytes += Buffer.byteLength(part)
     this.#parts.push(part)
   }
 
   get tooLong(): boolean {
-    return this.#length > REPORT_MAX_LENGTH
+    return this.#bytes > REPORT_MAX_BYTES
   }
 
   toString(): string {
@@ -220,6 +222,8 @@ async function build(options: ReportOptions): Promise<WindowReport> {
     problems.set('waiting-observations', options.waiting)
   report.add(`${openSession === undefined ? '' : '\n]}\n'}],\n"unrecorded":${JSON.stringify(unrecorded.map(({ reason, dropped, from, to }) => ({ reason, dropped, from: facts.time(from), to: facts.time(to) })))},\n`)
   report.add(`"problems":${JSON.stringify([...problems].map(([code, count]) => ({ code, count })))}\n}\n`)
+  if (report.tooLong)
+    return { status: 'too-large' }
   return { status: 'ready', json: report.toString(), events, incomplete: incomplete || unrecorded.length > 0 }
 }
 
