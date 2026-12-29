@@ -60,12 +60,13 @@ let observer: Observer | undefined
 
 /**
  * Tells window history what AIRI wants of `window`. It changes nothing about the window, so ask the host next and pass
- * on what it answers. A newer operation on the same property supersedes this one. Without a recording, it does nothing.
+ * on what it answers. A newer operation on the same property supersedes this one. Without a recording, it does nothing,
+ * but it is still an object of its own, so the host tells the requests of one intent from those of the next either way.
  *
  * Call it where the intent is known and once for each intent, never for each frame or each step of a gesture.
  */
 export function beginWindowOperation(window: object, request: WindowOperationRequest): WindowOperation {
-  return observer?.(window, request, false) ?? unobserved
+  return observer?.(window, request, false) ?? { ...unobserved }
 }
 
 /**
