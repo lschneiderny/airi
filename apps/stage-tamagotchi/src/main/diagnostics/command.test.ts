@@ -148,6 +148,20 @@ describe('airi-diagnostics on imperfect recordings', () => {
     expect(text.stderr).toContain(`notice missing-segments: Segments 1 to 2 of session ${FIXTURE_SESSION} are not in this recording.`)
   })
 
+  it('reads only regular files, whatever else has the name of a segment', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE], { state: 'active' })
+    await mkdir(join(directory, `${FIXTURE_SESSION}-000001.jsonl`))
+    await mkdir(join(directory, `${FIXTURE_SESSION}-000002.jsonl`))
+
+    const { code, stdout } = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(stdout)
+    expect(output.errors).toEqual([])
+    expect(output.notices).toEqual([])
+    expect(output.entries).toHaveLength(2)
+    expect(code).toBe(0)
+  })
+
   it('refuses a recording that it cannot read or that holds no segment', async () => {
     await writeFile(join(directory, 'canary-notes.jsonl'), 'canary')
     for (const recording of [directory, join(directory, 'canary-missing')]) {
