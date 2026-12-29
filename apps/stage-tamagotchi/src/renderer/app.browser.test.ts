@@ -13,6 +13,9 @@ import { parseEvent, stringifyEvent } from '@proj-airi/server-sdk'
 import { artistrySyncConfig } from '@proj-airi/stage-shared'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { seedCachedCharacters, seedProfileSetting } from '@proj-airi/stage-shared/storage'
+import { useLive2DNaturalSettings } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-settings'
+import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-settings'
+import { useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
 import { storage } from '@proj-airi/stage-ui/database/storage'
 import { setupSynced, usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
 import { useCharacterOrchestratorStore } from '@proj-airi/stage-ui/stores/character'
@@ -44,6 +47,7 @@ import {
   i18nSetLocale,
 } from '../shared/eventa'
 import { homeAssistantGetConfig } from '../shared/eventa/home-assistant'
+import { electronModelAssetsClear } from '../shared/eventa/model-assets'
 import { electronPluginUpdateCapability, pluginProtocolListProviders, pluginProtocolListProvidersEventName } from '../shared/eventa/plugin/capabilities'
 import { electronPluginListXsaiTools } from '../shared/eventa/plugin/tools'
 import { resolveRendererWindowContext } from './window-context'
@@ -205,6 +209,7 @@ async function renderStage(routePath: string, search: string) {
     authToken: 'startup-test-token',
     ...payload,
   }))
+  defineInvokeHandler(bridge.main, electronModelAssetsClear, () => {})
   defineInvokeHandler(bridge.main, electronMcpListTools, () => [])
   defineInvokeHandler(bridge.main, electronMcpGetRuntimeStatus, () => ({ path: 'fixture', servers: [], updatedAt: 0 }))
   defineInvokeHandler(bridge.main, homeAssistantGetConfig, () => ({ baseUrl: '', hasToken: false, tokenPreview: '' }))
@@ -353,6 +358,38 @@ async function renderStage(routePath: string, search: string) {
   }
 }
 
+/** Mounts the maintenance composable as the settings window does: a follower beside the stage that leads. */
+async function openSettingsWindow(leaderId: string) {
+  const pinia = createPinia()
+  const synced = setupSynced({ leadership: 'follower-only', profileId: 'test-profile' })
+  pinia.use(synced.pinia)
+  const channel = useModsServerChannelStore(pinia)
+  void channel.initialize({ token: 'startup-test-token', connector: () => channelConnector })
+  let maintenance: ReturnType<typeof useDataMaintenance> | undefined
+  const app = createApp(defineComponent({
+    setup() {
+      maintenance = useDataMaintenance()
+      return () => null
+    },
+  }))
+  app.use(pinia)
+    .use(synced.vue)
+    .use(PiniaColada)
+    .use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
+    .mount(document.createElement('div'))
+  onTestFinished(async () => {
+    await nextTick()
+    app.unmount()
+    channel.dispose()
+    disposePinia(pinia)
+  })
+  const runtime = app.runWithContext(usePiniaSynced)
+  await expect.poll(() => runtime.getLeaderId(), { timeout: 5000 }).toBe(leaderId)
+  if (!maintenance)
+    throw new Error('The settings window did not create the data maintenance.')
+  return { maintenance, pinia }
+}
+
 beforeEach(async () => {
   vi.stubEnv('RUNTIME_ENVIRONMENT', 'electron')
   localStorage.clear()
@@ -444,4 +481,25 @@ describe('renderer startup', () => {
     await expect(stage.listProviders()).resolves.toContainEqual({ name: 'Kokoro TTS' })
     await expect.poll(() => inference.loadModel.mock.calls, { timeout: 5000 }).toHaveLength(1)
   }, 15000)
+
+  // ROOT CAUSE:
+  //
+  // The settings window routes each reset to the leader, which created some of these stores only with a stage page or a
+  // loaded model. "Delete all data" then failed in a leader that had never shown an MMD model, and the settings window
+  // kept the old values.
+  // https://github.com/lschneiderny/airi/issues/751
+  it('deletes all data from the settings window when the leader has loaded no model', async () => {
+    localStorage.setItem('settings/mmd/natural', JSON.stringify({ energy: 0.9 }))
+    localStorage.setItem('settings/live2d/natural', JSON.stringify({ energy: 0.9 }))
+    const stage = await renderStage('/', '?synced-leader=true')
+    await expect.poll(() => stage.reports, { timeout: 5000 }).toHaveLength(1)
+    const settings = await openSettingsWindow(stage.runtime.participantId)
+    expect(useMMDNaturalSettings(settings.pinia).document.energy).toBe(0.9)
+
+    await expect(settings.maintenance.deleteAllData()).resolves.toBeUndefined()
+
+    expect(useMMDNaturalSettings(settings.pinia).document.energy).toBe(0.5)
+    expect(useLive2DNaturalSettings(settings.pinia).document.energy).toBe(0.5)
+    expect(stage.errors).toEqual([])
+  }, 30000)
 })
