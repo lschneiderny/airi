@@ -1,6 +1,6 @@
 import type { Writable } from 'node:stream'
 
-import type { CommandInvocation } from '../../shared/diagnostics-command'
+import type { CommandInvocation, CommandSelection } from '../../shared/diagnostics-command'
 import type { DiagnosticsArguments } from './arguments'
 import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
@@ -35,6 +35,8 @@ function withPublicBuild(options: DiagnosticsCommandOptions): DiagnosticsCommand
   const { version, commit } = windowHistoryBuildOf({ version: selection.version, releaseId: selection.releaseId, commit: options.commit, electron: versions.electron })
   return { ...options, commit: commit === 'unavailable' ? null : commit, selection: { ...selection, version } }
 }
+
+const sourceText = (selection: CommandSelection): string => selection.fromInstaller ? 'the installed AIRI' : 'a downloaded update'
 
 /** What limits a result. It is printed after the result, because it is known only then. */
 interface Problems {
@@ -119,14 +121,20 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
         break
       case 'version': {
         const { commit } = options
-        const { fromInstaller, releaseId, version } = selection
+        const { releaseId, version } = selection
         const recordingVersions = [WINDOW_HISTORY_VERSION]
         await stdout.write(json
           ? `${JSON.stringify({ command: 'version', selection, build: { version, releaseId, commit }, recordingVersions })}\n`
-          : `airi-diagnostics ${version}, release ${releaseId}, commit ${commit ?? 'unavailable'}\nRuns from ${fromInstaller ? 'the installed AIRI' : 'a downloaded update'}.\nReads recording format ${recordingVersions.join(', ')}.\n`)
+          : `airi-diagnostics ${version}, release ${releaseId}, commit ${commit ?? 'unavailable'}\nRuns from ${sourceText(selection)}.\nReads recording format ${recordingVersions.join(', ')}.\n`)
         break
       }
       default:
+        if (!json) {
+          await stderr.write(`airi-diagnostics: release ${selection.releaseId}, version ${selection.version}, from ${sourceText(selection)}.\n`)
+          // It goes out before the records, so it also appears when the reader of the output stops early. Losing it
+          // must not cost the user the records.
+          await stderr.flush().catch(() => {})
+        }
         await printHistory(parsed.command, parsed, options, json, stdout, problems)
     }
   }
