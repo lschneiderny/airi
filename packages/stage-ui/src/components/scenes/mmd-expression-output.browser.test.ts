@@ -223,9 +223,9 @@ it('plays classic mapped actions through upstream playback and never advances th
 
 /**
  * A mounted Natural scene with a full-body clip (`lift`), an upper gesture (`point`) and a standing base (`stand`), all
- * imported through the store. `step` runs one frame and returns the director's phase in it and the playback calls made
- * since the previous frame. While `performance.mode` is `talking`, the director holds an accepted full-body clip in
- * `settling`.
+ * imported through the store. `step` runs one frame and returns the director's phase in it and, since the previous frame,
+ * the playback calls and the mixer's `layer` events. A started layer reports `playing` one frame after its call. While
+ * `performance.mode` is `talking`, the director holds an accepted full-body clip in `settling`.
  */
 async function mountNaturalClips() {
   const modelKey = 'natural-clips-test'
@@ -261,6 +261,7 @@ async function mountNaturalClips() {
       return original(...args) as never
     })
   }
+  animation.onLayerEvent(({ seq, state }) => calls.push(['layer', seq, state]))
   let frameAtMs = window.performance.now()
   function step() {
     const pending = [...frames.values()]
@@ -298,7 +299,7 @@ type NaturalClips = Awaited<ReturnType<typeof mountNaturalClips>>
 
 it.each<[string, (scene: NaturalClips) => void]>([
   ['the action tool', ({ exposed }) => void exposed().actionPort.perform('lift')],
-  ['the settings window', ({ store }) => store.requestPerform('lift', { source: 'settings' })],
+  ['the settings window', ({ store }) => store.requestPerform('lift', { source: 'debug' })],
   ['an emotion mapping', ({ store, exposed }) => {
     store.emotionActionMap = { ...store.emotionActionMap, happy: 'lift' }
     exposed().setEmotion({ id: 'episode', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
@@ -317,7 +318,8 @@ it.each<[string, (scene: NaturalClips) => void]>([
     const start = played.findIndex(({ phase }) => phase === 'playing')
     expect(played.slice(0, start).every(({ phase, calls }) => phase === 'settling' && calls.length === 0)).toBe(true)
     expect(played[start].calls).toEqual([['playLayer', 'lift', expect.objectContaining({ seq, layer: 'full', loop: false })]])
-    expect(played.slice(start + 1).flatMap(({ calls }) => calls)).toEqual([['stopLayer', seq]])
+    expect(played[start + 1]).toEqual({ phase: 'playing', calls: [['layer', seq, 'playing']] })
+    expect(played.slice(start + 2).flatMap(({ calls }) => calls)).toEqual([['layer', seq, 'finished'], ['stopLayer', seq]])
     expect(played.at(-1)).toEqual({ phase: null, calls: [['stopLayer', seq]] })
   }
   finally {
@@ -340,7 +342,8 @@ it('plays an upper gesture at once, a library act through the library, and a sta
     const gesture = scene.step()
     const seq = state().stance.intent!.action!.seq
     expect(gesture).toEqual({ phase: 'playing', calls: [['playLayer', 'point', expect.objectContaining({ seq, layer: 'upper', loop: false })]] })
-    expect(scene.finish().flatMap(({ calls }) => calls)).toEqual([['stopLayer', seq]])
+    expect(scene.step()).toEqual({ phase: 'playing', calls: [['layer', seq, 'playing']] })
+    expect(scene.finish().flatMap(({ calls }) => calls)).toEqual([['layer', seq, 'finished'], ['stopLayer', seq]])
 
     await new Promise<void>((resolve) => {
       watch(() => state().libraryActsReady, ready => ready && resolve(), { immediate: true })
