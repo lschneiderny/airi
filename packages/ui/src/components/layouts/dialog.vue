@@ -34,7 +34,7 @@ export interface DialogProps {
   overlayBlur?: boolean
   /** Skips open and close animations when true. @default false */
   instantOpen?: boolean
-  /** Mounts portal content only while open. @default false */
+  /** Mounts content on open and unmounts it after its exit animation. Every dialog does this, also without the option. @default false */
   lazyPortal?: boolean
   /** Extra classes merged onto the dialog content surface. */
   contentClass?: string | string[]
@@ -94,7 +94,7 @@ const surfaceClasses: Record<DialogSurface, string[]> = {
     <DialogTrigger v-if="$slots.trigger" as-child>
       <slot name="trigger" />
     </DialogTrigger>
-    <DialogPortal v-if="!props.lazyPortal || open">
+    <DialogPortal>
       <DialogOverlay
         :style="props.instantOpen ? { animation: 'none' } : undefined"
         :class="[
@@ -104,17 +104,19 @@ const surfaceClasses: Record<DialogSurface, string[]> = {
           props.overlayBlur ? 'backdrop-blur-sm' : '',
         ]"
       />
+      <!--
+        Keep comments out of `DialogContent`. Its presence needs `AnimatedContent` as the only child to see the exit
+        animation, and it mounts the content on open and unmounts it after that animation.
+        The inner wrapper of `AnimatedContent` carries the column, so the content can fill the dialog and scroll inside it.
+        UnoCSS reads `_` in an arbitrary variant as a space, and `\_` keeps the underscore. A JavaScript string drops that
+        backslash, so these selectors stay in the static `class`.
+      -->
       <DialogContent
         as-child
         v-bind="props.description ? {} : { 'aria-describedby': undefined }"
         @close-auto-focus="emit('closeAutoFocus', $event)"
         @open-auto-focus="emit('openAutoFocus', $event)"
       >
-        <!--
-          The inner wrapper of `AnimatedContent` carries the column, so the content can fill the dialog and scroll inside it.
-          UnoCSS reads `_` in an arbitrary variant as a space, and `\_` keeps the underscore. A JavaScript string drops that
-          backslash, so these selectors stay in the static `class`.
-        -->
         <AnimatedContent
           data-side="bottom"
           :data-testid="props.contentTestId"
