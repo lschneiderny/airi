@@ -13,7 +13,7 @@ import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
 import { onWindowMovement } from '../../../windows/shared/window-movement'
 import { observeWindowOperations } from '../../../windows/shared/window-operation'
-import { onCoordinatesChange, placesThroughKWin, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
+import { onCoordinatesChange, onPlacementSent, placesThroughKWin, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
 import { WindowMovement } from './movement'
 import { WindowOperations } from './operations'
@@ -148,7 +148,7 @@ export class WindowObservations {
         tracked.movement.begin(cause)
       else
         tracked.movement.end()
-    }), observeWindowOperations((window, request, step) => this.#tracked.get(window as BrowserWindow)?.operations.begin(request, step)), onCoordinatesChange(() => {
+    }), observeWindowOperations((window, request, step) => this.#tracked.get(window as BrowserWindow)?.operations.begin(request, step)), onPlacementSent((window, rect, operation) => this.#tracked.get(window as BrowserWindow)?.operations.sent(rect, operation)), onCoordinatesChange(() => {
       const next = this.#displays()
       if (!isEqual(next, displays)) {
         displays = next
