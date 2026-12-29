@@ -73,8 +73,8 @@ export const live2dTouch: Rule.RuleModule = {
     docs: { description: 'Keep each Live2D touch with the decider of the selected driver' },
     schema: [],
     messages: {
-      upstream: 'Check that the performer declares no posture before this starts upstream\'s touch handling. Under Natural, a touch is only reported.',
-      poke: 'Only `reactToTouch` pokes the Natural adapter, after the mind admits the touch. Report the touch here instead.',
+      upstream: 'Check that the performer declares no posture before this starts upstream\'s touch handling. Under Natural, a touch is only reported, so the capabilities declare a posture there whatever else they depend on.',
+      poke: 'Only `reactToTouch` pokes the Natural adapter, after it checks that the intent\'s gesture is `poke`. Report a touch anywhere else.',
       admission: 'Only the stage calls `reactToTouch`, with the mind\'s intent. Report the touch here instead of answering it.',
       grant: 'Only `reactToTouch` grants a pet, on the intent\'s `start` phase. Any other write must be `false`.',
       pet: 'Pass the hand to Natural only while the pet is granted: a variable that starts as `false` and that `reactToTouch` sets.',
@@ -172,27 +172,66 @@ export const live2dTouch: Rule.RuleModule = {
       return false
     }
 
+    /** Whether an expression reads the selected driver: `live2dMotionDriver` from the settings, also under another name. */
+    function isDriver(expression: Node): boolean {
+      const node = unwrap(expression)
+      const value = computedValue(node)
+      if (value)
+        return isDriver(value)
+      const ref = node.type === 'MemberExpression' && keyOf(node) === 'value' ? unwrap(node.object) : undefined
+      const definition = ref?.type === 'Identifier' ? variableOf(ref)?.defs[0] : undefined
+      return definition?.type === 'Variable' && definition.node.id.type === 'ObjectPattern'
+        && definition.node.id.properties.some(property => property.type === 'Property' && property.value === definition.name && keyOf(property) === 'live2dMotionDriver')
+    }
+
+    /** The selected driver is not Natural: it differs from `natural`, or it equals another driver. */
+    const notNatural: Fact = (node, truthy) => {
+      if (node.type !== 'BinaryExpression' || !['===', '!=='].includes(node.operator) || node.left.type === 'PrivateIdentifier')
+        return false
+      const [driver, name] = isDriver(node.left) ? [node.left, node.right] : [node.right, node.left]
+      const equal = truthy === (node.operator === '===')
+      return isDriver(driver) && name.type === 'Literal' && equal !== (name.value === 'natural')
+    }
+
+    /** Whether a selection of capabilities declares a posture whenever the driver is Natural, whatever else it checks. */
+    function declaresPosture(selection: Node): boolean {
+      const node = unwrap(selection)
+      if (isGuarded(node, notNatural))
+        return true
+      if (node.type === 'ConditionalExpression')
+        return declaresPosture(node.consequent) && declaresPosture(node.alternate)
+      const definition = node.type === 'Identifier' ? variableOf(node)?.defs[0] : undefined
+      if (definition?.type === 'ImportBinding' && definition.node.type === 'ImportSpecifier') {
+        const { imported } = definition.node
+        return imported.type === 'Identifier' && imported.name === 'LIVE2D_NATURAL_CAPABILITIES'
+      }
+      const value = computedValue(node)
+      return !!value && declaresPosture(value)
+    }
+
     /** The performer of the selected driver declares no posture, so the driver is not Natural. */
     const noPosture: Fact = (node, truthy) => {
       if (truthy || node.type !== 'MemberExpression' || keyOf(node) !== 'posture')
         return false
-      const declaration = computedValue(unwrap(node.object))
-      return !!declaration && sourceCode.getTokens(declaration).some(token => token.value === 'LIVE2D_NATURAL_CAPABILITIES')
+      const selection = computedValue(unwrap(node.object))
+      return !!selection && declaresPosture(selection)
     }
 
     const admitting = setupFunction(admission)
     const isAdmitting = (node: Node) => !!admitting && functionAround(node) === admitting
 
-    /** The mind's intent starts a pet. */
-    const started: Fact = (node, truthy) => {
+    /** The mind's intent has this value under the key. */
+    const intends = (key: 'gesture' | 'phase', value: string): Fact => (node, truthy) => {
       if (node.type !== 'BinaryExpression' || !['===', '!=='].includes(node.operator) || truthy !== (node.operator === '==='))
         return false
       const sides = [node.left, node.right].map(unwrap)
-      const phase = sides.find(side => side.type === 'MemberExpression' && keyOf(side) === 'phase')
-      const intent = phase?.type === 'MemberExpression' ? unwrap(phase.object) : undefined
+      const field = sides.find(side => side.type === 'MemberExpression' && keyOf(side) === key)
+      const intent = field?.type === 'MemberExpression' ? unwrap(field.object) : undefined
       const definition = intent?.type === 'Identifier' ? variableOf(intent)?.defs[0] : undefined
-      return definition?.type === 'Parameter' && definition.node === admitting && sides.some(side => isLiteral(side, 'start'))
+      return definition?.type === 'Parameter' && definition.node === admitting && sides.some(side => isLiteral(side, value))
     }
+    const poked = intends('gesture', 'poke')
+    const started = intends('phase', 'start')
 
     /** The variables that hold the mind's grant: they start as `false`, and `reactToTouch` sets them. */
     const grants = new Set(moduleScope?.variables.filter((variable) => {
@@ -234,7 +273,7 @@ export const live2dTouch: Rule.RuleModule = {
     const visitor = {
       MemberExpression(node) {
         const key = keyOf(node)
-        if (key === 'poke' && !isAdmitting(node))
+        if (key === 'poke' && (!isAdmitting(node) || !isGuarded(node, poked)))
           context.report({ node, messageId: 'poke' })
         if (key === admission && !isExposed(node))
           context.report({ node, messageId: 'admission' })
