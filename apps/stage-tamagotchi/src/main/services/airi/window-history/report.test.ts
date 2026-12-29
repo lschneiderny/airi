@@ -3,7 +3,8 @@ import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@mo
 import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
 import { Buffer } from 'node:buffer'
-import { chmod, link, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { chmod, link, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 
@@ -24,6 +25,10 @@ import { WindowHistoryRecorder } from './recorder'
 const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
 /** Runs when a save wrote the whole `content` of the report or of a copy, before that file has its name. */
 const disk = vi.hoisted(() => ({ written: undefined as ((content: unknown) => Promise<void>) | undefined }))
+vi.mock('node:crypto', async (importOriginal) => {
+  const crypto = await importOriginal<typeof import('node:crypto')>()
+  return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) }
+})
 vi.mock('node:fs/promises', async (importOriginal) => {
   const files = await importOriginal<typeof import('node:fs/promises')>()
   return {
@@ -31,7 +36,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     link: vi.fn(files.link),
     writeFile: async (...args: Parameters<typeof files.writeFile>) => {
       await files.writeFile(...args)
-      if (typeof args[2] === 'object' && args[2]?.flag === 'wx')
+      // Only a save writes through a handle.
+      if (typeof args[0] === 'object' && 'fd' in args[0])
         await disk.written?.(args[1])
     },
   }
@@ -990,6 +996,26 @@ describe('private files of a window report', () => {
     expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'saved', files: [{ id: approved, status: 'failed' }] })
     expect(await readdir(target)).toEqual(['report.json'])
     expect((await running.saveWithFiles(id, [approved])).files).toEqual([{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }])
+  })
+
+  it('removes its own hidden file after a failed write, and never one that was there before', async () => {
+    disk.written = async () => {
+      disk.written = undefined
+      throw new Error('no space left on device')
+    }
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'failed', files: [] })
+    expect(await readdir(target)).toEqual([])
+
+    const taken = '00000000-0000-4000-8000-000000000000'
+    const hidden = `.airi-window-report-${taken}.tmp`
+    await writeFile(join(target, hidden), 'of another program')
+    vi.mocked(randomUUID).mockReturnValueOnce(taken)
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'failed', files: [] })
+    expect(await readdir(target)).toEqual([hidden])
+    expect(await readFile(join(target, hidden), 'utf8')).toBe('of another program')
+
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    expect((await stat(join(target, 'report.json'))).mode & 0o777).toBe(0o600)
   })
 
   it('leaves the old file in place when the report is dropped while AIRI writes it', async () => {

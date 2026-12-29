@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rm, writeFile } from 'node:fs/promises'
+import { open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -8,8 +8,16 @@ import { join } from 'node:path'
  */
 export async function publishWhole<T>(folder: string, content: string | Uint8Array, publish: (written: string) => Promise<T>): Promise<T> {
   const written = join(folder, `.airi-window-report-${randomUUID()}.tmp`)
+  // A file that is already there belongs to someone else. Opening fails then, before the cleanup below can remove it.
+  const handle = await open(written, 'wx', 0o600)
   try {
-    await writeFile(written, content, { flag: 'wx', mode: 0o600, flush: true })
+    try {
+      await writeFile(handle, content)
+      await handle.sync()
+    }
+    finally {
+      await handle.close()
+    }
     return await publish(written)
   }
   finally {
