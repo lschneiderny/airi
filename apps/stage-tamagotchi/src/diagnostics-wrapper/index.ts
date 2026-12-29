@@ -38,7 +38,9 @@ async function main() {
       process.stderr.write('airi-diagnostics: AIRI may still be running that update. Only the running app can tell.\n')
   }
 
-  const { run } = await importCommand(modules, dir) as { run: RunCommand }
+  const { run } = await importCommand(modules, dir) as { run?: RunCommand }
+  if (typeof run !== 'function')
+    throw new Refusal('command-missing')
   started = true
   process.exitCode = await run({ args, profileDir: profile.path, profileSource: profile.source, selection })
 }
