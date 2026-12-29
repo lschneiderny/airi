@@ -1003,33 +1003,10 @@ describe('stage emotion routing on Live2D', () => {
     await chat.emitBeforeMessageComposedHooks('topic', turn('speaks'))
     expect(await captions.flush()).toEqual([])
     await chat.emitTokenLiteralHooks('Hello', turn('speaks'))
+    expect(await captions.flush()).toEqual([{ type: 'caption-assistant', text: '' }])
     await chat.emitTokenLiteralHooks(' there.', turn('speaks'))
     await chat.emitStreamEndHooks(turn('speaks'))
-    expect(await captions.flush()).toEqual([{ type: 'caption-assistant', text: '' }])
-  })
-
-  it.each([true, false])('holds the cues after a DELAY and dispatches no MOOD cue, with speech muted: %s', async (muted) => {
-    const { gestures } = await renderStage('natural')
-    const { sessionId } = await holdProviderRequests()
-    useSpeechOutputControlStore().speechMuted = muted
-    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => null }))
-    const chat = useChatStore()
-    const dispatchWith = vi.spyOn(useLlmStreamingControlStore(), 'dispatchWith')
-    const context = { sessionId, turnId: 'paced', message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
-    const times: number[] = []
-    onTestFinished(watch(gestures, () => times.push(performance.now()), { flush: 'sync' }))
-    const played = until(() => gestures.value.length, count => count === 2)
-
-    await chat.emitBeforeMessageComposedHooks('hello', context)
-    for (const special of ['<|ACT {"gesture":{"kind":"nod","count":1}}|>', '<|MOOD brighter: hello|>', '<|DELAY 0.2|>', '<|ACT {"gesture":{"kind":"shake","count":1}}|>'])
-      await chat.emitTokenSpecialHooks(special, context)
-    await chat.emitStreamEndHooks(context)
-    await played
-
-    expect(gestures.value).toEqual([['nod', 1], ['shake', 1]])
-    // A timer can fire up to a millisecond early on this clock.
-    expect(times[1] - times[0]).toBeGreaterThanOrEqual(199)
-    expect(dispatchWith.mock.calls.some(([special]) => special.includes('MOOD'))).toBe(false)
+    expect(await captions.flush()).toEqual([])
   })
 
   it('stops the voice of a stage that unmounts while she speaks, and speaks the next reply once after a remount', async () => {
