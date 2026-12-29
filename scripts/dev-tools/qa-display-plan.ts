@@ -53,6 +53,8 @@ export interface QaDisplayArgs {
   compositor?: QaCompositor
   /** Starts the desktop portal and KDE global shortcuts on the private bus (kwin only). */
   portals: boolean
+  /** Starts the private session bus without service files, so it starts no service on demand (`up` and `run` only). */
+  noActivation: boolean
   /** `--private-audio` or `--host-audio`; `none` without either. */
   audio: QaAudioMode
   /** The command after `--` for `run`. */
@@ -68,7 +70,7 @@ const commands: readonly QaDisplayCommand[] = ['up', 'down', 'status', 'env', 'r
 export const qaDisplayUsage = `Usage: pnpm qa:display <command> [--name <name>]
 
 Commands:
-  up [--size 1920x1080] [--outputs <n>] [--windowed] [--compositor kwin|x11|sway] [--portals] [--private-audio]
+  up [--size 1920x1080] [--outputs <n>] [--windowed] [--compositor kwin|x11|sway] [--portals | --no-activation] [--private-audio]
                                        Start the headless session (no-op when it is running)
   down                                 Stop the session and everything that renders in it
   status                               Print whether the session runs and its environment
@@ -79,6 +81,8 @@ Commands:
 
 --name defaults to "qa". Use one name per parallel agent.
 --compositor defaults to kwin. --portals adds xdg-desktop-portal and KDE global shortcuts (kwin only).
+--no-activation gives the session a private bus that starts no service on demand, so a client reaches only services
+that a process in the session runs. It refuses to reuse a session started without it, and to run on macOS.
 --outputs starts a kwin session with that many outputs side by side, each of --size, for multi-display QA (1 to 4).
 Sessions have no audio by default. --private-audio starts a private PipeWire stack whose default sink is the null
 sink airi_qa. --host-audio links your own PipeWire and Pulse sockets instead; agents never use it.`
@@ -146,7 +150,7 @@ export function parseQaDisplayArgs(argv: readonly string[]): QaDisplayArgs | { e
   if (!commands.includes(command as QaDisplayCommand))
     return { error: command ? `unknown command "${command}"` : 'missing command' }
 
-  const args: QaDisplayArgs = { command: command as QaDisplayCommand, name: 'qa', width: 1920, height: 1080, outputs: 1, windowed: false, portals: false, audio: 'none', argv: passthrough }
+  const args: QaDisplayArgs = { command: command as QaDisplayCommand, name: 'qa', width: 1920, height: 1080, outputs: 1, windowed: false, portals: false, noActivation: false, audio: 'none', argv: passthrough }
   const positional: string[] = []
   for (let index = 0; index < rest.length; index++) {
     const flag = rest[index]
@@ -155,6 +159,9 @@ export function parseQaDisplayArgs(argv: readonly string[]): QaDisplayArgs | { e
     }
     else if (flag === '--portals') {
       args.portals = true
+    }
+    else if (flag === '--no-activation') {
+      args.noActivation = true
     }
     else if (flag === '--private-audio' || flag === '--host-audio') {
       const audio = flag === '--private-audio' ? 'private' : 'host'
@@ -197,6 +204,10 @@ export function parseQaDisplayArgs(argv: readonly string[]): QaDisplayArgs | { e
     }
   }
 
+  if (args.noActivation && args.command !== 'up' && args.command !== 'run')
+    return { error: '--no-activation is only valid with up and run' }
+  if (args.noActivation && args.portals)
+    return { error: '--portals and --no-activation cannot be combined' }
   if (args.portals && args.compositor !== undefined && args.compositor !== 'kwin')
     return { error: '--portals needs the kwin compositor' }
   if (args.windowed && args.compositor !== undefined && args.compositor !== 'kwin')
@@ -247,6 +258,10 @@ export interface QaDisplayPaths {
   systemBusConf: string
   systemBusSocket: string
   systemBusPid: string
+  /** The generated config of a `--no-activation` session bus. */
+  sessionBusConf: string
+  /** An empty file the unit creates once its `--no-activation` session bus runs; its presence proves the mode. */
+  noActivationRecord: string
 }
 
 const systemBusSocketName = 'system_bus_socket'
@@ -270,6 +285,8 @@ export function qaDisplayPaths(name: string, runtimeDir: string): QaDisplayPaths
     systemBusConf: join(dir, 'system-bus.conf'),
     systemBusSocket: join(dir, 'runtime', systemBusSocketName),
     systemBusPid: join(dir, 'system-bus.pid'),
+    sessionBusConf: join(dir, 'session-bus.conf'),
+    noActivationRecord: join(dir, 'no-activation'),
   }
 }
 
@@ -279,10 +296,24 @@ export function qaDisplayPaths(name: string, runtimeDir: string): QaDisplayPaths
  * nothing but the session's own clients, and it needs no root.
  */
 export function systemBusConfig(socket: string): string {
+  return privateBusConfig('system', socket)
+}
+
+/**
+ * The config of a `--no-activation` session bus. It differs from the standard session config in what it leaves out: no
+ * service directories and no included files, which could add some. The type stays `session`, because `dbus-daemon`
+ * refuses `UpdateActivationEnvironment` on a system bus. The policy lets KWin and any other client own names, exchange
+ * messages, and observe the bus.
+ */
+export function sessionBusConfig(socket: string): string {
+  return privateBusConfig('session', socket)
+}
+
+function privateBusConfig(type: 'system' | 'session', socket: string): string {
   return [
     '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">',
     '<busconfig>',
-    '  <type>system</type>',
+    `  <type>${type}</type>`,
     `  <listen>unix:path=${socket}</listen>`,
     '  <auth>EXTERNAL</auth>',
     '  <policy context="default">',
@@ -487,6 +518,8 @@ export interface QaDisplayUnitOptions {
   windowed: boolean
   compositor: QaCompositor
   portals: boolean
+  /** Starts the session bus from `sessionBusConfig` instead of the standard session config. Absent means false. */
+  noActivation?: boolean
   audio: QaAudioMode
   x11Display?: number
   /** A standalone `kglobalacceld` executable to start with the portals; `undefined` when KWin hosts it. */
@@ -504,7 +537,9 @@ export function qaDisplayUnitArgs(options: QaDisplayUnitOptions, paths: QaDispla
     // The system bus starts first, so the session dbus-daemon, and every service it activates, inherits its address.
     'dbus-daemon --config-file="$AIRI_QA_DIR/system-bus.conf" --fork --print-pid >"$AIRI_QA_DIR/system-bus.pid"',
     `export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/${systemBusSocketName}"`,
-    'dbus-daemon --session --fork --address="unix:path=$AIRI_QA_DIR/bus" >/dev/null',
+    ...(options.noActivation
+      ? ['dbus-daemon --config-file="$AIRI_QA_DIR/session-bus.conf" --fork >/dev/null', ': > "$AIRI_QA_DIR/no-activation"']
+      : ['dbus-daemon --session --fork --address="unix:path=$AIRI_QA_DIR/bus" >/dev/null']),
     'export DBUS_SESSION_BUS_ADDRESS="unix:path=$AIRI_QA_DIR/bus"',
     updateActivationEnv(['DBUS_SYSTEM_BUS_ADDRESS']),
     ...(options.audio === 'private' ? privateAudioStart() : []),
@@ -629,6 +664,8 @@ const requiredKeys: Record<QaCompositor, readonly string[]> = {
 export interface QaSession {
   compositor: QaCompositor
   portals: boolean
+  /** Whether the unit recorded that its session bus runs without service files. */
+  noActivation: boolean
   /** How many outputs the session started with; 1 for a session that recorded none. */
   outputs: number
   audio: QaAudioMode
@@ -636,7 +673,11 @@ export interface QaSession {
   env: Record<string, string>
 }
 
-export function parseSessionEnv(text: string): QaSession | null {
+/**
+ * Reads the env file. `noActivation` says whether the unit's `noActivationRecord` exists. The mode is not read from the
+ * env file, because that file also holds every variable the unit inherited from the systemd user manager.
+ */
+export function parseSessionEnv(text: string, noActivation = false): QaSession | null {
   const values = new Map<string, string>()
   for (const line of text.split('\n')) {
     const at = line.indexOf('=')
@@ -659,7 +700,7 @@ export function parseSessionEnv(text: string): QaSession | null {
   }
   for (const key of sessionKeys[compositor].deletes)
     env[key] = ''
-  return { compositor, portals: values.get('AIRI_QA_PORTALS') === '1', outputs: Number(values.get('AIRI_QA_OUTPUTS')) || 1, audio, env }
+  return { compositor, portals: values.get('AIRI_QA_PORTALS') === '1', noActivation, outputs: Number(values.get('AIRI_QA_OUTPUTS')) || 1, audio, env }
 }
 
 /** The host environment with the session keys replaced. An empty value removes the key, so host display keys cannot leak in. */
@@ -697,11 +738,14 @@ export type QaDisplayHostPlan
  * What `qa:display` does on a platform without a headless session, so one command line works on Linux and macOS.
  * macOS has no virtual display: `run` runs the command on the user's desktop under `caffeinate -di`, which keeps the
  * display and the Mac awake so a sleeping screen cannot hide or throttle the app's windows, and ignores the `up` flags.
+ * `--no-activation` is refused, because the desktop's own session starts services.
  * `down` has nothing to stop. Other commands, and other platforms, are refused.
  */
-export function qaDisplayHostPlan(platform: NodeJS.Platform, args: Pick<QaDisplayArgs, 'command' | 'argv'>): QaDisplayHostPlan {
+export function qaDisplayHostPlan(platform: NodeJS.Platform, args: Pick<QaDisplayArgs, 'command' | 'noActivation' | 'argv'>): QaDisplayHostPlan {
   if (platform !== 'darwin')
     return { kind: 'refuse', message: 'the headless QA display needs Linux. On Windows, T3 runs use the real desktop.' }
+  if (args.command === 'run' && args.noActivation)
+    return { kind: 'refuse', message: '--no-activation needs a Linux session; on macOS the command would run on your desktop.' }
   if (args.command === 'run')
     return { kind: 'spawn', command: 'caffeinate', args: ['-di', ...args.argv] }
   if (args.command === 'down')
@@ -754,6 +798,18 @@ export function qaDisplayUpPlan(name: string, state: { unit: QaDisplayUnitState,
   if (state.unit === 'active' && state.sessionReady)
     return { reuse: true }
   return qaDisplayDownPlan(name, state)
+}
+
+/**
+ * Whether `up` flags ask for something the running session does not have. A flag that was not given accepts any session,
+ * so a plain `run` reuses a `--no-activation` session.
+ */
+export function qaDisplayReuseConflict(args: Pick<QaDisplayArgs, 'compositor' | 'portals' | 'noActivation' | 'outputs' | 'audio'>, running: Omit<QaSession, 'env'>): boolean {
+  return (args.compositor !== undefined && args.compositor !== running.compositor)
+    || (args.portals && !running.portals)
+    || (args.noActivation && !running.noActivation)
+    || (args.outputs > 1 && args.outputs !== running.outputs)
+    || (args.audio !== 'none' && args.audio !== running.audio)
 }
 
 const allowHostSessionFlag = '--allow-host-session'

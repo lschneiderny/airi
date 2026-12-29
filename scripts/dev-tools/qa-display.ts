@@ -14,7 +14,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { run } from './lib/exec'
 import { procStat } from './qa-display-guard'
-import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunSignalArgs, qaDisplayRunSignals, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayReuseConflict, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunSignalArgs, qaDisplayRunSignals, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
 
 const startTimeoutMs = 20_000
 /** Extra startup time for `--private-audio`, whose own waits add up to 20 seconds at most. */
@@ -92,8 +92,8 @@ function clearSession(paths: QaDisplayPaths, plan: QaDisplayDownPlan): string {
   return plan.message
 }
 
-function readSession(envFile: string): QaSession | null {
-  return existsSync(envFile) ? parseSessionEnv(readFileSync(envFile, 'utf8')) : null
+function readSession(paths: QaDisplayPaths): QaSession | null {
+  return existsSync(paths.envFile) ? parseSessionEnv(readFileSync(paths.envFile, 'utf8'), existsSync(paths.noActivationRecord)) : null
 }
 
 /** The private audio processes that are gone; all of them when the pid file itself is missing. */
@@ -110,8 +110,8 @@ function runningSystemBusPid(pidFile: string): number | null {
   return pid !== null && sessionProcessRunning('dbus-daemon', procStat(pid)) ? pid : null
 }
 
-function describeSession(session: Pick<QaSession, 'compositor' | 'portals' | 'audio' | 'outputs'>): string {
-  return `${session.compositor}${session.portals ? ' with portals' : ''}${session.outputs > 1 ? `, ${session.outputs} outputs` : ''}${session.audio === 'none' ? '' : `, ${session.audio} audio`}`
+function describeSession(session: Omit<QaSession, 'env'>): string {
+  return `${session.compositor}${session.portals ? ' with portals' : ''}${session.noActivation ? ' without service activation' : ''}${session.outputs > 1 ? `, ${session.outputs} outputs` : ''}${session.audio === 'none' ? '' : `, ${session.audio} audio`}`
 }
 
 function hasBinary(binary: string): boolean {
@@ -141,15 +141,15 @@ function globalAccelExecutable(): string | undefined {
   return located?.kind === 'executable' ? located.path : undefined
 }
 
-async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outputs' | 'windowed' | 'compositor' | 'portals' | 'audio'>, quiet: boolean): Promise<QaSession> {
+async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outputs' | 'windowed' | 'compositor' | 'portals' | 'noActivation' | 'audio'>, quiet: boolean): Promise<QaSession> {
   const paths = qaDisplayPaths(args.name, runtimeDir())
   const unit = unitState(paths.unit)
-  const running = unit === 'active' ? readSession(paths.envFile) : null
+  const running = unit === 'active' ? readSession(paths) : null
   const plan = qaDisplayUpPlan(args.name, { unit, sessionReady: running !== null, dirExists: existsSync(paths.dir) })
   if ('error' in plan)
     fail(plan.error)
   if ('reuse' in plan && running) {
-    if ((args.compositor && args.compositor !== running.compositor) || (args.portals && !running.portals) || (args.outputs > 1 && args.outputs !== running.outputs) || (args.audio !== 'none' && args.audio !== running.audio))
+    if (qaDisplayReuseConflict(args, running))
       fail(`"${args.name}" already runs ${describeSession(running)}. Stop it first with: pnpm qa:display down --name ${args.name}`)
     if (runningSystemBusPid(paths.systemBusPid) === null)
       fail(`the private system bus of "${args.name}" is not running. Restart the session: pnpm qa:display down --name ${args.name} && pnpm qa:display up --name ${args.name}`)
@@ -176,6 +176,8 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
   mkdirSync(paths.data, { recursive: true })
   mkdirSync(paths.config, { recursive: true })
   writeFileSync(paths.systemBusConf, systemBusConfig(paths.systemBusSocket))
+  if (args.noActivation)
+    writeFileSync(paths.sessionBusConf, sessionBusConfig(paths.bus))
   if (args.portals)
     writeFileSync(join(paths.config, 'kglobalshortcutsrc'), kglobalShortcutsSeed())
   if (args.audio === 'private') {
@@ -198,7 +200,7 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
   const deadline = Date.now() + timeoutMs
   const logHint = `Read its log with: journalctl --user -u ${paths.unit}`
   while (Date.now() < deadline) {
-    const session = readSession(paths.envFile)
+    const session = readSession(paths)
     if (session) {
       if (!quiet) {
         const where = [session.env.WAYLAND_DISPLAY, session.env.DISPLAY && `X display ${session.env.DISPLAY}`].filter(Boolean).join(' and ')
@@ -227,8 +229,8 @@ function runtimeDir(): string {
   return dir
 }
 
-function runningSession(unit: string, envFile: string, name: string): QaSession {
-  const session = isActive(unit) ? readSession(envFile) : null
+function runningSession(paths: QaDisplayPaths, name: string): QaSession {
+  const session = isActive(paths.unit) ? readSession(paths) : null
   if (!session)
     fail(`"${name}" is not running. Start it with: pnpm qa:display up --name ${name}`)
   return session
@@ -277,7 +279,7 @@ async function main() {
       return
     }
     case 'status': {
-      const session = isActive(paths.unit) ? readSession(paths.envFile) : null
+      const session = isActive(paths.unit) ? readSession(paths) : null
       if (!session) {
         console.info(`qa:display: "${args.name}" is not running.`)
         process.exit(1)
@@ -288,7 +290,7 @@ async function main() {
       return
     }
     case 'env':
-      console.info(shellExports(runningSession(paths.unit, paths.envFile, args.name).env, args.name))
+      console.info(shellExports(runningSession(paths, args.name).env, args.name))
       return
     case 'run': {
       const session = await up(args, true)
@@ -306,7 +308,7 @@ async function main() {
       return
     }
     case 'shot': {
-      const session = runningSession(paths.unit, paths.envFile, args.name)
+      const session = runningSession(paths, args.name)
       if (session.compositor !== 'kwin')
         failRaw('qa-display: shot needs a kwin session; use a CDP screenshot', 2)
       const file = resolve(args.file!)
@@ -318,7 +320,7 @@ async function main() {
       return
     }
     case 'pointer': {
-      const session = runningSession(paths.unit, paths.envFile, args.name)
+      const session = runningSession(paths, args.name)
       const built = pointerCommand(session.compositor, args.point!, kwinPointerHelper, Date.now())
       const missing = missingBinaryMessage([{ binary: built.command, pkg: { python3: 'python3', xdotool: 'xdotool', swaymsg: 'sway' }[built.command] ?? built.command }], hasBinary)
       if (missing)
