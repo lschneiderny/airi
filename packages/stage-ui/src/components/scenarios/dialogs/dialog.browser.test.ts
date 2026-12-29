@@ -3,7 +3,7 @@ import type {} from '@vitest/browser-playwright'
 import { Dialog } from '@proj-airi/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
-import { cdp, userEvent } from 'vitest/browser'
+import { cdp, page, userEvent } from 'vitest/browser'
 import { defineComponent, ref } from 'vue'
 
 import 'virtual:uno.css'
@@ -74,15 +74,15 @@ function setReducedMotion(reduced: boolean) {
   return cdp().send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : '' }] })
 }
 
-async function renderDialog(props: { lazyPortal: boolean, instantOpen?: boolean }) {
+async function renderDialog(props: { lazyPortal: boolean, instantOpen?: boolean }, onPick = () => {}) {
   const open = ref(false)
   await render(defineComponent({
     components: { Dialog },
-    setup: () => ({ open, props }),
+    setup: () => ({ open, props, onPick }),
     template: `
       <Dialog v-model="open" v-bind="props" title="Models">
         <template #trigger><button>Choose</button></template>
-        <p>Two models</p>
+        <button @click="onPick(); open = false">Pick</button>
       </Dialog>
     `,
   }))
@@ -138,6 +138,44 @@ describe.each([false, true])('dialog content with lazyPortal %s', (lazyPortal) =
     open.value = false
     await content.reached('removed')
     expect(content.steps().slice(4)).toEqual(['closing', 'exited', 'removed'])
+    expect(content.nodes().size).toBe(1)
+  })
+
+  it('ignores input during the exit and takes it again after it reopens', async () => {
+    const onPick = vi.fn()
+    const open = await renderDialog({ lazyPortal }, onPick)
+    open.value = true
+    await content.reached('opened')
+    const pick = page.getByRole('button', { name: 'Pick' }).element()
+
+    // The exit pauses in the turn that starts it, so the input below reaches the page while the content is still there.
+    const focusedAtExit = content.reached('closing').then(() => {
+      document.getAnimations().forEach(animation => animation.pause())
+      return document.activeElement
+    })
+    await userEvent.click(pick)
+    // A key that already waits in this turn goes to the focused element, inert or not.
+    expect.soft(await focusedAtExit).toBe(document.body)
+    expect(content.steps()).toEqual(['mounted', 'opened', 'closing'])
+    expect(onPick).toHaveBeenCalledTimes(1)
+    onPick.mockClear()
+
+    await userEvent.keyboard('{Enter}')
+    expect.soft(onPick, 'picks by Enter during the exit').toHaveBeenCalledTimes(0)
+    onPick.mockClear()
+    // `force` clicks the place of the button without asking whether the button would get the click.
+    await userEvent.click(pick, { force: true })
+    expect.soft(onPick, 'picks by click during the exit').toHaveBeenCalledTimes(0)
+    onPick.mockClear()
+    expect(content.steps()).toEqual(['mounted', 'opened', 'closing'])
+    expect(contentNodes()[0]).toContainElement(pick)
+
+    open.value = true
+    await content.reached('opened', 2)
+    expect(pick).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(onPick).toHaveBeenCalledTimes(1)
+    await content.reached('removed')
     expect(content.nodes().size).toBe(1)
   })
 
