@@ -26,7 +26,10 @@ export type LinuxCoordinateBridge = Pick<LinuxDesktopBridge, 'backend' | 'ready'
 export interface HostRequestListener {
   /** The compositor accepted the request, which does not say that it did it. */
   applied: () => void
-  /** The compositor window that accepted a pin is gone. The pin is asked for again once the window has a new one. */
+  /**
+   * The compositor window that accepted the request is gone. A pin is asked for again once the window has a new one, a
+   * placement is not.
+   */
   withdrawn?: () => void
   failed: () => void
 }
@@ -84,6 +87,8 @@ class LinuxCoordinates {
     onIdle: notifyCoordinates,
   })
 
+  /** Who heard last that a placement was accepted, which holds only as long as the compositor window that accepted it. */
+  private readonly acceptedPlacements = new WeakMap<object, HostRequestListener>()
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
   /** Placements asked for before the window proved its compositor identity; applied when it binds. */
   private readonly deferredPlacements = new WeakMap<BrowserWindow, PlacementRequest>()
@@ -97,7 +102,11 @@ class LinuxCoordinates {
   constructor(readonly bridge: LinuxCoordinateBridge) {
     this.binder = new OwnWindowBinder<BrowserWindow, OwnWindowEntry>({
       source: bridge,
-      onUnbound: window => this.keepAboveWanted.get(window)?.listener?.withdrawn?.(),
+      onUnbound: (window) => {
+        this.keepAboveWanted.get(window)?.listener?.withdrawn?.()
+        this.acceptedPlacements.get(window)?.withdrawn?.()
+        this.acceptedPlacements.delete(window)
+      },
     })
     const onCreated = (_event: unknown, window: BrowserWindow) => this.track(window)
     const refresh = () => this.refresh()
@@ -160,9 +169,16 @@ class LinuxCoordinates {
     })
   }
 
+  acceptPlacement(window: object, listener: HostRequestListener) {
+    if (!this.currentEntryFor(window))
+      return
+    this.acceptedPlacements.set(window, listener)
+    listener.applied()
+  }
+
   requestKeepAbove(window: object, request: KeepAboveRequest) {
     this.keepAboveWanted.set(window, request)
-    if (this.pinTarget(window))
+    if (this.currentTarget(window))
       this.keepAboveActuator.submit(window as BrowserWindow, request)
   }
 
@@ -215,8 +231,11 @@ class LinuxCoordinates {
     return this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow)?.id : undefined
   }
 
-  /** Like {@link kwinTarget}, but `undefined` for a hidden window, whose pin waits for its next compositor window. */
-  private pinTarget(window: object): string | undefined {
+  /**
+   * Like {@link kwinTarget}, but `undefined` for a hidden window, whose pin waits for its next compositor window. An
+   * answer about any other compositor window says nothing about this one.
+   */
+  private currentTarget(window: object): string | undefined {
     return this.kwinRoute(window) ? this.currentEntryFor(window)?.id : undefined
   }
 
@@ -250,7 +269,7 @@ class LinuxCoordinates {
 
   private async applyKeepAbove(window: BrowserWindow, { on, listener }: KeepAboveRequest) {
     // The binding may have ended while this request waited behind another one.
-    const id = this.pinTarget(window)
+    const id = this.currentTarget(window)
     if (!id)
       return
     this.keepAbove.expect(id, on)
@@ -259,13 +278,12 @@ class LinuxCoordinates {
     }
     catch (error) {
       this.keepAbove.failed(id, on)
-      if (this.pinTarget(window) === id)
+      if (this.currentTarget(window) === id)
         listener?.failed()
       throw error
     }
     this.keepAbove.applied(id, on, this.bridge.ownWindows())
-    // An answer about an earlier compositor window says nothing about this one, which gets a request of its own.
-    if (this.pinTarget(window) === id)
+    if (this.currentTarget(window) === id)
       listener?.applied()
   }
 
@@ -283,10 +301,12 @@ class LinuxCoordinates {
       await this.bridge.placeWindow(id, rect)
     }
     catch (error) {
-      listener?.failed()
+      if (this.currentTarget(window) === id)
+        listener?.failed()
       throw error
     }
-    listener?.applied()
+    if (listener && this.currentTarget(window) === id)
+      this.acceptPlacement(window, listener)
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
@@ -346,7 +366,8 @@ class LinuxCoordinates {
 
   /**
    * On native Wayland, a hidden window loses its compositor window, and the next show makes a new one. KWin can list the
-   * old one until something else changes the list, so nothing it says about a pin or a size counts from here on.
+   * old one until something else changes the list, so nothing it says about a pin, a size or a place counts as proof from
+   * here on. AIRI still places windows by it.
    */
   private expire(window: BrowserWindow) {
     if (getCurrentHostCapabilities().host !== 'linux-wayland')
@@ -488,6 +509,17 @@ export function placeOwnWindow(window: object, rect: Rectangle, listener?: HostR
 }
 
 /**
+ * Tells `listener` that a window stays where it is, because it is there already. That is no request, so the compositor
+ * window that proved itself stands in for the answer, for as long as it exists.
+ */
+export function acceptCurrentPlace(window: object, listener: HostRequestListener) {
+  if (getCurrentHostCapabilities().host === 'linux-wayland')
+    linux?.acceptPlacement(window, listener)
+  else
+    listener.applied()
+}
+
+/**
  * Whether the compositor still has to answer a placement of this window, so it can still refuse one. A placement that a
  * newer one replaced, or that waits for the window to prove its identity, needs no answer. {@link onCoordinatesChange}
  * tells when the last answer came.
@@ -605,18 +637,28 @@ export function windowOriginTrusted(): boolean {
   return acceptOrigin(getCurrentHostCapabilities().signals.windowOrigin)
 }
 
-/**
- * The window rectangle from its owner, or `null` while the origin is not live.
- * On compositor-owned rows a window that has not proved its identity also
- * reads `null`.
- */
-export function readWindowRect(window: CoordinateWindow): Rectangle | null {
+function readRect(window: CoordinateWindow, entryOf: (window: CoordinateWindow) => OwnWindowEntry | undefined): Rectangle | null {
   if (!windowOriginTrusted())
     return null
   if (owners().windowRect === 'electron')
     return window.getBounds()
-  const entry = linux?.entryFor(window)
+  const entry = entryOf(window)
   return entry ? { x: entry.x, y: entry.y, width: entry.width, height: entry.height } : null
+}
+
+/**
+ * The window rectangle from its owner, or `null` while the origin is not live.
+ * On compositor-owned rows a window that has not proved its identity also
+ * reads `null`. A hidden window can still read where it was, so use
+ * {@link readCurrentWindowRect} to say where a window is.
+ */
+export function readWindowRect(window: CoordinateWindow): Rectangle | null {
+  return readRect(window, target => linux?.entryFor(target))
+}
+
+/** Like {@link readWindowRect}, but `null` for a native Wayland window that was hidden and has not proved its identity again since. */
+export function readCurrentWindowRect(window: CoordinateWindow): Rectangle | null {
+  return readRect(window, target => linux?.currentEntryFor(target))
 }
 
 /**
@@ -633,7 +675,7 @@ export function electronOwnsWindowPlaces(): boolean {
  * {@link readConfirmedSize}.
  */
 export function readWindowGeometry(window: CoordinateWindow): { size: Size, position: Point | null } {
-  const rect = readWindowRect(window)
+  const rect = readCurrentWindowRect(window)
   const { width, height } = rect ?? window.getBounds()
   return { size: { width, height }, position: rect && { x: rect.x, y: rect.y } }
 }

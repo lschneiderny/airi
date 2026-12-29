@@ -1,11 +1,11 @@
-import type { Display, Rectangle } from 'electron'
+import type { BrowserWindow, Display, Rectangle } from 'electron'
 
 import type { StageDisplayInfo } from '../../../shared/eventa'
 import type { WindowOperation } from '../shared/window-operation'
 import type { StageConfig } from './config'
 
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
-import { readVerifiedDisplays } from '../../services/electron/coordinates'
+import { acceptCurrentPlace, readCurrentWindowRect, readVerifiedDisplays } from '../../services/electron/coordinates'
 import { beginWindowOperation } from '../shared/window-operation'
 import { resolveHomeDisplay } from './config'
 
@@ -33,7 +33,7 @@ export interface StageScreen {
     & ((event: 'display-metrics-changed', listener: () => void) => unknown)
 }
 
-export interface StageBoundWindow {
+export interface StageBoundWindow extends Pick<BrowserWindow, 'getBounds'> {
   isDestroyed: () => boolean
   once: (event: 'closed', listener: () => void) => unknown
 }
@@ -126,7 +126,7 @@ export function bindStageWindowToDisplay(params: {
    * the host vouches for, so it can be `null` for a move that {@link StageDisplayBinding.moveToDisplay} confirms.
    */
   function readDisplay(): number | null {
-    const rect = params.readRect()
+    const rect = readCurrentWindowRect(params.window)
     if (!rect)
       return null
     // The work area of a display can be all of it, so while it is unknown, a window that lacks one DIP proves nothing.
@@ -220,7 +220,7 @@ export function bindStageWindowToDisplay(params: {
       // The stage can arrive by the work of an earlier request, so for window history only the answer to this one counts.
       // A stage that is there already asks for nothing.
       if (arrived())
-        operation.applied()
+        acceptCurrentPlace(params.window, operation)
       else
         params.place({ ...target.workArea }, operation)
       if (arrived())
