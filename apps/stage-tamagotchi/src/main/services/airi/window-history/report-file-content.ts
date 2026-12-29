@@ -21,7 +21,10 @@ const KINDS: Record<string, WindowReportFileKind> = { '.png': 'image', '.log': '
 type HiddenData = Extract<WindowReportFileReview, { status: 'review' }>['hidden']
 type Content = { status: 'ok', kind: WindowReportFileKind, hidden: HiddenData } | { status: 'too-large' | 'unsupported' }
 
-/** Checks that `bytes` are what the extension of `path` says, and that a review can show all of them. */
+/**
+ * Checks that `bytes` are what the extension of `path` says, and collects what a review of an image has to show beside the
+ * picture. It does not decode the pixels, so it does not notice what is wrong or hidden in them.
+ */
 export function inspectReportFile(path: string, bytes: Buffer): Content {
   const kind = KINDS[extname(path).toLowerCase()]
   try {
@@ -62,8 +65,27 @@ function parseLines(bytes: Buffer): void {
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-/** The chunks that say only how to draw the picture. */
-const PICTURE_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs', 'hIST', 'cICP', 'mDCV', 'cLLI'])
+/**
+ * The chunks that say only how to draw the picture, with the fewest and the most bytes that the PNG format gives them. The
+ * review does not show them, and a viewer ignores the bytes of a longer one, so those could hide text.
+ */
+const PICTURE_CHUNKS = new Map<string, [min: number, max: number]>([
+  ['IHDR', [13, 13]],
+  ['PLTE', [3, 3 * 256]],
+  ['IDAT', [0, Infinity]],
+  ['IEND', [0, 0]],
+  ['tRNS', [0, 256]],
+  ['gAMA', [4, 4]],
+  ['cHRM', [32, 32]],
+  ['sRGB', [1, 1]],
+  ['sBIT', [1, 4]],
+  ['bKGD', [1, 6]],
+  ['pHYs', [9, 9]],
+  ['hIST', [2, 2 * 256]],
+  ['cICP', [4, 4]],
+  ['mDCV', [24, 24]],
+  ['cLLI', [8, 8]],
+])
 /** The frames of an animation. A review could miss one of them. */
 const ANIMATION_CHUNKS = new Set(['acTL', 'fcTL', 'fdAT'])
 
@@ -91,18 +113,21 @@ function inspectPng(bytes: Buffer): Content {
     if (bytes.readUInt32BE(dataEnd) !== crc32(bytes.subarray(offset + 4, dataEnd)))
       return { status: 'unsupported' }
     const data = bytes.subarray(dataStart, dataEnd)
+    const pictureBytes = PICTURE_CHUNKS.get(type)
+    if (pictureBytes && (data.length < pictureBytes[0] || data.length > pictureBytes[1]))
+      return { status: 'unsupported' }
     if (type === 'IHDR') {
       const pixels = data.readUInt32BE(0) * data.readUInt32BE(4)
-      if (!pixels || data.length !== 13)
+      if (!pixels)
         return { status: 'unsupported' }
       if (pixels > MAX_IMAGE_PIXELS)
         return { status: 'too-large' }
     }
     hasPixels ||= type === 'IDAT'
-    if (!PICTURE_CHUNKS.has(type)) {
+    if (!pictureBytes) {
       const content = unpackChunk(type, data, MAX_FILE_BYTES - hiddenBytes)
       hiddenBytes += content.length
-      hidden.push({ type, text: content.toString(type === 'iTXt' ? 'utf8' : 'latin1') })
+      hidden.push({ type, text: decodeChunk(type, content) })
     }
     offset = dataEnd + 4
   }
@@ -115,21 +140,55 @@ function unpackChunk(type: string, data: Buffer, maxBytes: number): Buffer {
   const content = start === null
     ? data
     // zlib refuses a limit below 1, so the check below counts that byte.
-    : Buffer.concat([data.subarray(0, start), inflateSync(data.subarray(start), { maxOutputLength: Math.max(1, maxBytes - start) })])
+    : Buffer.concat([data.subarray(0, start), inflateWhole(data.subarray(start), Math.max(1, maxBytes - start))])
   if (content.length > maxBytes)
     throw new RangeError('The hidden data of the image is too long.')
   return content
 }
 
-/** Where the compressed part of a chunk starts, or `null` when it has none. */
+/** Unpacks one zlib stream. zlib ignores what follows the end of the stream, so this throws when anything does. */
+function inflateWhole(packed: Buffer, maxOutputLength: number): Buffer {
+  // With `info`, Node returns this object, but its types always say `Buffer`.
+  const { buffer, engine } = inflateSync(packed, { maxOutputLength, info: true }) as unknown as { buffer: Buffer, engine: { bytesWritten: number } }
+  if (engine.bytesWritten !== packed.length)
+    throw new Error('The image has data after a compressed part.')
+  return buffer
+}
+
+/** Where the compressed part of a chunk starts, or `null` when it has none. Throws when the fields before it are damaged. */
 function compressedStart(type: string, data: Buffer): number | null {
-  const keywordEnd = data.indexOf(0)
-  // Both start with a name, its NUL, and the compression method.
-  if (type === 'zTXt' || type === 'iCCP')
-    return keywordEnd + 2
-  if (type !== 'iTXt' || data[keywordEnd + 1] !== 1)
+  if (type !== 'zTXt' && type !== 'iCCP' && type !== 'iTXt')
     return null
-  // After the flag and the method come a language and a translated name, each with its NUL.
-  const languageEnd = data.indexOf(0, keywordEnd + 3)
-  return data.indexOf(0, languageEnd + 1) + 1
+  // All three start with a name and its NUL. Only iTXt then has a flag that says whether its text is compressed.
+  const nameEnd = fieldEnd(data, 0)
+  const flag = type === 'iTXt' ? data[nameEnd + 1] : 1
+  const methodAt = nameEnd + (type === 'iTXt' ? 2 : 1)
+  if (!nameEnd || (flag !== 0 && flag !== 1) || data[methodAt] !== 0)
+    throw new Error('The image has a damaged text chunk.')
+  if (type !== 'iTXt')
+    return methodAt + 1
+  // After the method come a language and a translated name, each with its NUL.
+  const languageEnd = fieldEnd(data, methodAt + 1)
+  const start = fieldEnd(data, languageEnd + 1) + 1
+  return flag === 1 ? start : null
+}
+
+/** Where the NUL of the field at `start` is. Throws when there is none. */
+function fieldEnd(data: Buffer, start: number): number {
+  const end = data.indexOf(0, start)
+  if (end === -1)
+    throw new Error('The image has a text chunk that ends early.')
+  return end
+}
+
+/** Keeps every byte visible: Latin-1 has a character for each one, and UTF-8 that would lose some throws. */
+function decodeChunk(type: string, content: Buffer): string {
+  if (type !== 'iTXt')
+    return content.toString('latin1')
+  // The name is always Latin-1, and everything after it is UTF-8.
+  const nameEnd = fieldEnd(content, 0)
+  const rest = content.subarray(nameEnd)
+  if (!isUtf8(rest))
+    throw new Error('The image has text that is not UTF-8.')
+  return content.toString('latin1', 0, nameEnd) + rest.toString('utf8')
 }

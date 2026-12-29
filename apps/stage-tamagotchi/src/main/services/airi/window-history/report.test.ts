@@ -572,8 +572,13 @@ function pngChunk(type: string, data: Uint8Array): Buffer {
   return chunk
 }
 
+/** A chunk with `head`, one character for each byte, and then `parts`. */
+function pngText(type: string, head: string, ...parts: Uint8Array[]): Buffer {
+  return pngChunk(type, Buffer.concat([Buffer.from(head, 'latin1'), ...parts]))
+}
+
 /** A grey PNG with `extra` chunks before its pixels. */
-function png({ width = 1, height = 1, extra = [] }: { width?: number, height?: number, extra?: Buffer[] } = {}): Buffer {
+function png({ width = 1, height = 1, extra = [], end = Buffer.alloc(0) }: { width?: number, height?: number, extra?: Buffer[], end?: Buffer } = {}): Buffer {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width)
   header.writeUInt32BE(height, 4)
@@ -583,7 +588,7 @@ function png({ width = 1, height = 1, extra = [] }: { width?: number, height?: n
     pngChunk('IHDR', header),
     ...extra,
     pngChunk('IDAT', deflateSync(Buffer.alloc(2))),
-    pngChunk('IEND', Buffer.alloc(0)),
+    pngChunk('IEND', end),
   ])
 }
 
@@ -667,6 +672,10 @@ describe('private files of a window report', () => {
       pngChunk('zTXt', Buffer.concat([latin1('Comment\0\0'), deflateSync('packed text')])),
       pngChunk('iTXt', Buffer.concat([latin1('XML\0\x01\0en\0\0'), deflateSync('packed ünicode')])),
       pngChunk('iTXt', Buffer.from('Author\0\0\0\0\0plain ünicode')),
+      // The name is Latin-1, unlike the rest of the chunk.
+      pngText('iTXt', 'Café\0\0\0\0\0', Buffer.from('漢')),
+      pngText('iCCP', 'Profile\0\0', deflateSync('packed profile')),
+      pngText('zTXt', 'Nothing\0\0', deflateSync('')),
       pngChunk('eXIf', latin1('MM camera')),
     ] }))
     expect(hidden).toEqual([
@@ -674,6 +683,9 @@ describe('private files of a window report', () => {
       { type: 'zTXt', text: 'Comment\0\0packed text' },
       { type: 'iTXt', text: 'XML\0\x01\0en\0\0packed ünicode' },
       { type: 'iTXt', text: 'Author\0\0\0\0\0plain ünicode' },
+      { type: 'iTXt', text: 'Café\0\0\0\0\0漢' },
+      { type: 'iCCP', text: 'Profile\0\0packed profile' },
+      { type: 'zTXt', text: 'Nothing\0\0' },
       { type: 'eXIf', text: 'MM camera' },
     ])
   })
@@ -728,6 +740,31 @@ describe('private files of a window report', () => {
   ])('refuses %s', async (_, name, content) => {
     expect(await choose(name, content)).toEqual({ status: 'unsupported' })
     expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+  })
+
+  const PACKED = deflateSync('packed text')
+  it.each<[string, Buffer]>([
+    ['bytes after its packed text', pngText('zTXt', 'a\0\0', PACKED, Buffer.from('canary'))],
+    ['a second packed text after the first one', pngText('zTXt', 'a\0\0', PACKED, PACKED)],
+    ['bytes after its packed color profile', pngText('iCCP', 'a\0\0', PACKED, Buffer.from('canary'))],
+    ['bytes after its packed international text', pngText('iTXt', 'a\0\x01\0\0\0', PACKED, Buffer.from('canary'))],
+    ['packed text without a name', pngText('zTXt', '\0\0', PACKED)],
+    ['packed text without an end of its name', pngText('zTXt', 'a', deflateSync('canary'.repeat(50)))],
+    ['packed text with an unknown method', pngText('zTXt', 'a\0\x01', PACKED)],
+    ['a color profile with an unknown method', pngText('iCCP', 'a\0\x01', PACKED)],
+    ['international text with an unknown flag', pngText('iTXt', 'a\0\x02\0\0\0', PACKED)],
+    ['international text with an unknown method', pngText('iTXt', 'a\0\x01\x01\0\0', PACKED)],
+    ['international text without an end of its language', pngText('iTXt', 'a\0\0\0en')],
+    ['international text without an end of its translated name', pngText('iTXt', 'a\0\0\0en\0name')],
+    ['international text that is not UTF-8', pngText('iTXt', 'a\0\0\0\0\0caf\xE9')],
+    ['text in the size of its pixels', pngText('pHYs', '\0'.repeat(9), Buffer.from('canary'))],
+    ['text in its palette', pngText('PLTE', 'canary'.repeat(200))],
+  ])('refuses an image with %s', async (_, chunk) => {
+    expect(await choose('image.png', png({ extra: [chunk] }))).toEqual({ status: 'unsupported' })
+  })
+
+  it('refuses an image with text in its end mark', async () => {
+    expect(await choose('image.png', png({ end: Buffer.from('canary') }))).toEqual({ status: 'unsupported' })
   })
 
   it('refuses what is no readable regular file', async () => {
