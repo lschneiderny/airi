@@ -1,0 +1,127 @@
+# Window history format
+
+Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content.
+
+The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. No app code writes these files yet. The recorder must use the same encoder.
+
+## Versions
+
+Format 1 is frozen once it is on `main`. A change to a vocabulary, a shape, or a meaning needs a new format number and a decision about which versions a reader supports. Existing files are never rewritten.
+
+The first line of a segment in every version is a JSON object with `"format":"airi-window-history"` and a positive integer `version`. A reader checks these two fields before anything else. An unknown version is an unsupported format. Any fault within version 1 is a malformed record.
+
+The format version is independent of the app version and of the live inspection protocol.
+
+## Files
+
+The app keeps segments in the `window-history` folder of its profile:
+
+| Name | State |
+| --- | --- |
+| `<session>-<segment>.active.jsonl` | The recorder appends to it. The last line can be incomplete. |
+| `<session>-<segment>.jsonl` | Completed. It ends with a whole line and never changes again, so a tool can archive it. |
+| `<session>-<segment>.interrupted.jsonl` | Recovered after a crash or a failed write. The last line can be incomplete. |
+
+- `<session>` is 16 random lowercase hexadecimal characters, new for each app session.
+- `<segment>` has six digits. It counts from 1 in each session and never restarts, also after a clear. A missing number means that a segment was cleared, expired, or not copied.
+- A recorder never appends after an incomplete line. It starts a new segment.
+- Each segment is UTF-8 JSON Lines. A line has at most 1 MiB.
+
+```text
+segment 1                     segment 2                     marker, recording off
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ header   build, host │      │ header   build, host │      │ header   "marker"    │
+│ baseline all windows │ ───► │ baseline all windows │      │ marker   all windows │
+│ events ...           │ size │ events ...           │      └──────────────────────┘
+└──────────────────────┘ day  └──────────────────────┘
+```
+
+A segment starts with its header. A `baseline` follows, so each file explains windows that never move. When `startedBy` is `marker`, one `marker` record follows instead, its snapshot is the baseline, and nothing comes after it.
+
+Local segments expire as a whole when their header is 14 days old. The header therefore holds the oldest time of its segment. If the system clock moves behind that time, the recorder starts a new segment with `clock-changed`. Readers never apply this limit to a copy.
+
+## Every record
+
+| Field | Meaning |
+| --- | --- |
+| `type` | The record type. |
+| `seq` | A counter for the session. It rises within a segment and also counts records that were lost. |
+| `at` | The UTC time as `2026-12-28T09:00:00.000Z`. For a record with `durationMs`, this is the end. |
+| `elapsedMs` | Whole milliseconds since the app session started, from a clock that never moves back. |
+
+Every field is required, and a reader rejects a record with an unknown field or value. `"unavailable"` means that the host cannot vouch for a fact. It never means "no". Window, display, and operation numbers count from 1 and are valid only within their session.
+
+Positions, sizes, and work areas are in device-independent pixels.
+
+## Header
+
+| Field | Values |
+| --- | --- |
+| `session`, `segment` | The same as in the file name |
+| `startedBy` | `app-start`, `recording-enabled`, `size-limit`, `new-day`, `clock-changed`, `build-changed`, `history-cleared`, `storage-recovered`, `marker` |
+| `build` | `version`, `releaseId`, and `commit` of the running bundle, and the `electron` version, each possibly `unavailable`. A version has digits and at most one of the channel names `alpha`, `beta`, `rc`, `canary`, `nightly`, `dev`. |
+| `os` | `linux`, `macos`, `windows` |
+| `displayBackend` | `macos`, `linux-wayland`, `linux-xwayland`, `linux-x11`, `windows`, `unavailable` |
+| `stageMode` | `window`, `desktop` |
+
+## Snapshots
+
+`baseline` and `marker` hold the state of every window. A marker also has the `source` `tray` or `developers`.
+
+- `windows` lists each window with its `id`, `role`, the flags `visible`, `focused`, `minimized`, `maximized`, `fullscreen`, `alwaysOnTop`, and `responsive`, then `load` (`loading`, `loaded`, `failed`, `crashed`), `size`, `position`, `destination`, and the open `dialogs`.
+- `displays` lists each verified display with its `id`, `bounds`, `workArea`, and `scale`. The bounds give the arrangement.
+- `externalStage` is the state of the Godot stage: `stopped`, `starting`, `running`, `stopping`, `failed`. Its windows are not recorded.
+
+Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-menu`, `dashboard`, `desktop-overlay`, `devtools`, `editor`, `floating-chat`, `inlay`, `main`, `notice`, `onboarding`, `settings`, `spotlight`, `stage`, `widget`, `workspace`, and `unknown` for a window without a registered role. `capture-preview` is the local screenshot review, which has only window records.
+
+## Window records
+
+| Type | Fields |
+| --- | --- |
+| `window-created` | `window`: the full state, as in a snapshot |
+| `window-changed` | `change`: `closed`, `shown`, `hidden`, `focused`, `blurred`, `minimized`, `restored`, `maximized`, `unmaximized`, `fullscreen-entered`, `fullscreen-left`, `always-on-top-enabled`, `always-on-top-disabled`, `unresponsive`, `responsive`, `load-started` |
+| `window-loaded` | `outcome`: `succeeded`, `failed`, `cancelled` |
+| `window-crashed` | `reason`: `clean-exit`, `abnormal-exit`, `killed`, `crashed`, `oom`, `launch-failed`, `integrity-failure`, `memory-eviction`, `other` |
+| `geometry-changed` | One drag, resize, or animation: `cause` (`drag`, `resize`, `animation`, `unattributed`), `from`, `to`, `endedBy` (`signal`, `quiet`), `outcome`, `durationMs`, `operation` |
+| `displays-changed` | `displays`, as in a snapshot |
+| `external-stage-changed` | `state`, as in a snapshot |
+
+Records after `window-created` name their window by `id` and `role`.
+
+## Operations and outcomes
+
+`operation-requested` and `operation-finished` share an `operation` number. The request has a `target`. The end has an `outcome`, `durationMs`, and what a trusted read `observed`. An operation has one end at most. A request without an end was still open when the segment or the session ended.
+
+- `action`: `place`, `display-hand-off`, `floating-chat-move`, `resize`, `fullscreen`, `pin`, `tray-layout`
+- `target` and `observed`: one `property` of `position`, `size`, `bounds`, `display`, `fullscreen`, or `always-on-top`, with its values
+- `outcome`: `succeeded`, `failed`, `timed-out`, `superseded`, `cancelled`, `unverifiable`
+
+`succeeded` needs a trusted observation, so a record that pairs it with `unavailable` is malformed.
+
+## UI records
+
+Later releases write these. Every reader of format 1 accepts them already.
+
+| Type | Fields |
+| --- | --- |
+| `navigation` | `window`, `destination`, `outcome` |
+| `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
+| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation` |
+
+- Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
+- Dialogs: `bug-report`, `unsaved-changes`, `delete-confirmation`
+
+## Limits of the evidence
+
+- `gap` reports lost records: `reason` (`queue-full`, `write-failed`, `storage-limit`), the number `dropped`, and the first and last loss in `from` and `to`.
+- `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the end of a session can also be a crash.
+- A reader cannot tell that segments are missing after the last one it has.
+- The times show when AIRI was in use.
+
+## Example
+
+```jsonl
+{"format":"airi-window-history","version":1,"type":"header","seq":1,"at":"2026-12-28T09:00:00.000Z","elapsedMs":1000,"session":"0123456789abcdef","segment":1,"startedBy":"recording-enabled","build":{"version":"2026.12.0","releaseId":7,"commit":"unavailable","electron":"43.8.13"},"os":"linux","displayBackend":"linux-wayland","stageMode":"window"}
+{"type":"baseline","seq":2,"at":"2026-12-28T09:00:00.000Z","elapsedMs":1000,"windows":[],"displays":"unavailable","externalStage":"stopped"}
+{"type":"window-changed","seq":3,"at":"2026-12-28T09:00:05.000Z","elapsedMs":6000,"window":{"id":1,"role":"settings"},"change":"focused"}
+```
