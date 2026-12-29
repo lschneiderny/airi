@@ -363,6 +363,15 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
       const manifest = downloaded(target, 'manifests/2000.json')
       await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('1.0.0-B', '1.0.0-X'))
     } },
+    { name: 'the earlier update when the signed manifest of the current one names another release', marker: 'B', releaseId: 2000, rejected: [{ releaseId: 3000, reason: 'unverified' }], next: 4000, arrange: async (target) => {
+      await activate(target, B)
+      await activate(target, C)
+      await target.download(await release('D', 4000))
+      for (const path of ['bundles/3000', 'manifests/3000.json', 'manifests/3000.json.sig']) {
+        await rm(downloaded(target, path), { recursive: true })
+        await cp(downloaded(target, path.replace('3000', '4000')), downloaded(target, path), { recursive: true })
+      }
+    } },
     { name: 'the installer when an unknown key signed the update', marker: 'A', releaseId: 1000, rejected: [{ releaseId: 2000, reason: 'unverified' }], arrange: async (target) => {
       const stranger = await createKeyPair()
       await target.serve(await release('X', 2000, { key: stranger }))

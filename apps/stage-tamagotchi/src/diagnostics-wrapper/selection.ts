@@ -6,7 +6,7 @@ import type { VerifiedModules } from './verified-modules'
 import process from 'node:process'
 
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import settings from 'virtual:airi-diagnostics/settings'
@@ -94,7 +94,7 @@ async function selectFromState(
     dataDir,
     feedUrl: 'https://updates.invalid',
     fetch: () => Promise.reject(new Error('A lookup has no network.')),
-    fs: readOnlyFileSystem(path => path === statePath ? state : undefined),
+    fs: readOnlyFileSystem({ manifestsDir: join(dataDir, 'manifests'), state, statePath }),
     host: 'electron',
     // The client compares the release of the installer with the one in `keepAfterInstall`. It needs no format for that.
     installedApp: settings.installers.linux === false ? undefined : { formats: [], releaseId: installer.installerReleaseId },
@@ -147,19 +147,40 @@ async function parseState(bytes: Uint8Array, client: UpdateClient): Promise<Upda
   return state
 }
 
-/** The file system of the client, with one replaced file and without its writes. */
-function readOnlyFileSystem(replaced: (path: string) => Uint8Array<ArrayBuffer> | undefined): UpdateFileSystem {
+/**
+ * The file system of the client, with the given state and without its writes.
+ *
+ * It hides a manifest that names another release than its file name. The client looks up health by the file name but
+ * withdrawal by the signed release ID, and does not compare the two. It rejects a hidden manifest and tries the next
+ * bundle. The check runs on the bytes that the client gets, so the file cannot change in between.
+ */
+function readOnlyFileSystem({ manifestsDir, state, statePath }: { manifestsDir: string, state: Uint8Array<ArrayBuffer>, statePath: string }): UpdateFileSystem {
   const fs = createNodeFileSystem()
   const refuse = () => Promise.reject(new Error('A lookup writes nothing.'))
   return {
     ...fs,
-    readFile: async path => replaced(path) ?? fs.readFile(path),
+    readFile: async (path) => {
+      if (path === statePath)
+        return state
+      const bytes = await fs.readFile(path)
+      const isManifest = dirname(path) === manifestsDir && path.endsWith('.json')
+      return bytes && isManifest && !namesRelease(bytes, basename(path, '.json')) ? undefined : bytes
+    },
     appendFile: refuse,
     copyFile: refuse,
     mkdir: refuse,
     remove: refuse,
     rename: refuse,
     writeFileAtomic: refuse,
+  }
+}
+
+function namesRelease(manifest: Uint8Array, releaseId: string): boolean {
+  try {
+    return String((JSON.parse(new TextDecoder().decode(manifest)) as { releaseId?: unknown }).releaseId) === releaseId
+  }
+  catch {
+    return false
   }
 }
 
