@@ -110,6 +110,31 @@ describe('airi-diagnostics on imperfect recordings', () => {
     ])
   })
 
+  it('reports an open or interrupted segment that ends before its baseline or marker', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE], { state: 'interrupted' })
+    await writeSegment(directory, 2, [headerLine(2, { startedBy: 'marker' })], { state: 'interrupted' })
+    await writeSegment(directory, 3, [headerLine(3)], { state: 'interrupted', tail: BASELINE_LINE.slice(0, 40) })
+    await writeSegment(directory, 4, [], { state: 'interrupted' })
+    await writeSegment(directory, 5, [headerLine(5)], { state: 'active' })
+
+    const json = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(json.stdout)
+    expect(json.code).toBe(0)
+    expect(output.errors).toEqual([])
+    expect(output.notices.map(({ code, segment }: { code: string, segment: number }) => [segment, code])).toEqual([
+      [1, 'incomplete-segment'],
+      [2, 'incomplete-segment'],
+      [3, 'incomplete-segment'],
+      [3, 'incomplete-tail'],
+      [4, 'incomplete-segment'],
+      [5, 'incomplete-segment'],
+    ])
+
+    const text = await runCommand(['history', '--recording', directory])
+    expect(text.stderr).toContain(`notice incomplete-segment: Segment 1 of session ${FIXTURE_SESSION} has no baseline or marker, so it does not show the windows at its start.\n`)
+  })
+
   it('names an unsupported version before it looks at the rest, and still reads the other segments', async () => {
     await writeSegment(directory, 1, ['{"format":"airi-window-history","version":2,"payload":{"future":true}}', '{"type":"from-the-future"}'])
     await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE])

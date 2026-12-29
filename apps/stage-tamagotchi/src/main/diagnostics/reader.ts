@@ -21,6 +21,8 @@ export interface HistoryEntry {
 export type HistoryNotice
   = | { code: 'missing-segments', session: string, first: number, last: number }
     | { code: 'incomplete-tail', session: string, segment: number }
+  /** It is open or was interrupted, and its baseline or marker is not there. */
+    | { code: 'incomplete-segment', session: string, segment: number }
   /** Local segments that reached their age limit while no recorder ran to delete them. */
     | { code: 'expired-segments', session: string, count: number }
   /** Retention or a clear removed it after this command listed it. */
@@ -192,12 +194,12 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
 
   let order: SegmentOrder | undefined
   let readable = true
-  let complete = false
+  let torn = false
   let lastLine = 1
   for await (const line of readLines(handle, MAX_RECORD_BYTES)) {
     lastLine = line.number
-    complete = line.terminated
-    if (!line.terminated) {
+    torn = !line.terminated
+    if (torn) {
       if (state === 'completed')
         report('unterminated-line', line.number)
       break
@@ -242,7 +244,9 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
     else if (order && !order.explained)
       report('missing-baseline', lastLine)
   }
-  if (state !== 'completed' && !complete)
+  if (state !== 'completed' && readable && !order?.explained)
+    yield { kind: 'notice', notice: { code: 'incomplete-segment', session, segment } }
+  if (state !== 'completed' && torn)
     yield { kind: 'notice', notice: { code: 'incomplete-tail', session, segment } }
   for (const [reason, { count, firstLine }] of malformed)
     yield { kind: 'error', error: { code: 'malformed-record', session, segment, reason, count, firstLine } }
