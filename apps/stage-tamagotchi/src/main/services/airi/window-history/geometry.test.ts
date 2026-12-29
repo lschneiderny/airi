@@ -1,7 +1,4 @@
-import type { LinuxCoordinateBridge } from '../../electron/coordinates'
 import type { WindowObservation } from './windows'
-
-import { EventEmitter } from 'node:events'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow, screen } from 'electron'
@@ -14,17 +11,9 @@ import { registerWindowRole } from '../../../windows/shared/identity'
 import { beginWindowMovement, endWindowMovement } from '../../../windows/shared/window-movement'
 import { attachLinuxCoordinates, requestKeepAbove } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
+import { KWIN_CANARY as CANARY, DISPLAY_ID_CANARY, electronDisplays, FakeKwin } from './fake-kwin.test-helper'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
-
-/** Stands for private text and hardware identity. No record may hold it. */
-const CANARY = 'violet-heron-monitor'
-const DISPLAY_ID_CANARY = 90210777
-
-const electronDisplays = [
-  { id: DISPLAY_ID_CANARY, label: CANARY, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 25, width: 1920, height: 1055 }, scaleFactor: 1 },
-  { id: DISPLAY_ID_CANARY + 1, label: CANARY, bounds: { x: 1920, y: 0, width: 1280, height: 720 }, workArea: { x: 1920, y: 0, width: 1280, height: 720 }, scaleFactor: 1.5 },
-]
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 // The Linux bridge reports only on Linux, and these tests simulate it on every runner.
@@ -33,80 +22,6 @@ vi.mock('node:process', async (importOriginal) => {
   return { ...actual, default: { ...actual, platform: 'linux' } }
 })
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
-
-type OwnWindow = NonNullable<ReturnType<LinuxCoordinateBridge['ownWindows']>>[number]
-type State = Parameters<Parameters<LinuxCoordinateBridge['onState']>[0]>[0]
-
-/** KWin as the bridge reports it. A test pushes what the compositor would. */
-class FakeKwin implements LinuxCoordinateBridge {
-  readonly backend = 'kwin'
-  readonly #events = new EventEmitter()
-  #state: State = 'ready'
-  #own: OwnWindow[] | null = []
-  #outputs: ReturnType<LinuxCoordinateBridge['outputs']> = [
-    { name: CANARY, x: 0, y: 500, width: 1920, height: 1080, scale: 1 },
-    { name: CANARY, x: 1920, y: 0, width: 1280, height: 720, scale: 1.5 },
-  ]
-
-  ready = () => this.#state === 'ready'
-  cursor = () => null
-  cursorAt = () => null
-  ownWindows = () => this.#own
-  outputs = () => this.#outputs
-  onCursor = (listener: Parameters<LinuxCoordinateBridge['onCursor']>[0]) => this.#on('cursor', listener)
-  onOwnWindows = (listener: Parameters<LinuxCoordinateBridge['onOwnWindows']>[0]) => this.#on('own', listener)
-  onOutputs = (listener: Parameters<LinuxCoordinateBridge['onOutputs']>[0]) => this.#on('outputs', listener)
-  onState = (listener: Parameters<LinuxCoordinateBridge['onState']>[0]) => this.#on('state', listener)
-  setCursorStreaming = async () => {}
-  requestCursor = async () => {}
-  setKeepAbove = vi.fn(async (_id: string, _on: boolean) => {})
-  placeWindow = vi.fn(async () => {})
-
-  /** Opens an AIRI window that KWin shows at `rect`. Electron reports the size, and an origin that means nothing. */
-  open(role: Parameters<typeof registerWindowRole>[1], rect: { x: number, y: number, width: number, height: number }) {
-    const window = new FakeBrowserWindow({ x: 77777, y: 77777, width: rect.width, height: rect.height, show: false })
-    const id = `{${CANARY}-${window.id}}`
-    let caption = CANARY
-    this.push([...this.#own ?? [], { id, pid: 1, keepAbove: false, outputScale: 1, caption, ...rect }])
-    Object.assign(window, {
-      getTitle: () => caption,
-      setTitle: (title: string) => {
-        caption = title
-        this.change(id, { caption })
-      },
-    })
-    app.emit('browser-window-created', {}, window)
-    registerWindowRole(window, role)
-    window.show()
-    return { window, id }
-  }
-
-  change(id: string, change: Partial<OwnWindow>) {
-    this.push((this.#own ?? []).map(entry => entry.id === id ? { ...entry, ...change } : entry))
-  }
-
-  push(own: OwnWindow[] | null) {
-    this.#own = own
-    this.#events.emit('own', own)
-  }
-
-  /** The order in which the real bridge withdraws its readings. */
-  fail() {
-    this.push(null)
-    this.#outputs = null
-    this.#events.emit('outputs', null)
-    reportLinuxDesktop({ bridge: 'failed', geometryVerified: false, keepAboveVerified: false })
-    this.#state = 'failed'
-    this.#events.emit('state', 'failed')
-  }
-
-  #on<Value>(event: string, listener: (value: Value) => void) {
-    this.#events.on(event, listener)
-    return () => {
-      this.#events.off(event, listener)
-    }
-  }
-}
 
 let observations: WindowObservations
 let observed: WindowObservation[]

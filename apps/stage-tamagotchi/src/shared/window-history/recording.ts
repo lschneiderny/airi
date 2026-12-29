@@ -131,7 +131,7 @@ const snapshot = {
 }
 
 /** What an operation asks for, and what a trusted read found afterwards. */
-const operationValue = variant('property', [
+export const operationValue = variant('property', [
   strictObject({ property: literal('position'), x: coordinate, y: coordinate }),
   strictObject({ property: literal('size'), width: length, height: length }),
   strictObject({ property: literal('bounds'), x: coordinate, y: coordinate, width: length, height: length }),

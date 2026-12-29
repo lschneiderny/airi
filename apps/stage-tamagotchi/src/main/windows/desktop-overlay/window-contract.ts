@@ -1,6 +1,6 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from 'electron'
 
-import { requestKeepAbove } from '../../services/electron/coordinates'
+import { requestPin } from '../shared/pin'
 
 /**
  * Build BrowserWindow options for the desktop grounding overlay.
@@ -59,8 +59,7 @@ export function applyDesktopOverlayInputIsolation(
   window: Pick<BrowserWindow, 'setAlwaysOnTop' | 'setContentProtection' | 'setIgnoreMouseEvents' | 'setVisibleOnAllWorkspaces'>,
 ): void {
   window.setIgnoreMouseEvents(true, { forward: true })
-  window.setAlwaysOnTop(true, 'screen-saver')
-  requestKeepAbove(window, true)
+  requestPin(window, true, () => window.setAlwaysOnTop(true, 'screen-saver'))
   window.setContentProtection(true)
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
 }

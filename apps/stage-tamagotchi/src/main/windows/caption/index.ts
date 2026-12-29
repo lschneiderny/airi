@@ -28,7 +28,7 @@ import { displayMatching, onCompositorWindowRect, readDisplays, readPrimaryDispl
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { mapForBreakpoints, resolutionBreakpoints, widthFrom } from '../shared/display'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { placeWindow, requestPlacement, requestSize } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 
@@ -328,18 +328,18 @@ export function setupCaptionWindowManager(params: {
     let pendingRestore: Rectangle | undefined
     if (!windowOriginTrusted()) {
       const size = saved ?? computeInitialCaptionBounds({ mainWindow: params.mainWindow })
-      window.setSize(size.width, size.height)
+      requestSize(window, size.width, size.height)
       if (saved?.x !== undefined && saved.y !== undefined)
         pendingRestore = { ...saved, x: saved.x, y: saved.y }
     }
     else if (saved && saved.x !== undefined && saved.y !== undefined) {
       const workArea = displayMatching({ ...saved, x: saved.x, y: saved.y }).workArea
       const clamped = clampBoundsWithinRect({ ...saved, x: saved.x, y: saved.y }, workArea)
-      placeWindow(window, clamped)
+      requestPlacement(window, clamped)
     }
     else {
       const initialBounds = computeInitialCaptionBounds({ mainWindow: params.mainWindow })
-      placeWindow(window, { ...initialBounds, ...saved })
+      requestPlacement(window, { ...initialBounds, ...saved })
     }
 
     const persistBounds = () => {
@@ -371,7 +371,7 @@ export function setupCaptionWindowManager(params: {
       const target = pendingRestore
       pendingRestore = undefined
       lastProgrammaticMoveAt = Date.now()
-      placeWindow(window, clampBoundsWithinRect(target, displayMatching(target).workArea))
+      requestPlacement(window, clampBoundsWithinRect(target, displayMatching(target).workArea))
     })
     window.on('show', emitVisibilityChanged)
     window.on('hide', emitVisibilityChanged)
@@ -468,9 +468,9 @@ export function setupCaptionWindowManager(params: {
     lastProgrammaticMoveAt = Date.now()
     const initialBounds = computeInitialCaptionBounds({ mainWindow: params.mainWindow })
     if (windowOriginTrusted())
-      placeWindow(window, initialBounds)
+      requestPlacement(window, initialBounds)
     else
-      window.setSize(initialBounds.width, initialBounds.height)
+      requestSize(window, initialBounds.width, initialBounds.height)
 
     // Persist new bounds and a clean relative offset so follow uses it
     const config = getConfig() ?? { isFollowing, matrices: {} }

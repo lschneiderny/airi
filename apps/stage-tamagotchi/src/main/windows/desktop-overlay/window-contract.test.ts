@@ -48,7 +48,7 @@ describe('applyDesktopOverlayInputIsolation', () => {
 
     expect(window.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true })
     expect(window.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
-    expect(requestKeepAbove).toHaveBeenCalledWith(window, true)
+    expect(requestKeepAbove).toHaveBeenCalledWith(window, true, expect.anything())
     expect(window.setContentProtection).toHaveBeenCalledWith(true)
     expect(window.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true })
   })

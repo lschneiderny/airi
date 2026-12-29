@@ -167,12 +167,12 @@ describe('floating chat attached to an anchor', () => {
     })
     await floating.open()
     const target = floating.getOpenWindow()
-    expect(requestKeepAbove).toHaveBeenLastCalledWith(target, true)
+    expect(requestKeepAbove).toHaveBeenLastCalledWith(target, true, expect.anything())
     expect(target?.setAlwaysOnTop).toHaveBeenLastCalledWith(true)
 
     if (placement !== 'free') {
       main.emit('always-on-top-changed', {}, false)
-      expect(requestKeepAbove).toHaveBeenLastCalledWith(target, false)
+      expect(requestKeepAbove).toHaveBeenLastCalledWith(target, false, expect.anything())
       expect(target?.setAlwaysOnTop).toHaveBeenLastCalledWith(false)
     }
     floating.close()

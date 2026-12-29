@@ -19,7 +19,7 @@ describe('placeWindow', () => {
     coordinates.placeOwnWindow.mockReturnValue(true)
     const target = window()
     placeWindow(target, { x: 200, y: 200, width: 320, height: 240 })
-    expect(coordinates.placeOwnWindow).toHaveBeenCalledWith(target, { x: 200, y: 200, width: 320, height: 240 })
+    expect(coordinates.placeOwnWindow).toHaveBeenCalledWith(target, { x: 200, y: 200, width: 320, height: 240 }, undefined)
     expect(target.setBounds).not.toHaveBeenCalled()
   })
 
@@ -41,7 +41,7 @@ describe('placeWindow', () => {
     coordinates.placeOwnWindow.mockReturnValue(false)
     const target = window()
     placeWindow(target, { x: 10, y: 20 })
-    expect(coordinates.placeOwnWindow).toHaveBeenCalledWith(target, { x: 10, y: 20, width: 300, height: 400 })
+    expect(coordinates.placeOwnWindow).toHaveBeenCalledWith(target, { x: 10, y: 20, width: 300, height: 400 }, undefined)
     expect(target.setPosition).toHaveBeenCalledExactlyOnceWith(10, 20)
     expect(target.setBounds).not.toHaveBeenCalled()
   })
