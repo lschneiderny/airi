@@ -12,6 +12,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { ignoreWindowClosedDuringCreation } from '../../libs/electron/window-closed'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation, toggleWindowShow } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { setupEditorWindowInvokes } from './rpc/index.electron'
 
 export interface EditorWindowManager {
@@ -46,6 +47,7 @@ export function setupEditorWindowManager(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'editor')
 
     window.on('ready-to-show', () => showWindow(window))
     protectPrivilegedWindowNavigation(window)

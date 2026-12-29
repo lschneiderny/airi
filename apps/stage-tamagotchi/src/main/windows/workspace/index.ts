@@ -38,6 +38,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { setupSettingsWindowInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 
 /** The page of the window. A surface without a page of its own, such as the chat, shows on it. */
 const WORKSPACE_PAGE = '/workspace'
@@ -125,6 +126,7 @@ export function setupWorkspaceWindowManager(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'workspace')
 
     params.onWindowCreated?.(window)
     window.on('ready-to-show', () => showWindow(window))
