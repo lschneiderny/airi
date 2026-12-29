@@ -1,8 +1,10 @@
+import type { InferOutput } from 'valibot'
+
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-import { array, boolean, minLength, object, pipe, safeParse, string } from 'valibot'
+import { array, boolean, integer, literal, minLength, minValue, number, object, pipe, safeParse, string, union } from 'valibot'
 import { parseAst } from 'vite'
 
 /** Update identities that a fork build must never carry. */
@@ -24,8 +26,16 @@ export const upstreamIdentities: DeniedIdentities = {
 const launcherConfigSchema = object({
   disabled: boolean(),
   feedUrl: string(),
+  /** `false` when Linux installs never look for a newer installer. The updater is off on macOS. */
+  installers: object({ linux: union([string(), literal(false)]) }),
+  maxLaunchAttempts: pipe(number(), integer(), minValue(1)),
+  nativeVersion: pipe(number(), integer(), minValue(1)),
+  product: pipe(string(), minLength(1)),
   trustedKeys: pipe(array(object({ keyId: string(), publicKey: string() })), minLength(1)),
 })
+
+/** The settings of a launcher that may ship. */
+export type CheckedLauncherConfig = InferOutput<typeof launcherConfigSchema>
 
 // NOTICE:
 // This resolves the `@ergosphere-it/protocol` that the updater uses, because the app does not depend on it.
@@ -128,13 +138,15 @@ export async function launcherProblems(code: string, denied: DeniedIdentities = 
   }
 }
 
-/** Throws unless the launcher that `electron-vite build` wrote to `out/` may ship. */
-export async function checkLauncher(projectDir: string) {
+/** Returns the settings of the launcher that `electron-vite build` wrote to `out/`. Throws unless it may ship. */
+export async function checkLauncher(projectDir: string): Promise<CheckedLauncherConfig> {
   const path = join(projectDir, 'out/launcher/index.mjs')
   const code = await readFile(path, 'utf8').catch(() => {
     throw new Error(`[check-launcher] cannot read ${path}. Build the app first.`)
   })
   const problems = await launcherProblems(code)
-  if (problems.length > 0)
+  const config = problems.length > 0 ? undefined : readLauncherConfig(code)
+  if (!config)
     throw new Error(`[check-launcher] ${path} must not ship: ${problems.join('; ')}.`)
+  return config
 }

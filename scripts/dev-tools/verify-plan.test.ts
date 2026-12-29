@@ -166,6 +166,18 @@ describe('planVerify', () => {
   })
 
   it.each([
+    'scripts/build-diagnostics-wrapper.ts',
+    'scripts/check-launcher.ts',
+    'scripts/diagnostics-wrapper-guard.mjs',
+    'src/diagnostics-wrapper/selection.ts',
+    'src/launcher/index.ts',
+    'src/shared/diagnostics-command.ts',
+  ])('runs the diagnostic wrapper test in the app when %s, which it builds or loads outside its imports, changes or is deleted', (path) => {
+    for (const deleted of [false, true])
+      expect(planVerify([file(`apps/stage-tamagotchi/${path}`, deleted)], packages).testFiles).toContain('apps/stage-tamagotchi/scripts/build-diagnostics-wrapper.test.ts')
+  })
+
+  it.each([
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/bridge-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
     ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/cursor-script.js', ['apps/stage-tamagotchi/src/main/services/linux-desktop/backends/kwin/scripts.test.ts']],
     ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.ts', ['integrations/minecraft/src/cognitive/conscious/js-planner-worker.test.ts', 'integrations/minecraft/src/cognitive/conscious/js-planner.test.ts', 'integrations/minecraft/src/cognitive/brain-teardown.test.ts']],
