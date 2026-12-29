@@ -31,7 +31,7 @@ function sumLosses(losses: WindowHistoryLoss[]): WindowHistoryNotice['loss'] {
 }
 
 /** Failures of an action that the user has to know of or repeat, or a recording that can come back unasked. */
-function offNotice({ failure, choice, unreported }: WindowHistoryState): WindowHistoryNotice | null {
+function offNotice({ failure, choice, startNotSaved, unreported }: WindowHistoryState): WindowHistoryNotice | null {
   const stillOn = choice === 'still-on'
   if (failure?.during === 'stop') {
     const loss = sumLosses(unreported)
@@ -48,7 +48,7 @@ function offNotice({ failure, choice, unreported }: WindowHistoryState): WindowH
       actions: stillOn ? ['save-off'] : [],
     }
   }
-  if (failure?.during === 'start' || failure?.during === 'restart' || choice === 'start-not-saved') {
+  if (failure?.during === 'start' || failure?.during === 'restart' || startNotSaved) {
     let reason = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.not-saved' }
     if (failure?.during === 'start' || failure?.during === 'restart') {
       reason = failure.reason === 'storage-limit'
