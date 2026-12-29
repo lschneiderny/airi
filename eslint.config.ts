@@ -17,7 +17,7 @@ import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '30' },
+  meta: { name: 'airi', version: '31' },
   rules: {
     'canvas-frame': canvasFrame,
     'live2d-touch': live2dTouch,
