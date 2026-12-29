@@ -57,6 +57,8 @@ export interface WindowMarkerList {
   /** The newest first, up to a limit. `id` is the one that `airi-diagnostics history --marker` takes. */
   markers: (Pick<Marker, 'at' | 'source'> & { id: string })[]
   total: number
+  /** A part of the history cannot be read, so saved markers can be missing here. */
+  incomplete: boolean
 }
 
 export interface WindowHistoryErased {
@@ -75,7 +77,7 @@ export const windowHistorySetEnabled = defineInvokeEventa<void, { enabled: boole
 export const windowHistoryClear = defineInvokeEventa<void>('eventa:invoke:electron:window-history:clear')
 /** Saves the state of the windows as they are when main gets this, also while recording is off. {@link windowHistoryChanged} says whether it worked. */
 export const windowHistoryMark = defineInvokeEventa<void>('eventa:invoke:electron:window-history:mark')
-/** Reads the saved markers, or `null` when they cannot be read. */
+/** Reads the saved markers, or `null` when nothing of the history can be read. */
 export const windowHistoryMarkers = defineInvokeEventa<WindowMarkerList | null>('eventa:invoke:electron:window-history:markers')
 /** Tries a failed start or write again now. */
 export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')

@@ -2,17 +2,19 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { UTCDate } from '@date-fns/utc'
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { format } from 'date-fns'
 import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
 import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { storedDataDeleteActivity } from '../../../../shared/eventa/stored-data'
-import { MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
+import { BASELINE_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
-import { runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
+import { headerLine, runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { setupAutoUpdater } from '../../electron/auto-updater'
@@ -325,7 +327,7 @@ describe('window history choice', () => {
 
 describe('window markers', () => {
   it('saves and lists a marker without a change of the choice, on and off and after a restart', async () => {
-    expect(await running.markers()).toEqual({ markers: [], total: 0 })
+    expect(await running.markers()).toEqual({ markers: [], total: 0, incomplete: false })
     await running.mark()
     expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saved', marker: { source: 'developers', state: 'saved' } })
     expect(await readdir(profile)).toEqual(['window-history'])
@@ -349,7 +351,7 @@ describe('window markers', () => {
     await running[control]()
     expect(await running.get()).toMatchObject({ marker: null })
     expect((await running.get()).markersRevision).toBeGreaterThan(markersRevision)
-    expect(await running.markers()).toEqual({ markers: [], total: 0 })
+    expect(await running.markers()).toEqual({ markers: [], total: 0, incomplete: false })
     expect(await readdir(history)).toEqual([])
   })
 
@@ -364,10 +366,49 @@ describe('window markers', () => {
     expect(JSON.stringify(published)).not.toContain(profile)
   })
 
+  /** The documented lines, on the day of the test, so that local retention keeps them. */
+  const today = (lines: string[]) => lines.map(line => line.replaceAll('2026-12-20', format(new UTCDate(), 'yyyy-MM-dd')))
+  const [MARKER_HEADER, MARKER] = MARKER_SEGMENT_LINES as [string, string]
+  const CHANGE = HISTORY_LINES[2]!
+
+  // ROOT CAUSE:
+  // The list passed over every record but the markers, also the baseline, and dropped what the reader found wrong.
+  it.each([
+    ['a sound history with markers', [[headerLine(1), BASELINE_LINE, CHANGE, LATER_LINES[4]!], [MARKER_HEADER, MARKER]], { total: 2, incomplete: false }],
+    ['a sound history without a marker', [[headerLine(1), BASELINE_LINE, CHANGE]], { total: 0, incomplete: false }],
+    ['a segment without its baseline', [[headerLine(1), LATER_LINES[4]!]], { total: 1, incomplete: true }],
+    ['a segment without a header', [[MARKER], [MARKER_HEADER, MARKER]], { total: 1, incomplete: true }],
+    ['a damaged marker', [[headerLine(1), BASELINE_LINE, LATER_LINES[4]!.replace('"tray"', '"canary"')], [MARKER_HEADER, MARKER]], { total: 1, incomplete: true }],
+    ['a line that could have been a marker', [[headerLine(1), BASELINE_LINE, '{"type":"mark', CHANGE]], { total: 0, incomplete: true }],
+    ['a line past the limit', [[headerLine(1), BASELINE_LINE, 'x'.repeat(1024 * 1024 + 1), CHANGE]], { total: 0, incomplete: true }],
+    ['a later format', [[headerLine(1).replace('"version":1', '"version":2')], [MARKER_HEADER, MARKER]], { total: 1, incomplete: true }],
+  ])('says whether the list is complete for %s', async (_, segments, expected) => {
+    await mkdir(history, { mode: 0o700 })
+    for (const [index, lines] of segments.entries())
+      await writeSegment(history, index + 1, today(lines))
+    const list = await running.markers()
+    expect(list).toMatchObject(expected)
+    expect(list!.markers).toHaveLength(expected.total)
+    expect(JSON.stringify(list)).not.toContain('canary')
+  })
+
+  it('keeps the readable markers when a segment cannot be opened, and lists all of them once it can', async () => {
+    await mkdir(history, { mode: 0o700 })
+    const closed = await writeSegment(history, 1, today([headerLine(1), BASELINE_LINE, LATER_LINES[4]!]))
+    await writeSegment(history, 2, today([MARKER_HEADER, MARKER]))
+    await chmod(closed, 0o000)
+    const list = await running.markers()
+    expect(list).toMatchObject({ markers: [{ source: 'developers' }], total: 1, incomplete: true })
+    expect(JSON.stringify(list)).not.toContain(profile)
+
+    await chmod(closed, 0o600)
+    expect(await running.markers()).toMatchObject({ total: 2, incomplete: false })
+  })
+
   it('lists no marker that has expired while AIRI was closed', async () => {
     await mkdir(history, { mode: 0o700 })
     await writeSegment(history, 1, MARKER_SEGMENT_LINES.map(line => line.replace('"segment":2', '"segment":1').replaceAll('2026-12-20', '2020-12-20')))
-    expect(await running.markers()).toEqual({ markers: [], total: 0 })
+    expect(await running.markers()).toEqual({ markers: [], total: 0, incomplete: false })
   })
 })
 

@@ -54,8 +54,10 @@ const sources: Record<'tray' | 'developers', { labelKey: string }> = {
       <h3 :class="['mb-1', 'text-neutral-600 dark:text-neutral-300']">
         {{ t('tamagotchi.settings.devtools.pages.window-history.marker.list.title') }}
       </h3>
-      <Alert v-if="failed" tone="warning">
-        {{ t('tamagotchi.settings.devtools.pages.window-history.marker.list.failed') }}
+      <Alert v-if="failed || list?.incomplete" tone="warning">
+        {{ failed
+          ? t('tamagotchi.settings.devtools.pages.window-history.marker.list.failed')
+          : t('tamagotchi.settings.devtools.pages.window-history.marker.list.incomplete') }}
         <template #actions>
           <Button size="sm" color="neutral" variant="secondary" @click="load">
             {{ t('tamagotchi.settings.devtools.pages.window-history.action.try-again') }}

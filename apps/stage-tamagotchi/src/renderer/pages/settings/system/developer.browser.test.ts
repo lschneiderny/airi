@@ -145,6 +145,29 @@ describe('developer settings page: record performance', () => {
 })
 
 describe('developer settings page: mark window problem', () => {
+  it('says when saved markers can be missing, also from an empty list, until another read is complete', async () => {
+    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
+    const text = (key: string) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.${key}`)
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    invokeMocks.windowHistoryGet.mockResolvedValue(state)
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [], total: 0, incomplete: true })
+    const screen = await renderPage()
+    const markers = screen.getByTestId('window-markers')
+    await expect.element(markers).toHaveTextContent(text('marker.list.incomplete'))
+    await expect.element(markers).not.toHaveTextContent(text('marker.list.empty'))
+
+    const readable = { id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' } as const
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [readable], total: 1, incomplete: true })
+    await markers.getByRole('button', { name: text('action.try-again') }).click()
+    await expect.element(markers.getByRole('listitem')).toHaveTextContent(readable.id)
+    await expect.element(markers).toHaveTextContent(text('marker.list.incomplete'))
+
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [readable], total: 1, incomplete: false })
+    await markers.getByRole('button', { name: text('action.try-again') }).click()
+    await expect.element(markers).not.toHaveTextContent(text('marker.list.incomplete'))
+    await expect.element(markers.getByRole('listitem')).toHaveTextContent(readable.id)
+  })
+
   it('marks while recording is off, then shows whether that worked and what is saved', async () => {
     const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
     const publish = (next: Partial<WindowHistoryState>) => {
@@ -154,7 +177,7 @@ describe('developer settings page: mark window problem', () => {
     const text = (key: string) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.marker.${key}`, { time: '' }).trim()
     invokeMocks.perfRecordingGet.mockResolvedValue(recording)
     invokeMocks.windowHistoryGet.mockResolvedValue(state)
-    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [], total: 0 })
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [], total: 0, incomplete: false })
     invokeMocks.windowHistoryMark.mockResolvedValue(undefined)
     const screen = await renderPage()
     const markers = screen.getByTestId('window-markers')
@@ -163,7 +186,7 @@ describe('developer settings page: mark window problem', () => {
     await markers.getByRole('button', { name: text('button') }).click()
     expect(invokeMocks.windowHistoryMark).toHaveBeenCalledOnce()
     const marker = { at: '2026-12-28T09:00:00.000Z', source: 'developers' } as const
-    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [{ ...marker, id: '0123456789abcdef-2' }], total: 1 })
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [{ ...marker, id: '0123456789abcdef-2' }], total: 1, incomplete: false })
     publish({ marker: { ...marker, state: 'saved' }, markersRevision: 1 })
     await expect.element(markers.getByRole('status')).toHaveTextContent(/saved/)
     await expect.element(markers.getByRole('listitem')).toHaveTextContent('0123456789abcdef-2')

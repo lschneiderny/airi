@@ -321,6 +321,9 @@ const bodyRecords = variant('type', [
   strictObject({ type: literal('recording-stopped'), ...envelope, reason: picklist(['disabled', 'app-quit']) }),
 ])
 
+/** The `type` of every record that can follow a header. */
+export const BODY_RECORD_TYPES: ReadonlySet<string> = new Set(bodyRecords.options.map(({ entries }) => entries.type.literal))
+
 export type WindowHistoryHeader = InferOutput<typeof header>
 export type WindowHistoryBodyRecord = InferOutput<typeof bodyRecords>
 export type WindowHistoryRecord = WindowHistoryHeader | WindowHistoryBodyRecord
