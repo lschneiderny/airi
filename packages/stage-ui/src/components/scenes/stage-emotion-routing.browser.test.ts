@@ -431,6 +431,35 @@ describe('stage emotion routing on Live2D', () => {
     expect(expression).not.toHaveBeenCalled()
   })
 
+  // The T2 scenario sink answers the same two markers in `packages/qa-tools/src/t2/scenario-sink.test.ts`.
+  it('sends the mind each part of two ACT cues in marker order, with their strength, source and turn', async () => {
+    await renderStage('natural')
+    const mind = useCharacterMindStore().mind
+    const heard = shallowRef<unknown[][]>([])
+    onTestFinished(mind.onStep((step) => {
+      for (const stimulus of step.stimuli) {
+        if (stimulus.kind === 'cue-gesture')
+          heard.value = [...heard.value, [stimulus.gesture, stimulus.count, stimulus.source, stimulus.turnId]]
+        else if (stimulus.kind === 'emotion')
+          heard.value = [...heard.value, [stimulus.emotion, stimulus.nominal, stimulus.source, stimulus.turnId]]
+      }
+    }))
+
+    const both = until(() => heard.value.length, count => count === 3)
+    const control = useLlmStreamingControlStore()
+    await Promise.all([
+      control.dispatchWith('<|ACT {"emotion":{"name":" Happy ","intensity":0.7},"look":"away","gesture":"nod","action":"wave"}|>', { turnId: 'first' }),
+      control.dispatchWith('<|ACT sad strong|>', { turnId: 'second' }),
+    ])
+    await both
+
+    expect(heard.value).toEqual([
+      ['nod', 2, 'act', 'first'],
+      ['happy', 0.7, 'act', 'first'],
+      ['sad', 0.9, 'act', 'second'],
+    ])
+  })
+
   it('reports a Live2D shrug refusal and plays a declared nod', async () => {
     const { gestures } = await renderStage('natural')
     const mind = useCharacterMindStore().mind
