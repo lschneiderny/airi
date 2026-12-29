@@ -286,13 +286,19 @@ export class WindowObservations {
 
   /** `last` is the state that the history already holds. The stage repeats a state when only its other fields change. */
   #followExternalStage(last: ExternalStageState): void {
-    this.#unsubscribeExternalStage = this.#externalStage?.subscribe(() => {
+    const report = (): void => {
       const state = this.#externalStageState()
       if (state === last || state === 'unavailable')
         return
       last = state
       this.#observe?.({ type: 'external-stage-changed', ...this.#session.now(), state })
-    })
+    }
+    // The stage repeats its state inside `subscribe`. That report waits until `stop` can remove the listener, because
+    // the observer can stop the recording in it.
+    let subscribed = false
+    this.#unsubscribeExternalStage = this.#externalStage?.subscribe(() => subscribed && report())
+    subscribed = true
+    report()
   }
 
   #stateOf(window: BrowserWindow, { load, responsive }: EventState): WindowState {

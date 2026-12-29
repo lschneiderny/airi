@@ -88,6 +88,26 @@ function decodedSnapshot() {
   return record
 }
 
+/** A Godot stage that repeats its current status to a new subscriber during the `subscribe` call, as the real one does. */
+function fakeExternalStage() {
+  const listeners = new Set<(status: ElectronGodotStageStatus) => void>()
+  let status: ElectronGodotStageStatus = { state: 'stopped', pid: null, updatedAt: 1 }
+  const publish = (state: ElectronGodotStageStatus['state']) => {
+    status = { state, pid: 40404, lastError: CANARY, updatedAt: 2 }
+    for (const listener of listeners)
+      listener(status)
+  }
+  const stage: ExternalStageSource = {
+    getStatus: () => status,
+    subscribe(callback) {
+      listeners.add(callback)
+      callback(status)
+      return () => listeners.delete(callback)
+    },
+  }
+  return { stage, listeners, publish }
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-28T09:00:00.000Z') })
   mocks.host = 'linux-x11'
@@ -303,21 +323,7 @@ it('does not claim on native Wayland what the compositor keeps to itself, also w
 })
 
 it('follows only the coarse state of the external stage, from before or after it exists', () => {
-  const listeners = new Set<(status: ElectronGodotStageStatus) => void>()
-  let status: ElectronGodotStageStatus = { state: 'stopped', pid: null, updatedAt: 1 }
-  const publish = (state: ElectronGodotStageStatus['state']) => {
-    status = { state, pid: 40404, lastError: CANARY, updatedAt: 2 }
-    for (const listener of listeners)
-      listener(status)
-  }
-  const stage: ExternalStageSource = {
-    getStatus: () => status,
-    subscribe(callback) {
-      listeners.add(callback)
-      callback(status)
-      return () => listeners.delete(callback)
-    },
-  }
+  const { stage, listeners, publish } = fakeExternalStage()
 
   observations.start(observation => observed.push(observation))
   observations.attachExternalStage(stage)
@@ -336,6 +342,22 @@ it('follows only the coarse state of the external stage, from before or after it
   expect(observed).toEqual([])
   publish('stopped')
   expect(decoded()).toEqual([{ type: 'external-stage-changed', state: 'stopped' }])
+})
+
+it('leaves no listener on the external stage when the first state stops the recording', () => {
+  const { stage, listeners, publish } = fakeExternalStage()
+  const stopped: WindowObservation[] = []
+  observations.start((observation) => {
+    stopped.push(observation)
+    observations.stop()
+  })
+  observations.attachExternalStage(stage)
+  expect(stopped).toMatchObject([{ type: 'external-stage-changed', state: 'stopped' }])
+  expect(listeners.size).toBe(0)
+
+  observations.start(observation => observed.push(observation))
+  publish('starting')
+  expect(decoded()).toEqual([{ type: 'external-stage-changed', state: 'starting' }])
 })
 
 it('keeps private content out of every record', () => {
