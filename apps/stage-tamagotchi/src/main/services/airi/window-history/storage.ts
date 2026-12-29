@@ -74,6 +74,9 @@ interface ActiveSegment extends StoredSegment {
   build: WindowHistoryHeader['build']
 }
 
+/** Only the storage writes these. The reader takes them for the start of a segment. */
+const OPENING_TYPES: ReadonlySet<string> = new Set(['header', 'baseline'])
+
 /** A segment that an append would take past this size ends first. */
 const SEGMENT_MAX_BYTES = 4 * 1024 * 1024
 
@@ -196,6 +199,8 @@ export class WindowHistoryStorage {
   async #write(event: WindowHistoryEvent, observation: WindowHistoryObservation): Promise<void> {
     if (!this.#recording)
       throw new Error('Window history is not recording.')
+    if (OPENING_TYPES.has(event.type))
+      throw new Error('Only the storage writes the records that open a segment.')
     const active = this.#active
     if (!active)
       return this.#begin('storage-recovered', observation, [event])
@@ -221,11 +226,13 @@ export class WindowHistoryStorage {
 
   /** Completes the current segment and writes a new one that starts with `events`. */
   async #begin(startedBy: StartReason, observation: WindowHistoryObservation, events: WindowHistoryEvent[]): Promise<void> {
-    const { directory, session: { id, ...host } } = this.options
+    const { directory, session: { id, os, displayBackend, stageMode } } = this.options
+    // Named one by one, because another field, such as a type, would change what the record is.
+    const { windows, displays, externalStage } = observation.snapshot
     const file: SegmentFile = { session: id, segment: this.#segment + 1, state: 'active' }
     const { text, seq } = encode([
-      { format: WINDOW_HISTORY_FORMAT, version: WINDOW_HISTORY_VERSION, type: 'header', session: id, segment: file.segment, startedBy, build: observation.build, ...host },
-      { type: 'baseline', ...observation.snapshot },
+      { format: WINDOW_HISTORY_FORMAT, version: WINDOW_HISTORY_VERSION, type: 'header', session: id, segment: file.segment, startedBy, build: observation.build, os, displayBackend, stageMode },
+      { type: 'baseline', windows, displays, externalStage },
       ...events,
     ], observation, this.#seq)
 
