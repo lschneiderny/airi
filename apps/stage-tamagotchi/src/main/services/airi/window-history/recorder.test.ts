@@ -2,7 +2,7 @@ import type { WindowHistoryStatus } from '../../../../shared/eventa'
 import type { WindowHistoryFs } from './directory'
 
 import { readdirSync } from 'node:fs'
-import { mkdir, readdir, rm, truncate } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, truncate } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import * as nodeFs from 'node:fs/promises'
@@ -37,11 +37,15 @@ let disk: ReturnType<typeof controlledDisk>
 
 /** The real file system. A test can hold or fail what the recorder appends. */
 function controlledDisk() {
-  let appends = 0
   let held: PromiseWithResolvers<void> | null = null
   const waiting: { count: number, reached: () => void }[] = []
   const state = {
+    appends: 0,
+    /** How often the recorder looked at everything in the folder. */
+    scans: 0,
     full: false,
+    /** Lets this much of the next append reach the file before it fails. */
+    tearAfterBytes: null as number | null,
     undeletable: false,
     release(): void {
       held?.resolve()
@@ -53,28 +57,38 @@ function controlledDisk() {
       return state.release
     },
     /** Resolves when the recorder has begun `count` more appends. */
-    nextAppend: (count = 1) => new Promise<void>(reached => waiting.push({ count: appends + count, reached })),
+    nextAppend: (count = 1) => new Promise<void>(reached => waiting.push({ count: state.appends + count, reached })),
   }
   const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
     const handle = await nodeFs.open(...args)
     const append = handle.appendFile.bind(handle)
     handle.appendFile = async (data, options) => {
-      appends += 1
-      for (const { reached } of waiting.filter(({ count }) => count === appends))
+      state.appends += 1
+      for (const { reached } of waiting.filter(({ count }) => count === state.appends))
         reached()
       await held?.promise
       if (state.full)
         throw Object.assign(new Error(`ENOSPC: canary ${profile}`), { code: 'ENOSPC' })
+      if (state.tearAfterBytes !== null) {
+        const torn = String(data).slice(0, state.tearAfterBytes)
+        state.tearAfterBytes = null
+        await append(torn, options)
+        throw new Error('EIO: canary')
+      }
       await append(data, options)
     }
     return handle
   }
+  const readdir = (async (...args: Parameters<typeof nodeFs.readdir>) => {
+    state.scans += 1
+    return nodeFs.readdir(...args)
+  }) as typeof nodeFs.readdir
   const rm: typeof nodeFs.rm = async (...args) => {
     if (state.undeletable)
       throw new Error('EPERM: canary')
     await nodeFs.rm(...args)
   }
-  const fs: WindowHistoryFs = { ...nodeFs, open, rm }
+  const fs: WindowHistoryFs = { ...nodeFs, open, readdir, rm }
   return Object.assign(state, { fs })
 }
 
@@ -618,6 +632,96 @@ describe('window history controls', () => {
     recorder = createRecorder()
     await recorder.open()
     expect(await readdir(history)).toEqual([])
+  })
+
+  it.each(['stop', 'shutdown'] as const)('keeps each record of a full queue at %s, and only a quit writes them together', async (end) => {
+    const release = disk.hold()
+    const starting = recorder.start('app-start')
+    const times: string[] = []
+    for (let count = 0; count < 1100; count += 1) {
+      tick()
+      times.push(new Date().toISOString())
+      settings.emit(count % 2 ? 'focus' : 'blur')
+    }
+    const ended = recorder[end]()
+    release()
+    await Promise.all([starting, ended])
+    // The start, one gap for the overflow and the end take the other places of the queue.
+    const kept = times.slice(0, 1019)
+    const writes = (end === 'stop' ? kept.length : 64) + 2
+    // The start is one more write, but there is no folder to look at yet.
+    expect(disk.appends).toBe(1 + writes)
+    // Opening the recorder found no folder either.
+    expect(disk.scans).toBe(writes)
+
+    const { code, notices, errors, records, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types).toEqual(['header', 'baseline', ...kept.map(() => 'window-changed'), 'gap', 'recording-stopped'])
+    expect(records.slice(2, -2).map(({ at, change }) => [at, change])).toEqual(kept.map((at, index) => [at, index % 2 ? 'focused' : 'blurred']))
+    expect(records.slice(0, -2).map(({ seq }) => seq)).toEqual(Array.from({ length: 1021 }, (_, index) => index + 1))
+    expect(records.at(-2)).toMatchObject({ dropped: 81, seq: 1103 })
+  })
+
+  it('counts exactly what a write at quit did not store when it fails halfway', async () => {
+    await recorder.start('app-start')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    for (let count = 0; count < 41; count += 1) {
+      tick()
+      settings.emit('focus')
+    }
+    await writing
+    const run = disk.nextAppend()
+    const shutdown = recorder.shutdown()
+    release()
+    disk.hold()
+    await run
+    const [active] = await readdir(history)
+    const lineBytes = (await readFile(join(history, active!), 'utf8')).split('\n').at(-2)!.length + 1
+    disk.tearAfterBytes = 5 * lineBytes + 40
+    disk.release()
+    await shutdown
+
+    const { code, errors, notices, records, types } = await readBack()
+    expect({ code, errors }).toEqual({ code: 0, errors: [] })
+    expect(notices).toMatchObject([{ code: 'incomplete-tail' }])
+    // One record went alone before the quit, and five of the run are whole.
+    expect(types).toEqual(['header', 'baseline', ...Array.from({ length: 6 }).fill('window-changed'), 'header', 'baseline', 'gap', 'recording-stopped'])
+    expect(records.at(-2)).toMatchObject({ reason: 'write-failed', dropped: 35, from: { at: '2026-12-28T09:00:00.007Z' }, to: { at: '2026-12-28T09:00:00.041Z' } })
+    expect(records.map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 46, 47])
+    expect(statuses).toContainEqual(expect.objectContaining({ failure: { during: 'write', reason: 'write-failed', retrying: true }, lost: 35 }))
+  })
+
+  it.each(['the deadline', 'a purge'] as const)('writes nothing after %s but the write that was under way', async (limit) => {
+    await recorder.start('app-start')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    for (let count = 0; count < 41; count += 1)
+      settings.emit('focus')
+    await writing
+    const run = disk.nextAppend()
+    const shutdown = recorder.shutdown()
+    release()
+    disk.hold()
+    await run
+    const { appends } = disk
+
+    if (limit === 'the deadline') {
+      tick(1000)
+      await shutdown
+      disk.release()
+      await vi.waitFor(async () => expect((await readdir(history)).some(name => name.endsWith('.interrupted.jsonl'))).toBe(true))
+      expect((await readBack()).types).toEqual(['header', 'baseline', ...Array.from({ length: 17 }).fill('window-changed')])
+    }
+    else {
+      const filesLeft = (): string[] => readdirSync(history)
+      const leftAtQuit = shutdown.then(filesLeft)
+      const leftAtPurge = recorder.purge().then(filesLeft)
+      disk.release()
+      expect(await leftAtPurge).toEqual([])
+      expect(await leftAtQuit).toEqual([])
+    }
+    expect(disk.appends).toBe(appends)
   })
 
   it('reports that old history could not be deleted while recording is off, until it is', async () => {
