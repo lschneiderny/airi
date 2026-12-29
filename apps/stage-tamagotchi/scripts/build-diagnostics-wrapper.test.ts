@@ -526,13 +526,14 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     expect(await target.run()).toMatchObject(refusal(code))
   })
 
-  it('names a rejected update and an uncertain selection in its JSON', async () => {
+  it('names a rejected update and an uncertain selection in JSON and in text', async () => {
     const target = await install({ installed: real })
     await target.download(B)
     for (let launch = 0; launch < 3; launch++)
       await target.start({ healthy: false })
     const { stdout } = await target.run({ args: ['version', '--json'] })
     expect(JSON.parse(stdout).selection).toMatchObject({ fromInstaller: true, rejected: [{ releaseId: 2000, reason: 'not-marked-healthy' }], uncertain: true })
+    expect((await target.run({ args: ['summary'] })).stderr).toMatch(/^airi-diagnostics: update 2000 is not used: not-marked-healthy\n.+\nairi-diagnostics: release 1000, version unavailable, from the installed AIRI\.\n/)
   })
 
   it('refuses an active update without a command, and does not run the one of the installer', async () => {
