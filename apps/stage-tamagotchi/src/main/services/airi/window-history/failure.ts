@@ -8,7 +8,12 @@ export type StorageFailureReason = 'write-failed' | 'storage-limit'
 
 /** A refused or failed operation. It keeps no system error, because that names a path with the user's login. */
 export class WindowHistoryStorageFailure extends Error {
-  constructor(readonly reason: StorageFailureReason) {
+  /**
+   * @param reason Why nothing was stored.
+   * @param outdated The limits leave no place for the time of the observation. The same one fails again, but a later one
+   * can be stored.
+   */
+  constructor(readonly reason: StorageFailureReason, readonly outdated = false) {
     super(`Window history was not stored (${reason}).`)
   }
 }
