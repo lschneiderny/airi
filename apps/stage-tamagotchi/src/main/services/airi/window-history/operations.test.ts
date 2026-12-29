@@ -12,7 +12,7 @@ import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
 import { attachLinuxCoordinates, onCompositorWindowRect, readDisplays, readPrimaryDisplay, readWindowRect } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { DISPLAY_ID_CANARY, electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
-import { RecordedHistory } from './recorded-history.test-helper'
+import { afterBusy, RecordedHistory } from './recorded-history.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 // The Linux bridge reports only on Linux, and these tests simulate it on every runner.
@@ -136,6 +136,37 @@ describe('a placement', () => {
       { ended: 1, action: 'place', outcome: 'failed', observed: bounds(home), durationMs: 0 },
     ])
     expect(JSON.stringify(history.records())).not.toMatch(new RegExp(KWIN_CANARY))
+  })
+
+  it.each([
+    { late: 'answer', outcome: 'unverifiable', observed: away },
+    { late: 'refusal', outcome: 'timed-out', observed: home },
+    { late: 'place', outcome: 'unverifiable', observed: away },
+  ])('ends as $outcome when a busy process hears the $late after the time was up, before its timer runs', async ({ late, outcome, observed }) => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const answer = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(answer.promise)
+
+    requestPlacement(window, away)
+    await vi.advanceTimersByTimeAsync(10)
+    if (late === 'answer')
+      kwin.change(id, away)
+    if (late === 'place')
+      answer.resolve()
+    await settled()
+    expect(ends()).toEqual([])
+    await afterBusy(991, async () => {
+      if (late === 'answer')
+        answer.resolve()
+      else if (late === 'refusal')
+        answer.reject(new Error(KWIN_CANARY))
+      else
+        kwin.change(id, away)
+      await settled()
+    })
+
+    expect(ends()).toEqual([{ ended: 1, action: 'place', outcome, observed: bounds(observed), durationMs: 1001 }])
   })
 
   it('gives way to a newer one, whose outcome a late answer to the older one does not touch', async () => {

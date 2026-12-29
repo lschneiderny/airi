@@ -154,7 +154,7 @@ AIRI records an operation where it decides about a window, not for each frame of
 | `timed-out` | The host vouches for the property, and it was not the `target` when the time was up. That a host accepted the request does not change this. |
 | `superseded` | A newer operation on the same window decides about the property. The pin is one property, and everything else is the other. |
 | `cancelled` | The window closed, recording stopped, or AIRI gave the request up. |
-| `unverifiable` | The time was up, and nobody could vouch for the property, or the host never took the request. |
+| `unverifiable` | The time was up, and nobody could vouch for the property, or the host never took the request, or AIRI learned only later that the window reached the `target`. |
 
 The time is 1 second from the request, with these exceptions:
 
