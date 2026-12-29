@@ -366,6 +366,21 @@ describe('window history whose files are replaced while it records', () => {
     expect(await stateOf(copy)).toEqual(before)
     expect((await readdir(profile)).sort()).toEqual(['copy', 'moved', 'moved-again'])
   })
+
+  it('never adds to an open segment whose length changed in place', async () => {
+    const active = join(history, `${FIXTURE_SESSION}-000001.active.jsonl`)
+    // An earlier copy, cut off within its last line, that is written over the same file.
+    const restored = `${HEADER_LINE}\n${BASELINE_LINE}\n${HISTORY_LINES[2]!.slice(0, 40)}`
+    await writeFile(active, restored)
+
+    await storage.append(BLURRED, observation())
+
+    const result = await readBack()
+    expect(await readFile(join(history, `${FIXTURE_SESSION}-000001.interrupted.jsonl`), 'utf8')).toBe(restored)
+    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'incomplete-tail', segment: 1 }] })
+    expect(headersOf(result)).toEqual([[1, 'recording-enabled'], [2, 'storage-recovered']])
+    expect(result.entries.at(-1)?.record).toMatchObject({ type: 'window-changed', seq: 6 })
+  })
 })
 
 describe('window history limits', () => {
@@ -590,6 +605,19 @@ describe('window history limits', () => {
     await seed(3, '2026-12-06T09:00:00.000Z')
     await storage.append(BLURRED, observation())
     expect(await segmentsLeft()).toEqual([1])
+
+    // The open segment is also counted with the length that it has now.
+    const active = join(history, `${FIXTURE_SESSION}-000001.active.jsonl`)
+    await truncate(active, 156 * MIB)
+    headerReads.length = 0
+    await storage.append(BLURRED, observation())
+    expect(headerReads).toContain(active)
+    expect(headerReads.filter(path => !path.includes(`${FIXTURE_SESSION}-000001`))).toEqual([])
+    expect(await segmentsLeft()).toEqual([])
+    expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([1, 2])
+    headerReads.length = 0
+    await storage.append(BLURRED, observation())
+    expect(headerReads).toEqual([])
   })
 
   it('writes nothing while a limit cannot be enforced, and goes on when it can', async () => {
