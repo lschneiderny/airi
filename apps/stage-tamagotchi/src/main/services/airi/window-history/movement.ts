@@ -91,12 +91,12 @@ export class WindowMovement {
    * of its own.
    */
   release(operation: number, confirmed: boolean): void {
+    // The owner can learn of the confirming change before this does, and that change is still the work of the operation.
+    if (confirmed)
+      this.update()
     if (this.#operation === operation)
       this.#operation = null
-    if (!confirmed)
-      return
-    this.update()
-    if (this.#open?.operation === operation)
+    if (confirmed && this.#open?.operation === operation)
       this.#finish('signal')
   }
 

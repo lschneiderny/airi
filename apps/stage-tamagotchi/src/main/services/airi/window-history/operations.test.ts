@@ -1,15 +1,17 @@
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { requestPin } from '../../../windows/shared/pin'
-import { requestPlacement } from '../../../windows/shared/placement'
+import { placeWindow, requestPlacement } from '../../../windows/shared/placement'
 import { resizeWindowByDelta } from '../../../windows/shared/window'
-import { attachLinuxCoordinates } from '../../electron/coordinates'
+import { defaultStageConfig } from '../../../windows/stage/config'
+import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
+import { attachLinuxCoordinates, onCompositorWindowRect, readDisplays, readPrimaryDisplay, readWindowRect } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
-import { electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
+import { DISPLAY_ID_CANARY, electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
 import { RecordedHistory } from './recorded-history.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
@@ -310,6 +312,72 @@ describe('a resize by hand', () => {
     expect(operations()).toEqual([
       { asked: 1, action: 'resize', target: bounds({ ...home, width: 651 }) },
       { ended: 1, action: 'resize', outcome: 'failed', observed: bounds(home), durationMs: 0 },
+    ])
+  })
+})
+
+describe('a display hand-off', () => {
+  const [first, second] = [{ x: 0, y: 525, width: 1920, height: 1055 }, { x: 1920, y: 0, width: 1280, height: 720 }]
+  const onDisplay = (display: number) => ({ property: 'display', display })
+
+  async function openStage() {
+    const kwin = await openInKwin('stage', first)
+    const stage = bindStageWindowToDisplay({
+      screen,
+      displays: { getAllDisplays: readDisplays, getPrimaryDisplay: readPrimaryDisplay },
+      window: kwin.window,
+      readRect: () => readWindowRect(kwin.window),
+      place: (area, operation) => placeWindow(kwin.window as never, area, operation),
+      onRectChange: listener => onCompositorWindowRect(kwin.window, listener),
+      getConfig: () => defaultStageConfig,
+      onDisplaysChanged: () => {},
+    })
+    history.start()
+    return { ...kwin, stage }
+  }
+
+  it('succeeds with the number of the display that the stage covers', async () => {
+    const { kwin, id, stage } = await openStage()
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    await vi.advanceTimersByTimeAsync(60)
+    kwin.change(id, second)
+
+    await expect(moved).resolves.toBe(true)
+    expect(operations()).toEqual([
+      { asked: 1, action: 'display-hand-off', target: onDisplay(2) },
+      { ended: 1, action: 'display-hand-off', outcome: 'succeeded', observed: onDisplay(2), durationMs: 60 },
+      { moved: 1, outcome: 'succeeded', to: { x: 1920, y: 0 } },
+    ])
+    expect(JSON.stringify(history.records())).not.toContain(String(DISPLAY_ID_CANARY))
+  })
+
+  it('times out with the limit of the stage, and the way back is one of its own', async () => {
+    const { stage } = await openStage()
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await expect(moved).resolves.toBe(false)
+    expect(operations()).toEqual([
+      { asked: 1, action: 'display-hand-off', target: onDisplay(2) },
+      { ended: 1, action: 'display-hand-off', outcome: 'timed-out', observed: onDisplay(1), durationMs: 1500 },
+      { asked: 2, action: 'display-hand-off', target: onDisplay(1) },
+      { ended: 2, action: 'display-hand-off', outcome: 'succeeded', observed: onDisplay(1), durationMs: 0 },
+    ])
+  })
+
+  it('is superseded by a newer one, and cancelled by a change of the displays that keeps the stage where it is', async () => {
+    const { stage } = await openStage()
+
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    await vi.advanceTimersByTimeAsync(10)
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    stage.recheck()
+
+    expect(ends()).toEqual([
+      { ended: 1, action: 'display-hand-off', outcome: 'superseded', observed: onDisplay(1), durationMs: 10 },
+      { ended: 2, action: 'display-hand-off', outcome: 'cancelled', observed: onDisplay(1), durationMs: 0 },
     ])
   })
 })
