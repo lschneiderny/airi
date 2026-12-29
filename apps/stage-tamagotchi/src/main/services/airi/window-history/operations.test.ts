@@ -317,24 +317,33 @@ describe('a resize by hand', () => {
 })
 
 describe('a display hand-off', () => {
-  const [first, second] = [{ x: 0, y: 525, width: 1920, height: 1055 }, { x: 1920, y: 0, width: 1280, height: 720 }]
+  const [first, second] = [{ x: 0, y: 500, width: 1920, height: 1080 }, { x: 1920, y: 0, width: 1280, height: 720 }]
   const onDisplay = (display: number) => ({ property: 'display', display })
 
-  async function openStage() {
-    const kwin = await openInKwin('stage', first)
+  function bindStage(window: FakeBrowserWindow) {
     const stage = bindStageWindowToDisplay({
       screen,
       displays: { getAllDisplays: readDisplays, getPrimaryDisplay: readPrimaryDisplay },
-      window: kwin.window,
-      readRect: () => readWindowRect(kwin.window),
-      place: (area, operation) => placeWindow(kwin.window as never, area, operation),
-      onRectChange: listener => onCompositorWindowRect(kwin.window, listener),
+      window,
+      readRect: () => readWindowRect(window),
+      place: (area, operation) => placeWindow(window as never, area, operation),
+      onRectChange: listener => onCompositorWindowRect(window, listener),
       getConfig: () => defaultStageConfig,
       onDisplaysChanged: () => {},
     })
     history.start()
-    return { ...kwin, stage }
+    return stage
   }
+
+  async function openStage(rect = first) {
+    const kwin = await openInKwin('stage', rect)
+    return { ...kwin, stage: bindStage(kwin.window) }
+  }
+
+  beforeEach(() => {
+    // As on native Wayland, where Electron returns the whole display as its work area.
+    electronHost().displays.splice(0, Infinity, ...electronDisplays.map(display => ({ ...display, workArea: display.bounds })) as never[])
+  })
 
   it('succeeds with the number of the display that the stage covers', async () => {
     const { kwin, id, stage } = await openStage()
@@ -365,6 +374,42 @@ describe('a display hand-off', () => {
       { asked: 2, action: 'display-hand-off', target: onDisplay(1) },
       { ended: 2, action: 'display-hand-off', outcome: 'succeeded', observed: onDisplay(1), durationMs: 0 },
     ])
+  })
+
+  it('does not take the work area that Electron claims on Wayland for a display, though the stage does', async () => {
+    electronHost().displays.splice(0, Infinity, ...electronDisplays as never[])
+    const { kwin, id, stage } = await openStage(second)
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY))
+    await settled()
+    kwin.change(id, { x: 0, y: 525, width: 1920, height: 1055 })
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await expect(moved).resolves.toBe(true)
+    expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
+  })
+
+  it('names no display while the displays do not match the outputs, also when the place of the window is known', async () => {
+    const { window, stage } = await openStage(second)
+    // Electron already lists a display that KWin has not reported, and no event came yet.
+    electronHost().displays.push({ ...electronDisplays[1], id: DISPLAY_ID_CANARY + 2, bounds: { x: 3200, y: 0, width: 800, height: 600 } } as never)
+
+    await expect(stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    expect(readWindowRect(window)).toEqual(second)
+    expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
+  })
+
+  it('names no display when two of them share the place', async () => {
+    useHost('linux-x11')
+    electronHost().displays.splice(0, Infinity, ...[1, 2].map(id => ({ ...electronDisplays[1], id })) as never[])
+    const stage = bindStage(open('stage', second))
+
+    await expect(stage.moveToDisplay('2')).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
   })
 
   it('is superseded by a newer one, and cancelled by a change of the displays that keeps the stage where it is', async () => {

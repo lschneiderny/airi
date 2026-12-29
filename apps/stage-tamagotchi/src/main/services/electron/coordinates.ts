@@ -565,6 +565,14 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
 }
 
 /**
+ * Whether the bounds that AIRI gives Electron are places that {@link readWindowRect} can confirm. Where a compositor
+ * owns the rectangles, Electron makes up the origin, so only a rectangle that was read before is such a place.
+ */
+export function electronOwnsWindowPlaces(): boolean {
+  return windowOriginTrusted() && owners().windowRect === 'electron'
+}
+
+/**
  * The size of a window, with its position or `null` while nobody can vouch for it. Electron knows the size of its own
  * window on every host, also where it can only make up the origin.
  */
@@ -627,7 +635,8 @@ export function readDisplays(): Display[] {
 /**
  * The displays that the host vouches for, or `null`. Unlike {@link readDisplays} it never falls back to displays whose
  * arrangement is a guess. `workArea` is `null` where a compositor owns the arrangement: native Wayland tells no app
- * which part of a display the panels cover, so Electron returns the whole display there.
+ * which part of a display the panels cover, so Electron returns the whole display there. A window that covers `bounds`
+ * covers the work area too.
  */
 export function readVerifiedDisplays(): (Pick<Display, 'id' | 'bounds' | 'scaleFactor'> & { workArea: Rectangle | null })[] | null {
   if (getCurrentHostCapabilities().signals.displayOrigins.kind !== 'live')

@@ -52,6 +52,15 @@ export class FakeKwin implements LinuxCoordinateBridge {
   /** Opens an AIRI window that KWin shows at `rect`. Electron reports the size, and an origin that means nothing. */
   open(role: Parameters<typeof registerWindowRole>[1], rect: { x: number, y: number, width: number, height: number }) {
     const window = new FakeBrowserWindow({ x: 77777, y: 77777, width: rect.width, height: rect.height, show: false })
+    const id = this.adopt(window, rect)
+    app.emit('browser-window-created', {}, window)
+    registerWindowRole(window, role)
+    window.show()
+    return { window, id }
+  }
+
+  /** Shows a window that the app opened itself at `rect`. Attach the bridge after it, so that the window is found. */
+  adopt(window: FakeBrowserWindow, rect: { x: number, y: number, width: number, height: number }): string {
     const id = `{${KWIN_CANARY}-${window.id}}`
     let caption = KWIN_CANARY
     this.push([...this.#own ?? [], { id, pid: 1, keepAbove: false, outputScale: 1, caption, ...rect }])
@@ -62,10 +71,7 @@ export class FakeKwin implements LinuxCoordinateBridge {
         this.change(id, { caption })
       },
     })
-    app.emit('browser-window-created', {}, window)
-    registerWindowRole(window, role)
-    window.show()
-    return { window, id }
+    return id
   }
 
   change(id: string, change: Partial<OwnWindow>) {
@@ -75,6 +81,12 @@ export class FakeKwin implements LinuxCoordinateBridge {
   push(own: OwnWindow[] | null) {
     this.#own = own
     this.#events.emit('own', own)
+  }
+
+  /** Moves the outputs, in the order of {@link electronDisplays}. */
+  rearrange(rects: { x: number, y: number, width: number, height: number }[]) {
+    this.#outputs = (this.#outputs ?? []).map((output, index) => ({ ...output, ...rects[index] }))
+    this.#events.emit('outputs', this.#outputs)
   }
 
   /** The order in which the real bridge withdraws its readings. */
