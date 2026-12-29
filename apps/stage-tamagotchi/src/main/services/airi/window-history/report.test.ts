@@ -354,6 +354,45 @@ describe('window report', () => {
     expect(await typesUntil('09.500')).toEqual(['geometry-changed', 'displays-changed', 'gap'])
   })
 
+  it('leaves out what was observed at the preview or later, although it began before', async () => {
+    const at = (time: string) => `"at":"2026-12-20T10:${time}Z"`
+    const action = (seq: number, time: string) => LATER_LINES[2]!.replace('"seq":5', `"seq":${seq}`).replace(at('00:03.000'), at(time)).replace('"durationMs":120', '"durationMs":5000')
+    await writeSegment(history, 1, [
+      headerLine(1),
+      BASELINE_LINE,
+      action(3, '09:59.999'),
+      action(4, '10:00.000'),
+      GAP_LINE.replace(at('00:10.000'), at('10:00.001')),
+    ])
+    const { report } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000 }))
+    expect(report.sessions[0].events).toEqual([{ type: 'action', offsetMs: 598_999, elapsedMs: 4000, window: null, action: 'show-floating-chat', outcome: 'superseded', durationMs: 5000, operation: 4 }])
+  })
+
+  it('counts only the changes that were lost before the preview, although one gap reports them with later ones', async () => {
+    await running.setEnabled({ enabled: true })
+    /** More changes than the queue takes, one each millisecond. */
+    const overflow = (startMs: number) => {
+      for (let count = 0; count < 1100; count += 1) {
+        vi.setSystemTime(startMs + count)
+        settings.emit('focus')
+      }
+    }
+    overflow(Date.parse(NOW) + 1)
+    vi.setSystemTime(Date.parse(NOW) + 1101)
+    const asked = running.preview(LATEST)
+    overflow(Date.parse(NOW) + 2000)
+    const { report } = ready(await asked)
+
+    expect(report.range.toMs).toBe(601_101)
+    expect(report.unrecorded).toHaveLength(1)
+    const [{ reason, dropped, from, to }] = report.unrecorded
+    expect(reason).toBe('queue-full')
+    // Each millisecond from the first lost change to the last one before the preview lost one.
+    expect(dropped).toBe(601_101 - from.offsetMs)
+    expect(to.offsetMs).toBeLessThan(601_101)
+    expect(report.sessions[0].events.every(({ type, offsetMs }: { type: string, offsetMs: number }) => type !== 'gap' && offsetMs < 601_101)).toBe(true)
+  })
+
   it('says that events can be missing, and repeats nothing of a damaged line', async () => {
     await writeSegment(history, 1, [
       headerLine(1),
