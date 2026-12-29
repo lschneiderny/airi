@@ -2,7 +2,7 @@ import type { WindowHistoryFs } from './directory'
 import type { WindowHistoryEvent, WindowHistoryObservation, WindowHistorySnapshot, WindowHistoryStorageOptions } from './storage'
 
 import { Buffer } from 'node:buffer'
-import { mkdir, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import * as nodeFs from 'node:fs/promises'
@@ -268,6 +268,103 @@ describe('window history storage', () => {
     const result = await readBack()
     expect(result).toMatchObject({ code: 0, notices: [], errors: [] })
     expect(result.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed', 'header', 'baseline', 'window-changed'])
+  })
+})
+
+describe('window history whose files are replaced while it records', () => {
+  const OLD = 'bbbbbbbbbbbbbbbb'
+  let copy: string
+  let storage: WindowHistoryStorage
+
+  /** Everything that a recorder could change in a folder. */
+  async function stateOf(directory: string): Promise<unknown> {
+    const files = (await readdir(directory)).sort().map(async (name) => {
+      const path = join(directory, name)
+      return { name, mode: (await stat(path)).mode, content: await readFile(path, 'utf8') }
+    })
+    return { mode: (await stat(directory)).mode, files: await Promise.all(files) }
+  }
+
+  /** What someone can do with the folder of a running app, for example to keep a copy. Each one leaves its files in `copy`. */
+  const REPLACEMENTS = {
+    'a link to the moved folder': async () => {
+      await rename(history, copy)
+      await symlink(copy, history)
+    },
+    'another folder': async () => {
+      await rename(history, copy)
+      await cp(copy, history, { recursive: true })
+      await chmod(history, 0o755)
+    },
+    'another file': async () => {
+      const active = `${FIXTURE_SESSION}-000001.active.jsonl`
+      await mkdir(copy)
+      await rename(join(history, active), join(copy, active))
+      await cp(join(copy, active), join(history, active))
+    },
+  }
+  const replacements = Object.keys(REPLACEMENTS) as (keyof typeof REPLACEMENTS)[]
+
+  beforeEach(async () => {
+    copy = join(profile, 'copy')
+    await mkdir(history, { mode: 0o700 })
+    const at = '2026-12-06T10:00:00.001Z'
+    await writeSegment(history, 1, [headerLine(1, { session: OLD, at }), BASELINE_LINE], { session: OLD })
+    storage = await openStorage()
+    await storage.start('app-start', observation())
+    await storage.append(BLURRED, observation())
+    // The old segment is due, so every operation has something to delete.
+    nowMs += 1
+  })
+
+  it.each(replacements.flatMap(replacement => (['append', 'stop', 'clear', 'dispose'] as const).map(operation => [operation, replacement] as const)))('leaves everything as it is when %s finds %s', async (operation, replacement) => {
+    await REPLACEMENTS[replacement]()
+    const before = [await stateOf(copy), await stateOf(history)]
+
+    const refused = { reason: 'write-failed' }
+    if (operation === 'append')
+      await expect(storage.append(BLURRED, observation())).rejects.toMatchObject(refused)
+    else if (operation === 'stop')
+      await expect(storage.stop('disabled', observation())).rejects.toMatchObject(refused)
+    else if (operation === 'clear')
+      await expect(storage.clear(null)).rejects.toMatchObject(refused)
+    await storage.dispose()
+
+    expect([await stateOf(copy), await stateOf(history)]).toEqual(before)
+  })
+
+  it.each(replacements)('records on in the managed folder, but never behind a link, after %s', async (replacement) => {
+    await REPLACEMENTS[replacement]()
+    const before = await stateOf(copy)
+    await expect(storage.append(BLURRED, observation())).rejects.toMatchObject({ reason: 'write-failed' })
+
+    const next = storage.append(BLURRED, observation())
+    if (replacement === 'a link to the moved folder') {
+      await expect(next).rejects.toMatchObject({ reason: 'write-failed' })
+    }
+    else {
+      await next
+      expect(headersOf(await readBack())).toEqual([[1, 'app-start'], [2, 'storage-recovered']])
+    }
+    expect(await stateOf(copy)).toEqual(before)
+  })
+
+  it('loses nothing when its open segment or the whole folder is moved away', async () => {
+    const active = `${FIXTURE_SESSION}-000001.active.jsonl`
+    await mkdir(copy)
+    await rename(join(history, active), join(copy, active))
+    const before = await stateOf(copy)
+    await storage.append(BLURRED, observation())
+    expect(headersOf(await readBack())).toEqual([[2, 'storage-recovered']])
+
+    await rename(history, join(profile, 'moved'))
+    await storage.append(BLURRED, observation())
+    expect(headersOf(await readBack())).toEqual([[3, 'storage-recovered']])
+    await rename(history, join(profile, 'moved-again'))
+    await storage.clear(null)
+
+    expect(await stateOf(copy)).toEqual(before)
+    expect((await readdir(profile)).sort()).toEqual(['copy', 'moved', 'moved-again'])
   })
 })
 
