@@ -77,6 +77,8 @@ const projects = { on: join(root, 'on'), off: join(root, 'off') }
 let A: Release
 let B: Release
 let C: Release
+/** A release with the command that the app build made. */
+let real: Release
 
 async function release(marker: string, releaseId: number, { files = {}, key = own, nativeVersion = 3, ...rest }: { files?: Record<string, string | undefined>, key?: KeyPair, nativeVersion?: number, platform?: string, product?: string } = {}): Promise<Release> {
   const contents = { 'main/index.mjs': 'throw new Error("The app must not start.")\n', [command]: commandCode(), [chunk]: `export const marker = '${marker}'\n`, 'renderer/index.html': `<title>${marker}</title>`, ...files }
@@ -109,6 +111,11 @@ beforeAll(async () => {
     await buildDiagnosticsWrapper(project)
   }));
   [A, B, C] = await Promise.all([release('A', 1000), release('B', 2000), release('C', 3000)])
+
+  const bundle = join(projects.on, 'out/bundle')
+  const paths = (await readdir(join(bundle, 'main'), { recursive: true })).filter(path => path.endsWith('.mjs')).map(path => `main/${path}`)
+  const files = Object.fromEntries(await Promise.all(paths.map(async path => [path, await readFile(join(bundle, path), 'utf8')])))
+  real = await release('A', 1000, { files: { [chunk]: undefined, ...files } })
 }, 120_000)
 
 let installs = 0
@@ -287,14 +294,6 @@ describe('the installer bundle', () => {
 describe('the command of the app', () => {
   const profileHistory = 'window-history'
   const segment = `${FIXTURE_SESSION}-000001.jsonl`
-  let real: Release
-
-  beforeAll(async () => {
-    const bundle = join(projects.on, 'out/bundle')
-    const paths = (await readdir(join(bundle, 'main'), { recursive: true })).filter(path => path.endsWith('.mjs')).map(path => `main/${path}`)
-    const files = Object.fromEntries(await Promise.all(paths.map(async path => [path, await readFile(join(bundle, path), 'utf8')])))
-    real = await release('A', 1000, { files: { [chunk]: undefined, ...files } })
-  })
 
   async function record(directory: string) {
     await mkdir(directory, { recursive: true })
@@ -321,15 +320,6 @@ describe('the command of the app', () => {
     const refused = await target.run({ args: ['canary', '--json'] })
     expect(refused).toMatchObject({ code: 2, stderr: '' })
     expect(JSON.parse(refused.stdout)).toMatchObject({ command: null, selection, errors: [{ code: 'unknown-command' }] })
-  })
-
-  it('names a rejected update and an uncertain selection in its JSON', async () => {
-    const target = await install({ installed: real })
-    await target.download(B)
-    for (let launch = 0; launch < 3; launch++)
-      await target.start({ healthy: false })
-    const { stdout } = await target.run({ args: ['version', '--json'] })
-    expect(JSON.parse(stdout).selection).toMatchObject({ fromInstaller: true, rejected: [{ releaseId: 2000, reason: 'not-marked-healthy' }], uncertain: true })
   })
 
   it.each([
@@ -523,6 +513,15 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     await activate(target, B)
     await damage(target)
     expect(await target.run()).toMatchObject(refusal(code))
+  })
+
+  it('names a rejected update and an uncertain selection in its JSON', async () => {
+    const target = await install({ installed: real })
+    await target.download(B)
+    for (let launch = 0; launch < 3; launch++)
+      await target.start({ healthy: false })
+    const { stdout } = await target.run({ args: ['version', '--json'] })
+    expect(JSON.parse(stdout).selection).toMatchObject({ fromInstaller: true, rejected: [{ releaseId: 2000, reason: 'not-marked-healthy' }], uncertain: true })
   })
 
   it('refuses an active update without a command, and does not run the one of the installer', async () => {
