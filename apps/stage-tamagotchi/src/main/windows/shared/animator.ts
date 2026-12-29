@@ -4,6 +4,7 @@ import { animate, utils } from 'animejs'
 
 import { readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
 import { placeWindow } from './placement'
+import { beginWindowMovement, endWindowMovement } from './window-movement'
 
 type AnimatableWindow = Pick<BrowserWindow, 'getBounds' | 'isDestroyed' | 'setPosition' | 'setSize'>
 
@@ -49,6 +50,7 @@ export class Animator {
       return
     }
 
+    beginWindowMovement(this.window, 'animation')
     if (current.width !== target.width || current.height !== target.height)
       this.window.setSize(target.width, target.height)
 
@@ -63,6 +65,7 @@ export class Animator {
         if (!this.window.isDestroyed() && windowOriginTrusted())
           placeWindow(this.window, { x: toWindowPixel(state.x), y: toWindowPixel(state.y) })
       },
+      onComplete: () => endWindowMovement(this.window),
     })
   }
 

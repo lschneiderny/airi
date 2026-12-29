@@ -5,10 +5,11 @@ import type { ChatAnchor } from './anchor'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { electronChatFloatingContentHidden, electronChatFloatingResizeBy } from '../../../shared/eventa'
+import { electronChatFloatingContentHidden, electronChatFloatingMoveEnd, electronChatFloatingMoveTo, electronChatFloatingResizeBy } from '../../../shared/eventa'
 import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 import { onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
+import { onWindowMovement } from '../shared/window-movement'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf } from './attention-target'
 import { setupFloatingChatWindow } from './floating'
@@ -469,6 +470,27 @@ describe('floating chat resized by a held handle', () => {
 
     expect(window.getBounds()).toEqual({ ...start, x: 550, width: 490 })
     expect(saveBounds).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that a drag moves the chat until the hand lets go, also while the magnet glides, and then an animation', async () => {
+    const manual = createManualAnchor(homeAt(start.x + start.width))
+    const { window } = await openChat({}, manual.anchor)
+    const { x, y } = window.getBounds()
+    const causes: (string | null)[] = []
+    const stop = onWindowMovement((moving, cause) => moving === window && cause !== causes.at(-1) && causes.push(cause))
+
+    const moveTo = mocks.handlers.get(electronChatFloatingMoveTo)!
+    moveTo({ x: x - 10, y })
+    // To the far edge of the home, where the magnet glides during the drag.
+    moveTo({ x: x + 650, y })
+    expect(mocks.glides.size).toBe(1)
+    finishGlides()
+    expect(causes).toEqual(['drag'])
+
+    mocks.handlers.get(electronChatFloatingMoveEnd)!()
+    finishGlides()
+    stop()
+    expect(causes).toEqual(['drag', null, 'animation', null])
   })
 })
 
