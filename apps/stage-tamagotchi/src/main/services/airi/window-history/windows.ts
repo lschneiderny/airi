@@ -24,7 +24,7 @@ type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHist
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished' | 'navigation'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished' | 'navigation' | 'dialog'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -204,7 +204,8 @@ export class WindowObservations {
   receivePageReport(window: BrowserWindow, report: PageReport): void {
     if (!this.#pages.receive(window, report))
       return
-    this.#observe?.({ type: 'navigation', ...this.#session.now(), window: windowIdentityOf(window), destination: report.destination, outcome: report.outcome })
+    const { sequence: _, ...facts } = report
+    this.#observe?.({ ...this.#session.now(), window: windowIdentityOf(window), ...facts })
   }
 
   /** The state of every open window now, also while nothing is recorded. */
@@ -431,6 +432,7 @@ export class WindowObservations {
   }
 
   #stateOf(window: BrowserWindow, { load, responsive }: EventState): WindowState {
+    const { destination, dialogs } = this.#pages.stateOf(window)
     return {
       ...windowIdentityOf(window),
       visible: window.isVisible(),
@@ -442,8 +444,8 @@ export class WindowObservations {
       responsive,
       load,
       ...geometryOf(window),
-      destination: this.#pages.stateOf(window).destination,
-      dialogs: 'unavailable',
+      destination,
+      dialogs,
     }
   }
 }

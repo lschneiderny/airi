@@ -1,7 +1,7 @@
 import type { ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
 import type { PageReport } from '../../../../shared/window-history/page-report'
-import type { Destination } from '../../../../shared/window-history/recording'
+import type { Destination, Dialog } from '../../../../shared/window-history/recording'
 
 import { BrowserWindow } from 'electron'
 
@@ -11,14 +11,16 @@ import { windowIdentityOf } from '../../../windows/shared/identity'
 /** What the page of a window last said about itself. */
 export interface PageState {
   destination: Destination | 'unavailable'
+  dialogs: Dialog[] | 'unavailable'
 }
 
 interface Page extends PageState {
   /** The last report of the document. A report from before it is a replay. */
   sequence: number
+  dialogs: Dialog[]
 }
 
-const UNKNOWN: PageState = { destination: 'unavailable' }
+const UNKNOWN: PageState = { destination: 'unavailable', dialogs: 'unavailable' }
 
 /** The network error of a load that something stopped. The page from before it stays. */
 const ERR_ABORTED = -3
@@ -51,11 +53,18 @@ export class WindowPages {
   receive(window: BrowserWindow, report: PageReport): boolean {
     if (!this.#pages.has(window))
       this.#followDocument(window)
-    const page = this.#pages.get(window) ?? { ...UNKNOWN, sequence: 0 }
+    const page = this.#pages.get(window) ?? { destination: 'unavailable', dialogs: [], sequence: 0 }
     if (report.sequence <= page.sequence)
       return false
     page.sequence = report.sequence
     this.#pages.set(window, page)
+    if (report.type === 'dialog') {
+      const isOpen = page.dialogs.includes(report.dialog)
+      if (isOpen === (report.change === 'opened'))
+        return false
+      page.dialogs = isOpen ? page.dialogs.filter(dialog => dialog !== report.dialog) : [...page.dialogs, report.dialog]
+      return true
+    }
     // The page stays where it is after a navigation that did not succeed.
     if (report.outcome === 'succeeded')
       page.destination = report.destination

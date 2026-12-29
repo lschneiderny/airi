@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDialogLifecycle } from '@proj-airi/stage-ui/composables/dialog-lifecycle'
 import { Button } from '@proj-airi/ui'
 import {
   AlertDialogAction,
@@ -16,12 +17,14 @@ interface Props {
   modelValue: boolean
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'discard': []
   'cancel': []
 }>()
+
+useDialogLifecycle('unsaved-changes', () => props.modelValue)
 
 const { t } = useI18n()
 

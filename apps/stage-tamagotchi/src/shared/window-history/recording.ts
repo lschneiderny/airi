@@ -61,7 +61,8 @@ const DISPLAY_BACKENDS = ['macos', 'linux-wayland', 'linux-xwayland', 'linux-x11
 const STAGE_MODES = ['window', 'desktop'] as const satisfies readonly StageHostMode[]
 export const DESTINATIONS = ['stage', 'chat', 'workspace', 'settings', 'developers', 'editor', 'onboarding', 'other'] as const
 export type Destination = typeof DESTINATIONS[number]
-const DIALOGS = ['bug-report', 'unsaved-changes', 'delete-confirmation'] as const
+export const DIALOGS = ['bug-report', 'unsaved-changes', 'delete-confirmation'] as const
+export type Dialog = typeof DIALOGS[number]
 const EXTERNAL_STAGE_STATES = ['stopped', 'starting', 'running', 'stopping', 'failed'] as const
 
 export const OUTCOMES = ['succeeded', 'failed', 'timed-out', 'superseded', 'cancelled', 'unverifiable'] as const

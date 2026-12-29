@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDialogLifecycle } from '@proj-airi/stage-ui/composables/dialog-lifecycle'
 import { TRASH_RETENTION_DAYS } from '@proj-airi/stage-ui/libs/trash-retention'
 import { Button } from '@proj-airi/ui'
 import {
@@ -18,12 +19,14 @@ interface Props {
   cardName?: string
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'confirm'): void
   (e: 'cancel'): void
 }>()
+
+useDialogLifecycle('delete-confirmation', () => props.modelValue)
 
 const { t } = useI18n()
 

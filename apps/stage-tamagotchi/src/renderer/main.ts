@@ -7,6 +7,7 @@ import { electron } from '@proj-airi/electron-eventa'
 import { getElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { settingsSearchModules } from '@proj-airi/stage-pages/settings-search'
 import { backdropSurfaceHostKey } from '@proj-airi/stage-ui/composables/backdrop-surface'
+import { dialogLifecycleKey } from '@proj-airi/stage-ui/composables/dialog-lifecycle'
 import { hostDataDeletionKey } from '@proj-airi/stage-ui/composables/host-data-deletion'
 import { pushToTalkTriggerKey } from '@proj-airi/stage-ui/composables/push-to-talk-trigger'
 import { trackButtonPlugin } from '@proj-airi/stage-ui/directives/track-button'
@@ -94,7 +95,7 @@ const router = createRouter({
 })
 
 // Before the first navigation, so that window history knows the page of every window.
-installPageReports(getElectronEventaContext(), router)
+const dialogLifecycle = installPageReports(getElectronEventaContext(), router)
 
 if (import.meta.hot) {
   handleHotUpdate(router, (updatedRoutes) => {
@@ -120,6 +121,7 @@ async function mount(profileId: string) {
       .provide(backdropSurfaceHostKey, createWindowBackdropHost(useElectronEventaInvoke(electronWindowBackdropUpdate)))
       // "Delete all data" and "Reset provider settings" run these host steps after the renderer's own.
       .provide(hostDataDeletionKey, createMainProcessDataDeletion())
+      .provide(dialogLifecycleKey, dialogLifecycle)
   }, '#app')
 }
 

@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 
 import BugReportForm from './bug-report-form.vue'
 
+import { useDialogLifecycle } from '../../../../composables/dialog-lifecycle'
 import { useBreakpoints } from '../../../../composables/use-breakpoints'
 import { buildBugReportPayload, createBugReportPageContext } from './bug-report-payload'
 
@@ -41,6 +42,8 @@ const description = defineModel<string>('description', { default: '' })
 const includeTriageContext = defineModel<boolean>('includeTriageContext', { default: false })
 const uploadMediaFromLibrary = defineModel<boolean>('uploadMediaFromLibrary', { default: false })
 const screenshotFiles = defineModel<File[] | undefined>('screenshotFiles', { default: undefined })
+
+useDialogLifecycle('bug-report', showDialog)
 
 const { t } = useI18n()
 const { isDesktop } = useBreakpoints()
