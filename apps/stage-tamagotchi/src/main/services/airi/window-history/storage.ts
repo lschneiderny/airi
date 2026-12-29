@@ -67,7 +67,7 @@ export interface WindowHistoryStorageOptions {
 type StartReason = WindowHistoryHeader['startedBy']
 
 /** Why the producer starts a segment. The storage finds the other reasons itself. */
-export type ProducerStartReason = Extract<StartReason, 'app-start' | 'recording-enabled' | 'storage-recovered'>
+export type ProducerStartReason = Extract<StartReason, 'app-start' | 'recording-enabled' | 'storage-recovered' | 'history-cleared'>
 
 interface ActiveSegment extends StoredSegment {
   handle: FileHandle
@@ -169,10 +169,10 @@ export class WindowHistoryStorage {
   }
 
   /**
-   * Deletes every segment, also those of other sessions and formats. Recording goes on in a new segment from `restart`,
-   * and `null` leaves it off. It also stays off when a segment cannot be deleted, and the others are gone then.
+   * Deletes every segment, also those of other sessions and formats. Recording is off afterwards. When it rejects, a
+   * segment could not be deleted, and the others are gone.
    */
-  clear(restart: WindowHistoryObservation | null): Promise<void> {
+  clear(): Promise<void> {
     return this.#mutex.runExclusive(async () => {
       this.#recording = false
       await this.#prepare()
@@ -181,10 +181,6 @@ export class WindowHistoryStorage {
         await this.#delete(segment).catch(() => {})
       if (this.#stored.length)
         throw new WindowHistoryStorageFailure('write-failed')
-      if (restart) {
-        await this.#begin('history-cleared', restart, [])
-        this.#recording = true
-      }
     })
   }
 

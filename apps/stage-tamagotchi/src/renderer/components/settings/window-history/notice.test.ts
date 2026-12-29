@@ -67,6 +67,13 @@ describe('window history notice', () => {
     expect(windowHistoryNotice({ ...lossy, choice: 'still-on' }, false)?.loss).toMatchObject({ dropped: 2, from: at(1), to: at(3) })
   })
 
+  it('offers to record again, not to clear again, when only the start after a clear failed', () => {
+    const failed: WindowHistoryState = { ...off, failure: { during: 'restart', reason: 'write-failed', retrying: false } }
+    expect(read({ ...failed, choice: 'still-on' }))
+      .toEqual({ tone: 'danger', text: ['restart-failed.title', 'start-failed.write-failed', 'still-on.description'], actions: ['start', 'save-off'] })
+    expect(read(failed)).toEqual({ tone: 'danger', text: ['restart-failed.title', 'start-failed.write-failed'], actions: ['start'] })
+  })
+
   it('says why recording did not start', () => {
     const reasonOf = (state: WindowHistoryState) => read(state)?.text[1]
     expect(reasonOf({ ...off, choice: 'start-not-saved' })).toBe('start-failed.not-saved')

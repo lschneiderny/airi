@@ -53,6 +53,8 @@ interface QueuedClear {
   type: 'clear'
   /** The start of the next recording, or `null` to stay off. */
   observation: WindowHistoryObservation | null
+  /** The history is gone, so what can still fail is the next recording. */
+  deleted: boolean
   bytes: number
   done: PromiseWithResolvers<void>
 }
@@ -166,7 +168,8 @@ export class WindowHistoryRecorder {
 
   /**
    * Deletes all history, with everything observed before this call. A recording goes on from the current windows.
-   * Rejects with a {@link WindowHistoryStorageFailure} when something could not be deleted. Recording is off then.
+   * Rejects with a {@link WindowHistoryStorageFailure} when something could not be deleted, or when the recording could
+   * not go on. Recording is off then, and the status says which of them failed.
    */
   clear(): Promise<void> {
     this.options.windows.cutMovements()
@@ -254,7 +257,7 @@ export class WindowHistoryRecorder {
   }
 
   #clear(observation: WindowHistoryObservation | null): Promise<void> {
-    const item: QueuedClear = { type: 'clear', observation, bytes: observation ? bytesOf(observation) : 0, done: Promise.withResolvers() }
+    const item: QueuedClear = { type: 'clear', observation, deleted: false, bytes: observation ? bytesOf(observation) : 0, done: Promise.withResolvers() }
     const last = this.#lastControl()
     const waitingStart = !this.#observing && last?.type === 'start' ? last : null
     const superseded = this.#queue
@@ -395,12 +398,17 @@ export class WindowHistoryRecorder {
       this.#notify()
   }
 
-  #store(item: Queued): Promise<void> {
+  async #store(item: Queued): Promise<void> {
     switch (item.type) {
       case 'record': return this.#storage.append(item.event, item.observation)
       case 'start': return this.#storage.start(item.reason, item.observation ?? this.#begin(item))
       case 'stop': return this.#storage.stop(item.reason, item.observation)
-      case 'clear': return this.#storage.clear(item.observation)
+      case 'clear':
+        await this.#storage.clear()
+        item.deleted = true
+        // A later clear or the end of the shutdown removed it meanwhile, so nothing may start for it.
+        if (item.observation && this.#queue[0] === item)
+          await this.#storage.start('history-cleared', item.observation)
     }
   }
 
@@ -419,7 +427,10 @@ export class WindowHistoryRecorder {
   #settleFailure(item: Queued, failure: WindowHistoryStorageFailure): boolean {
     const { reason } = failure
     const stop = this.#queue.find(queued => queued.type === 'stop')
-    this.#failure = { during: item.type === 'record' ? 'write' : item.type, reason }
+    let during: NonNullable<WindowHistoryStatus['failure']>['during'] = item.type === 'record' ? 'write' : item.type
+    if (item.type === 'clear' && item.deleted)
+      during = 'restart'
+    this.#failure = { during, reason }
 
     const { observation } = item
     if (failure.outdated && observation && (item.type === 'record' || (item.type === 'start' && item.reason === 'app-start'))) {

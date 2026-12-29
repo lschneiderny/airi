@@ -1495,6 +1495,8 @@ devtools:
           write-failed: AIRI could not write to its history folder.
           storage-limit: AIRI could not remove old history, so it saves nothing new.
           not-saved: AIRI could not save this setting, so recording stays off.
+        restart-failed:
+          title: The history was deleted, but recording did not start again
         stop-failed:
           title: The end of the history may be missing
           description: Recording stopped, but AIRI could not finish saving the history.
