@@ -130,12 +130,23 @@ describe('planVerify', () => {
 
   it('runs the project boundary test when the ESLint config or a local rule changes or is deleted, which no import links to it', () => {
     const boundaries = 'scripts/dev-tools/lint/project-boundaries.test.ts'
-    expect(planVerify([file('eslint.config.ts')], packages).testFiles).toEqual(['eslint.config.ts', boundaries])
+    expect(planVerify([file('eslint.config.ts')], packages).testFiles).toEqual(['eslint.config.ts', boundaries, 'scripts/dev-tools/lint/live2d-touch.test.ts'])
     expect(planVerify([file('scripts/dev-tools/lint/single-feature-switch.ts')], packages).testFiles).toContain(boundaries)
     expect(planVerify([file('scripts/dev-tools/verify-plan.ts')], packages).testFiles).not.toContain(boundaries)
-    expect(planVerify([file('eslint.config.ts', true)], packages).testFiles).toEqual([boundaries])
+    expect(planVerify([file('eslint.config.ts', true)], packages).testFiles).toEqual([boundaries, 'scripts/dev-tools/lint/live2d-touch.test.ts'])
     expect(planVerify([file('scripts/dev-tools/lint/single-feature-switch.ts', true)], packages).testFiles).toEqual([boundaries, 'scripts/dev-tools/turbo-inputs.test.ts'])
-    expect(planVerify([file('eslint.config.ts', true), file(boundaries, true)], packages).testFiles).toEqual([])
+    expect(planVerify([file('eslint.config.ts', true), file(boundaries, true)], packages).testFiles).not.toContain(boundaries)
+  })
+
+  it.each([
+    'packages/stage-ui-live2d/src/components/scenes/Live2D.vue',
+    'packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue',
+    'scripts/dev-tools/lint/live2d-touch.ts',
+    'eslint.config.ts',
+  ])('runs the Live2D touch test, which lints the components from disk, when %s changes or is deleted', (path) => {
+    const touch = 'scripts/dev-tools/lint/live2d-touch.test.ts'
+    expect(planVerify([file(path)], packages).testFiles).toContain(touch)
+    expect(planVerify([file(path, true)], packages).testFiles).toContain(touch)
   })
 
   it.each([

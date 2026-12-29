@@ -6,6 +6,7 @@ import slop from 'eslint-plugin-slop'
 import { defineConfig } from '@moeru/eslint-config'
 
 import { canvasFrame } from './scripts/dev-tools/lint/canvas-frame'
+import { live2dTouch } from './scripts/dev-tools/lint/live2d-touch'
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { previewSelection } from './scripts/dev-tools/lint/preview-selection'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
@@ -15,9 +16,10 @@ import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '28' },
+  meta: { name: 'airi', version: '29' },
   rules: {
     'canvas-frame': canvasFrame,
+    'live2d-touch': live2dTouch,
     'no-dynamic-i18n-key': noDynamicI18nKey,
     'preview-selection': previewSelection,
     'single-feature-switch': singleFeatureSwitch,
@@ -602,6 +604,14 @@ export default defineConfig({
   plugins: { airi: airiPlugin },
   rules: {
     'airi/preview-selection': 'error',
+  },
+}, {
+  // Upstream's tracker answers a touch at once. Under Natural, the scene and its model report it and the mind answers.
+  name: 'airi/live2d-touch',
+  files: ['packages/stage-ui-live2d/src/components/scenes/{Live2D,live2d/Model}.vue'],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/live2d-touch': 'error',
   },
 }, {
   name: 'airi/transient-model-state',

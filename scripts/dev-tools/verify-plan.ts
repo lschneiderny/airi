@@ -298,9 +298,10 @@ export const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lo
 /**
  * Files that a test reads from disk, which `vitest related` cannot see, so a change to one of them runs its test
  * directly: the policy docs, the renderer sources and state registry that the storage write scan reads, the CLIs that
- * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test, the root
- * README whose support table both of those tests and the Turbo input check read, the package tests and Turbo tasks that
- * the Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
+ * the verify test starts as processes, the ESLint config that ESLint itself loads for the project boundary test and the
+ * Live2D touch test, the two Live2D components that the touch test lints, the root README whose support table the
+ * verify test, the project boundary test and the Turbo input check read, the package tests and Turbo tasks that the
+ * Turbo input check compares, and what the launcher check test builds in a process of its own: the launcher, the
  * configs that decide what it holds, and the packaging config that checks it. Five more are not read from disk by a
  * test, but `vitest related` still misses them: the KWin scripts, which are imported with `?raw`, the Minecraft sandbox
  * worker, which its own test, the planner's test and the teardown test start by its path, the server runtime, which the
@@ -313,6 +314,7 @@ export const fileGuards: readonly { files: RegExp, test: string, deletions?: tru
   { files: storageWritesScanned, test: 'scripts/dev-tools/storage-writes.test.ts' },
   { files: /^(?:README\.md|scripts\/dev-tools\/(?:verify(?:-\w+)*|project-policy|utility-groups|private-data(?:-plan)?|lib\/(?:git|vue-attributes))\.ts)$/, test: 'scripts/dev-tools/verify.test.ts', deletions: true },
   { files: /^(?:README\.md|(?:eslint\.config|scripts\/dev-tools\/(?:project-policy|lint\/[^/.]+))\.ts)$/, test: 'scripts/dev-tools/lint/project-boundaries.test.ts', deletions: true },
+  { files: /^(?:eslint\.config\.ts|scripts\/dev-tools\/lint\/live2d-touch\.ts|packages\/stage-ui-live2d\/src\/components\/scenes\/(?:Live2D|live2d\/Model)\.vue)$/, test: 'scripts/dev-tools/lint/live2d-touch.test.ts', deletions: true },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
   { files: turboInputsGuarded, test: 'scripts/dev-tools/turbo-inputs.test.ts', deletions: true },
   { files: /^apps\/stage-tamagotchi\/(?:(?:electron-builder|electron\.vite|ergo)\.config|scripts\/(?:build|check)-launcher|src\/(?:launcher\/index|shared\/update-source))\.ts$/, test: 'apps/stage-tamagotchi/scripts/check-launcher.test.ts', deletions: true },
