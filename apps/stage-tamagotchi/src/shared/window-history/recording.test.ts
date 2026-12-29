@@ -95,6 +95,39 @@ describe('window history format 1 at the collection boundary', () => {
     expect(() => encodeUnchecked({ ...geometry, to: { size: 'unavailable', position: 'unavailable' } })).toThrow('format 1')
   })
 
+  it('ties an operation to the properties that its action sets', () => {
+    const values = {
+      'position': { property: 'position', x: 1, y: 2 },
+      'size': { property: 'size', width: 3, height: 4 },
+      'bounds': { property: 'bounds', x: 1, y: 2, width: 3, height: 4 },
+      'display': { property: 'display', display: 2 },
+      'fullscreen': { property: 'fullscreen', enabled: true },
+      'always-on-top': { property: 'always-on-top', enabled: true },
+    }
+    const geometry = ['position', 'size', 'bounds']
+    /** What each action can ask for and confirm, and what a read can find when it did not succeed. */
+    const actions = {
+      'place': { sets: ['position', 'bounds'], reads: geometry },
+      'floating-chat-move': { sets: ['position', 'bounds'], reads: geometry },
+      'resize': { sets: ['size', 'bounds'], reads: geometry },
+      'tray-layout': { sets: geometry, reads: geometry },
+      'display-hand-off': { sets: ['display'], reads: ['display'] },
+      'fullscreen': { sets: ['fullscreen'], reads: ['fullscreen'] },
+      'pin': { sets: ['always-on-top'], reads: ['always-on-top'] },
+    }
+    const requested = JSON.parse(HISTORY_LINES[4]!)
+    const finished = JSON.parse(HISTORY_LINES[5]!)
+    const accepted = (record: object) => Object.entries(values)
+      .filter(([, value]) => parseWindowHistoryRecord({ ...record, ...('target' in record ? { target: value } : { observed: value }) }))
+      .map(([property]) => property)
+
+    for (const [action, { sets, reads }] of Object.entries(actions)) {
+      expect(accepted({ ...requested, action }), `${action} target`).toEqual(sets)
+      expect(accepted({ ...finished, action, outcome: 'succeeded' }), `${action} success`).toEqual(sets)
+      expect(accepted({ ...finished, action, outcome: 'failed' }), `${action} failure`).toEqual(reads)
+    }
+  })
+
   it('names files by session, segment and state only', () => {
     const active = { session: '0123456789abcdef', segment: 12, state: 'active' } as const
     expect(segmentFileName(active)).toBe('0123456789abcdef-000012.active.jsonl')

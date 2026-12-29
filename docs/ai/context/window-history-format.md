@@ -110,11 +110,23 @@ Records after `window-created` name their window by `id` and `role`.
 
 `operation-requested` and `operation-finished` share an `operation` number. The request has a `target`. The end has an `outcome`, `durationMs`, and what a trusted read `observed`. An operation has one end at most. A request without an end was still open when the segment or the session ended.
 
-- `action`: `place`, `display-hand-off`, `floating-chat-move`, `resize`, `fullscreen`, `pin`, `tray-layout`
 - `target` and `observed`: one `property` of `position`, `size`, `bounds`, `display`, `fullscreen`, or `always-on-top`, with its values
 - `outcome`: `succeeded`, `failed`, `timed-out`, `superseded`, `cancelled`, `unverifiable`
 
-`succeeded` needs a trusted observation, so a record that pairs it with `unavailable` is malformed.
+Each action sets its own properties. The `target` is one of them, and `succeeded` needs a trusted `observed` value of one of them. Any other pair is malformed.
+
+| `action` | Properties |
+| --- | --- |
+| `place`, `floating-chat-move` | `position`, `bounds` |
+| `resize` | `size`, `bounds` |
+| `tray-layout` | `position`, `size`, `bounds` |
+| `display-hand-off` | `display` |
+| `fullscreen` | `fullscreen` |
+| `pin` | `always-on-top` |
+
+Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
+
+A reader checks each record alone. It does not compare the end of an operation with its request, so `succeeded` with a value other than the `target` is still a valid record.
 
 ## UI records
 
