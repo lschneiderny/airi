@@ -67,7 +67,7 @@ function parseLines(bytes: Buffer): void {
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 /**
  * The chunks that say only how to draw the picture, with the fewest and the most bytes that the PNG format gives them. The
- * review does not show them, and a viewer ignores the bytes of a longer one, so those could hide text.
+ * review does not show them, and a viewer can ignore a repeated one or the end of a longer one, so those could hide text.
  */
 const PICTURE_CHUNKS = new Map<string, [min: number, max: number]>([
   ['IHDR', [13, 13]],
@@ -97,24 +97,27 @@ function inspectPng(bytes: Buffer): Content {
   const hidden: HiddenData = []
   let hiddenBytes = 0
   let chunks = 0
-  let hasPixels = false
+  const pictureTypes = new Set<string>()
   let type = ''
   let offset = PNG_SIGNATURE.length
   while (type !== 'IEND') {
-    const first = !type
+    const previous = type
     chunks += 1
     if (chunks > MAX_CHUNKS)
       return { status: 'unsupported' }
     const dataStart = offset + 8
     const dataEnd = dataStart + bytes.readUInt32BE(offset)
     type = bytes.toString('latin1', offset + 4, dataStart)
-    if (!/^[a-z]{4}$/i.test(type) || (type === 'IHDR') !== first || ANIMATION_CHUNKS.has(type))
+    if (!/^[a-z]{4}$/i.test(type) || (type === 'IHDR') !== !previous || ANIMATION_CHUNKS.has(type))
       return { status: 'unsupported' }
     if (bytes.readUInt32BE(dataEnd) !== crc32(bytes.subarray(offset + 4, dataEnd)))
       return { status: 'unsupported' }
     const data = bytes.subarray(dataStart, dataEnd)
     const pictureBytes = PICTURE_CHUNKS.get(type)
     if (pictureBytes && (data.length < pictureBytes[0] || data.length > pictureBytes[1]))
+      return { status: 'unsupported' }
+    // A picture has each of them once. Only the pixels can have several parts, one right after the other.
+    if (pictureTypes.has(type) && (type !== 'IDAT' || previous !== 'IDAT'))
       return { status: 'unsupported' }
     if (type === 'IHDR') {
       const pixels = data.readUInt32BE(0) * data.readUInt32BE(4)
@@ -123,15 +126,17 @@ function inspectPng(bytes: Buffer): Content {
       if (pixels > MAX_IMAGE_PIXELS)
         return { status: 'too-large' }
     }
-    hasPixels ||= type === 'IDAT'
-    if (!pictureBytes) {
+    if (pictureBytes) {
+      pictureTypes.add(type)
+    }
+    else {
       const content = unpackChunk(type, data, MAX_FILE_BYTES - hiddenBytes)
       hiddenBytes += content.length
       hidden.push({ type, text: decodeChunk(type, content) })
     }
     offset = dataEnd + 4
   }
-  return hasPixels && offset === bytes.length ? { status: 'ok', kind: 'image', hidden } : { status: 'unsupported' }
+  return pictureTypes.has('IDAT') && offset === bytes.length ? { status: 'ok', kind: 'image', hidden } : { status: 'unsupported' }
 }
 
 /** The whole chunk with its compressed part unpacked. Throws when that is damaged or longer than `maxBytes`. */

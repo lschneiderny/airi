@@ -583,8 +583,11 @@ function pngText(type: string, head: string, ...parts: Uint8Array[]): Buffer {
   return pngChunk(type, Buffer.concat([Buffer.from(head, 'latin1'), ...parts]))
 }
 
-/** A grey PNG with `extra` chunks before its pixels. */
-function png({ width = 1, height = 1, extra = [], end = Buffer.alloc(0) }: { width?: number, height?: number, extra?: Buffer[], end?: Buffer } = {}): Buffer {
+/** The packed pixels of the smallest grey PNG. */
+const GREY = deflateSync(Buffer.alloc(2))
+
+/** A grey PNG with `extra` chunks before its `pixels`. */
+function png({ width = 1, height = 1, extra = [], pixels = [pngChunk('IDAT', GREY)], end = Buffer.alloc(0) }: { width?: number, height?: number, extra?: Buffer[], pixels?: Buffer[], end?: Buffer } = {}): Buffer {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width)
   header.writeUInt32BE(height, 4)
@@ -593,7 +596,7 @@ function png({ width = 1, height = 1, extra = [], end = Buffer.alloc(0) }: { wid
     Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
     pngChunk('IHDR', header),
     ...extra,
-    pngChunk('IDAT', deflateSync(Buffer.alloc(2))),
+    ...pixels,
     pngChunk('IEND', end),
   ])
 }
@@ -771,6 +774,14 @@ describe('private files of a window report', () => {
 
   it('refuses an image with text in its end mark', async () => {
     expect(await choose('image.png', png({ end: Buffer.from('canary') }))).toEqual({ status: 'unsupported' })
+  })
+
+  it.each<[string, Parameters<typeof png>[0]]>([
+    ['a second size of its pixels', { extra: [pngChunk('pHYs', Buffer.alloc(9)), pngText('pHYs', 'of canary')] }],
+    ['a second palette behind other parts', { extra: [pngText('PLTE', 'abc'), pngText('tEXt', 'a\0b'), pngText('PLTE', 'abc')] }],
+    ['pixels on both sides of another part', { pixels: [pngChunk('IDAT', GREY.subarray(0, 4)), pngText('tEXt', 'a\0b'), pngChunk('IDAT', GREY.subarray(4))] }],
+  ])('refuses an image with %s, which the PNG format does not allow', async (_, parts) => {
+    expect(await choose('image.png', png(parts))).toEqual({ status: 'unsupported' })
   })
 
   it('refuses what is no readable regular file', async () => {
