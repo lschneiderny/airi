@@ -1,5 +1,5 @@
 import type { WindowHistoryFs } from './directory'
-import type { WindowHistoryEvent, WindowHistoryObservation, WindowHistorySnapshot, WindowHistoryStorageOptions } from './storage'
+import type { WindowHistoryEntry, WindowHistoryEvent, WindowHistoryObservation, WindowHistorySnapshot, WindowHistoryStorageOptions } from './storage'
 
 import { Buffer } from 'node:buffer'
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
@@ -268,6 +268,111 @@ describe('window history storage', () => {
     const result = await readBack()
     expect(result).toMatchObject({ code: 0, notices: [], errors: [] })
     expect(result.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed', 'header', 'baseline', 'window-changed'])
+  })
+})
+
+describe('window history appended in runs', () => {
+  /** Stores all of `entries`, up to 16 with one call, and returns how many each call took. */
+  async function appendInRuns(storage: WindowHistoryStorage, entries: WindowHistoryEntry[]): Promise<number[]> {
+    const taken: number[] = []
+    let [first, ...rest] = entries
+    while (first) {
+      const count = await storage.appendRun([first, ...rest.slice(0, 15)])
+      taken.push(count);
+      [first, ...rest] = [first, ...rest].slice(count)
+    }
+    return taken
+  }
+
+  it('leaves the same files as single appends across a day, a clock, a build and a full segment', async () => {
+    const later = { ...build, releaseId: 8 }
+    const instant = { at: START, elapsedMs: 1000 }
+    const many = Array.from({ length: 1000 }, (_, index) => ({ ...windows[0], id: index + 1 }))
+    const entries: WindowHistoryEntry[] = [
+      ...['10:00:00.001', '10:00:00.002', '23:59:59.999'].map(time => ({ event: BLURRED, observation: observation(`2026-12-20T${time}Z`) })),
+      ...['00:00:00.000', '00:00:00.001', '00:00:00.002'].map(time => ({ event: BLURRED, observation: observation(`2026-12-21T${time}Z`) })),
+      ...['23:59:59.000', '23:59:59.001', '23:59:59.002'].map(time => ({ event: BLURRED, observation: observation(`2026-12-20T${time}Z`) })),
+      ...['23:59:59.003', '23:59:59.004', '23:59:59.005'].map(time => ({ event: BLURRED, observation: observation(`2026-12-20T${time}Z`, { build: later }) })),
+      { event: { type: 'gap', reason: 'queue-full', dropped: 4, from: instant, to: instant }, observation: observation('2026-12-20T23:59:59.006Z', { build: later }) },
+      ...Array.from({ length: 24 }, (): WindowHistoryEntry => ({ event: { type: 'marker', source: 'tray', windows: many, displays, externalStage }, observation: observation('2026-12-20T23:59:59.007Z', { build: later }) })),
+    ]
+    const single = join(profile, 'single')
+    const [inRuns, oneByOne] = [await openStorage(), await openStorage({ directory: single })]
+    await inRuns.start('app-start', observation())
+    await oneByOne.start('app-start', observation())
+    const taken = await appendInRuns(inRuns, entries)
+    for (const { event, observation } of entries)
+      await oneByOne.append(event, observation)
+
+    const names = (await readdir(single)).sort()
+    expect((await readdir(history)).sort()).toEqual(names)
+    for (const name of names)
+      expect(await readFile(join(history, name), 'utf8')).toBe(await readFile(join(single, name), 'utf8'))
+    expect(headersOf(await readBack())).toEqual([[1, 'app-start'], [2, 'new-day'], [3, 'clock-changed'], [4, 'build-changed'], [5, 'size-limit']])
+    expect(taken.slice(0, 7)).toEqual([3, 1, 2, 1, 2, 1, 16])
+  })
+
+  it('stores what waits before a record outside the format', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    const valid: WindowHistoryEntry = { event: BLURRED, observation: observation() }
+    const invalid: WindowHistoryEntry = { event: Object.assign({}, BLURRED, { title: 'canary-title' }), observation: observation() }
+
+    expect(await storage.appendRun([valid, valid, invalid, valid])).toBe(2)
+    expect(await storage.appendRun([valid, { event: eventOf(BASELINE_LINE), observation: observation() }])).toBe(1)
+    await expect(storage.appendRun([invalid, valid])).rejects.toThrow('format 1')
+    expect((await readBack()).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  const lineBytes = Buffer.byteLength(HISTORY_LINES[2]!) + 1
+  it.each([
+    ['nothing', 0, 0],
+    ['part of the first record', 40, 0],
+    ['two records', 2 * lineBytes, 2],
+    ['two records and a part', 2 * lineBytes + 40, 2],
+    ['all but the end of the last record', 4 * lineBytes - 1, 3],
+  ])('knows what is stored when a write fails after %s', async (_, writtenBytes, stored) => {
+    const { fs, state } = failingFs(writtenBytes)
+    const storage = await openStorage({ fs })
+    await storage.start('app-start', observation())
+    const entry: WindowHistoryEntry = { event: BLURRED, observation: observation() }
+    state.broken = true
+    await expect(storage.appendRun([entry, entry, entry, entry])).rejects.toMatchObject({ reason: 'write-failed', stored })
+    state.broken = false
+    const dropped = 4 - stored
+    const instant = { at: START, elapsedMs: 1000 }
+    const gap: WindowHistoryEvent = { type: 'gap', reason: 'write-failed', dropped, from: instant, to: instant }
+    // Without an open segment, a run starts one with its first record.
+    expect(await storage.appendRun([{ event: gap, observation: observation() }, entry])).toBe(1)
+
+    const result = await readBack()
+    expect(result).toMatchObject({ code: 0, errors: [] })
+    expect(headersOf(result)).toEqual([[1, 'app-start'], [2, 'storage-recovered']])
+    const afterRun = 2 + stored
+    expect(result.entries.map(({ record }) => record.seq)).toEqual([...Array.from({ length: afterRun }, (_, index) => index + 1), afterRun + 1, afterRun + 2, afterRun + 3 + dropped])
+  })
+
+  it('stores none of the numbers twice when the file cannot tell what a failed write left', async () => {
+    const { fs, state } = failingFs(2 * lineBytes)
+    const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
+      const handle = await fs.open(...args)
+      const read = handle.stat.bind(handle)
+      handle.stat = (async (options: { bigint: true }) => {
+        if (state.broken)
+          throw new Error('EIO: canary')
+        return read(options)
+      }) as typeof handle.stat
+      return handle
+    }
+    const storage = await openStorage({ fs: { ...fs, open } })
+    await storage.start('app-start', observation())
+    const entry: WindowHistoryEntry = { event: BLURRED, observation: observation() }
+    state.broken = true
+    await expect(storage.appendRun([entry, entry, entry, entry])).rejects.toMatchObject({ reason: 'write-failed', stored: 0 })
+    state.broken = false
+    await storage.append(BLURRED, observation())
+
+    expect((await readBack()).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4, 7, 8, 9])
   })
 })
 
@@ -721,6 +826,26 @@ describe('window history limits', () => {
     await storage.append(BLURRED, observation())
     expect(await segmentsLeft()).toEqual([])
     expect(headersOf(await readBack())).toEqual([[1, 'app-start'], [2, 'storage-recovered']])
+  })
+
+  it('ends a run before the record that an older segment has to go for', async () => {
+    const { fs, state } = undeletableFs()
+    const storage = await openStorage({ fs })
+    await storage.start('app-start', observation())
+    const activeBytes = (await stat(join(history, `${FIXTURE_SESSION}-000001.active.jsonl`))).size
+    const eventBytes = Buffer.byteLength(HISTORY_LINES[2]!) + 1
+    await seed(1, '2026-12-19T12:00:00.000Z', { bytes: 100 * MIB })
+    await seed(2, '2026-12-19T13:00:00.000Z', { bytes: 156 * MIB - activeBytes - 2 * eventBytes })
+    const entry: WindowHistoryEntry = { event: BLURRED, observation: observation() }
+
+    expect(await storage.appendRun([entry, entry, entry, entry])).toBe(2)
+    expect(await segmentsLeft()).toEqual([1, 2])
+    await expect(storage.appendRun([entry, entry])).rejects.toMatchObject({ reason: 'storage-limit', stored: 0 })
+    state.broken = false
+    expect(await storage.appendRun([entry, entry])).toBe(1)
+    expect(await segmentsLeft()).toEqual([2])
+    expect(await storage.appendRun([entry, entry])).toBe(2)
+    expect((await readBack(['--session', FIXTURE_SESSION])).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4, 5, 6, 7])
   })
 
   it('refuses to start when the room for a segment cannot be made', async () => {

@@ -12,8 +12,9 @@ export class WindowHistoryStorageFailure extends Error {
    * @param reason Why nothing was stored.
    * @param outdated The limits leave no place for the time of the observation. The same one fails again, but a later one
    * can be stored.
+   * @param stored How many records of a run are in the history all the same, counted from its first one.
    */
-  constructor(readonly reason: StorageFailureReason, readonly outdated = false) {
+  constructor(readonly reason: StorageFailureReason, readonly outdated = false, readonly stored = 0) {
     super(`Window history was not stored (${reason}).`)
   }
 }

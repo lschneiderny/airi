@@ -42,6 +42,12 @@ export interface WindowHistoryObservation {
   snapshot: WindowHistorySnapshot
 }
 
+/** One record to append, as it was observed. */
+export interface WindowHistoryEntry {
+  event: WindowHistoryEvent
+  observation: WindowHistoryObservation
+}
+
 export interface WindowHistoryStorageOptions {
   /** The `window-history` folder of the profile. It is created with the first segment. */
   directory: string
@@ -72,6 +78,13 @@ export type ProducerStartReason = Extract<StartReason, 'app-start' | 'recording-
 interface ActiveSegment extends StoredSegment {
   handle: FileHandle
   build: WindowHistoryHeader['build']
+}
+
+/** Encoded records, with the number of the last one. */
+interface EncodedLines {
+  text: string
+  bytes: number
+  seq: number
 }
 
 /** Only the storage writes these. The reader takes them for the start of a segment. */
@@ -152,7 +165,19 @@ export class WindowHistoryStorage {
 
   /** Appends one record. It opens a new segment first when the current one is full, damaged or from another day or build. */
   append(event: WindowHistoryEvent, observation: WindowHistoryObservation): Promise<void> {
-    return this.#mutex.runExclusive(() => this.#write(event, observation))
+    return this.#mutex.runExclusive(async () => {
+      await this.#write(event, observation)
+    })
+  }
+
+  /**
+   * Appends the first record as {@link append} does. The same write takes the next ones up to one that needs a new
+   * segment or more room. Resolves with how many it stored, which is at least one.
+   *
+   * When a write fails halfway, `stored` of the failure counts the first records that are in the history all the same.
+   */
+  appendRun([first, ...following]: readonly [WindowHistoryEntry, ...WindowHistoryEntry[]]): Promise<number> {
+    return this.#mutex.runExclusive(() => this.#write(first.event, first.observation, following))
   }
 
   /** Writes the end of the recording and completes the segment. Recording is off afterwards, also when this rejects. */
@@ -194,19 +219,22 @@ export class WindowHistoryStorage {
     })
   }
 
-  async #write(event: WindowHistoryEvent, observation: WindowHistoryObservation): Promise<void> {
+  async #write(event: WindowHistoryEvent, observation: WindowHistoryObservation, following: readonly WindowHistoryEntry[] = []): Promise<number> {
     if (!this.#recording)
       throw new Error('Window history is not recording.')
     if (OPENING_TYPES.has(event.type))
       throw new Error('Only the storage writes the records that open a segment.')
-    const { text, seq } = encode([event], observation, this.#seq)
+    const first = encode([event], observation, this.#seq)
     this.#refuseExpired(observation)
     await this.#prepare()
     const active = this.#active
-    if (!active)
-      return this.#begin('storage-recovered', observation, [event])
+    if (!active) {
+      await this.#begin('storage-recovered', observation, [event])
+      return 1
+    }
 
-    const bytes = Buffer.byteLength(text)
+    const lines = [first, ...this.#linesBehind(first, active, following)]
+    const bytes = sumBy(lines, line => line.bytes)
     const reason = rotationReason(active, observation, bytes, this.#now())
       // After the clock moved back, the open segment can be the oldest one. Then it has to go before the others.
       ?? (await this.#makeRoom(bytes, segment => isOlder(segment, active)) ? null : 'size-limit')
@@ -215,19 +243,79 @@ export class WindowHistoryStorage {
       ?? (await this.#isIntact(active) ? null : 'storage-recovered')
       // The clock can jump during all of the above. Nothing may wait between this check and the write.
       ?? rotationReason(active, observation, bytes, this.#now())
-    if (reason)
-      return this.#begin(reason, observation, [event])
+    if (reason) {
+      await this.#begin(reason, observation, [event])
+      return 1
+    }
 
     try {
-      await orFail('write-failed', () => active.handle.appendFile(text))
+      await active.handle.appendFile(lines.map(({ text }) => text).join(''))
     }
-    catch (error) {
-      // Part of the line can be in the file, so nothing may follow it there.
+    catch {
+      const stored = await this.#countStored(active, lines)
+      // Part of a line can be in the file, so nothing may follow it there.
       await this.#interrupt()
-      throw error
+      throw new WindowHistoryStorageFailure('write-failed', false, stored)
     }
     active.bytes += bytes
-    this.#seq = seq
+    this.#seq = lines.at(-1)!.seq
+    return lines.length
+  }
+
+  /**
+   * The lines of the records that can share a write with `first`. They end before a record that needs a new segment, that
+   * an older segment has to go for, or that is outside the format. A later write starts with that one and decides about
+   * it alone.
+   */
+  #linesBehind(first: EncodedLines, active: ActiveSegment, following: readonly WindowHistoryEntry[]): EncodedLines[] {
+    const nowMs = this.#now()
+    const lines: EncodedLines[] = []
+    let { bytes, seq } = first
+    let freeBytes = HISTORY_MAX_BYTES - this.#totalBytes() - bytes
+    for (const { event, observation } of following) {
+      let line: EncodedLines
+      try {
+        line = encode([event], observation, seq)
+      }
+      catch {
+        break
+      }
+      bytes += line.bytes
+      freeBytes -= line.bytes
+      if (OPENING_TYPES.has(event.type) || freeBytes < 0 || rotationReason(active, observation, bytes, nowMs))
+        break
+      lines.push(line)
+      seq = line.seq
+    }
+    return lines
+  }
+
+  /**
+   * Finds out how many records of a failed write are whole in the file, and keeps their numbers used. The last record
+   * never counts, because the error is about that one at least.
+   */
+  async #countStored({ handle, bytes }: ActiveSegment, lines: readonly EncodedLines[]): Promise<number> {
+    if (lines.length === 1)
+      return 0
+    let size: number
+    try {
+      size = Number((await handle.stat({ bigint: true })).size)
+    }
+    catch {
+      // Records that may be there are better reported as lost than not at all. No other record may get their numbers.
+      this.#seq = lines.at(-1)!.seq
+      return 0
+    }
+    let stored = 0
+    let end = bytes
+    for (const line of lines.slice(0, -1)) {
+      end += line.bytes
+      if (end > size)
+        break
+      stored += 1
+      this.#seq = line.seq
+    }
+    return stored
   }
 
   /** Completes the current segment and writes a new one that starts with `events`. */
@@ -236,7 +324,7 @@ export class WindowHistoryStorage {
     // Named one by one, because another field, such as a type, would change what the record is.
     const { windows, displays, externalStage } = observation.snapshot
     const file: SegmentFile = { session: id, segment: this.#segment + 1, state: 'active' }
-    const { text, seq } = encode([
+    const { text, bytes, seq } = encode([
       { format: WINDOW_HISTORY_FORMAT, version: WINDOW_HISTORY_VERSION, type: 'header', session: id, segment: file.segment, startedBy, build: observation.build, os, displayBackend, stageMode },
       { type: 'baseline', windows, displays, externalStage },
       ...events,
@@ -245,7 +333,6 @@ export class WindowHistoryStorage {
     this.#refuseExpired(observation)
     await this.#prepare(true)
     await this.#complete()
-    const bytes = Buffer.byteLength(text)
     if (!await this.#makeRoom(bytes, ({ startedAt }) => startedAt <= observation.at)) {
       // Only newer evidence is left. The limit has to hold for that too.
       await this.#makeRoom(0)
@@ -377,7 +464,7 @@ export class WindowHistoryStorage {
       for (const segment of this.#stored.filter(({ startedAt }) => isSegmentExpired(startedAt, nowMs)))
         await this.#delete(segment)
 
-      let excessBytes = sumBy(this.#stored, segment => segment.bytes) + (this.#active?.bytes ?? 0) + bytes - HISTORY_MAX_BYTES
+      let excessBytes = this.#totalBytes() + bytes - HISTORY_MAX_BYTES
       const oldest: StoredSegment[] = []
       for (const segment of sortBy(this.#stored.filter(mayGo), ['startedAt', ({ file }) => file.segment])) {
         if (excessBytes <= 0)
@@ -391,6 +478,11 @@ export class WindowHistoryStorage {
         await this.#delete(segment)
       return true
     })
+  }
+
+  /** What the folder holds, with the open segment. */
+  #totalBytes(): number {
+    return sumBy(this.#stored, segment => segment.bytes) + (this.#active?.bytes ?? 0)
   }
 
   async #retain(): Promise<void> {
@@ -491,7 +583,7 @@ function rotationReason({ startedAt, build, bytes }: ActiveSegment, observation:
 }
 
 /** Numbers the records from `lastSeq` and returns their lines. Throws before anything is written if one is invalid. */
-function encode(contents: WithoutEnvelope<WindowHistoryRecord>[], { at, elapsedMs }: WindowHistoryObservation, lastSeq: number): { text: string, seq: number } {
+function encode(contents: WithoutEnvelope<WindowHistoryRecord>[], { at, elapsedMs }: WindowHistoryObservation, lastSeq: number): EncodedLines {
   let seq = lastSeq
   let text = ''
   for (const content of contents) {
@@ -499,5 +591,5 @@ function encode(contents: WithoutEnvelope<WindowHistoryRecord>[], { at, elapsedM
     seq += content.type === 'gap' ? content.dropped + 1 : 1
     text += encodeWindowHistoryRecord({ ...content, seq, at, elapsedMs })
   }
-  return { text, seq }
+  return { text, bytes: Buffer.byteLength(text), seq }
 }
