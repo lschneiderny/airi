@@ -114,6 +114,15 @@ export class FakeKwin implements LinuxCoordinateBridge {
     this.#events.emit('state', 'failed')
   }
 
+  /** Starts it again after {@link fail}, with the windows and outputs from before. */
+  recover(own: OwnWindow[], outputs: NonNullable<ReturnType<LinuxCoordinateBridge['outputs']>>) {
+    this.#state = 'ready'
+    this.#outputs = outputs
+    this.push(own)
+    reportLinuxDesktop({ bridge: 'ready' })
+    this.#events.emit('state', 'ready')
+  }
+
   #titleOf(window: FakeBrowserWindow): string {
     return this.#titles.get(window) ?? KWIN_CANARY
   }
