@@ -186,3 +186,13 @@ export function windowHistoryLabel(state: WindowHistoryState | undefined): { lab
       : { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.recording' }
   }
 }
+
+/** What became of the newest marker, from this page or the tray. `null` before the first one. */
+export function windowMarkerResult(marker: WindowHistoryState['marker'] | undefined): { textKey: string } | null {
+  switch (marker?.state) {
+    case undefined: return null
+    case 'saving': return { textKey: 'tamagotchi.settings.devtools.pages.window-history.marker.result.saving' }
+    case 'saved': return { textKey: 'tamagotchi.settings.devtools.pages.window-history.marker.result.saved' }
+    case 'failed': return { textKey: 'tamagotchi.settings.devtools.pages.window-history.marker.result.failed' }
+  }
+}

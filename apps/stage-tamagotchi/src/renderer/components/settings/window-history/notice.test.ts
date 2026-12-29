@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 
 const KEYS = 'tamagotchi.settings.devtools.pages.window-history.'
-const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null }
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
 const recording: WindowHistoryState = { ...off, state: 'recording', enabled: true }
 
 const at = (elapsedMs: number) => ({ at: `2026-12-28T09:00:0${elapsedMs}.000Z`, elapsedMs })

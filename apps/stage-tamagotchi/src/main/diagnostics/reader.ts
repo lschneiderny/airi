@@ -59,7 +59,15 @@ export interface ReadOptions {
   session?: string
   /** Applies local retention at this time. `null` reads segments of any age, as in a copy. */
   retentionAtMs: number | null
+  /**
+   * Yields only headers and markers, and passes over the other lines without parsing them, so that a long history costs
+   * the caller little time. Use the entries alone: notices and errors do not cover what was passed over.
+   */
+  markersOnly?: boolean
 }
+
+/** The recorder writes no spaces, and no value of the format can hold this text. */
+const MARKER_TYPE = '"type":"marker"'
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
@@ -196,7 +204,7 @@ class SegmentOrder {
   }
 }
 
-async function* readSegment(handle: FileHandle, { session, segment, state }: SegmentFile, retentionAtMs: number | null): AsyncGenerator<HistoryEvent | { kind: 'expired' }> {
+async function* readSegment(handle: FileHandle, { session, segment, state }: SegmentFile, { retentionAtMs, markersOnly }: ReadOptions): AsyncGenerator<HistoryEvent | { kind: 'expired' }> {
   const malformed = new Map<MalformedReason, { count: number, firstLine: number }>()
   const report = (reason: MalformedReason, line: number): void => {
     const known = malformed.get(reason)
@@ -215,6 +223,8 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
         report('unterminated-line', line.number)
       break
     }
+    if (markersOnly && order && !line.bytes?.includes(MARKER_TYPE))
+      continue
     const value = parseLine(line)
     if (!order) {
       const version = windowHistoryVersionOf(value)
@@ -308,7 +318,7 @@ async function orderSessions(directory: string, listing: SegmentListing): Promis
 }
 
 /** Reads one session, also the segments that the recorder starts or renames in the meantime. */
-async function* readSession(directory: string, session: string, listing: SegmentListing, retentionAtMs: number | null): AsyncGenerator<HistoryEvent> {
+async function* readSession(directory: string, session: string, listing: SegmentListing, options: ReadOptions): AsyncGenerator<HistoryEvent> {
   let expired = 0
   let listed = listing.segments(session)
   let cursor = 0
@@ -346,7 +356,7 @@ async function* readSession(directory: string, session: string, listing: Segment
         continue
       }
       try {
-        for await (const event of readSegment(opened.handle, opened.file, retentionAtMs)) {
+        for await (const event of readSegment(opened.handle, opened.file, options)) {
           if (event.kind === 'expired') {
             expired += 1
             continue
@@ -373,7 +383,8 @@ async function* readSession(directory: string, session: string, listing: Segment
  *
  * A fault never ends the read: the sound records around it are still evidence.
  */
-export async function* readWindowHistory(directory: string, { session: chosen, retentionAtMs }: ReadOptions): AsyncGenerator<HistoryEvent> {
+export async function* readWindowHistory(directory: string, options: ReadOptions): AsyncGenerator<HistoryEvent> {
+  const { session: chosen } = options
   const listing = new SegmentListing(directory)
   await listing.refresh()
   if (!listing.sessions.length)
@@ -381,5 +392,5 @@ export async function* readWindowHistory(directory: string, { session: chosen, r
   if (chosen !== undefined && !listing.sessions.includes(chosen))
     throw new DiagnosticsFailure('session-not-found')
   for (const session of chosen === undefined ? await orderSessions(directory, listing) : [chosen])
-    yield* readSession(directory, session, listing, retentionAtMs)
+    yield* readSession(directory, session, listing, options)
 }

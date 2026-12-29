@@ -1,4 +1,4 @@
-import type { PerfRecordingState } from '../../../../shared/eventa'
+import type { PerfRecordingState, WindowHistoryState } from '../../../../shared/eventa'
 
 import en from '@proj-airi/i18n/locales/en'
 
@@ -12,12 +12,15 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 import Developer from './developer.vue'
 
-import { perfTraceState } from '../../../../shared/eventa'
+import { perfTraceState, windowHistoryChanged } from '../../../../shared/eventa'
 
 const invokeMocks = vi.hoisted(() => ({
   perfRecordingGet: vi.fn(),
   perfRecordingSetEnabled: vi.fn(),
   perfTraceGet: vi.fn(),
+  windowHistoryGet: vi.fn(),
+  windowHistoryMark: vi.fn(),
+  windowHistoryMarkers: vi.fn(),
   other: vi.fn(async () => undefined),
   listeners: [] as Array<{ event: unknown, handler: (event: { body: unknown }) => void }>,
 }))
@@ -37,6 +40,12 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
       return invokeMocks.perfRecordingSetEnabled
     if (event?.receiveEvent?.id === 'eventa:invoke:electron:perf-recording:trace-get-receive')
       return invokeMocks.perfTraceGet
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:get-receive')
+      return invokeMocks.windowHistoryGet
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:mark-receive')
+      return invokeMocks.windowHistoryMark
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:markers-receive')
+      return invokeMocks.windowHistoryMarkers
     return invokeMocks.other
   },
 }))
@@ -73,6 +82,9 @@ beforeEach(() => {
   invokeMocks.perfRecordingSetEnabled.mockReset()
   invokeMocks.perfTraceGet.mockReset()
   invokeMocks.perfTraceGet.mockResolvedValue({ capturing: false, lastFile: null })
+  invokeMocks.windowHistoryGet.mockReset().mockRejectedValue(new Error('not ready'))
+  invokeMocks.windowHistoryMark.mockReset()
+  invokeMocks.windowHistoryMarkers.mockReset()
   invokeMocks.listeners.length = 0
 })
 
@@ -129,5 +141,35 @@ describe('developer settings page: record performance', () => {
     await expect.element(toggle).toBeDisabled()
     await expect.element(screen.getByText(copy('env-controlled'))).toBeVisible()
     expect(screen.container.textContent).not.toContain(copy('description'))
+  })
+})
+
+describe('developer settings page: mark window problem', () => {
+  it('marks while recording is off, then shows whether that worked and what is saved', async () => {
+    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
+    const publish = (next: Partial<WindowHistoryState>) => {
+      for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowHistoryChanged))
+        handler({ body: { ...state, ...next } })
+    }
+    const text = (key: string) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.marker.${key}`, { time: '' }).trim()
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    invokeMocks.windowHistoryGet.mockResolvedValue(state)
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [], total: 0 })
+    invokeMocks.windowHistoryMark.mockResolvedValue(undefined)
+    const screen = await renderPage()
+    const markers = screen.getByTestId('window-markers')
+    await expect.element(markers).toHaveTextContent(text('list.empty'))
+
+    await markers.getByRole('button', { name: text('button') }).click()
+    expect(invokeMocks.windowHistoryMark).toHaveBeenCalledOnce()
+    const marker = { at: '2026-12-28T09:00:00.000Z', source: 'developers' } as const
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [{ ...marker, id: '0123456789abcdef-2' }], total: 1 })
+    publish({ marker: { ...marker, state: 'saved' }, markersRevision: 1 })
+    await expect.element(markers.getByRole('status')).toHaveTextContent(/saved/)
+    await expect.element(markers.getByRole('listitem')).toHaveTextContent('0123456789abcdef-2')
+
+    publish({ marker: { ...marker, state: 'failed' }, markersRevision: 1 })
+    await expect.element(markers.getByRole('status')).toHaveTextContent(/could not save/)
+    await expect.element(screen.getByRole('switch', { name: i18n.global.t('tamagotchi.settings.devtools.pages.window-history.title') })).not.toBeChecked()
   })
 })

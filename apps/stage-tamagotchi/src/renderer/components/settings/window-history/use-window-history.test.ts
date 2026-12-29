@@ -4,8 +4,9 @@ import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { effectScope, shallowRef } from 'vue'
 
-import { windowHistoryChanged, windowHistoryGet, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { useWindowHistory } from './use-window-history'
+import { useWindowMarkers } from './use-window-markers'
 
 const openContext = () => createContext()
 const main = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> })
@@ -16,7 +17,7 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
   useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
 }))
 
-const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null }
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
 const starting: WindowHistoryState = { ...off, state: 'starting', enabled: true }
 
 beforeEach(() => {
@@ -67,4 +68,35 @@ it('says that the state cannot be read, and recovers', async () => {
   await controls.run('reload')
   expect(controls.unreachable.value).toBe(false)
   expect(controls.state.value).toEqual(starting)
+})
+
+it('reads the markers again after a mark, and never shows those from before a clear', async () => {
+  const slow = Promise.withResolvers<void>()
+  const old = { markers: [{ id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' as const }], total: 1 }
+  let answer = async () => ({ markers: [], total: 0 } as typeof old)
+  defineInvokeHandler(main.context, windowHistoryGet, () => off)
+  defineInvokeHandler(main.context, windowHistoryMarkers, () => answer())
+  defineInvokeHandler(main.context, windowHistoryMark, () => main.context.emit(windowHistoryChanged, { ...off, markersRevision: 1 }))
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  const { controls, markers } = scope.run(() => {
+    const controls = useWindowHistory()
+    return { controls, markers: useWindowMarkers(() => controls.state.value) }
+  })!
+  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0 }))
+
+  answer = async () => old
+  await controls.run('mark')
+  await vi.waitFor(() => expect(markers.list.value).toEqual(old))
+
+  const reading = vi.fn(() => slow.promise.then(() => old))
+  answer = reading
+  const slowRead = markers.load()
+  await vi.waitFor(() => expect(reading).toHaveBeenCalled())
+  answer = async () => ({ markers: [], total: 0 })
+  main.context.emit(windowHistoryChanged, { ...off, markersRevision: 2 })
+  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0 }))
+  slow.resolve()
+  await slowRead
+  expect(markers.list.value).toEqual({ markers: [], total: 0 })
 })

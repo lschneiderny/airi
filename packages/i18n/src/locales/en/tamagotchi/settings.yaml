@@ -1466,7 +1466,7 @@ devtools:
       section: Window history
       title: Record window history
       description: Saves changes to AIRI's windows, such as opening, closing, moving, resizing, focus, and crashes. It saves nothing that a window shows, nothing you type or click, and nothing about other apps. It also saves the size and arrangement of your displays. The times can show when you used AIRI.
-      storage: Kept on this device in AIRI's data folder for 14 days, up to 256 MiB in total. The oldest history is removed first. Turning recording off keeps what is saved. AIRI cannot remove copies that you or other tools saved elsewhere.
+      storage: Kept on this device in AIRI's data folder for 14 days, up to 256 MiB in total, with the markers. The oldest history is removed first. Turning recording off keeps what is saved. AIRI cannot remove copies that you or other tools saved elsewhere.
       lost: 1 window change is missing from the history of this session. | {count} window changes are missing from the history of this session.
       state:
         'off': 'Off'
@@ -1477,10 +1477,26 @@ devtools:
         stopping: Stopping
         clearing: Clearing
         unknown: Unknown
+      marker:
+        title: Mark window problem
+        description: Saves the time and the state of AIRI's windows at this moment, also while recording is off. The AIRI menu in the system tray has the same action, for a problem that goes away when you open Settings. Opening that menu can also move the focus or close a popover.
+        button: Mark
+        result:
+          saving: Saving the marker from {time}
+          saved: Marker from {time} saved
+          failed: AIRI could not save the marker from {time}. Mark the problem again.
+        list:
+          title: Saved markers
+          empty: No markers yet.
+          failed: AIRI could not read the saved markers.
+          more: The newest {shown} of {total} markers
+        source:
+          tray: From the tray
+          developers: From this page
       clear:
         title: Clear window history
-        description-recording: Deletes all saved window history. Recording continues from a new start.
-        description-off: Deletes all saved window history. Recording stays off.
+        description-recording: Deletes all saved window history and markers. Recording continues from a new start.
+        description-off: Deletes all saved window history and markers. Recording stays off.
         button: Clear
         confirm: Delete history
         cancel: Cancel

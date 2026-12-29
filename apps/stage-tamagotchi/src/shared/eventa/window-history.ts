@@ -49,6 +49,14 @@ export interface WindowHistoryState extends WindowHistoryStatus {
   startNotSaved: boolean
   /** The newest window marker since the app started or the history was cleared. It says nothing about earlier ones. */
   marker: Pick<Marker, 'at' | 'source'> & { state: 'saving' | 'saved' | 'failed' } | null
+  /** Rises when a marker was saved or the history was cleared, so that a window knows when to read the markers again. */
+  markersRevision: number
+}
+
+export interface WindowMarkerList {
+  /** The newest first, up to a limit. `id` is the one that `airi-diagnostics history --marker` takes. */
+  markers: (Pick<Marker, 'at' | 'source'> & { id: string })[]
+  total: number
 }
 
 export interface WindowHistoryErased {
@@ -65,6 +73,10 @@ export const windowHistoryChanged = defineEventa<WindowHistoryState>('eventa:eve
 export const windowHistorySetEnabled = defineInvokeEventa<void, { enabled: boolean }>('eventa:invoke:electron:window-history:set-enabled')
 /** Deletes the history and keeps the choice. It resolves as {@link windowHistorySetEnabled} does. */
 export const windowHistoryClear = defineInvokeEventa<void>('eventa:invoke:electron:window-history:clear')
+/** Saves the state of the windows as they are when main gets this, also while recording is off. {@link windowHistoryChanged} says whether it worked. */
+export const windowHistoryMark = defineInvokeEventa<void>('eventa:invoke:electron:window-history:mark')
+/** Reads the saved markers, or `null` when they cannot be read. */
+export const windowHistoryMarkers = defineInvokeEventa<WindowMarkerList | null>('eventa:invoke:electron:window-history:markers')
 /** Tries a failed start or write again now. */
 export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')
 /** For "Delete all data": stops, saves that recording is off, and deletes the history. The answer says what worked. */
