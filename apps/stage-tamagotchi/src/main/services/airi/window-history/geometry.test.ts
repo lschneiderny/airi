@@ -285,7 +285,8 @@ describe('movements', () => {
     await new Promise<void>((resolve) => {
       observations.start((observation) => {
         observed.push(observation)
-        resolve()
+        if (observation.type === 'geometry-changed')
+          resolve()
       })
       animator.windowBoundsAnimateTo({ x: 900, y: 300, width: 700, height: 500 }, { duration: 40 })
     })

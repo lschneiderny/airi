@@ -1,9 +1,11 @@
 import type { Display, Rectangle } from 'electron'
 
 import type { StageDisplayInfo } from '../../../shared/eventa'
+import type { WindowOperation } from '../shared/window-operation'
 import type { StageConfig } from './config'
 
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { beginWindowOperation } from '../shared/window-operation'
 import { resolveHomeDisplay } from './config'
 
 /** How long a move to another display waits for the window's rectangle to arrive there before it is undone. */
@@ -100,8 +102,8 @@ export function bindStageWindowToDisplay(params: {
   window: StageBoundWindow
   /** The window's trusted rectangle, or `null` while its origin cannot be read. */
   readRect: () => Rectangle | null
-  /** Places the window, through the compositor where Electron cannot. */
-  place: (bounds: Rectangle) => void
+  /** Places the window, through the compositor where Electron cannot, and passes on what the host answers. */
+  place: (bounds: Rectangle, operation: WindowOperation) => void
   /** Calls `listener` whenever the window's trusted rectangle may have changed. Returns the function that stops it. */
   onRectChange: (listener: () => void) => () => void
   getConfig: () => StageConfig
@@ -114,12 +116,29 @@ export function bindStageWindowToDisplay(params: {
   /** Ends the move in flight as unconfirmed. */
   let abortMove: (() => void) | null = null
 
+  /** The display whose work area the window covers, or `null` while it covers none, or none for sure. */
+  function readDisplay(): number | null {
+    const rect = params.readRect()
+    return rect && (params.displays.getAllDisplays().find(({ workArea }) => nearRect(rect, workArea))?.id ?? null)
+  }
+
+  /** Tells window history that the window goes to `displayId`. It ends the hand-off before it as superseded. */
+  function beginHandOff(displayId: string): WindowOperation {
+    return beginWindowOperation(params.window, {
+      action: 'display-hand-off',
+      target: { property: 'display', display: Number(displayId) },
+      read: readDisplay,
+      deadlineMs: stageMoveTimeoutMs,
+    })
+  }
+
   function bindTo(display: StageDisplayInfo) {
+    const current = params.readRect()
+    const operation = !current || !sameRect(current, display.workArea) ? beginHandOff(display.id) : null
     abortMove?.()
     stageDisplayId = display.id
-    const current = params.readRect()
-    if (!current || !sameRect(current, display.workArea))
-      params.place({ ...display.workArea })
+    if (operation)
+      params.place({ ...display.workArea }, operation)
 
     params.onDisplaysChanged()
   }
@@ -143,6 +162,7 @@ export function bindStageWindowToDisplay(params: {
       return Promise.resolve(false)
 
     // A newer request replaces the move in flight.
+    const operation = beginHandOff(target.id)
     abortMove?.()
     const fromId = stageDisplayId
     return new Promise<boolean>((resolve) => {
@@ -161,12 +181,16 @@ export function bindStageWindowToDisplay(params: {
         clearTimeout(timer)
         stopWatching()
         if (confirmed) {
+          operation.applied()
           stageDisplayId = target.id
           params.onMoved?.()
         }
         resolve(confirmed)
       }
-      abortMove = () => settle(false)
+      abortMove = () => {
+        operation.end('cancelled')
+        settle(false)
+      }
 
       stopWatching = params.onRectChange(() => {
         if (arrived())
@@ -177,11 +201,11 @@ export function bindStageWindowToDisplay(params: {
         // The window may be anywhere between the two displays; the display it came from is still the stage display.
         const from = readStageDisplays(params.displays).find(display => display.id === fromId)
         if (from && !params.window.isDestroyed())
-          params.place({ ...from.workArea })
+          params.place({ ...from.workArea }, beginHandOff(from.id))
       }, stageMoveTimeoutMs)
 
       if (!arrived())
-        params.place({ ...target.workArea })
+        params.place({ ...target.workArea }, operation)
       if (arrived())
         settle(true)
     })
