@@ -169,6 +169,20 @@ describe('a placement', () => {
     expect(ends()).toEqual([{ ended: 1, action: 'place', outcome, observed: bounds(observed), durationMs: 1001 }])
   })
 
+  it.each([
+    { by: 'a newer one', interrupt: (window: FakeBrowserWindow) => requestPlacement(window, home) },
+    { by: 'the end of the recording', interrupt: () => history.observations.cutMovements() },
+  ])('ends by its deadline when $by comes after it, before the timer of a busy process runs', async ({ interrupt }) => {
+    const { window } = await openInKwin('main')
+    history.start()
+
+    requestPlacement(window, away)
+    await settled()
+    await afterBusy(1001, () => interrupt(window))
+
+    expect(ends()[0]).toEqual({ ended: 1, action: 'place', outcome: 'timed-out', observed: bounds(home), durationMs: 1001 })
+  })
+
   it('gives way to a newer one, whose outcome a late answer to the older one does not touch', async () => {
     const { kwin, window, id } = await openInKwin('main')
     history.start()
@@ -526,6 +540,31 @@ describe('a resize by hand', () => {
     expect(ends()).toMatchObject([
       { ended: 1, outcome: 'timed-out' },
       { ended: 2, outcome: 'succeeded', observed: bounds({ ...home, width: 662 }) },
+    ])
+  })
+
+  it('is over after 250 ms without a step, also when a busy process hears the next step before its timer runs', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+
+    step(window, 11)
+    await settled()
+    kwin.change(id, { width: 651 })
+    await afterBusy(251, async () => {
+      step(window, 22)
+      await settled()
+      kwin.change(id, { width: 673 })
+      await vi.advanceTimersByTimeAsync(250)
+    })
+
+    const [first, second] = [bounds({ ...home, width: 651 }), bounds({ ...home, width: 673 })]
+    expect(operations()).toMatchObject([
+      { asked: 1, target: first },
+      { ended: 1, outcome: 'succeeded', observed: first },
+      { moved: 1 },
+      { asked: 2, target: second },
+      { ended: 2, outcome: 'succeeded', observed: second },
+      { moved: 2 },
     ])
   })
 
