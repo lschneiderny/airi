@@ -3,11 +3,15 @@ import type { LibraryActLabel } from '@proj-airi/motion-driver-humanoid/acting'
 import type { StreamingControlGesture } from '@proj-airi/pipelines-audio'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 
+import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { StagePerformanceConductor } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
+import type { ActionToolPort } from '../../tools/action'
+import type { BodyToolPort } from '../../tools/body'
 import type { StagePerformanceRenderer } from './renderer'
+import type { PerformanceMoodSnapshot } from './runtime-state'
 
-import { isLibraryActLabel } from '@proj-airi/motion-driver-humanoid/acting'
+import { isLibraryActLabel, LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
 
 import { Emotion, EMOTION_EmotionMotionName_value, EMOTION_VRMExpressionName_value } from '../../constants/emotions'
 
@@ -67,12 +71,22 @@ export interface SceneCue {
 /** What the selected renderer does for the stage beside its performance scene. These work without a mounted scene. */
 export interface SceneOperations {
   cue: SceneCue
+  /** The body tool port, or undefined without body support. */
+  bodyPort: () => BodyToolPort | undefined
+  /** The action tool port, or undefined without one. */
+  actionPort: () => ActionToolPort | undefined
+  /** The labeled clips of the renderer, exposed or not. */
+  listActions: () => readonly ListedAction[]
+  /** Whether the renderer can perform its listed actions now. */
+  performsActions: () => boolean
+  /** The Natural mood of the mounted model, or null when none runs. */
+  mood: () => PerformanceMoodSnapshot | null
 }
 
 /** The stage's access to the selected renderer. */
 export interface StageSceneHandle extends StagePerformanceRenderer, SceneOperations {}
 
-/** The renderers behind the operations. Each is read when a cue plays, never earlier. */
+/** The renderers behind the operations. Each is read when an operation runs, never earlier, so a reactive caller tracks it. */
 export interface SceneOperationsOptions {
   /** The renderer selected now. */
   renderer: () => string | undefined
@@ -82,12 +96,26 @@ export interface SceneOperationsOptions {
   live2d: {
     playMotion: (group: string) => void
     executeExpression: (request: { name: string }) => Promise<unknown>
+    mood: () => PerformanceMoodSnapshot | null | undefined
   }
-  mmd: () => { setClassicEmotion: (emotion: Emotion, intensity: number) => void } | undefined
+  mmd: () => {
+    setClassicEmotion: (emotion: Emotion, intensity: number) => void
+    bodyPort: BodyToolPort | null
+    actionPort: ActionToolPort
+    listActions: () => readonly ListedAction[]
+    getMood: () => PerformanceMoodSnapshot | null
+  } | undefined
   vrm: () => { setExpression: (expression: string, intensity: number) => void, performAct: (label: LibraryActLabel) => boolean } | undefined
+  /** The body tools of a VRM on the desktop stage; undefined elsewhere. */
+  vrmBody: () => BodyToolPort | undefined
+  /** Whether VRM Natural plays the model now. */
+  vrmReady: () => boolean
   spine: () => { setEmotion: (emotion: Emotion, intensity: number) => void } | undefined
   tachie: () => { setEmotion: (emotion: TachieEmotion, intensity: number) => void } | undefined
 }
+
+/** The library acts VRM Natural offers ACT. VRM has no `perform_action` port yet, so the bow is offered as a gesture too. */
+const vrmLibraryActions: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(label => ({ label, kind: 'gesture', exposed: true }))
 
 interface CueHandlers {
   motion: (group: string) => boolean
@@ -164,7 +192,17 @@ export function createSceneOperations(options: SceneOperationsOptions): (rendere
     }
   }
 
+  const none: SceneOperations = {
+    cue: sceneCue({}),
+    bodyPort: () => undefined,
+    actionPort: () => undefined,
+    listActions: () => [],
+    performsActions: () => options.capabilities().body,
+    // Every renderer but MMD answers with the mood of the Live2D scene, which is null while that scene is not mounted.
+    mood: () => options.live2d.mood() ?? null,
+  }
   const live2d: SceneOperations = {
+    ...none,
     cue: sceneCue({
       motion: (group) => {
         options.live2d.playMotion(group)
@@ -177,13 +215,23 @@ export function createSceneOperations(options: SceneOperationsOptions): (rendere
     }),
   }
   const mmd: SceneOperations = {
+    ...none,
     cue: sceneCue({
       // The MMD scene resolves the label against the clips the user exposed; the gesture rides along so it can be superseded.
       exposedAction: (conductor, label, gesture) => conductor.action(label, gesture),
       feeling: faceFeeling(emotion => options.mmd()?.setClassicEmotion(emotion.name, emotion.intensity)),
     }),
+    bodyPort: () => options.mmd()?.bodyPort ?? undefined,
+    actionPort: () => options.mmd()?.actionPort,
+    listActions: () => options.mmd()?.listActions() ?? [],
+    mood: () => options.mmd()?.getMood() ?? null,
   }
   const vrm: SceneOperations = {
+    ...none,
+    bodyPort: () => options.vrmBody(),
+    listActions: () => vrmLibraryActions,
+    // VRM Natural performs library acts without declaring body; the animation mode performs none.
+    performsActions: () => options.vrmReady(),
     cue: sceneCue({
       // VRM Natural plays the library acts itself; a cue nod is its library nod.
       libraryAct: (action, gesture) => {
@@ -204,6 +252,7 @@ export function createSceneOperations(options: SceneOperationsOptions): (rendere
     }),
   }
   const spine: SceneOperations = {
+    ...none,
     cue: sceneCue({
       feeling: async ({ emotion }) => {
         if (emotion)
@@ -212,6 +261,7 @@ export function createSceneOperations(options: SceneOperationsOptions): (rendere
     }),
   }
   const tachie: SceneOperations = {
+    ...none,
     cue: sceneCue({
       feeling: async ({ emotion }) => {
         if (emotion)
@@ -219,7 +269,6 @@ export function createSceneOperations(options: SceneOperationsOptions): (rendere
       },
     }),
   }
-  const none: SceneOperations = { cue: sceneCue({}) }
 
   return (renderer) => {
     switch (renderer) {
