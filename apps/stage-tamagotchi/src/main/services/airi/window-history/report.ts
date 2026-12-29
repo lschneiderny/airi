@@ -46,6 +46,9 @@ const REPORT_MAX_LENGTH = 4 * 1024 * 1024
  */
 const ROTATIONS: ReadonlySet<WindowHistoryHeader['startedBy']> = new Set(['new-day', 'size-limit'])
 
+/** The number of an Electron nightly is its day. The format also takes a long number for the other channels, which count: `beta.3`. */
+const ELECTRON_DATE = /(?<=-nightly)\.\d+$|(?<=-(?:alpha|beta))\.\d{4,}$/
+
 const timeOf = (at: string): number => parseISO(at).getTime()
 
 /** How many lines or segments a problem is about. */
@@ -85,10 +88,10 @@ class ReportFacts {
   }
 
   context({ build, os, displayBackend, stageMode }: WindowHistoryHeader) {
-    // AIRI's versions name a year and a month, a nightly names its day, and a release ID is a time. The commit still
-    // names the build.
+    // AIRI's versions name a year and a month, a nightly names its day, and a release ID is a time. Only the commit still
+    // names the build, and it can be `unavailable`.
     const { commit, electron } = build
-    return { build: this.utc ? build : { version: 'omitted', releaseId: 'omitted', commit, electron }, os, displayBackend, stageMode }
+    return { build: this.utc ? build : { version: 'omitted', releaseId: 'omitted', commit, electron: electron.replace(ELECTRON_DATE, '') }, os, displayBackend, stageMode }
   }
 
   /**

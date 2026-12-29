@@ -166,6 +166,22 @@ describe('window report', () => {
       expect(report.sessions[0].events.map(({ type }: { type: string }) => type)).toEqual(['window-changed', 'header', 'baseline', 'window-changed'])
     })
 
+    it.each([
+      ['45.0.0-nightly.20261228', '45.0.0-nightly'],
+      ['45.0.0-beta.20261228', '45.0.0-beta'],
+      ['45.0.0-beta.3', '45.0.0-beta.3'],
+    ])('shows Electron %s as %s in every place that names a build, and in full with UTC times', async (electron, shown) => {
+      const header = JSON.parse(headerLine(1))
+      await writeSegment(history, 1, [JSON.stringify({ ...header, build: { ...header.build, electron } }), BASELINE_LINE, ...LATER_LINES])
+      const versions = async (utc: boolean) => {
+        const { report } = ready(await running.preview({ marker: MARKER, minutes: 5, utc }))
+        const [session] = report.sessions
+        return [report.snapshot, session, session.events[0]].map(({ build }) => build.electron)
+      }
+      expect(await versions(false)).toEqual([shown, shown, shown])
+      expect(await versions(true)).toEqual([electron, electron, electron])
+    })
+
     it('holds no date, version, release or file name, and has all of them with UTC times', async () => {
       await writeTwoSessions()
       const request = { sinceMs: Date.parse('2026-12-20T09:58:00.000Z'), untilMs: Date.parse('2026-12-20T10:05:00.000Z') }

@@ -310,7 +310,8 @@ An event is a record without `seq`, `session`, and `segment`. The events of a se
 
 With `relative` times, a report leaves out what tells a date or a time of day:
 
-- `version` and `releaseId` of a build are `omitted`, because AIRI's versions name a month or a day and a release ID is a time. `commit` and `electron` stay.
+- `version` and `releaseId` of a build are `omitted`, because AIRI's versions name a month or a day and a release ID is a time. `commit` stays and names the build. It can be `unavailable`, as after an update of the pages without a restart, and then only a report with `utc` times names the build.
+- `electron` loses the number of a nightly, and one of four or more digits of an alpha or a beta, because it can be a date: `45.0.0-nightly.20261228` becomes `45.0.0-nightly`, and `45.0.0-beta.3` stays.
 - The header and the baseline of a segment that began with `new-day` or `size-limit` are left out, because a segment that ends at midnight shows the time of day. If the build changed there too, both stay, with `build-changed`.
 
 With `utc`, each `offsetMs` has its `at`, `range` has `from` and `to`, and nothing is left out.
