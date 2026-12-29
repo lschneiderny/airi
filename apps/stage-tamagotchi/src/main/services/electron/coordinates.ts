@@ -26,6 +26,8 @@ export type LinuxCoordinateBridge = Pick<LinuxDesktopBridge, 'backend' | 'ready'
 export interface HostRequestListener {
   /** The compositor accepted the request, which does not say that it did it. */
   applied: () => void
+  /** The compositor window that accepted a pin is gone. The pin is asked for again once the window has a new one. */
+  withdrawn?: () => void
   failed: () => void
 }
 
@@ -92,7 +94,10 @@ class LinuxCoordinates {
   private batch: object | undefined
 
   constructor(readonly bridge: LinuxCoordinateBridge) {
-    this.binder = new OwnWindowBinder<BrowserWindow, OwnWindowEntry>({ source: bridge })
+    this.binder = new OwnWindowBinder<BrowserWindow, OwnWindowEntry>({
+      source: bridge,
+      onUnbound: window => this.keepAboveWanted.get(window)?.listener?.withdrawn?.(),
+    })
     const onCreated = (_event: unknown, window: BrowserWindow) => this.track(window)
     const refresh = () => this.refresh()
     app.on('browser-window-created', onCreated)
@@ -126,6 +131,11 @@ class LinuxCoordinates {
     return this.windows.has(window as BrowserWindow) ? this.binder.entryFor(window as BrowserWindow) : undefined
   }
 
+  /** Like {@link entryFor}, but nothing for a window that was hidden and has not proved its identity again since. */
+  currentEntryFor(window: object): OwnWindowEntry | undefined {
+    return this.windows.has(window as BrowserWindow) ? this.binder.currentEntryFor(window as BrowserWindow) : undefined
+  }
+
   mappedDisplays(): Display[] | null {
     return mapDisplaysToOutputs(screen.getAllDisplays(), this.bridge.outputs() ?? [])
   }
@@ -137,7 +147,7 @@ class LinuxCoordinates {
 
   /** What KWin last pushed about a bound window, or `undefined` for a window whose pin KWin does not own. */
   keepAboveOf(window: object): boolean | undefined {
-    const entry: KeepAboveEntry | undefined = this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow) : undefined
+    const entry: KeepAboveEntry | undefined = this.kwinRoute(window) ? this.currentEntryFor(window) : undefined
     return entry?.keepAbove
   }
 
@@ -151,7 +161,7 @@ class LinuxCoordinates {
 
   requestKeepAbove(window: object, request: KeepAboveRequest) {
     this.keepAboveWanted.set(window, request)
-    if (this.kwinTarget(window))
+    if (this.pinTarget(window))
       this.keepAboveActuator.submit(window as BrowserWindow, request)
   }
 
@@ -200,6 +210,11 @@ class LinuxCoordinates {
     return this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow)?.id : undefined
   }
 
+  /** Like {@link kwinTarget}, but `undefined` for a hidden window, whose pin waits for its next compositor window. */
+  private pinTarget(window: object): string | undefined {
+    return this.kwinRoute(window) ? this.currentEntryFor(window)?.id : undefined
+  }
+
   /** Whether the app places this window through KWin. It does not wait for the window to prove its compositor identity. */
   kwinRoute(window: object): boolean {
     if (!this.windows.has(window as BrowserWindow) || (window as BrowserWindow).isDestroyed())
@@ -230,7 +245,7 @@ class LinuxCoordinates {
 
   private async applyKeepAbove(window: BrowserWindow, { on, listener }: KeepAboveRequest) {
     // The binding may have ended while this request waited behind another one.
-    const id = this.kwinTarget(window)
+    const id = this.pinTarget(window)
     if (!id)
       return
     this.keepAbove.expect(id, on)
@@ -239,11 +254,14 @@ class LinuxCoordinates {
     }
     catch (error) {
       this.keepAbove.failed(id, on)
-      listener?.failed()
+      if (this.pinTarget(window) === id)
+        listener?.failed()
       throw error
     }
     this.keepAbove.applied(id, on, this.bridge.ownWindows())
-    listener?.applied()
+    // An answer about an earlier compositor window says nothing about this one, which gets a request of its own.
+    if (this.pinTarget(window) === id)
+      listener?.applied()
   }
 
   private async applyPlacement(window: BrowserWindow, { rect, listener }: PlacementRequest) {
@@ -278,14 +296,17 @@ class LinuxCoordinates {
     this.windows.add(window)
     const bind = () => this.bind(window)
     const bindUnbound = () => {
-      if (!this.binder.entryFor(window))
+      if (!this.binder.currentEntryFor(window))
         this.bind(window)
     }
+    const expire = () => this.expire(window)
     window.on('show', bind)
     window.on('focus', bindUnbound)
+    window.on('hide', expire)
     onWindowClosed(window, () => {
       window.off('show', bind)
       window.off('focus', bindUnbound)
+      window.off('hide', expire)
       this.placer.cancel(window)
       this.keepAboveActuator.cancel(window)
       this.deferredPlacements.delete(window)
@@ -316,6 +337,20 @@ class LinuxCoordinates {
         this.afterBind(window)
       this.refresh()
     })
+  }
+
+  /**
+   * On native Wayland, a hidden window loses its compositor window, and the next show makes a new one. KWin can list the
+   * old one until something else changes the list, so nothing it says about a pin or a size counts from here on.
+   */
+  private expire(window: BrowserWindow) {
+    if (getCurrentHostCapabilities().host !== 'linux-wayland')
+      return
+    const entry = this.binder.entryFor(window)
+    if (entry)
+      this.keepAbove.forget(entry.id)
+    this.binder.expire(window)
+    notifyCoordinates()
   }
 
   private bindVisible() {
@@ -591,16 +626,17 @@ export function readWindowGeometry(window: CoordinateWindow): { size: Size, posi
 /**
  * The size that the window has on the screen, or `null` while nobody can vouch for it. On native Wayland, Electron
  * reports the size that AIRI asked for before the compositor has it, so only the compositor confirms one there, and only
- * for a window that proved its identity. It needs no live origin and no known displays.
+ * for a window that proved its identity since it was last hidden. It needs no live origin and no known displays.
  */
 export function readConfirmedSize(window: CoordinateWindow): Size | null {
-  const rect = getCurrentHostCapabilities().host === 'linux-wayland' ? linux?.entryFor(window) : window.getBounds()
+  const rect = getCurrentHostCapabilities().host === 'linux-wayland' ? linux?.currentEntryFor(window) : window.getBounds()
   return rect ? { width: rect.width, height: rect.height } : null
 }
 
 /**
  * Whether the window stays above others, or `null` while nobody can vouch for it. On native Wayland only KWin knows,
- * and only for a window that proved its identity: Electron's flag there repeats what AIRI asked for.
+ * and only for a window that proved its identity since it was last hidden: Electron's flag there repeats what AIRI
+ * asked for.
  */
 export function readAlwaysOnTop(window: Pick<BrowserWindow, 'isAlwaysOnTop'>): boolean | null {
   const { host, signals } = getCurrentHostCapabilities()

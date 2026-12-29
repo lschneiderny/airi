@@ -30,13 +30,19 @@ const bindTimeoutMs = 2000
  * the entry id and restores the title. Geometry from a window that never
  * proved its id is never trusted. A binding ends when the compositor stops
  * reporting its id.
+ *
+ * The compositor can report a window that is gone already, such as one that a
+ * hide unmapped. `expire` marks such a binding, and only a new handshake makes
+ * the window current again.
  */
 export class OwnWindowBinder<W extends BindableWindow, E extends OwnWindowEntry> {
   private readonly bindings = new Map<W, string>()
+  private readonly expired = new WeakSet<W>()
   private readonly handshakes = new Map<W, Handshake>()
   private counter = 0
   private readonly offSource: () => void
 
+  /** `onUnbound` hears of a window whose proof ended: it expired, the compositor dropped it, or `clear` ran. */
   constructor(private readonly options: { source: OwnWindowSource<E>, onUnbound?: (window: W) => void }) {
     this.offSource = options.source.onOwnWindows(windows => this.prune(windows))
   }
@@ -70,6 +76,7 @@ export class OwnWindowBinder<W extends BindableWindow, E extends OwnWindowEntry>
           this.bindings.delete(other)
       }
       this.bindings.set(window, entry.id)
+      this.expired.delete(window)
       finish(entry.id)
     }
     timer = setTimeout(finish, bindTimeoutMs, null)
@@ -85,6 +92,20 @@ export class OwnWindowBinder<W extends BindableWindow, E extends OwnWindowEntry>
     return id === undefined ? undefined : this.options.source.ownWindows()?.find(entry => entry.id === id)
   }
 
+  /** Like {@link entryFor}, but nothing for a compositor window that is known to be gone. */
+  currentEntryFor(window: W): E | undefined {
+    return this.expired.has(window) ? undefined : this.entryFor(window)
+  }
+
+  /** The compositor window of `window` is gone. A handshake under way was for that one, so it ends without a match. */
+  expire(window: W) {
+    this.handshakes.get(window)?.cancel()
+    if (!this.bindings.has(window))
+      return
+    this.expired.add(window)
+    this.options.onUnbound?.(window)
+  }
+
   unbind(window: W) {
     this.handshakes.get(window)?.cancel()
     this.bindings.delete(window)
@@ -93,7 +114,10 @@ export class OwnWindowBinder<W extends BindableWindow, E extends OwnWindowEntry>
   clear() {
     for (const handshake of [...this.handshakes.values()])
       handshake.cancel()
+    const bound = [...this.bindings.keys()]
     this.bindings.clear()
+    for (const window of bound)
+      this.options.onUnbound?.(window)
   }
 
   dispose() {

@@ -328,6 +328,98 @@ describe('a pin', () => {
     ])
   })
 
+  describe('of a window that is hidden while KWin still lists it', () => {
+    async function openPinned() {
+      const opened = await openInKwin('chat')
+      requestPin(opened.window, true, () => {})
+      await settled()
+      opened.kwin.change(opened.id, { keepAbove: true })
+      history.start()
+      return opened
+    }
+
+    function hide(kwin: FakeKwin, window: FakeBrowserWindow) {
+      window.hide()
+      kwin.unmap(window)
+    }
+
+    it('is unverifiable, whatever KWin still says about the old window', async () => {
+      const { kwin, window, id } = await openPinned()
+      const answer = Promise.withResolvers<void>()
+      kwin.setKeepAbove.mockReturnValueOnce(answer.promise)
+
+      requestPin(window, true, () => {})
+      hide(kwin, window)
+      requestSize(window, home.width, home.height)
+      answer.resolve()
+      await settled()
+      kwin.change(id, { keepAbove: true })
+      expect(ends()).toEqual([])
+      expect(history.records().filter(({ type }) => type === 'window-changed')).toMatchObject([{ change: 'always-on-top-unavailable' }, { change: 'hidden' }])
+      expect(history.observations.snapshot()).toMatchObject({ windows: [{ alwaysOnTop: 'unavailable', size: { width: 640, height: 480 } }] })
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ends()).toEqual([
+        { ended: 1, action: 'pin', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 },
+        { ended: 2, action: 'resize', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 },
+      ])
+    })
+
+    it('succeeds after the next show only when KWin pins the new window', async () => {
+      const { kwin, window, id } = await openPinned()
+      hide(kwin, window)
+      kwin.setKeepAbove.mockClear()
+
+      requestPin(window, true, () => {})
+      await vi.advanceTimersByTimeAsync(11)
+      window.show()
+      await vi.advanceTimersByTimeAsync(28)
+      kwin.change(id, { keepAbove: true })
+      expect(ends()).toEqual([])
+
+      const shown = kwin.adopt(window, home)
+      await vi.advanceTimersByTimeAsync(21)
+      expect(kwin.setKeepAbove.mock.calls).toEqual([[shown, true]])
+      expect(ends()).toEqual([])
+      kwin.change(shown, { keepAbove: true })
+      expect(ends()).toEqual([{ ended: 1, action: 'pin', outcome: 'succeeded', observed: pinned(true), durationMs: 60 }])
+    })
+
+    // KWin shows a new window without a pin, which is what these requests ask for. The answer to the old one still says nothing.
+    it.each([
+      { answered: 'accepted before the hide', before: true, refused: false },
+      { answered: 'accepted after the next show', before: false, refused: false },
+      { answered: 'refused after the next show', before: false, refused: true },
+    ])('waits for the answer about the new window when the one about the old window was $answered', async ({ before, refused }) => {
+      const { kwin, window } = await openPinned()
+      const [old, next] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      kwin.setKeepAbove.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+      const answerOld = async () => {
+        if (refused)
+          old.reject(new Error(KWIN_CANARY))
+        else
+          old.resolve()
+        await settled()
+      }
+
+      requestPin(window, false, () => {})
+      if (before)
+        await answerOld()
+      hide(kwin, window)
+      window.show()
+      const shown = kwin.adopt(window, home)
+      await settled()
+      if (!before)
+        await answerOld()
+      expect(kwin.setKeepAbove).toHaveBeenLastCalledWith(shown, false)
+      expect(ends()).toEqual([])
+
+      next.resolve()
+      await settled()
+      expect(ends()).toEqual([{ ended: 1, action: 'pin', outcome: 'succeeded', observed: pinned(false), durationMs: 0 }])
+    })
+  })
+
   it('takes Electron\'s word on macOS, and nobody\'s on Wayland without KWin', async () => {
     useHost('macos')
     const window = open('caption')
