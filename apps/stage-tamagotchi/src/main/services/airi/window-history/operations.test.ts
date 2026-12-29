@@ -315,6 +315,48 @@ describe('a resize by hand', () => {
     ])
   })
 
+  it('fails when KWin refuses a step before the last one, also when that answer comes after the next step', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const refusal = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(refusal.promise)
+
+    step(window, 11)
+    await vi.advanceTimersByTimeAsync(100)
+    step(window, 22)
+    refusal.reject(new Error(KWIN_CANARY))
+    await settled()
+    kwin.change(id, { width: 662 })
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const there = bounds({ ...home, width: 662 })
+    expect(operations().filter(fact => fact.moved === undefined)).toEqual([
+      { asked: 1, action: 'resize', target: there },
+      { ended: 1, action: 'resize', outcome: 'failed', observed: there, durationMs: 0 },
+    ])
+    expect(JSON.stringify(history.records())).not.toMatch(/651/)
+  })
+
+  it('does not take the late refusal of an earlier gesture for its own', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const refusal = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(refusal.promise)
+
+    step(window, 11)
+    await vi.advanceTimersByTimeAsync(1250)
+    step(window, 22)
+    refusal.reject(new Error(KWIN_CANARY))
+    await settled()
+    kwin.change(id, { width: 662 })
+    await vi.advanceTimersByTimeAsync(250)
+
+    expect(ends()).toMatchObject([
+      { ended: 1, outcome: 'timed-out' },
+      { ended: 2, outcome: 'succeeded', observed: bounds({ ...home, width: 662 }) },
+    ])
+  })
+
   it.each([
     { by: 'a newer placement', interrupt: (window: FakeBrowserWindow) => requestPlacement(window, away), outcome: 'superseded' },
     { by: 'the end of the recording', interrupt: () => history.observations.cutMovements(), outcome: 'cancelled' },
