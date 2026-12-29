@@ -2,13 +2,14 @@ import type { InferOutput } from 'valibot'
 
 import { integer, literal, maxValue, minValue, number, picklist, pipe, safeParse, strictObject, variant } from 'valibot'
 
-import { DESTINATIONS, OUTCOMES } from './recording'
+import { DESTINATIONS, DIALOGS, OUTCOMES } from './recording'
 
 /** Counts the reports of one document, so that main can refuse one that it has seen. */
 const sequence = pipe(number(), integer(), minValue(1), maxValue(Number.MAX_SAFE_INTEGER))
 
 const pageReportSchema = variant('type', [
   strictObject({ sequence, type: literal('navigation'), destination: picklist(DESTINATIONS), outcome: picklist(OUTCOMES) }),
+  strictObject({ sequence, type: literal('dialog'), dialog: picklist(DIALOGS), change: picklist(['opened', 'closed']) }),
 ])
 
 /**

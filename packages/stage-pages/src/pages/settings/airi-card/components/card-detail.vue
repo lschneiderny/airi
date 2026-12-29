@@ -4,6 +4,7 @@ import type { AiriCard } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import DOMPurify from 'dompurify'
 
 import { useAnalytics } from '@proj-airi/stage-ui/composables'
+import { useDialogLifecycleHost } from '@proj-airi/stage-ui/composables/dialog-lifecycle'
 import { useDownload } from '@proj-airi/stage-ui/composables/download'
 import { getAiriCardEditorModuleSettings } from '@proj-airi/stage-ui/services/airi-card-editor'
 import { exportAiriCardPackage } from '@proj-airi/stage-ui/services/airi-card-import-export'
@@ -206,6 +207,8 @@ function handleSetAsBackground(id: string) {
   activeBackgroundId.value = id
 }
 
+const dialogLifecycle = useDialogLifecycleHost()
+
 function requestDeleteConfirmation(message: string): boolean {
   // NOTICE:
   // Native confirm guards this destructive gallery action.
@@ -214,7 +217,13 @@ function requestDeleteConfirmation(message: string): boolean {
   // Source/context: the previous detail dialog used the same guard.
   // Removal condition: replace with the shared modal confirmation component.
   const confirmAction = globalThis.confirm.bind(globalThis)
-  return confirmAction(message)
+  const closed = dialogLifecycle?.opened('delete-confirmation')
+  try {
+    return confirmAction(message)
+  }
+  finally {
+    closed?.()
+  }
 }
 
 async function handleDeleteEntry(id: string) {

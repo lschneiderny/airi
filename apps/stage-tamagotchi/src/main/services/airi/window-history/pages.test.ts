@@ -61,8 +61,7 @@ function loadPage(window: FakeBrowserWindow) {
     routes: ['/', '/stage', '/chat', '/chat-floating', '/workspace', '/settings', '/settings/airi-card/:cardId/edit', '/settings/system/developer', '/devtools/io-tracer', '/editor', '/onboarding', '/about']
       .map(path => ({ path, component: page })),
   })
-  installPageReports(context, router)
-  return { router }
+  return { router, dialogs: installPageReports(context, router) }
 }
 
 /** Turns recording off, so that everything is on disk, and reads the history with the command. */
@@ -156,7 +155,7 @@ describe('navigation in window history', () => {
 
     expect(await navigations()).toEqual([])
     expect(await baselineWindows()).toEqual([
-      { role: 'settings', destination: 'developers', dialogs: 'unavailable' },
+      { role: 'settings', destination: 'developers', dialogs: [] },
       { role: 'notice', destination: 'unavailable', dialogs: 'unavailable' },
     ])
   })
@@ -175,6 +174,47 @@ describe('navigation in window history', () => {
 
     expect(await baselineWindows()).toEqual([{ role: 'settings', destination: 'unavailable', dialogs: 'unavailable' }])
     expect((await navigations()).map(({ destination }) => destination)).toEqual(['chat'])
+  })
+})
+
+describe('dialogs in window history', () => {
+  const dialogsOf = async () => (await history()).records.filter(record => record.type === 'dialog').map(({ dialog, change }) => `${dialog} ${change}`)
+
+  // Catches a close that never comes, and a second dialog of a kind that ends the first one.
+  it('records when a kind of dialog opens and closes, and keeps the open ones for the next baseline', async () => {
+    const settings = openWindow('settings')
+    await airi.setEnabled(true)
+    const { router, dialogs } = loadPage(settings)
+    await router.push('/settings')
+    const closeDelete = dialogs.opened('delete-confirmation')
+    const closeBug = dialogs.opened('bug-report')
+    const closeOtherBug = dialogs.opened('bug-report')
+    closeBug()
+    closeBug()
+    expect((await history()).text).toMatch(/settings.* dialog bug-report opened/)
+    expect(await dialogsOf()).toEqual(['delete-confirmation opened', 'bug-report opened'])
+
+    await airi.setEnabled(true)
+    closeOtherBug()
+    closeDelete()
+    expect(await baselineWindows()).toEqual([{ role: 'settings', destination: 'settings', dialogs: ['delete-confirmation', 'bug-report'] }])
+    expect((await dialogsOf()).slice(2)).toEqual(['bug-report closed', 'delete-confirmation closed'])
+  })
+
+  // Catches a page that is wrong about its own dialogs, and a dialog that outlives its document.
+  it('refuses a dialog that is open already or not at all, and forgets the open ones with their page', async () => {
+    const settings = openWindow('settings')
+    await airi.setEnabled(true)
+    const dialog = { type: 'dialog', dialog: 'unsaved-changes' }
+    sendFrom(settings, { ...dialog, sequence: 1, change: 'closed' })
+    sendFrom(settings, { ...dialog, sequence: 2, change: 'opened' })
+    sendFrom(settings, { ...dialog, sequence: 3, change: 'opened' })
+    settings.webContents.emit('did-navigate')
+    sendFrom(settings, { ...dialog, sequence: 1, change: 'closed' })
+    expect(await dialogsOf()).toEqual(['unsaved-changes opened'])
+
+    await airi.setEnabled(true)
+    expect(await baselineWindows()).toEqual([{ role: 'settings', destination: 'unavailable', dialogs: [] }])
   })
 })
 

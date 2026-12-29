@@ -195,7 +195,7 @@ Main writes these from fixed codes that a page of AIRI or main itself sends. It 
 | Type | Fields |
 | --- | --- |
 | `navigation` | `window`, `destination`, `outcome` |
-| `dialog` | `window`, `dialog`, `change` (`opened`, `closed`). No release writes it yet. |
+| `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
 | `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes it yet. |
 
 - Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
@@ -223,6 +223,18 @@ A `navigation` says that a window went to another page of the app, or tried to. 
 | `failed` | The page could not be loaded. The record never holds the error. |
 
 In a snapshot, `destination` is the last page that the window reached. It is known for a window that was open before the recording began. It is `unavailable` until the page reports, and again after a crash, a failed load, or the start of another document.
+
+### Dialogs
+
+| `dialog` | Opens for |
+| --- | --- |
+| `bug-report` | The bug report form |
+| `unsaved-changes` | Leaving a character card with unsaved changes |
+| `delete-confirmation` | Deleting a character card or a picture of its gallery |
+
+A record never holds what the dialog says or which button the user pressed. No other dialog is recorded, and neither is a delete button that asks for a second press. Two dialogs of one kind in a window count as one.
+
+In a snapshot, `dialogs` lists the kinds that are open. It is known as soon as the page reported anything, and it becomes `unavailable` together with `destination`. A dialog whose page goes away gets no `closed`.
 
 ## Limits of the evidence
 
