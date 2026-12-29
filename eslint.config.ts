@@ -7,6 +7,7 @@ import { defineConfig } from '@moeru/eslint-config'
 
 import { canvasFrame } from './scripts/dev-tools/lint/canvas-frame'
 import { live2dTouch } from './scripts/dev-tools/lint/live2d-touch'
+import { mmdStageAssembly } from './scripts/dev-tools/lint/mmd-stage-assembly'
 import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
 import { previewSelection } from './scripts/dev-tools/lint/preview-selection'
 import { singleFeatureSwitch } from './scripts/dev-tools/lint/single-feature-switch'
@@ -16,10 +17,11 @@ import { upstreamPaths } from './scripts/dev-tools/project-policy'
 
 // ESLint caches results per plugin version, so change the version with a rule.
 const airiPlugin = {
-  meta: { name: 'airi', version: '29' },
+  meta: { name: 'airi', version: '30' },
   rules: {
     'canvas-frame': canvasFrame,
     'live2d-touch': live2dTouch,
+    'mmd-stage-assembly': mmdStageAssembly,
     'no-dynamic-i18n-key': noDynamicI18nKey,
     'preview-selection': previewSelection,
     'single-feature-switch': singleFeatureSwitch,
@@ -574,6 +576,19 @@ export default defineConfig({
     }],
     // The import rule sees static imports. This one sees the factory taken from an `import()`.
     'no-restricted-properties': ['error', ...presetRestrictedProperties, { property: 'createPerformanceLayers', message: performanceLayersMessage }],
+  },
+}, {
+  // The scene and the headless runner share one stage assembly. See docs/ai/adr/2026-12-24-mmd-stage-assembly.md.
+  name: 'airi/mmd-stage-assembly',
+  files: ['{apps,packages}/*/src/**/*.{ts,vue}'],
+  ignores: [
+    '**/*.{test,spec,story}.{ts,vue}',
+    'packages/stage-ui-mmd/src/composables/mmd/{stage-assembly,stage-composition,body/fixture}.ts',
+    ...keptFromUpstream,
+  ],
+  plugins: { airi: airiPlugin },
+  rules: {
+    'airi/mmd-stage-assembly': 'error',
   },
 }, {
   // Two-way persistence of replicated state gives it a second writer. See docs/ai/context/state-persistence.md.
