@@ -142,7 +142,8 @@ export class WindowOperations {
     return this.#current.get(channelOf(tracked.request)) === tracked
   }
 
-  #open(tracked: Tracked): number {
+  /** Records the request and nothing about its outcome. */
+  #request(tracked: Tracked): number {
     const { request, target } = tracked
     const number = this.options.nextNumber()
     tracked.opened = { number, atMs: this.options.elapsedMs() }
@@ -150,6 +151,11 @@ export class WindowOperations {
     if (movesWindow(request))
       this.options.movement.attribute(number, completesGesture(request))
     this.options.report({ type: 'operation-requested', operation: number, action: request.action, target })
+    return number
+  }
+
+  #open(tracked: Tracked): number {
+    const number = this.#request(tracked)
     if (tracked.failed)
       this.#finish(tracked, 'failed')
     else
@@ -175,11 +181,14 @@ export class WindowOperations {
       this.#finish(tracked, 'succeeded')
   }
 
-  /** Ends an operation from outside. A gesture that has not ended yet was still a request. */
+  /**
+   * Ends an operation from outside. A gesture that has not ended yet was still a request, and it is unfinished even if
+   * its last step shows already. What the host refused stays refused.
+   */
   #end(tracked: Tracked, outcome: 'cancelled' | 'superseded'): void {
     if (this.#isCurrent(tracked) && !tracked.opened)
-      this.#open(tracked)
-    this.#finish(tracked, outcome)
+      this.#request(tracked)
+    this.#finish(tracked, tracked.failed ? 'failed' : outcome)
   }
 
   #finish(tracked: Tracked, outcome: Finished['outcome']): void {
