@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -361,6 +362,52 @@ describe('erasing window history', () => {
     expect(await savedChoice()).toEqual({ enabled: false })
     expect(await running.get()).toMatchObject({ enabled: false, failure: { during: 'clear' }, choice: 'saved' })
   })
+
+  it('answers during the quit only for what is deleted by then', async () => {
+    await running.setEnabled({ enabled: true })
+    let ending = running.service.shutdown()
+    const erased = running.erase()
+    await ending
+    expect(readdirSync(history)).toEqual([])
+    expect(await erased).toEqual({ historyDeleted: true, offSaved: true })
+
+    running = startApp()
+    await running.setEnabled({ enabled: true })
+    await rm(history, { recursive: true })
+    await writeFile(history, '')
+    ending = running.service.shutdown()
+    expect(await running.erase()).toEqual({ historyDeleted: false, offSaved: true })
+    await ending
+  })
+
+  // ROOT CAUSE:
+  // The quit took its turn behind the saves when it began, so it did not wait for a choice that came after that.
+  it.each([
+    { offSaved: true, choice: { enabled: false } },
+    { offSaved: false, choice: { enabled: true } },
+  ])('ends the app only after a delete during the quit knows whether "off" is saved: $offSaved', async ({ offSaved, choice }) => {
+    await running.setEnabled({ enabled: true })
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    let ended = false
+    const choiceAtQuit = running.service.shutdown().then(() => {
+      ended = true
+      return JSON.parse(readFileSync(join(profile, 'window-history-options.json'), 'utf8'))
+    })
+    const erasing = running.erase()
+    // The recorder is done, so only the save is left.
+    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', choice: 'saving-off' }))
+    await new Promise(setImmediate)
+    expect(readdirSync(history)).toEqual([])
+    expect(ended).toBe(false)
+
+    if (!offSaved)
+      await refuseSettings()
+    saves.resolve()
+    expect(await choiceAtQuit).toEqual(choice)
+    expect(await erasing).toEqual({ historyDeleted: true, offSaved })
+  })
+
   it('ends a recording for good although the handler of the other main-process records fails', async () => {
     // The handler reads nothing of the Electron options that its type names.
     setupStoredData(running.context as unknown as Parameters<typeof setupStoredData>[0], {
