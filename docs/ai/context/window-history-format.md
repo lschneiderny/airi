@@ -90,7 +90,7 @@ Every other version is `unavailable`, because a version made by hand can hold a 
 - `displays` lists each verified display with its `id`, `bounds`, `workArea`, and `scale`. The bounds give the arrangement.
 - `externalStage` is the state of the Godot stage: `stopped`, `starting`, `running`, `stopping`, `failed`. Its windows are not recorded.
 
-Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-menu`, `dashboard`, `desktop-overlay`, `devtools`, `editor`, `floating-chat`, `inlay`, `main`, `notice`, `onboarding`, `settings`, `spotlight`, `stage`, `widget`, `workspace`, and `unknown` for a window without a registered role. `capture-preview` is the local screenshot review, which has only window records.
+Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-menu`, `dashboard`, `desktop-overlay`, `devtools`, `editor`, `floating-chat`, `inlay`, `main`, `notice`, `onboarding`, `settings`, `spotlight`, `stage`, `widget`, `workspace`, and `unknown` for a window without a registered role. `capture-preview` is the local screenshot review. It has only [window records](#window-records), and its `destination` and `dialogs` are always `unavailable`. A reader rejects an operation or a UI record that names it.
 
 ## Window records
 

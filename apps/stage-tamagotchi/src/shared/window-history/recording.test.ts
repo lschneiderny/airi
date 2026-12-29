@@ -71,6 +71,22 @@ describe('window history format 1 at the collection boundary', () => {
     expect(accepts({ version: 'unavailable', commit: 'unavailable' })).toBe(true)
   })
 
+  it('takes only the lifecycle of the window that reviews a capture', () => {
+    const [navigation, dialog, action, created, marker] = LATER_LINES.map(line => JSON.parse(line))
+    const preview = { id: 9, role: 'capture-preview' }
+    for (const line of [HISTORY_LINES[1]!, HISTORY_LINES[2]!, HISTORY_LINES[3]!])
+      expect(encodeUnchecked({ ...JSON.parse(line), window: preview })).toContain('"capture-preview"')
+
+    for (const record of [navigation, dialog, action, JSON.parse(HISTORY_LINES[4]!), JSON.parse(HISTORY_LINES[5]!)])
+      expect(() => encodeUnchecked({ ...record, window: preview }), record.type).toThrow('format 1')
+    for (const ui of [{ destination: 'developers' }, { dialogs: [] }, { dialogs: ['bug-report'] }]) {
+      const window = { ...created.window, ...ui }
+      expect(() => encodeUnchecked({ ...created, window })).toThrow('format 1')
+      expect(() => encodeUnchecked({ ...JSON.parse(BASELINE_LINE), windows: [window] })).toThrow('format 1')
+      expect(() => encodeUnchecked({ ...marker, windows: [window] })).toThrow('format 1')
+    }
+  })
+
   it('accepts success only when the host confirmed what it reports', () => {
     const finished = JSON.parse(HISTORY_LINES[5]!)
     expect(() => encodeUnchecked({ ...finished, outcome: 'succeeded' })).toThrow('format 1')
