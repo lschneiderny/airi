@@ -52,8 +52,11 @@ export interface WindowHistoryStorageOptions {
    * the recording then needs a new baseline.
    */
   observe: () => WindowHistoryObservation
-  /** Retention also runs on a timer, where no call can reject. It is tried again within the hour. */
-  onRetentionFailure: (failure: WindowHistoryStorageFailure) => void
+  /**
+   * Retention also runs on a timer, where no call can reject. A failure is tried again within the hour, and `null`
+   * says that a run succeeded.
+   */
+  onRetention: (failure: WindowHistoryStorageFailure | null) => void
   fs?: WindowHistoryFs
   /** The wall clock in epoch milliseconds. Only the age limit uses it. */
   now?: () => number
@@ -351,7 +354,7 @@ export class WindowHistoryStorage {
       return
     const expiresInMs = Math.min(...segments.map(({ startedAt }) => segmentExpiryMs(startedAt))) - this.#now()
     this.#cancelTimer = this.#setTimer(() => {
-      void this.#mutex.runExclusive(() => orFail('write-failed', () => this.#retain())).catch(this.options.onRetentionFailure)
+      void this.#mutex.runExclusive(() => orFail('write-failed', () => this.#retain())).then(() => this.options.onRetention(null), this.options.onRetention)
     }, retry ? RETENTION_CHECK_MS : Math.min(Math.max(expiresInMs, 0), RETENTION_CHECK_MS))
   }
 
