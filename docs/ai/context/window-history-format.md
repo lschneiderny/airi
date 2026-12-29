@@ -168,7 +168,7 @@ Both compare the window only with what the host vouches for at that moment, as `
 
 - On native Wayland, where `workArea` is `unavailable`, the window has to cover the whole display. If it covers less, `observed` is `unavailable`, also when the window is where AIRI wanted it.
 - While `displays` is `unavailable`, or when mirrored displays share the place of the stage, no display is named.
-- Where a compositor places the window, `fullscreen` can turn `false` only if the place from before the mode was known and the displays were not rearranged since.
+- Where a compositor places the window, `fullscreen` can turn `false` only if the place from before the mode was known and the displays were not rearranged since. AIRI keeps that place only while it records the mode, so it cannot turn `false` for a mode that began before the recording or before a clear.
 
 `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 

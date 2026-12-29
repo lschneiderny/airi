@@ -165,6 +165,18 @@ describe('the fullscreen mode in window history', () => {
     expect(history.ends()).toMatchObject([{ ended: 1, outcome: 'succeeded', observed: mode(true) }])
   })
 
+  it('reads no display while nothing is recorded', () => {
+    history.observations.stop()
+    vi.mocked(screen.getAllDisplays).mockClear()
+
+    enter()
+    setBounds({ bounds: workArea })
+    exit()
+
+    expect(screen.getAllDisplays).not.toHaveBeenCalled()
+    expect(window.bounds).toEqual(home)
+  })
+
   it('is unverifiable while nobody vouches for the displays, also when the place of the window is known', () => {
     const { signals } = getCurrentHostCapabilities()
     Object.assign(getCurrentHostCapabilities(), { signals: { ...signals, displayOrigins: capabilitiesForHost('linux-wayland').signals.displayOrigins } })
@@ -228,6 +240,29 @@ describe('the fullscreen mode in window history', () => {
         { ended: 1, outcome: 'unverifiable', observed: 'unavailable' },
         { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
       ])
+    })
+
+    it.each([
+      { began: 'before the recording', prepare: () => history.observations.stop(), interrupt: () => history.start() },
+      { began: 'in an earlier recording', prepare: () => {}, interrupt: () => {
+        history.observations.stop()
+        history.start()
+      } },
+      { began: 'before a clear', prepare: () => {}, interrupt: () => history.observations.cutMovements() },
+    ])('does not know the old place of a mode that began $began', ({ prepare, interrupt }) => {
+      prepare()
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      kwin.change(id, output)
+      interrupt()
+      const before = history.ends().length
+      exit()
+      kwin.change(id, place)
+      vi.advanceTimersByTime(1000)
+
+      expect(history.ends().slice(before)).toMatchObject([{ outcome: 'unverifiable', observed: 'unavailable' }])
+      // AIRI itself brings the window back as always.
+      expect(window.setBounds).toHaveBeenLastCalledWith(home)
     })
 
     it('does not know the old place again after the displays were rearranged', () => {
