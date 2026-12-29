@@ -113,7 +113,7 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 - Turning recording off takes effect at once and keeps the saved history. The section shows that it is saving the choice until the choice is on disk. When it cannot be saved, the section warns that recording can start again with the next app start.
 - **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so.
 - **Delete all data** in Settings > Data turns recording off and deletes the history, also when another part of that deletion fails.
-- The section shows failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.
+- The section shows a stop that could not finish the history, failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.
 
 Main owns the state (`src/main/services/airi/window-history/index.ts`), and every window that shows the section shows the same state.
 

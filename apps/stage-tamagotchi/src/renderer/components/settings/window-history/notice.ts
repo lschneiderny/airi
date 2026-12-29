@@ -30,9 +30,24 @@ function sumLosses(losses: WindowHistoryLoss[]): WindowHistoryNotice['loss'] {
   }))
 }
 
-/** Failures of an action that the user has to repeat, or a recording that can come back unasked. */
-function offNotice({ failure, choice }: WindowHistoryState): WindowHistoryNotice | null {
+/** Failures of an action that the user has to know of or repeat, or a recording that can come back unasked. */
+function offNotice({ failure, choice, unreported }: WindowHistoryState): WindowHistoryNotice | null {
   const stillOn = choice === 'still-on'
+  if (failure?.during === 'stop') {
+    const loss = sumLosses(unreported)
+    const description = loss
+      ? { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.end-lost.description' }
+      : { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.stop-failed.description' }
+    return {
+      tone: 'warning',
+      titleKey: loss
+        ? 'tamagotchi.settings.devtools.pages.window-history.notice.write-failed.title'
+        : 'tamagotchi.settings.devtools.pages.window-history.notice.stop-failed.title',
+      body: stillOn ? [description, STILL_ON] : [description],
+      loss,
+      actions: stillOn ? ['save-off'] : [],
+    }
+  }
   if (failure?.during === 'start' || choice === 'start-not-saved') {
     let reason = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.not-saved' }
     if (failure?.during === 'start') {
