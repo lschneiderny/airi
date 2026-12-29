@@ -43,8 +43,8 @@ interface Tracked {
   /** Shared by the steps of one gesture, because the host can refuse a step after the next one replaced it. */
   readonly refusal: { heard: boolean }
   timer: NodeJS.Timeout | undefined
-  /** On the clock of `elapsedMs`. A busy main process runs `timer` later than this. */
-  expiresAtMs: number
+  /** When `timer` is due, on the clock of `elapsedMs`. A busy main process runs it later than this. */
+  dueAtMs: number
 }
 
 interface Reading {
@@ -76,7 +76,7 @@ export class WindowOperations {
     const channel = channelOf(request)
     const previous = this.#current.get(channel)
     // A step replaces the step before it, and only the last one of a gesture is an operation.
-    const replaced = previous && !previous.opened && step ? previous : undefined
+    const replaced = previous && step && !this.#gestureOver(previous) ? previous : undefined
     if (replaced)
       clearTimeout(replaced.timer)
     else if (previous)
@@ -84,10 +84,10 @@ export class WindowOperations {
     if (request.action === 'fullscreen' && request.target.enabled)
       this.#beforeFullscreen = request.readPlace()
 
-    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined, expiresAtMs: Infinity }
+    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined, dueAtMs: Infinity }
     this.#current.set(channel, tracked)
     if (step)
-      tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
+      this.#schedule(tracked, MOVEMENT_QUIET_MS, () => this.#open(tracked))
     else
       this.#open(tracked)
 
@@ -122,7 +122,7 @@ export class WindowOperations {
   /** The user takes hold of the window. The steps of a resize under way are not another gesture. */
   yieldTo(gesture: 'drag' | 'resize'): void {
     const tracked = this.#current.get('place')
-    if (tracked && (tracked.opened || gesture === 'drag'))
+    if (tracked && (this.#gestureOver(tracked) || gesture === 'drag'))
       this.#end(tracked, 'superseded')
   }
 
@@ -171,13 +171,22 @@ export class WindowOperations {
     return number
   }
 
-  #expireIn(tracked: Tracked, deadlineMs: number): void {
+  #schedule(tracked: Tracked, delayMs: number, run: () => void): void {
     clearTimeout(tracked.timer)
-    tracked.expiresAtMs = this.options.elapsedMs() + deadlineMs
-    tracked.timer = setTimeout(() => {
+    tracked.dueAtMs = this.options.elapsedMs() + delayMs
+    tracked.timer = setTimeout(run, delayMs)
+  }
+
+  #expireIn(tracked: Tracked, deadlineMs: number): void {
+    this.#schedule(tracked, deadlineMs, () => {
       this.#check(tracked)
       this.#expire(tracked)
-    }, deadlineMs)
+    })
+  }
+
+  /** Whether no other step can join the gesture of `tracked`, also when its quiet time passed before its timer ran. */
+  #gestureOver(tracked: Tracked): boolean {
+    return tracked.opened !== null || this.options.elapsedMs() >= tracked.dueAtMs
   }
 
   #expire(tracked: Tracked): void {
@@ -188,7 +197,7 @@ export class WindowOperations {
 
   /** Returns whether the time was up already, for whatever a busy main process handles before the timer. */
   #expireIfLate(tracked: Tracked): boolean {
-    if (this.options.elapsedMs() <= tracked.expiresAtMs)
+    if (!tracked.opened || this.options.elapsedMs() <= tracked.dueAtMs)
       return false
     this.#expire(tracked)
     return true
@@ -204,12 +213,17 @@ export class WindowOperations {
 
   /**
    * Ends an operation from outside. A gesture that has not ended yet was still a request, and it is unfinished even if
-   * its last step shows already. What the host refused stays refused.
+   * its last step shows already. What the host refused stays refused, and what was over before stays as it was.
    */
   #end(tracked: Tracked, outcome: 'cancelled' | 'superseded'): void {
-    if (this.#isCurrent(tracked) && !tracked.opened)
+    if (!this.#isCurrent(tracked))
+      return
+    if (!tracked.opened && this.#gestureOver(tracked))
+      this.#open(tracked)
+    else if (!tracked.opened)
       this.#request(tracked)
-    this.#finish(tracked, tracked.refusal.heard ? 'failed' : outcome)
+    if (!this.#expireIfLate(tracked))
+      this.#finish(tracked, tracked.refusal.heard ? 'failed' : outcome)
   }
 
   #finish(tracked: Tracked, outcome: Finished['outcome']): void {
