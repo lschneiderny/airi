@@ -1,10 +1,15 @@
 import type { BrowserWindow, Rectangle } from 'electron'
 
+import type { WindowOperation } from './window-operation'
+
 import { animate, utils } from 'animejs'
+import { millisecondsInSecond } from 'date-fns/constants'
+import { isEqual } from 'es-toolkit'
 
 import { readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
-import { placeWindow } from './placement'
+import { placeWindow, requestSize } from './placement'
 import { beginWindowMovement, endWindowMovement } from './window-movement'
+import { askHost, beginWindowOperation } from './window-operation'
 
 type AnimatableWindow = Pick<BrowserWindow, 'getBounds' | 'isDestroyed' | 'setPosition' | 'setSize'>
 
@@ -24,6 +29,8 @@ export function toWindowPixel(value: number): number {
 export interface WindowBoundsAnimationOptions {
   /** Animation duration in milliseconds. @default 350 */
   duration?: number
+  /** What window history calls the move. @default 'place' */
+  action?: 'place' | 'tray-layout'
 }
 
 /**
@@ -34,44 +41,57 @@ export interface WindowBoundsAnimationOptions {
  */
 export class Animator {
   private animation?: ReturnType<typeof animate>
+  private operation?: WindowOperation
 
   constructor(private readonly window: AnimatableWindow) {}
 
   /** Animates the window position to the target bounds. */
-  windowBoundsAnimateTo(target: Rectangle, options: WindowBoundsAnimationOptions = {}): void {
-    this.stop()
+  windowBoundsAnimateTo(target: Rectangle, { duration = 350, action = 'place' }: WindowBoundsAnimationOptions = {}): void {
+    this.stop('superseded')
 
     if (this.window.isDestroyed())
       return
 
     const current = readWindowRect(this.window)
     if (!current) {
-      this.window.setSize(target.width, target.height)
+      requestSize(this.window, target.width, target.height, action === 'place' ? 'resize' : action)
       return
     }
 
+    const arrival = { x: toWindowPixel(target.x), y: toWindowPixel(target.y) }
+    const operation = beginWindowOperation(this.window, {
+      action,
+      target: { property: 'bounds', ...arrival, width: target.width, height: target.height },
+      deadlineMs: duration + millisecondsInSecond,
+    })
+    this.operation = operation
     beginWindowMovement(this.window, 'animation')
     if (current.width !== target.width || current.height !== target.height)
-      this.window.setSize(target.width, target.height)
+      askHost(operation, () => this.window.setSize(target.width, target.height))
 
     const state = { x: current.x, y: current.y }
     this.animation = animate(state, {
       x: target.x,
       y: target.y,
-      duration: options.duration ?? 350,
+      duration,
       ease: 'outCubic',
       modifier: utils.round(0),
       onRender: () => {
-        if (!this.window.isDestroyed() && windowOriginTrusted())
-          placeWindow(this.window, { x: toWindowPixel(state.x), y: toWindowPixel(state.y) })
+        if (this.window.isDestroyed() || !windowOriginTrusted())
+          return
+        const point = { x: toWindowPixel(state.x), y: toWindowPixel(state.y) }
+        // Only the last place is what the operation asks for.
+        placeWindow(this.window, point, isEqual(point, arrival) ? operation : undefined)
       },
       onComplete: () => endWindowMovement(this.window),
     })
   }
 
-  /** Stops the active animation. */
-  stop(): void {
+  /** Stops the active animation. Pass `superseded` when something else places the window next. */
+  stop(outcome: 'cancelled' | 'superseded' = 'cancelled'): void {
     this.animation?.pause()
     this.animation = undefined
+    this.operation?.end(outcome)
+    this.operation = undefined
   }
 }
