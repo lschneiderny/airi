@@ -691,6 +691,14 @@ export function readConfirmedSize(window: CoordinateWindow): Size | null {
 }
 
 /**
+ * Whether the host can take a new size or place long before a reading shows it, so that a reading can be older than the
+ * last request. Elsewhere, Electron's own bounds change with the request.
+ */
+export function showsPlacesLate(): boolean {
+  return getCurrentHostCapabilities().host === 'linux-wayland'
+}
+
+/**
  * Whether the window stays above others, or `null` while nobody can vouch for it. On native Wayland only KWin knows,
  * and only for a window that proved its identity since it was last hidden: Electron's flag there repeats what AIRI
  * asked for.
