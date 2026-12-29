@@ -16,6 +16,7 @@ export interface WindowHistoryNotice {
   actions: WindowHistoryNoticeAction[]
 }
 
+const NOT_SAVED = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.not-saved' }
 const STILL_ON = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.still-on.description' }
 
 /** All unreported losses as one, because the user reads one count and one range. */
@@ -30,9 +31,25 @@ function sumLosses(losses: WindowHistoryLoss[]): WindowHistoryNotice['loss'] {
   }))
 }
 
-/** Failures of an action that the user has to know of or repeat, or a recording that can come back unasked. */
-function offNotice({ failure, choice, startNotSaved, unreported }: WindowHistoryState): WindowHistoryNotice | null {
-  const stillOn = choice === 'still-on'
+/** Adds what happened to the user's choice, which no failure of the recorder may hide. */
+function withChoice(notice: WindowHistoryNotice, { choice, startNotSaved }: WindowHistoryState): WindowHistoryNotice {
+  const body = [...notice.body]
+  const actions = [...notice.actions]
+  if (startNotSaved) {
+    body.push(NOT_SAVED)
+    // "Try again" can stand for one action only. The switch starts the recording as well.
+    if (!actions.length)
+      actions.push('start')
+  }
+  if (choice === 'still-on') {
+    body.push(STILL_ON)
+    actions.push('save-off')
+  }
+  return { ...notice, tone: startNotSaved ? 'danger' : notice.tone, body, actions }
+}
+
+/** Failures of a stop or a start that left recording off. */
+function offNotice({ failure, unreported }: WindowHistoryState): WindowHistoryNotice | null {
   if (failure?.during === 'stop') {
     const loss = sumLosses(unreported)
     const description = loss
@@ -43,33 +60,22 @@ function offNotice({ failure, choice, startNotSaved, unreported }: WindowHistory
       titleKey: loss
         ? 'tamagotchi.settings.devtools.pages.window-history.notice.write-failed.title'
         : 'tamagotchi.settings.devtools.pages.window-history.notice.stop-failed.title',
-      body: stillOn ? [description, STILL_ON] : [description],
+      body: [description],
       loss,
-      actions: stillOn ? ['save-off'] : [],
+      actions: [],
     }
   }
-  if (failure?.during === 'start' || failure?.during === 'restart' || startNotSaved) {
-    let reason = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.not-saved' }
-    if (failure?.during === 'start' || failure?.during === 'restart') {
-      reason = failure.reason === 'storage-limit'
-        ? { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.storage-limit' }
-        : { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.write-failed' }
-    }
+  if (failure?.during === 'start' || failure?.during === 'restart') {
+    const reason = failure.reason === 'storage-limit'
+      ? { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.storage-limit' }
+      : { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.write-failed' }
     return {
       tone: 'danger',
-      titleKey: failure?.during === 'restart'
+      titleKey: failure.during === 'restart'
         ? 'tamagotchi.settings.devtools.pages.window-history.notice.restart-failed.title'
         : 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.title',
-      body: stillOn ? [reason, STILL_ON] : [reason],
-      actions: stillOn ? ['start', 'save-off'] : ['start'],
-    }
-  }
-  if (stillOn) {
-    return {
-      tone: 'warning',
-      titleKey: 'tamagotchi.settings.devtools.pages.window-history.notice.still-on.title',
-      body: [STILL_ON],
-      actions: ['save-off'],
+      body: [reason],
+      actions: ['start'],
     }
   }
   return null
@@ -88,24 +94,21 @@ export function windowHistoryNotice(state: WindowHistoryState | undefined, unrea
   if (!state)
     return null
 
-  const { failure, enabled, choice } = state
+  const { failure, enabled, choice, startNotSaved } = state
   if (failure?.during === 'clear') {
-    const body = [{ textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.clear-failed.description' }]
-    if (choice === 'still-on')
-      body.push(STILL_ON)
-    return {
+    return withChoice({
       tone: 'danger',
       titleKey: 'tamagotchi.settings.devtools.pages.window-history.notice.clear-failed.title',
-      body,
-      actions: choice === 'still-on' ? ['clear', 'save-off'] : ['clear'],
-    }
+      body: [{ textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.clear-failed.description' }],
+      actions: ['clear'],
+    }, state)
   }
   const off = enabled ? null : offNotice(state)
   if (off)
-    return off
+    return withChoice(off, state)
 
   if (failure?.during === 'retention' || (enabled && failure?.reason === 'storage-limit')) {
-    return {
+    return withChoice({
       tone: 'warning',
       titleKey: 'tamagotchi.settings.devtools.pages.window-history.notice.limit.title',
       body: [{
@@ -115,7 +118,17 @@ export function windowHistoryNotice(state: WindowHistoryState | undefined, unrea
       }],
       // The hourly cleanup has no retry of its own.
       actions: failure.during === 'retention' ? [] : ['retry'],
-    }
+    }, state)
+  }
+  if (startNotSaved || choice === 'still-on') {
+    return withChoice({
+      tone: 'warning',
+      titleKey: startNotSaved
+        ? 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.title'
+        : 'tamagotchi.settings.devtools.pages.window-history.notice.still-on.title',
+      body: [],
+      actions: [],
+    }, state)
   }
 
   const loss = sumLosses(state.unreported)

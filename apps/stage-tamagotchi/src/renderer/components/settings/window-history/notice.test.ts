@@ -47,6 +47,8 @@ describe('window history notice', () => {
       .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'still-on.description'], actions: ['clear', 'save-off'] })
     expect(read({ ...stillOn, failure: { during: 'start', reason: 'write-failed', retrying: false } }))
       .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.write-failed', 'still-on.description'], actions: ['start', 'save-off'] })
+    expect(read({ ...stillOn, failure: { during: 'retention', reason: 'storage-limit', retrying: true } }))
+      .toEqual({ tone: 'warning', text: ['limit.title', 'limit.off', 'still-on.description'], actions: ['save-off'] })
     expect(read({ ...stillOn, startNotSaved: true }))
       .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
   })
@@ -80,6 +82,24 @@ describe('window history notice', () => {
     const reasonOf = (state: WindowHistoryState) => read(state)?.text[1]
     expect(reasonOf({ ...off, startNotSaved: true })).toBe('start-failed.not-saved')
     expect(reasonOf({ ...off, failure: { during: 'start', reason: 'storage-limit', retrying: false } })).toBe('start-failed.storage-limit')
+  })
+
+  // ROOT CAUSE:
+  // The notice of an earlier failure was returned before the start that could not be saved was looked at.
+  it('says that the choice was not saved next to an earlier failure that still matters', () => {
+    const failed = (during: NonNullable<WindowHistoryState['failure']>['during']): WindowHistoryState =>
+      ({ ...off, failure: { during, reason: 'write-failed', retrying: false }, startNotSaved: true })
+    expect(read(failed('stop')))
+      .toEqual({ tone: 'danger', text: ['stop-failed.title', 'stop-failed.description', 'start-failed.not-saved'], actions: ['start'] })
+    expect(read({ ...failed('stop'), unreported: [loss('write-failed', 2, 1, 3)], lost: 2, choice: 'still-on' }))
+      .toEqual({ tone: 'danger', text: ['write-failed.title', 'end-lost.description', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
+    // A second "Try again" could not be told from the one that clears. The switch starts the recording.
+    expect(read(failed('clear')))
+      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'start-failed.not-saved'], actions: ['clear'] })
+    expect(read(failed('restart')))
+      .toEqual({ tone: 'danger', text: ['restart-failed.title', 'start-failed.write-failed', 'start-failed.not-saved'], actions: ['start'] })
+    expect(read(failed('retention')))
+      .toEqual({ tone: 'danger', text: ['limit.title', 'limit.off', 'start-failed.not-saved'], actions: ['start'] })
   })
 
   it('offers a retry only while the recorder waits to try again', () => {
