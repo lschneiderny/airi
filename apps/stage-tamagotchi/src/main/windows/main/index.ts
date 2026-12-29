@@ -1,4 +1,4 @@
-import type { Point, Rectangle } from 'electron'
+import type { Rectangle } from 'electron'
 import type { InferOutput } from 'valibot'
 
 import type { FullscreenMode, FullscreenOpenRequest, FullscreenSurfaceId } from '../../../shared/eventa'
@@ -18,7 +18,7 @@ import type { NoticeWindowManager } from '../notice'
 import type { OnboardingWindowManager } from '../onboarding'
 import type { SettingsWindowManager } from '../settings'
 import type { FullscreenPlace } from '../shared/fullscreen'
-import type { WindowOperation } from '../shared/window-operation'
+import type { PlaceBeforeFullscreen, WindowOperation } from '../shared/window-operation'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
 
@@ -331,13 +331,11 @@ export async function setupMainWindow(params: {
   const fullscreenLog = useLogg('main-window-fullscreen').useGlobalConfig()
   let fullscreenGlide: { animation: ReturnType<typeof animate>, finish: () => void } | undefined
 
-  /** What the window shows of the fullscreen mode, for window history. */
+  /** The way into the fullscreen mode, for window history. The page takes it in steps. */
   let fullscreenOperation: WindowOperation | undefined
 
-  /** Where the window was before the mode, and the arrangement of the displays then. `null` if nobody vouched for both. */
-  let placeBeforeFullscreen: { position: Point, displays: Rectangle[] } | null = null
-
-  function readVerifiedPlace(): typeof placeBeforeFullscreen {
+  /** `null` if nobody vouches for both the window and the displays. */
+  function readVerifiedPlace(): PlaceBeforeFullscreen | null {
     const position = readWindowRect(window)
     const displays = readVerifiedDisplays()?.map(({ bounds }) => bounds)
     return position && displays ? { position: { x: position.x, y: position.y }, displays } : null
@@ -355,32 +353,31 @@ export async function setupMainWindow(params: {
   }
 
   /**
-   * Follows the window until it covers a work area, or until it is back at `home`. The two can be the same place, so the
-   * one that was asked for counts first. `home` and the work area that the page gets are what AIRI asks for. Where a
-   * compositor places the window, both are made up, so this compares with what the host vouches for instead.
+   * Follows the window until it covers a work area, or with `home`, until it is back there. The two can be the same
+   * place, so the one that was asked for counts first. `home` and the work area that the page gets are what AIRI asks
+   * for. Where a compositor places the window, both are made up, so this compares with what the host vouches for instead.
    */
-  function followFullscreen(home: Rectangle, enabled: boolean) {
-    const before = placeBeforeFullscreen
-    const isHome = (rect: Rectangle) => {
+  function followFullscreen(home?: Rectangle) {
+    const isHome = (rect: Rectangle, home: Rectangle, before: PlaceBeforeFullscreen | null) => {
       if (electronOwnsWindowPlaces())
         return isSameRectangle(rect, home)
       // The size is Electron's own on every host. The old position means another place once the displays moved.
       return before !== null && isSameRectangle(rect, { ...home, ...before.position }) && isEqual(readVerifiedPlace()?.displays, before.displays)
     }
-    fullscreenOperation = beginWindowOperation(window, {
+    return beginWindowOperation(window, {
       action: 'fullscreen',
-      target: { property: 'fullscreen', enabled },
-      read: () => {
+      target: { property: 'fullscreen', enabled: !home },
+      readPlace: readVerifiedPlace,
+      read: (before) => {
         // The last frame of a glide decides, and reading the displays for each one costs the glide.
         const rect = fullscreenGlide ? null : readWindowRect(window)
         if (!rect)
           return null
-        if (enabled)
+        if (!home)
           return coversWorkArea(rect)
-        return isHome(rect) ? false : coversWorkArea(rect) || null
+        return isHome(rect, home, before) ? false : coversWorkArea(rect) || null
       },
     })
-    return fullscreenOperation
   }
 
   /** Ends the running glide. Its caller resolves at once, so no step waits on a glide that will never finish. */
@@ -401,7 +398,8 @@ export async function setupMainWindow(params: {
     fullscreenLog.log(`Leaving fullscreen mode: ${reason}`)
     const bounds = boundsBeforeFullscreen
     boundsBeforeFullscreen = undefined
-    const operation = followFullscreen(bounds, false)
+    fullscreenOperation = undefined
+    const operation = followFullscreen(bounds)
     askHost(operation, () => window.setBounds(bounds))
     operation.applied()
     applyPin()
@@ -423,8 +421,7 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronMainWindowEnterFullscreen, () => {
     if (!boundsBeforeFullscreen) {
       boundsBeforeFullscreen = window.getBounds()
-      placeBeforeFullscreen = readVerifiedPlace()
-      followFullscreen(boundsBeforeFullscreen, true)
+      fullscreenOperation = followFullscreen()
       fullscreenLog.log('Entering fullscreen mode')
       applyPin()
       window.setIgnoreMouseEvents(false)

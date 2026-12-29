@@ -4,6 +4,12 @@ type PositionTarget = { property: 'position' } & Point
 type SizeTarget = { property: 'size' } & Size
 type BoundsTarget = { property: 'bounds' } & Rectangle
 
+/** Where a window was before the fullscreen mode, and the arrangement of the displays then, as the host vouched for both. */
+export interface PlaceBeforeFullscreen {
+  position: Point
+  displays: Rectangle[]
+}
+
 /** What AIRI wants of one of its windows, in the words of window history. */
 export type WindowOperationRequest = {
   /** Milliseconds that the host has to show the result. Default: 1000. */
@@ -13,8 +19,17 @@ export type WindowOperationRequest = {
   | { action: 'resize', target: SizeTarget | BoundsTarget }
   | { action: 'tray-layout', target: PositionTarget | SizeTarget | BoundsTarget }
   | { action: 'pin', target: { property: 'always-on-top', enabled: boolean } }
-  /** Only the owner knows which bounds the mode has. `null` while no trusted rectangle tells. */
-  | { action: 'fullscreen', target: { property: 'fullscreen', enabled: boolean }, read: () => boolean | null }
+  /**
+   * Only the owner knows which bounds the mode has. `read` returns `null` while no trusted rectangle tells. The observer
+   * calls `readPlace` when the mode begins and keeps the result until the mode or the observation ends, so the owner
+   * holds nothing for it. `before` is that place, or `null` for a mode that the observer did not see begin.
+   */
+  | {
+    action: 'fullscreen'
+    target: { property: 'fullscreen', enabled: boolean }
+    readPlace: () => PlaceBeforeFullscreen | null
+    read: (before: PlaceBeforeFullscreen | null) => boolean | null
+  }
   /** `display` and `read` are Electron's display ids, which no record holds. `null` while the window is on none for sure. */
   | { action: 'display-hand-off', target: { property: 'display', display: number }, read: () => number | null }
 )
