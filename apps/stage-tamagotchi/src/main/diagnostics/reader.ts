@@ -89,22 +89,28 @@ class SegmentListing {
 
   /**
    * Scans the folder unless nothing was added, renamed or removed since the last scan, and returns whether it did. A
-   * reader can therefore ask at every gap. Two changes can share one time, so only a forced scan proves that nothing came.
+   * reader can therefore ask at every gap. Two changes can share one time, so only a scan proves that nothing came. Give
+   * `session` to scan whatever the time says, for the segments of that session only.
    */
-  async refresh({ force = false } = {}): Promise<boolean> {
+  async refresh(session?: string): Promise<boolean> {
     try {
       // Taken before the scan, so a change during the scan leads to another one.
       const { mtimeNs } = await stat(this.directory, { bigint: true })
-      if (!force && mtimeNs === this.#changedNs)
+      if (session === undefined && mtimeNs === this.#changedNs)
         return false
       for (const entry of await readdir(this.directory, { withFileTypes: true })) {
+        // Every session can end with a scan of the whole folder, so the other sessions have to be cheap to pass over.
+        if (session !== undefined && !entry.name.startsWith(session))
+          continue
         const file = entry.isFile() ? parseSegmentFileName(entry.name) : null
         if (!file)
           continue
         const segments = this.#sessions.get(file.session) ?? new Set()
         this.#sessions.set(file.session, segments.add(file.segment))
       }
-      this.#changedNs = mtimeNs
+      // The other sessions can have changed too, so a scan for one leaves the next check to look at all of them.
+      if (session === undefined)
+        this.#changedNs = mtimeNs
       return true
     }
     catch (error) {
@@ -312,7 +318,7 @@ async function* readSession(directory: string, session: string, listing: Segment
         if (quit)
           break
         // This number, or a later one behind the gap of a clear, can have come since that attempt.
-        await listing.refresh({ force: true })
+        await listing.refresh(session)
         listed = listing.segments(session, next)
         cursor = 0
         if (!listed.length)
