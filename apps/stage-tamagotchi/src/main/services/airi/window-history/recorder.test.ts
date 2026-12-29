@@ -501,6 +501,20 @@ describe('window history controls', () => {
     expect(await readdir(history)).toEqual([])
   })
 
+  it('says that only the new start failed when the history is gone but nothing can be written', async () => {
+    await recorder.start('recording-enabled')
+    disk.full = true
+
+    await expect(recorder.clear()).rejects.toMatchObject({ reason: 'write-failed' })
+    expect(await readdir(history)).toEqual([])
+    expect(recorder.status()).toMatchObject({ state: 'off', enabled: false, failure: { during: 'restart', reason: 'write-failed', retrying: false } })
+    expect(settings.listenerCount('focus')).toBe(0)
+
+    disk.full = false
+    await recorder.start('recording-enabled')
+    expect(recorder.status()).toMatchObject({ state: 'recording', failure: null })
+  })
+
   it('starts again after a stop that still waits, and leaves out a start that was taken back', async () => {
     await recorder.start('recording-enabled')
     const release = disk.hold()
@@ -551,6 +565,29 @@ describe('window history controls', () => {
     // The storage lets go of its file last, which gives the segment its final name.
     await vi.waitFor(async () => expect((await readdir(history)).some(name => name.endsWith('.interrupted.jsonl'))).toBe(true))
     expect((await readBack()).types.slice(-3)).toEqual(['header', 'baseline', 'window-changed'])
+  })
+
+  it('records nothing after the end of the app when a clear took longer than that', async () => {
+    await recorder.start('recording-enabled')
+    const deleting = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<void>()
+    const deleteFile = disk.fs.rm
+    disk.fs.rm = async (...args) => {
+      deleting.resolve()
+      await held.promise
+      await deleteFile(...args)
+    }
+    const cleared = recorder.clear()
+    await deleting.promise
+    const shutdown = recorder.shutdown()
+    tick(1000)
+    await Promise.all([shutdown, cleared])
+
+    held.resolve()
+    await vi.waitFor(async () => expect(await readdir(history)).toEqual([]))
+    recorder = createRecorder()
+    await recorder.open()
+    expect(await readdir(history)).toEqual([])
   })
 
   it('reports that old history could not be deleted while recording is off, until it is', async () => {

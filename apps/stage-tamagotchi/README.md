@@ -111,7 +111,7 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 - The files are in `window-history` under the Electron user data directory. AIRI keeps at most 14 days and 256 MiB, and removes the oldest segments first. It cannot remove copies that were made elsewhere.
 - Turning recording on saves the choice first, and nothing is recorded before the choice is on disk. When recording then cannot start, AIRI saves the choice as off again.
 - Turning recording off takes effect at once and keeps the saved history. The section shows that it is saving the choice until the choice is on disk. When it cannot be saved, the section warns that recording can start again with the next app start.
-- **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so.
+- **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so. If the files are gone but the new recording cannot start, the section says that and offers to start it again.
 - **Delete all data** in Settings > Data turns recording off and deletes the history, also when another part of that deletion fails.
 - The section shows a stop that could not finish the history, failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.
 
