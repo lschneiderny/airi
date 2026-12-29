@@ -1,3 +1,4 @@
+import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { MenuItemConstructorOptions } from 'electron'
 
 import { readdir, rm, writeFile } from 'node:fs/promises'
@@ -63,7 +64,7 @@ beforeEach(async () => {
   vi.mocked(app.getPath).mockReturnValue(profile)
   main = new FakeBrowserWindow({ x: 40, y: 60, width: 450, height: 600, title: 'canary title' })
   registerWindowRole(main, 'main')
-  const context = createContext()
+  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
   history = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
   history.restore()
 })

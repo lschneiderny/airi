@@ -1,3 +1,5 @@
+import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
+
 import type { WindowRole } from '../../../../shared/window-history/recording'
 
 import { rm } from 'node:fs/promises'
@@ -30,7 +32,7 @@ let profile: string
 let airi: ReturnType<typeof startApp>
 
 function startApp() {
-  const context = createContext()
+  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
   const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
   service.restore()
   return { context, service, setEnabled: (enabled: boolean) => defineInvoke(context, windowHistorySetEnabled)({ enabled }) }
@@ -38,9 +40,9 @@ function startApp() {
 
 /** What Electron hands to main for a message of `window`. */
 function sendFrom(window: FakeBrowserWindow, body: unknown, senderFrame: unknown = window.webContents.mainFrame): void {
-  const raw = { ipcMainEvent: { sender: window.webContents, senderFrame } }
+  const ipcMainEvent: unknown = { sender: window.webContents, senderFrame }
   // The channel carries whatever a page sends, so the test passes over the type of the contract.
-  void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, { raw })
+  void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, { raw: { ipcMainEvent, event: null } } as ElectronMainEmitOptions)
 }
 
 function openWindow(role?: Exclude<WindowRole, 'unknown'>): FakeBrowserWindow {

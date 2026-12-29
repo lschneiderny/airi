@@ -1,3 +1,4 @@
+import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { MenuItemConstructorOptions } from 'electron'
 
 import { rm } from 'node:fs/promises'
@@ -148,7 +149,7 @@ it('writes the layout of a tray item to a history that the command reads', async
   const profile = await temporaryDirectory()
   vi.mocked(app.getPath).mockReturnValue(profile)
   window.webContents.isCrashed.mockReturnValue(false)
-  const context = createContext()
+  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
   const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
   try {
     service.restore()

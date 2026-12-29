@@ -1,4 +1,5 @@
 import type { InvocableEventContext } from '@moeru/eventa'
+import type { ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
 import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowMarkerList } from '../../../../shared/eventa'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
@@ -15,12 +16,13 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { WindowMarkers } from './markers'
 import { reportingWindowOf } from './pages'
 import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
+import { reportWindowOf, WindowReports } from './reports'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
 
@@ -59,6 +61,7 @@ export class WindowHistoryService {
   /** The newest marker of this app start that no clear has deleted. */
   #marker: WindowHistoryState['marker'] = null
   readonly #markers: WindowMarkers
+  readonly reports: WindowReports
   #markersRevision = 0
   #markerRemovals = 0
   #announcing: NodeJS.Immediate | undefined
@@ -74,6 +77,7 @@ export class WindowHistoryService {
           this.#countRemoval()
       },
     })
+    this.reports = new WindowReports({ directory: options.directory, recorder: this.#recorder })
   }
 
   /** Observes the windows from this call on if the user chose so. Call it once, before any window exists. */
@@ -102,6 +106,7 @@ export class WindowHistoryService {
 
   /** Deletes the history and keeps the choice. Never rejects. After a failure, recording is off. */
   async clear(): Promise<void> {
+    this.reports.discard()
     this.#marker = null
     await this.#control(this.#recorder.clear().catch(() => {}))
     this.#reviseMarkers()
@@ -140,6 +145,7 @@ export class WindowHistoryService {
 
   /** Stops, saves that recording is off, and deletes the history. Each step runs although another one fails. Never rejects. */
   async erase(): Promise<WindowHistoryErased> {
+    this.reports.discard()
     this.#newest += 1
     this.#startNotSaved = false
     this.#marker = null
@@ -273,7 +279,7 @@ export class WindowHistoryService {
  *
  * Call it when the host capabilities are known and before any window exists, then call `restore`.
  */
-export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unknown }>(options: {
+export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainEmitOptions>(options: {
   context: InvocableEventContext<Extensions, EmitOptions>
   config: WindowHistoryConfig
   stageMode: StageHostMode
@@ -314,6 +320,9 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
     if (window && report)
       windows.receivePageReport(window, report)
   })
+  defineInvokeHandler(options.context, windowReportPreview, (request, options) => service.reports.preview(request, reportWindowOf(options)))
+  defineInvokeHandler(options.context, windowReportSave, (request, options) => service.reports.save(request, reportWindowOf(options)))
+  defineInvokeHandler(options.context, windowReportDiscard, (_, options) => service.reports.discard(reportWindowOf(options)))
 
   return {
     restore: () => service.restore(),

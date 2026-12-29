@@ -71,6 +71,38 @@ export interface WindowHistoryErased {
   offSaved: boolean
 }
 
+/** What a window report covers: the time around a saved marker, or a range. Both ends of a range are UTC milliseconds. */
+export type WindowReportRequest = (
+  | { marker: string, minutes: number }
+  | { sinceMs: number, untilMs: number }
+) & {
+  /** Adds the UTC times, and the versions that hold a date. Without it, the report has only offsets from the marker or the start. */
+  utc: boolean
+}
+
+export type WindowReportPreview
+  = | {
+    status: 'ready'
+    /** Names this report for {@link windowReportSave}. */
+    id: string
+    /** The exact content of the file that a save writes. */
+    json: string
+    events: number
+    /** A part of the history cannot be read or is not written yet, so events can be missing. */
+    incomplete: boolean
+  }
+  /** Nothing that can be read holds the marker any longer. */
+  | { status: 'marker-gone' }
+  | { status: 'too-large' }
+  | { status: 'unreadable' }
+  /** The range starts after now. */
+  | { status: 'future-range' }
+  /** A newer request, a discard or a deletion of the history came first. */
+  | { status: 'superseded' }
+
+/** `gone`: main no longer holds the report, for example because the history was deleted. Preview it again. */
+export type WindowReportSaved = 'saved' | 'cancelled' | 'failed' | 'gone'
+
 export const windowHistoryGet = defineInvokeEventa<WindowHistoryState>('eventa:invoke:electron:window-history:get')
 export const windowHistoryChanged = defineEventa<WindowHistoryState>('eventa:event:electron:window-history:changed')
 
@@ -92,3 +124,9 @@ export const windowHistoryErase = defineInvokeEventa<WindowHistoryErased>('event
 
 /** A page reports its place whether or not anything records. Main keeps only the latest one, and checks every report. */
 export const windowHistoryPageReport = defineEventa<PageReport>('eventa:event:electron:window-history:page-report')
+/** Builds a report from what is saved now, and holds it for the window that asks until it asks for another one. */
+export const windowReportPreview = defineInvokeEventa<WindowReportPreview, WindowReportRequest>('eventa:invoke:electron:window-history:report-preview')
+/** Asks the user for a file and writes the previewed report there. The report stays for another try. */
+export const windowReportSave = defineInvokeEventa<WindowReportSaved, { id: string }>('eventa:invoke:electron:window-history:report-save')
+/** Ends a preview or its reading. */
+export const windowReportDiscard = defineInvokeEventa<void>('eventa:invoke:electron:window-history:report-discard')

@@ -12,7 +12,8 @@ function intervalOf(record: WindowHistoryRecord): { startMs: number, endMs: numb
   return { startMs: 'durationMs' in record ? endMs - record.durationMs : endMs, endMs }
 }
 
-function inRange(record: WindowHistoryRecord, { sinceMs, untilMs }: HistoryFilter): boolean {
+/** Whether any part of what the record describes is in the range. */
+export function inRange(record: WindowHistoryRecord, { sinceMs, untilMs }: Pick<HistoryFilter, 'sinceMs' | 'untilMs'>): boolean {
   const { startMs, endMs } = intervalOf(record)
   return (sinceMs === null || endMs >= sinceMs) && (untilMs === null || startMs < untilMs)
 }

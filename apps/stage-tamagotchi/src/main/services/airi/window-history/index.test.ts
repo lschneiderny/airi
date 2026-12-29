@@ -1,3 +1,5 @@
+import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
+
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -66,7 +68,7 @@ let afterSave: (() => Promise<void>) | undefined
 
 /** One start of the app on the test profile, with the invokes that a settings window sends. */
 function startApp() {
-  const context = createContext()
+  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
   const file = createWindowHistoryConfig()
   const config: typeof file = {
     ...file,

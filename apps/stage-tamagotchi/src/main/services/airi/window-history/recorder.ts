@@ -2,7 +2,7 @@ import type { WindowHistoryLoss, WindowHistoryStatus } from '../../../../shared/
 import type { SegmentFile } from '../../../../shared/window-history/recording'
 import type { WindowHistoryFs } from './directory'
 import type { StorageFailureReason } from './failure'
-import type { WindowHistoryInstant, WindowHistorySession } from './session'
+import type { WindowHistoryContext, WindowHistoryInstant, WindowHistorySession } from './session'
 import type { ProducerStartReason, WindowHistoryEvent, WindowHistoryObservation, WindowMarkerSource } from './storage'
 import type { WindowObservation, WindowObservations } from './windows'
 
@@ -222,6 +222,32 @@ export class WindowHistoryRecorder {
   mark(source: WindowMarkerSource): { at: string, stored: Promise<boolean> } {
     const observation = this.#observation()
     return { at: observation.at, stored: this.#shutdown ? Promise.resolve(false) : this.#enqueueMarker(source, observation) }
+  }
+
+  /** AIRI's windows and what runs them, as they are in this call. Nothing is recorded. */
+  current(): WindowHistoryObservation & { context: WindowHistoryContext } {
+    return { ...this.#observation(), context: this.options.session.context() }
+  }
+
+  /**
+   * Waits until everything observed before this call is written or lost, for `limitMs` at most. Resolves with how many
+   * of these observations still wait then, for example because the disk refuses them.
+   */
+  async settled(limitMs: number): Promise<number> {
+    const waiting = this.#queue.filter(item => item.type === 'record')
+    const last = waiting.at(-1)
+    if (!last)
+      return 0
+    const { settle } = last
+    const { promise, resolve } = Promise.withResolvers<void>()
+    last.settle = (stored) => {
+      settle?.(stored)
+      resolve()
+    }
+    const timer = setTimeout(resolve, limitMs)
+    await promise
+    clearTimeout(timer)
+    return waiting.filter(item => this.#queue.includes(item)).length
   }
 
   /** Tries a failed start or write again now, not in a few seconds. */
