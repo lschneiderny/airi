@@ -208,6 +208,12 @@ function refusal(code: string) {
   return { code: 3, stdout: '', stderr: expect.stringMatching(new RegExp(`^airi-diagnostics: ${code}: [^/]+\\n$`)) }
 }
 
+/** With `--json` a refusal is one document on standard output, in the shape of the command's own errors. */
+function expectJsonRefusal(result: { code: number, stdout: string, stderr: string }, code: string) {
+  expect(result).toMatchObject({ code: 3, stderr: '' })
+  expect(JSON.parse(result.stdout)).toEqual({ command: null, selection: null, notices: [], errors: [{ code }] })
+}
+
 describe('the installer bundle', () => {
   it.each<{ name: string, code: string, damage: (install: Install) => Promise<unknown> }>([
     { name: 'a changed command', code: 'code-altered', damage: ({ app }) => writeFile(join(app, 'out/bundle', command), commandCode().replace('loaded', 'forged')) },
@@ -232,6 +238,7 @@ describe('the installer bundle', () => {
     const target = await install()
     await damage(target)
     expect(await target.run()).toMatchObject(refusal(code))
+    expectJsonRefusal(await target.run({ args: ['history', '--json'] }), code)
   })
 
   it.each([
@@ -247,6 +254,15 @@ describe('the installer bundle', () => {
       await writeFile(join(target.directory, path), 'export const marker = \'planted\'\n')
     }
     expect(await target.run()).toMatchObject(refusal('import-refused'))
+    expectJsonRefusal(await target.run({ args: ['--json'] }), 'import-refused')
+  })
+
+  it('adds nothing to the output of a command that fails after it started', async () => {
+    const failing = commandCode().replace('return 7', 'throw new Error("/home/user/canary")')
+    const target = await install({ installed: await release('A', 1000, { files: { [command]: failing } }) })
+    const result = await target.run({ args: ['--json'] })
+    expect(result).toMatchObject({ code: 3, stderr: expect.stringMatching(/^airi-diagnostics: command-failed: [^/]+\n$/) })
+    expect(result.ran).toMatchObject({ args: ['--json'] })
   })
 
   it('refuses a bundle that lists no command, also when a file has its name', async () => {
@@ -260,7 +276,7 @@ describe('the installer bundle', () => {
     expect(await target.run({ args: ['history', '--json'] })).toMatchObject({
       code: 7,
       stderr: '',
-      ran: { marker: 'A', args: ['history', '--json'], profileDir: target.profile, selection: { fromInstaller: true, releaseId: 1000, version: '1.0.0-A', rejected: [], uncertain: false } },
+      ran: { marker: 'A', args: ['history', '--json'], profileDir: target.profile, profileSource: 'environment', selection: { fromInstaller: true, releaseId: 1000, version: '1.0.0-A', rejected: [], uncertain: false } },
     })
   })
 })
@@ -394,6 +410,8 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     expect(result).toMatchObject({ code: 7, ran: { marker, selection: { fromInstaller: marker === 'A' || marker === 'I', releaseId, uncertain } } })
     expect(result.ran.selection.rejected).toEqual(rejected)
     expect(result.stderr === '').toBe(rejected.length === 0)
+    // The command puts the selection in its JSON document, so nothing else may appear next to it.
+    expect(await target.run({ args: ['--json'] })).toMatchObject({ code: 7, stderr: '', ran: { selection: result.ran.selection } })
     // What the updater itself starts next.
     expect(await (await target.client()).boot({ readOnly: true })).toMatchObject({ releaseId: next })
   })
@@ -480,7 +498,7 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     const empty = join(target.directory, 'empty')
     const runs = (args: string[], env?: Record<string, string>) => target.run({ args, env })
 
-    expect((await runs([`--profile=${empty}`])).ran).toMatchObject({ marker: 'A', profileDir: empty })
+    expect((await runs([`--profile=${empty}`])).ran).toMatchObject({ marker: 'A', profileDir: empty, profileSource: 'option' })
     expect((await runs(['history', '--profile', target.profile], { APP_USER_DATA_PATH: empty })).ran).toMatchObject({ marker: 'B', profileDir: target.profile })
     expect((await runs([], { APP_USER_DATA_PATH: ` ${target.profile} ` })).ran).toMatchObject({ marker: 'B', profileDir: target.profile })
     // Data to read, such as a copied recording, selects no code.
@@ -488,14 +506,16 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
 
     await cp(target.profile, join(target.directory, 'config', product), { recursive: true })
     expect((await runs([], { APP_USER_DATA_PATH: '', XDG_CONFIG_HOME: join(target.directory, 'config') })).ran).toMatchObject({ marker: 'B' })
-    expect((await runs([], { APP_USER_DATA_PATH: '' })).ran).toMatchObject({ marker: 'A', profileDir: join(target.directory, 'home/.config', product) })
+    expect((await runs([], { APP_USER_DATA_PATH: '' })).ran).toMatchObject({ marker: 'A', profileDir: join(target.directory, 'home/.config', product), profileSource: 'default' })
 
     // The command would refuse a separate value with a dash, so the wrapper must not take it as a directory.
     const dashed = join(root, '-example')
     await cp(target.profile, dashed, { recursive: true })
     expect((await runs(['--profile=-example'])).ran).toMatchObject({ marker: 'B', profileDir: dashed })
 
-    for (const args of [['--profile'], ['--profile='], ['--profile', '--json'], ['--profile', '-example'], ['--profile', '--json', `--profile=${target.profile}`]])
+    for (const args of [['--profile'], ['--profile='], ['--profile', '-example']])
       expect(await runs(args)).toMatchObject(refusal('profile-invalid'))
+    for (const args of [['--profile', '--json'], ['--profile', '--json', `--profile=${target.profile}`]])
+      expectJsonRefusal(await runs(args), 'profile-invalid')
   })
 })

@@ -1,3 +1,5 @@
+import type { ProfileSource } from './diagnostics-profile'
+
 /** The file of the diagnostic command in a desktop bundle. The build must list it, and everything it imports, in `bundle.json`. */
 export const diagnosticsCommandPath = 'main/diagnostics.mjs'
 
@@ -30,7 +32,13 @@ export interface CommandInvocation {
   args: string[]
   /** The absolute path of the profile whose bundle was selected. */
   profileDir: string
+  profileSource: ProfileSource
   selection: CommandSelection
+}
+
+/** JSON output also covers refused arguments and a refused selection, so this cannot wait for the parser of the command. */
+export function wantsJson(args: readonly string[]): boolean {
+  return args.includes('--json')
 }
 
 /**
