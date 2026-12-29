@@ -412,6 +412,33 @@ describe('window history limits', () => {
     expect((await readBack(['--session', FIXTURE_SESSION])).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4])
   })
 
+  it('counts segments that are put back while it records, and reads each header once', async () => {
+    const headerReads: string[] = []
+    const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
+      if (typeof args[1] === 'number')
+        headerReads.push(String(args[0]))
+      return nodeFs.open(...args)
+    }
+    await seed(1, '2026-12-19T12:00:00.000Z', { bytes: 100 * MIB })
+    const storage = await openStorage({ fs: { ...nodeFs, open } })
+    await storage.start('app-start', observation())
+
+    const restored = await seed(2, '2026-12-18T12:00:00.000Z', { bytes: 100 * MIB })
+    await storage.append(BLURRED, observation())
+    expect(await segmentsLeft()).toEqual([1, 2])
+    headerReads.length = 0
+    await storage.append(BLURRED, observation())
+    expect(headerReads).toEqual([])
+
+    // A copy that is still being made grows without a change to the folder.
+    await truncate(restored, 156 * MIB)
+    await storage.append(BLURRED, observation())
+    expect(await segmentsLeft()).toEqual([1])
+    await seed(3, '2026-12-06T09:00:00.000Z')
+    await storage.append(BLURRED, observation())
+    expect(await segmentsLeft()).toEqual([1])
+  })
+
   it('writes nothing while a limit cannot be enforced, and goes on when it can', async () => {
     const { fs, state } = undeletableFs()
     await seed(1, '2026-12-06T10:00:00.001Z')

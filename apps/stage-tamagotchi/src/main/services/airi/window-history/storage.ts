@@ -211,6 +211,8 @@ export class WindowHistoryStorage {
     if (reason)
       return this.#begin(reason, observation, [event])
 
+    // A segment that was put back since the last write counts too.
+    await this.#prepare()
     await this.#makeRoom(bytes)
     try {
       await orFail('write-failed', () => active.handle.appendFile(text))
@@ -256,7 +258,7 @@ export class WindowHistoryStorage {
       })
       throw error
     }
-    this.#active = { file, handle, startedAt: observation.at, build: observation.build, bytes }
+    this.#active = { file, handle, startedAt: observation.at, build: observation.build, bytes, changedNs: null }
     this.#segment = file.segment
     this.#seq = seq
     this.#scheduleRetention()
@@ -266,8 +268,7 @@ export class WindowHistoryStorage {
     const active = this.#active
     if (!active)
       return
-    const { file, startedAt, bytes } = active
-    const stored = { file, startedAt, bytes }
+    const stored = storedSegmentOf(active)
     this.#active = null
     this.#stored.push(stored)
     await orFail('write-failed', async () => {
@@ -288,8 +289,7 @@ export class WindowHistoryStorage {
       return
     this.#active = null
     await active.handle.close().catch(() => {})
-    const { file, startedAt, bytes } = active
-    this.#stored.push({ file, startedAt, bytes })
+    this.#stored.push(storedSegmentOf(active))
     await this.#recover()
   }
 
@@ -297,7 +297,8 @@ export class WindowHistoryStorage {
   async #prepare(): Promise<void> {
     await orFail('write-failed', async () => {
       const { directory } = this.options
-      const stored = await securePrivateDirectory(this.#fs, directory) ? await listStoredSegments(this.#fs, directory) : []
+      const known = this.#active ? [...this.#stored, this.#active] : this.#stored
+      const stored = await securePrivateDirectory(this.#fs, directory) ? await listStoredSegments(this.#fs, directory, known) : []
       this.#stored = stored.filter(({ file }) => !this.#active || !isEqual(file, this.#active.file))
     })
     await this.#recover()
@@ -376,6 +377,10 @@ export class WindowHistoryStorage {
     await this.#fs.rename(join(directory, segmentFileName(segment.file)), join(directory, segmentFileName(file)))
     segment.file = file
   }
+}
+
+function storedSegmentOf({ file, startedAt, bytes, changedNs }: ActiveSegment): StoredSegment {
+  return { file, startedAt, bytes, changedNs }
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
