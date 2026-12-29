@@ -13,7 +13,7 @@ import { findDominantDisplayArea } from '../../../shared/utils/electron/display'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { KeepAboveVerifier, LatestValueActuator } from '../linux-desktop/geometry/actuators'
 import { OwnWindowBinder } from '../linux-desktop/geometry/binding'
-import { mapDisplaysToOutputs } from '../linux-desktop/geometry/outputs'
+import { mapDisplaysToOutputs, mapDisplaysWithoutTies } from '../linux-desktop/geometry/outputs'
 import { coordinateOwners } from '../linux-desktop/geometry/ownership'
 import { CoordinateVerifier } from '../linux-desktop/geometry/verification'
 import { getCurrentHostCapabilities, onHostCapabilitiesChange, reportLinuxDesktop, setPointerSampleSink } from './host-capabilities'
@@ -128,6 +128,11 @@ class LinuxCoordinates {
 
   mappedDisplays(): Display[] | null {
     return mapDisplaysToOutputs(screen.getAllDisplays(), this.bridge.outputs() ?? [])
+  }
+
+  /** The mapping without its guesses, for a reader that says which display is which. */
+  identifiedDisplays(): Display[] | null {
+    return mapDisplaysWithoutTies(screen.getAllDisplays(), this.bridge.outputs() ?? [])
   }
 
   /** What KWin last pushed about a bound window, or `undefined` for a window whose pin KWin does not own. */
@@ -634,16 +639,16 @@ export function readDisplays(): Display[] {
 
 /**
  * The displays that the host vouches for, or `null`. Unlike {@link readDisplays} it never falls back to displays whose
- * arrangement is a guess. `workArea` is `null` where a compositor owns the arrangement: native Wayland tells no app
- * which part of a display the panels cover, so Electron returns the whole display there. A window that covers `bounds`
- * covers the work area too.
+ * arrangement is a guess, and it is also `null` when the compositor could mean either of two alike displays. `workArea`
+ * is `null` where a compositor owns the arrangement: native Wayland tells no app which part of a display the panels
+ * cover, so Electron returns the whole display there. A window that covers `bounds` covers the work area too.
  */
 export function readVerifiedDisplays(): (Pick<Display, 'id' | 'bounds' | 'scaleFactor'> & { workArea: Rectangle | null })[] | null {
   if (getCurrentHostCapabilities().signals.displayOrigins.kind !== 'live')
     return null
   if (owners().displays === 'electron')
     return screen.getAllDisplays()
-  return linux?.mappedDisplays()?.map(display => ({ ...display, workArea: null })) ?? null
+  return linux?.identifiedDisplays()?.map(display => ({ ...display, workArea: null })) ?? null
 }
 
 export function readPrimaryDisplay(): Display {

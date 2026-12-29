@@ -401,6 +401,23 @@ describe('a display hand-off', () => {
     expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
   })
 
+  it('names no display when KWin could mean either of two monitors of the same mode, though the stage moves', async () => {
+    const twin = { x: 1920, y: 0, width: first.width, height: first.height }
+    const { kwin, id, stage } = await openStage()
+    electronHost().displays.splice(1, 1, { ...electronDisplays[1], bounds: twin, workArea: twin, scaleFactor: 1 } as never)
+    // The monitor that Electron has on the right can be the one that KWin has on the left.
+    kwin.rearrange([first, { ...twin, scale: 1 }])
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    await settled()
+    kwin.change(id, twin)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await expect(moved).resolves.toBe(true)
+    expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
+    expect(history.observations.snapshot()).toMatchObject({ windows: [{ position: { x: 1920, y: 0 } }], displays: 'unavailable' })
+  })
+
   it('names no display when two of them share the place', async () => {
     useHost('linux-x11')
     electronHost().displays.splice(0, Infinity, ...[1, 2].map(id => ({ ...electronDisplays[1], id })) as never[])
