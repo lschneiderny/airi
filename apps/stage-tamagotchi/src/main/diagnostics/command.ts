@@ -7,9 +7,10 @@ import type { HistoryNotice } from './reader'
 import type { SessionSummary } from './summary'
 
 import { join, resolve } from 'node:path'
+import { versions } from 'node:process'
 
 import { wantsJson } from '../../shared/diagnostics-command'
-import { WINDOW_HISTORY_DIRECTORY, WINDOW_HISTORY_VERSION } from '../../shared/window-history/recording'
+import { WINDOW_HISTORY_DIRECTORY, WINDOW_HISTORY_VERSION, windowHistoryBuildOf } from '../../shared/window-history/recording'
 import { COMMANDS, helpText, OPTIONS, parseDiagnosticsArguments } from './arguments'
 import { DiagnosticsFailure } from './failure'
 import { EntrySelector } from './filter'
@@ -26,6 +27,13 @@ export interface DiagnosticsCommandOptions extends CommandInvocation {
   commit: string | null
   stdout: Writable
   stderr: Writable
+}
+
+/** The version of a bundle can hold a branch name, so the command shows its build only as a recording would. */
+function withPublicBuild(options: DiagnosticsCommandOptions): DiagnosticsCommandOptions {
+  const { selection } = options
+  const { version, commit } = windowHistoryBuildOf({ version: selection.version, releaseId: selection.releaseId, commit: options.commit, electron: versions.electron })
+  return { ...options, commit: commit === 'unavailable' ? null : commit, selection: { ...selection, version } }
 }
 
 /** What limits a result. It is printed after the result, because it is known only then. */
@@ -145,7 +153,7 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
  */
 export async function runDiagnosticsCommand(options: DiagnosticsCommandOptions): Promise<number> {
   try {
-    return await run(options, new Output(options.stdout), new Output(options.stderr))
+    return await run(withPublicBuild(options), new Output(options.stdout), new Output(options.stderr))
   }
   catch (error) {
     // A reader such as `head` that stops early is no fault.
