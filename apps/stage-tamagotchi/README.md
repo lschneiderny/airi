@@ -121,10 +121,12 @@ airi-diagnostics history --recording ./copied-history --session 0123456789abcdef
 ```
 
 - The default source is the profile in `APP_USER_DATA_PATH`, else `ai.moeru.airi` in the user configuration folder of Linux or macOS. `--profile <folder>` names another profile. The command leaves out segments of a profile that are 14 days old.
+- `--profile <folder>` reads the history of that profile. Without it, the command uses `APP_USER_DATA_PATH`, then the profile of the installed app: `ai.moeru.airi` in `$XDG_CONFIG_HOME` or `~/.config` on Linux, and in `~/Library/Application Support` on macOS. A name that starts with a dash needs `--profile=<folder>`.
 - `--recording <folder>` reads copied segments of any age. It changes only which data is read.
 - `--since` is inclusive and `--until` is exclusive. An event with a duration counts when any part of it is in the range. The header of a segment comes along with its first matching event, because it names the build.
 - `--role` keeps events that concern no single window, such as gaps and display changes.
 - `--json` prints one JSON document with `entries` or `sessions`, `notices`, and `errors`. Without it, notices and errors go to stderr.
+- Every JSON document has a `selection`: the release and version of the AIRI bundle that the command came from, `fromInstaller`, the updates that AIRI would not run in `rejected`, and `uncertain` when AIRI may still be running one of them. It describes the files on disk. Only the running app knows what it runs. `selection` is `null` when no bundle could be verified. The document then has `command: null`, exit code 3, and a code from `src/diagnostics-wrapper/refusal.ts` in `errors`.
 - The command opens files for reading only. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
 
 A notice, such as a missing segment, an incomplete last line, or an expired segment, limits the evidence and keeps exit code 0. Errors set the exit code. With several errors, the highest code wins.
@@ -134,7 +136,7 @@ A notice, such as a missing segment, an incomplete last line, or an expired segm
 | 0 | The selected history was read |
 | 1 | Unexpected failure, or the output cannot be written |
 | 2 | Refused arguments |
-| 3 | No history, no such session, or an unreadable file |
+| 3 | No history, no such session, an unreadable file, or no verified command |
 | 4 | Malformed records. The valid ones are still printed. |
 | 5 | A recording format that the command does not support. The error names the found and the supported versions. |
 
@@ -288,8 +290,8 @@ Only an installer replaces the wrapper. The command, `main/diagnostics.mjs`, shi
 - The profile is the directory of `--profile <directory>`, else `APP_USER_DATA_PATH`, else the default profile of the packaged app. A directory name that starts with a dash needs `--profile=<directory>`. No other argument affects which command runs.
 - With updates off, the command comes from the installer, and the update state is not read. Otherwise the updater's own client chooses the bundle and checks its signature, without updates that wait for the next start. The wrapper also rejects an update whose signed manifest names another release. The wrapper writes nothing and opens no connection.
 - The wrapper compares every main-process file of the chosen bundle with its listed hash, then runs those same bytes. It refuses a file that a link places outside the bundle. The installer's file list has no signature, so this check finds damage there, and does not stop someone who can write to the installation.
-- Standard error names each update that the updater would not run, with a fixed reason. It also says when AIRI may still be running such an update, during the last launch that an unconfirmed update gets.
-- A refusal exits with code 3 and prints `airi-diagnostics: <code>: <message>` to standard error. `src/diagnostics-wrapper/refusal.ts` lists the codes. Any other exit code comes from the command.
+- Without `--json`, standard error names each update that the updater would not run, with a fixed reason. It also says when AIRI may still be running such an update, during the last launch that an unconfirmed update gets.
+- A refusal exits with code 3 and prints `airi-diagnostics: <code>: <message>` to standard error, or the code in a JSON document with `--json`. `src/diagnostics-wrapper/refusal.ts` lists the codes. Every other exit code comes from the command.
 
 ## Fullscreen workspace
 
