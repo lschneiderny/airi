@@ -30,6 +30,7 @@ The app keeps segments in the `window-history` folder of its profile:
 - Only the user can read the folder and its files. The recorder refuses a folder that is a link.
 - If something else replaces the folder or the open segment while AIRI records, the recorder closes its file, refuses that operation, and changes nothing at that place. A real folder is the recorder's own from the next operation on, with the limits below, so keep copies somewhere else. The recorder checks right before each change to a file and cannot notice a replacement in between.
 - If the open segment is moved away or deleted, the recorder goes on in a new one with `storage-recovered`.
+- If the length of the open segment changes in place, for example because an earlier copy is written over it, the recorder leaves it as `.interrupted.jsonl` and goes on in a new one with `storage-recovered`. It cannot notice a change that keeps the length.
 - Each segment is UTF-8 JSON Lines. A line has at most 1 MiB.
 
 ```text
