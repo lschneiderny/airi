@@ -206,7 +206,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 
 ## Lost records
 
-A window never waits for the disk. The recorder queues at most 1,024 records or 1 MiB, whichever comes first, and writes them one at a time. The queue counts the write under way and the window states that each record keeps in case it needs a new segment, so more open windows mean fewer records: about 150 with 20 windows on two displays.
+A window never waits for the disk. The recorder queues at most 1,024 records or 1 MiB, whichever comes first, and writes them one at a time, except at quit. The queue counts the write under way and the window states that each record keeps in case it needs a new segment, so more open windows mean fewer records: about 150 with 20 windows on two displays.
 
 | Loss | What the recorder does | `gap` |
 | --- | --- | --- |
@@ -218,6 +218,7 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 - `dropped` is exact, also when writing the `gap` fails. Each reason has its own count and range, so the ranges of two gaps can overlap.
 - After a `gap`, the full state of the windows is known again only at the next `baseline`.
 - A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` can be missing.
+- Before each write, the recorder looks at every segment. At quit, one write therefore takes up to 16 waiting records, each still on its own line with its own `seq` and time. It ends before a `gap`, a record that needs a new segment, and a record that an older segment has to go for. If such a write fails halfway, its whole lines stay, and the `gap` counts only the others. The write under way when the second is over can still reach the file.
 - Clearing the history also forgets the losses from before it.
 
 ## Example

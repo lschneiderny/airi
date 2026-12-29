@@ -72,6 +72,12 @@ const RECORD_RESERVE_BYTES = 256
 /** A stop adds up to one `gap` for each reason, and its own record. */
 const STOP_MAX_RECORDS = 4
 
+/**
+ * How many waiting records one write can take at quit. Each write looks at every segment first, and a second is too short
+ * to do that for each record of a full queue.
+ */
+const QUIT_RUN_MAX_RECORDS = 16
+
 const RETRY_MS = 5 * millisecondsInSecond
 const LOSS_STATUS_MS = millisecondsInSecond
 const SHUTDOWN_MAX_MS = millisecondsInSecond
@@ -99,6 +105,8 @@ export class WindowHistoryRecorder {
   #retryTimer: NodeJS.Timeout | undefined
   #lossTimer: NodeJS.Timeout | undefined
   #shutdown: Promise<void> | null = null
+  /** Nothing is observed anymore, and what waits has to reach the disk soon. */
+  #quitting = false
   #closed = false
 
   constructor(private readonly options: WindowHistoryRecorderOptions) {
@@ -200,6 +208,7 @@ export class WindowHistoryRecorder {
   }
 
   async #close(): Promise<void> {
+    this.#quitting = true
     const deadline = Promise.withResolvers<'late'>()
     const timer = setTimeout(deadline.resolve, SHUTDOWN_MAX_MS, 'late')
     let ended = await Promise.race([this.#stop('app-quit').then(() => this.#storage.dispose()), deadline.promise])
@@ -386,25 +395,28 @@ export class WindowHistoryRecorder {
         break
 
       this.#inFlight = item
+      let stored = 1
       let failure: WindowHistoryStorageFailure | null = null
       try {
-        await this.#store(item)
+        stored = await this.#store(item)
       }
       catch (error) {
         failure = asStorageFailure(error)
+        stored = failure.stored
       }
       this.#inFlight = null
       // A clear or the end of the shutdown removed it meanwhile, so its result says nothing about what is queued now.
       if (this.#queue[0] !== item)
         continue
 
+      this.#queue.splice(0, stored)
       if (failure) {
-        if (this.#settleFailure(item, failure))
+        // At least one entry of a failed write is not stored, and it is the first one now.
+        if (this.#settleFailure(this.#queue[0]!, failure))
           continue
         this.#retryTimer = setTimeout(() => this.#runNow(), RETRY_MS)
         break
       }
-      this.#queue.shift()
       const recovered = this.#failure !== null
       this.#failure = null
       if (recovered || item.type !== 'record' || item.event.type === 'gap')
@@ -417,11 +429,20 @@ export class WindowHistoryRecorder {
       this.#notify()
   }
 
-  async #store(item: Queued): Promise<void> {
+  /** Resolves with how many entries from the head of the queue are done. */
+  async #store(item: Queued): Promise<number> {
     switch (item.type) {
-      case 'record': return this.#storage.append(item.event, item.observation)
-      case 'start': return this.#storage.start(item.reason, item.observation ?? this.#begin(item))
-      case 'stop': return this.#storage.stop(item.reason, item.observation)
+      case 'record':
+        if (this.#quitting)
+          return this.#storage.appendRun([item, ...this.#recordsBehind(item)])
+        await this.#storage.append(item.event, item.observation)
+        break
+      case 'start':
+        await this.#storage.start(item.reason, item.observation ?? this.#begin(item))
+        break
+      case 'stop':
+        await this.#storage.stop(item.reason, item.observation)
+        break
       case 'clear':
         await this.#storage.clear()
         item.deleted = true
@@ -429,6 +450,20 @@ export class WindowHistoryRecorder {
         if (item.observation && this.#queue[0] === item)
           await this.#storage.start('history-cleared', item.observation)
     }
+    return 1
+  }
+
+  /** The records directly behind the first entry that one write can take with it. A `gap` is always written alone. */
+  #recordsBehind(first: QueuedRecord): QueuedRecord[] {
+    const records: QueuedRecord[] = []
+    if (first.event.type === 'gap')
+      return records
+    for (const item of this.#queue.slice(1, QUIT_RUN_MAX_RECORDS)) {
+      if (item.type !== 'record' || item.event.type === 'gap')
+        break
+      records.push(item)
+    }
+    return records
   }
 
   /** The start is at the head of the queue. What an earlier recording could not report follows it directly. */
