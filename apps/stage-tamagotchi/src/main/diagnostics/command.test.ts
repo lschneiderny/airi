@@ -9,6 +9,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from '../../shared/window-history/recording.fixtures'
 import { FIXTURE_NOW_MS, headerLine, runCommand, temporaryDirectory, writeSegment } from './command.test-helper'
 
+/** Text output of `history` and `summary` starts with it on stderr. */
+const SELECTION_LINE = 'airi-diagnostics: release 7, version 2026.12.0, from the installed AIRI.\n'
+
 let directory: string
 
 beforeEach(async () => {
@@ -159,7 +162,7 @@ describe('airi-diagnostics on imperfect recordings', () => {
 
     const text = await runCommand(['history', '--recording', directory])
     expect(text.code).toBe(5)
-    expect(text.stderr).toBe(`error unsupported-recording-version: Segment 1 of session ${FIXTURE_SESSION} uses recording format 2. This command supports 1.\n`)
+    expect(text.stderr).toBe(`${SELECTION_LINE}error unsupported-recording-version: Segment 1 of session ${FIXTURE_SESSION} uses recording format 2. This command supports 1.\n`)
   })
 
   it('bounds the listed problems, counts the rest and still names a version that comes last', async () => {
@@ -227,7 +230,7 @@ describe('airi-diagnostics on imperfect recordings', () => {
       expect(JSON.parse(json.stdout).errors).toEqual([{ code: 'recording-not-found' }])
       const text = await runCommand(['history', '--recording', recording])
       expect(text.code).toBe(3)
-      expect(text.stderr).toBe('error recording-not-found: There is no window history in the selected location.\n')
+      expect(text.stderr).toBe(`${SELECTION_LINE}error recording-not-found: There is no window history in the selected location.\n`)
     }
   })
 })
@@ -569,6 +572,20 @@ describe('airi-diagnostics usage', () => {
     }
   })
 
+  it('names the release that read the history once on stderr, and nowhere else in the output', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE])
+    const selection = { releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }
+    for (const command of ['history', 'summary']) {
+      const installed = await runCommand([command, '--recording', directory], { selection: { ...selection, fromInstaller: true } })
+      const downloaded = await runCommand([command, '--recording', directory], { selection: { ...selection, fromInstaller: false } })
+      expect(installed.stderr).toBe(SELECTION_LINE)
+      expect(downloaded.stderr).toBe('airi-diagnostics: release 7, version 2026.12.0, from a downloaded update.\n')
+      expect(downloaded.stdout).toBe(installed.stdout)
+      expect(installed.stdout).not.toContain('airi-diagnostics')
+      expect((await runCommand([command, '--recording', directory, '--json'])).stderr).toBe('')
+    }
+  })
+
   it('refuses wrong arguments with a code and never repeats them', async () => {
     const wrong: [string[], string][] = [
       [['canary'], 'unknown-command'],
@@ -649,7 +666,11 @@ describe('airi-diagnostics output', () => {
     await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE])
     for (const [code, exitCode] of [['EPIPE', 0], ['ENOSPC', 1]] as const) {
       const stdout = new Writable({ write: (_chunk, _encoding, done) => done(Object.assign(new Error('write failed'), { code })) })
-      expect(await runCommand(['history', '--recording', directory], { stdout })).toEqual({ code: exitCode, stdout: '', stderr: '' })
+      expect(await runCommand(['history', '--recording', directory], { stdout })).toEqual({ code: exitCode, stdout: '', stderr: SELECTION_LINE })
     }
+    const stderr = new Writable({ write: (_chunk, _encoding, done) => done(Object.assign(new Error('write failed'), { code: 'EPIPE' })) })
+    const { code, stdout } = await runCommand(['history', '--recording', directory], { stderr })
+    expect(code).toBe(0)
+    expect(stdout).toBe((await runCommand(['history', '--recording', directory])).stdout)
   })
 })
