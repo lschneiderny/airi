@@ -18,7 +18,10 @@ import { WindowObservations } from './windows'
 const mocks = vi.hoisted(() => ({ host: 'linux-x11' as HostId, desktop: undefined as LinuxDesktopFacts | undefined }))
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
-vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost(mocks.host, mocks.desktop) }))
+vi.mock('../../electron/host-capabilities', () => ({
+  getCurrentHostCapabilities: () => capabilitiesForHost(mocks.host, mocks.desktop),
+  onHostCapabilitiesChange: () => () => {},
+}))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 
 /** Stands for any private text. No record may hold it. */
@@ -49,8 +52,8 @@ const openWindow = {
   alwaysOnTop: false,
   responsive: 'unavailable',
   load: 'unavailable',
-  size: 'unavailable',
-  position: 'unavailable',
+  size: { width: 800, height: 600 },
+  position: { x: 0, y: 0 },
   destination: 'unavailable',
   dialogs: 'unavailable',
 }
@@ -155,7 +158,7 @@ it('listens to nothing while off, and still describes the open windows for a mar
       { ...openWindow, id: expect.any(Number), role: 'floating-chat', focused: true, maximized: true },
       { ...openWindow, id: expect.any(Number), role: 'unknown', visible: false },
     ],
-    displays: 'unavailable',
+    displays: [{ id: 1, scale: 1 }],
     externalStage: 'unavailable',
   })
 
@@ -197,7 +200,9 @@ it('records each state change of a window with the time at which it happened', (
   window.emit('unmaximize')
   window.emit('enter-full-screen')
   window.emit('leave-full-screen')
+  window.alwaysOnTop = true
   window.emit('always-on-top-changed', {}, true)
+  window.alwaysOnTop = false
   window.emit('always-on-top-changed', {}, false)
   window.emit('unresponsive')
   expect(decodedSnapshot().windows).toMatchObject([{ responsive: false }])
@@ -362,12 +367,12 @@ it('leaves no listener on the external stage when the first state stops the reco
 
 it('keeps private content out of every record', () => {
   const privateWindow = () => {
-    const window = open('widget', { title: `${CANARY} title`, width: 654321, height: 765432, x: 54321, y: 65432 })
+    const window = open('widget', { title: `${CANARY} title` })
     const title = { getTitle: () => `${CANARY} title`, widgetId: `${CANARY}-widget` }
     const contents = { getURL: () => `https://example.com/${CANARY}?id=${CANARY}`, getOSProcessId: () => 40404 }
     Object.assign(window, title)
     Object.assign(window.webContents, contents)
-    return { window, held: () => JSON.stringify([title.getTitle(), contents.getURL(), contents.getOSProcessId(), window.getBounds()]) }
+    return { window, held: () => JSON.stringify([title.getTitle(), contents.getURL(), contents.getOSProcessId()]) }
   }
   privateWindow()
   observations.start(observation => observed.push(observation))
@@ -380,13 +385,12 @@ it('keeps private content out of every record', () => {
   window.emit('page-title-updated', {}, CANARY)
   webContents.emit('console-message', { message: CANARY })
   webContents.emit('before-input-event', {}, { key: CANARY })
-  window.setBounds({ x: 43210 })
 
   const written = JSON.stringify([decoded(), decodedSnapshot()])
   expect(observed.length).toBeGreaterThan(4)
   expect(JSON.stringify(webContents.eventNames())).not.toMatch(/console|input|title/)
   // Positive control: the window did hold each value that the search below misses.
-  for (const value of [CANARY, '40404', '43210', '65432', '654321', '765432']) {
+  for (const value of [CANARY, '40404']) {
     expect(held()).toContain(value)
     expect(written).not.toContain(value)
   }
