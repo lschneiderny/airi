@@ -133,6 +133,29 @@ describe('ownWindowBinder', () => {
     expect(unbound).toEqual([main, stage])
   })
 
+  it('counts an expired window as current only after a new handshake, although the compositor still reports it', async () => {
+    const chat = new FakeWindow('Chat')
+    const first = binder.bind(chat)
+    source.push([{ id: 'old', caption: 'airi-bind-1' }])
+    await first
+    expect(binder.currentEntryFor(chat)?.id).toBe('old')
+
+    // A handshake of the old compositor window is under way.
+    const second = binder.bind(chat)
+    binder.expire(chat)
+    await expect(second).resolves.toBeNull()
+    expect(unbound).toEqual([chat])
+    source.push([{ id: 'old', caption: 'airi-bind-2' }])
+    expect(binder.entryFor(chat)?.id).toBe('old')
+    expect(binder.currentEntryFor(chat)).toBeUndefined()
+
+    const third = binder.bind(chat)
+    expect(binder.currentEntryFor(chat)).toBeUndefined()
+    source.push([{ id: 'old', caption: 'airi-bind-2' }, { id: 'new', caption: 'airi-bind-3' }])
+    await expect(third).resolves.toBe('new')
+    expect(binder.currentEntryFor(chat)?.id).toBe('new')
+  })
+
   it('moves an id to the window that most recently proved it', async () => {
     const old = new FakeWindow('old')
     const fresh = new FakeWindow('fresh')

@@ -35,6 +35,11 @@ export class FakeKwin implements LinuxCoordinateBridge {
     { name: KWIN_CANARY, x: 1920, y: 0, width: 1280, height: 720, scale: 1.5 },
   ]
 
+  /** How many KWin windows there were. */
+  #shown = 0
+  readonly #titles = new WeakMap<FakeBrowserWindow, string>()
+  readonly #surfaces = new WeakMap<FakeBrowserWindow, string>()
+
   ready = () => this.#state === 'ready'
   cursor = () => null
   cursorAt = () => null
@@ -59,19 +64,29 @@ export class FakeKwin implements LinuxCoordinateBridge {
     return { window, id }
   }
 
-  /** Shows a window that the app opened itself at `rect`. Attach the bridge after it, so that the window is found. */
+  /**
+   * Shows a window that the app opened itself at `rect`. Attach the bridge after it, so that the window is found. After
+   * {@link unmap}, KWin shows it again as a new window of its own.
+   */
   adopt(window: FakeBrowserWindow, rect: { x: number, y: number, width: number, height: number }): string {
-    const id = `{${KWIN_CANARY}-${window.id}}`
-    let caption = KWIN_CANARY
-    this.push([...this.#own ?? [], { id, pid: 1, keepAbove: false, outputScale: 1, caption, ...rect }])
+    const id = `{${KWIN_CANARY}-${this.#shown += 1}}`
+    this.#surfaces.set(window, id)
+    this.push([...this.#own ?? [], { id, pid: 1, keepAbove: false, outputScale: 1, caption: this.#titleOf(window), ...rect }])
     Object.assign(window, {
-      getTitle: () => caption,
+      getTitle: () => this.#titleOf(window),
       setTitle: (title: string) => {
-        caption = title
-        this.change(id, { caption })
+        this.#titles.set(window, title)
+        const surface = this.#surfaces.get(window)
+        if (surface)
+          this.change(surface, { caption: title })
       },
     })
     return id
+  }
+
+  /** Ends the KWin window of a hidden window. Like the real one, KWin goes on listing it until something changes the list. */
+  unmap(window: FakeBrowserWindow) {
+    this.#surfaces.delete(window)
   }
 
   change(id: string, change: Partial<OwnWindow>) {
@@ -97,6 +112,10 @@ export class FakeKwin implements LinuxCoordinateBridge {
     reportLinuxDesktop({ bridge: 'failed', geometryVerified: false, keepAboveVerified: false })
     this.#state = 'failed'
     this.#events.emit('state', 'failed')
+  }
+
+  #titleOf(window: FakeBrowserWindow): string {
+    return this.#titles.get(window) ?? KWIN_CANARY
   }
 
   #on<Value>(event: string, listener: (value: Value) => void) {
