@@ -11,7 +11,7 @@ export type WindowReportView
   = | { state: 'empty' }
     | { state: 'reading' }
   /** `saved` is what the last save did. */
-    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved, 'gone'> | null }
+    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved['status'], 'gone'> | null }
   /** `failed`: main did not answer. */
     | { state: 'refused', reason: Exclude<WindowReportPreview['status'], 'ready' | 'superseded'> | 'gone' | 'failed' }
 
@@ -50,7 +50,7 @@ export function useWindowReport() {
       return
     const saving = { ...reviewed, saving: true, saved: null }
     view.value = saving
-    const saved = await requestSave({ id: reviewed.id }).catch(() => 'failed' as const)
+    const { status: saved } = await requestSave({ id: reviewed.id }).catch(() => ({ status: 'failed' as const }))
     if (view.value !== saving)
       return
     view.value = saved === 'gone' ? { state: 'refused', reason: 'gone' } : { ...reviewed, saved }

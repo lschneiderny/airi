@@ -261,7 +261,7 @@ describe('developer settings page: window report', () => {
     expect(invokeMocks.windowReportPreview.mock.calls).toEqual([[{ marker: marker.id, minutes: 5, utc: false }]])
 
     for (const result of ['cancelled', 'failed', 'saved'] as const) {
-      invokeMocks.windowReportSave.mockResolvedValueOnce(result)
+      invokeMocks.windowReportSave.mockResolvedValueOnce({ status: result, files: [] })
       await save.click()
       await expect.element(report).toHaveTextContent(text(`result.${result}`))
       expect(content.element().textContent).toBe(json)
@@ -290,7 +290,7 @@ describe('developer settings page: window report', () => {
     expect(first.untilMs - first.sinceMs).toBeGreaterThanOrEqual(3_600_000)
 
     // Main dropped it, for example because the history was cleared.
-    invokeMocks.windowReportSave.mockResolvedValue('gone')
+    invokeMocks.windowReportSave.mockResolvedValue({ status: 'gone', files: [] })
     await report.getByRole('button', { name: text('save') }).click()
     await expect.element(report).toHaveTextContent(text('refused.gone'))
     await expect.element(report.getByRole('region', { name: text('content') })).not.toBeInTheDocument()

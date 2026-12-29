@@ -100,8 +100,50 @@ export type WindowReportPreview
   /** A newer request, a discard or a deletion of the history came first. */
   | { status: 'superseded' }
 
-/** `gone`: main no longer holds the report, for example because the history was deleted. Preview it again. */
-export type WindowReportSaved = 'saved' | 'cancelled' | 'failed' | 'gone'
+export type WindowReportFileKind = 'image' | 'log' | 'trace'
+
+/** A private file that the user chose in the native dialog, as it is right now, or why there is none to review. */
+export type WindowReportFileReview
+  = | {
+    status: 'review'
+    /** Names these exact bytes for {@link windowReportDecideFile}. */
+    id: string
+    kind: WindowReportFileKind
+    /** The whole file. */
+    bytes: Uint8Array
+    /** What the file holds and the picture does not show, such as the metadata of a PNG. Compressed text is unpacked. */
+    hidden: { type: string, text: string }[]
+  }
+  | { status: 'cancelled' }
+  /** Main no longer holds the report. */
+  | { status: 'gone' }
+  | { status: 'too-large' }
+  | { status: 'unreadable' }
+  /** Something wrote to the file while main read it. */
+  | { status: 'changed' }
+  /** Not a regular file, or not what its extension says. */
+  | { status: 'unsupported' }
+  /** The dialog did not open. */
+  | { status: 'failed' }
+
+/** What a save did with one approved file. */
+export type WindowReportFileCopy = { id: string } & (
+  /** The approval is used up. `name` is the new file beside the report. */
+  | { status: 'saved', name: string }
+  /** The file is no longer what the user approved, and main dropped it. */
+  | { status: 'changed' }
+  /** Still approved, so the next save tries again. */
+  | { status: 'unreadable' | 'failed' }
+  /** The report or the file was dropped while the save ran. */
+  | { status: 'gone' }
+)
+
+export interface WindowReportSaved {
+  /** `gone`: main no longer holds the report, for example because the history was deleted. Preview it again. */
+  status: 'saved' | 'cancelled' | 'failed' | 'gone'
+  /** One for each approved file. Empty unless the report itself was saved. */
+  files: WindowReportFileCopy[]
+}
 
 export const windowHistoryGet = defineInvokeEventa<WindowHistoryState>('eventa:invoke:electron:window-history:get')
 export const windowHistoryChanged = defineEventa<WindowHistoryState>('eventa:event:electron:window-history:changed')
@@ -126,7 +168,17 @@ export const windowHistoryErase = defineInvokeEventa<WindowHistoryErased>('event
 export const windowHistoryPageReport = defineEventa<PageReport>('eventa:event:electron:window-history:page-report')
 /** Builds a report from what is saved now, and holds it for the window that asks until it asks for another one. */
 export const windowReportPreview = defineInvokeEventa<WindowReportPreview, WindowReportRequest>('eventa:invoke:electron:window-history:report-preview')
-/** Asks the user for a file and writes the previewed report there. The report stays for another try. */
+/**
+ * Asks the user for a file and writes the previewed report there, then a copy of each approved private file beside it.
+ * The report stays for another try.
+ */
 export const windowReportSave = defineInvokeEventa<WindowReportSaved, { id: string }>('eventa:invoke:electron:window-history:report-save')
-/** Ends a preview or its reading. */
+/** Asks the user for one private file to review for the report with this ID. An earlier file without a decision is dropped. */
+export const windowReportChooseFile = defineInvokeEventa<WindowReportFileReview, { id: string }>('eventa:invoke:electron:window-history:report-choose-file')
+/**
+ * Approves the reviewed bytes for the next save, or drops the file, also after an approval. The answer is `false` when
+ * main no longer holds a file to approve.
+ */
+export const windowReportDecideFile = defineInvokeEventa<boolean, { id: string, approved: boolean }>('eventa:invoke:electron:window-history:report-decide-file')
+/** Ends a preview or its reading, and drops its private files. */
 export const windowReportDiscard = defineInvokeEventa<void>('eventa:invoke:electron:window-history:report-discard')

@@ -1,10 +1,11 @@
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
-import type { WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
+import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
 import { Buffer } from 'node:buffer'
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
@@ -12,7 +13,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
@@ -20,10 +21,10 @@ import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/e
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { WindowHistoryRecorder } from './recorder'
 
-const showSaveDialog = vi.hoisted(() => vi.fn())
+const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
 vi.mock('electron', async () => ({
   ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(),
-  dialog: { showSaveDialog },
+  dialog: { showOpenDialog, showSaveDialog },
 }))
 vi.mock('../../electron/host-capabilities', () => ({
   getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11'),
@@ -49,6 +50,8 @@ function startApp() {
   const preview = defineInvoke(context, windowReportPreview)
   const save = defineInvoke(context, windowReportSave)
   const discard = defineInvoke(context, windowReportDiscard)
+  const chooseFile = defineInvoke(context, windowReportChooseFile)
+  const decideFile = defineInvoke(context, windowReportDecideFile)
   return {
     context,
     service,
@@ -57,7 +60,10 @@ function startApp() {
     markers: defineInvoke(context, windowHistoryMarkers),
     clear: defineInvoke(context, windowHistoryClear),
     erase: defineInvoke(context, windowHistoryErase),
-    save: (id: string, window = settings) => save({ id }, messageFrom(window)),
+    save: async (id: string, window = settings) => (await save({ id }, messageFrom(window))).status,
+    saveWithFiles: (id: string) => save({ id }, messageFrom(settings)),
+    chooseFile: (id: string, window = settings) => chooseFile({ id }, messageFrom(window)),
+    decideFile: (id: string, approved: boolean, window = settings) => decideFile({ id, approved }, messageFrom(window)),
     discard: (window = settings) => discard(undefined, messageFrom(window)),
     preview: (request: WindowReportRequest, window = settings) => preview(request, messageFrom(window)),
   }
@@ -76,6 +82,7 @@ beforeEach(async () => {
   await mkdir(history, { mode: 0o700 })
   vi.mocked(app.getPath).mockReturnValue(profile)
   showSaveDialog.mockReset()
+  showOpenDialog.mockReset()
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
   running = startApp()
@@ -538,5 +545,286 @@ describe('window report', () => {
     const { report, incomplete } = ready(await running.preview(LATEST))
     expect(incomplete).toBe(true)
     expect(report.unrecorded).toEqual([{ reason: 'write-failed', dropped: 1, from: { offsetMs: 660_000, elapsedMs: expect.any(Number) }, to: { offsetMs: 660_000, elapsedMs: expect.any(Number) } }])
+  })
+})
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+  const chunk = Buffer.alloc(data.length + 12)
+  chunk.writeUInt32BE(data.length)
+  chunk.write(type, 4, 'latin1')
+  chunk.set(data, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4)
+  return chunk
+}
+
+/** A grey PNG with `extra` chunks before its pixels. */
+function png({ width = 1, height = 1, extra = [] }: { width?: number, height?: number, extra?: Buffer[] } = {}): Buffer {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+    pngChunk('IHDR', header),
+    ...extra,
+    pngChunk('IDAT', deflateSync(Buffer.alloc(2))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+describe('private files of a window report', () => {
+  const LATEST = { sinceMs: Date.parse('2026-12-20T10:00:00.000Z'), untilMs: Date.parse('2026-12-20T10:30:00.000Z'), utc: false }
+  const LOG = Buffer.from('\uFEFF<img src="https://example.com/canary">\r\nsecond \u202E line')
+  const TRACE = Buffer.from('{"type":"canary"}\n{"type":"end"}\n')
+
+  let sources: string
+  let target: string
+  let id: string
+  let json: string
+
+  beforeEach(async () => {
+    sources = join(profile, 'canary-sources')
+    target = join(profile, 'reports')
+    await mkdir(sources)
+    await mkdir(target)
+    ;({ id, json } = ready(await running.preview(LATEST)))
+    showSaveDialog.mockResolvedValue({ canceled: false, filePath: join(target, 'report.json') })
+  })
+
+  async function choose(name: string, content?: Uint8Array): Promise<WindowReportFileReview> {
+    const file = join(sources, name)
+    if (content)
+      await writeFile(file, content)
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [file] })
+    return running.chooseFile(id)
+  }
+
+  async function review(name: string, content: Uint8Array) {
+    const answer = await choose(name, content)
+    if (answer.status !== 'review')
+      throw new Error(`The file is ${answer.status}.`)
+    return answer
+  }
+
+  async function approve(name: string, content: Uint8Array): Promise<string> {
+    const { id: file } = await review(name, content)
+    expect(await running.decideFile(file, true)).toBe(true)
+    return file
+  }
+
+  it('saves the approved bytes of each file once, under a neutral name beside an unchanged report', async () => {
+    const image = png()
+    const reviewed = await review('canary-screen.PNG', image)
+    expect(reviewed).toMatchObject({ kind: 'image', hidden: [] })
+    expect(Buffer.from(reviewed.bytes)).toEqual(image)
+    expect(JSON.stringify(reviewed)).not.toContain('canary')
+    expect(await running.decideFile(reviewed.id, true)).toBe(true)
+    const log = await approve('canary.log', LOG)
+    const trace = await approve('canary.jsonl', TRACE)
+    expect(showOpenDialog.mock.calls[0]).toEqual([settings, { filters: [{ name: 'PNG, log, JSON Lines', extensions: ['png', 'log', 'txt', 'jsonl'] }], properties: ['openFile', 'dontAddToRecent'] }])
+    expect(await readdir(target)).toEqual([])
+
+    expect(await running.saveWithFiles(id)).toEqual({
+      status: 'saved',
+      files: [
+        { id: reviewed.id, status: 'saved', name: 'airi-window-report-image.png' },
+        { id: log, status: 'saved', name: 'airi-window-report-log.txt' },
+        { id: trace, status: 'saved', name: 'airi-window-report-trace.jsonl' },
+      ],
+    })
+    expect(await readFile(join(target, 'report.json'), 'utf8')).toBe(json)
+    expect(await readFile(join(target, 'airi-window-report-image.png'))).toEqual(image)
+    expect(await readFile(join(target, 'airi-window-report-log.txt'))).toEqual(LOG)
+    expect(await readFile(join(target, 'airi-window-report-trace.jsonl'))).toEqual(TRACE)
+
+    // Neither the same report nor the next one has them again.
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    ;({ id } = ready(await running.preview(LATEST)))
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    expect(await readdir(target)).toHaveLength(4)
+  })
+
+  it('shows the data of an image that its picture does not show', async () => {
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    const { hidden } = await review('screen.png', png({ extra: [
+      pngChunk('pHYs', Buffer.alloc(9)),
+      pngChunk('tEXt', latin1('Title\0Private window')),
+      pngChunk('zTXt', Buffer.concat([latin1('Comment\0\0'), deflateSync('packed text')])),
+      pngChunk('iTXt', Buffer.concat([latin1('XML\0\x01\0en\0\0'), deflateSync('packed ünicode')])),
+      pngChunk('iTXt', Buffer.from('Author\0\0\0\0\0plain ünicode')),
+      pngChunk('eXIf', latin1('MM camera')),
+    ] }))
+    expect(hidden).toEqual([
+      { type: 'tEXt', text: 'Title\0Private window' },
+      { type: 'zTXt', text: 'Comment\0\0packed text' },
+      { type: 'iTXt', text: 'XML\0\x01\0en\0\0packed ünicode' },
+      { type: 'iTXt', text: 'Author\0\0\0\0\0plain ünicode' },
+      { type: 'eXIf', text: 'MM camera' },
+    ])
+  })
+
+  it('takes a file of exactly 16 MiB, and refuses one that is longer', async () => {
+    const limitBytes = 16 * 1024 * 1024
+    const { bytes } = await review('full.log', Buffer.alloc(limitBytes, 'a'))
+    expect(bytes).toHaveLength(limitBytes)
+    expect(await choose('longer.log', Buffer.alloc(limitBytes + 1, 'a'))).toEqual({ status: 'too-large' })
+    expect(await choose('huge.png', png({ width: 8192, height: 8193 }))).toEqual({ status: 'too-large' })
+  })
+
+  const damaged = png()
+  damaged[damaged.length - 20]! ^= 1
+  it.each<[string, string, Uint8Array]>([
+    ['a page', 'page.html', Buffer.from('<p>canary</p>')],
+    ['an image of another format', 'image.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+    ['an image that calls itself a log', 'image.log', png()],
+    ['a damaged image', 'image.png', damaged],
+    ['an image that ends early', 'image.png', png().subarray(0, -12)],
+    ['an image with something behind it', 'image.png', Buffer.concat([png(), Buffer.from('canary')])],
+    ['an animation', 'image.png', png({ extra: [pngChunk('acTL', Buffer.alloc(8))] })],
+    ['an image whose text unpacks without end', 'image.png', png({ extra: [pngChunk('zTXt', Buffer.concat([Buffer.from('a\0\0'), deflateSync(Buffer.alloc(17 * 1024 * 1024))]))] })],
+    ['an empty log', 'empty.log', Buffer.alloc(0)],
+    ['a log with binary data', 'binary.log', Buffer.from('a\0b')],
+    ['a log in another encoding', 'latin1.log', Buffer.from('caf\u00E9', 'latin1')],
+    ['a trace with a line that is no JSON', 'trace.jsonl', Buffer.from('{}\nnot json\n')],
+  ])('refuses %s', async (_, name, content) => {
+    expect(await choose(name, content)).toEqual({ status: 'unsupported' })
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+  })
+
+  it('refuses what is no readable regular file', async () => {
+    await writeFile(join(sources, 'real.log'), LOG)
+    await symlink('real.log', join(sources, 'link.log'))
+    expect(await choose('link.log')).toEqual({ status: 'unsupported' })
+    await mkdir(join(sources, 'folder.log'))
+    expect(await choose('folder.log')).toEqual({ status: 'unsupported' })
+    expect(await choose('missing.log')).toEqual({ status: 'unreadable' })
+    await chmod(join(sources, 'real.log'), 0o000)
+    expect(await choose('real.log')).toEqual({ status: 'unreadable' })
+    showOpenDialog.mockRejectedValueOnce(new Error(`no portal for ${sources}`))
+    expect(await running.chooseFile(id)).toEqual({ status: 'failed' })
+  })
+
+  it('saves nothing without an approval, after a rejection, or when a dialog is cancelled', async () => {
+    showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    expect(await running.chooseFile(id)).toEqual({ status: 'cancelled' })
+
+    const { id: rejected } = await review('rejected.log', LOG)
+    expect(await running.decideFile(rejected, false)).toBe(true)
+    expect(await running.decideFile(rejected, true)).toBe(false)
+    const removed = await approve('removed.log', LOG)
+    await running.decideFile(removed, false)
+    const { id: replaced } = await review('replaced.log', LOG)
+    await review('undecided.log', LOG)
+    expect(await running.decideFile(replaced, true)).toBe(false)
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [] })
+    expect(await readdir(target)).toEqual(['report.json'])
+    await rm(join(target, 'report.json'))
+
+    const kept = await approve('kept.log', LOG)
+    showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' })
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'cancelled', files: [] })
+    expect(await readdir(target)).toEqual([])
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: kept, status: 'saved', name: 'airi-window-report-log.txt' }] })
+  })
+
+  it('names each file that it could not save, never saves a changed one, and tries the others again', async () => {
+    const changed = await approve('changed.log', LOG)
+    const missing = await approve('missing.log', LOG)
+    const linked = await approve('linked.log', LOG)
+    const good = await approve('good.jsonl', TRACE)
+    // The same length, so that only the content tells.
+    await writeFile(join(sources, 'changed.log'), Buffer.from(LOG).fill('x', 5, 6))
+    await rm(join(sources, 'missing.log'))
+    await rm(join(sources, 'linked.log'))
+    await symlink('good.jsonl', join(sources, 'linked.log'))
+    expect(await running.saveWithFiles(id)).toEqual({
+      status: 'saved',
+      files: [
+        { id: changed, status: 'changed' },
+        { id: missing, status: 'unreadable' },
+        { id: linked, status: 'changed' },
+        { id: good, status: 'saved', name: 'airi-window-report-trace.jsonl' },
+      ],
+    })
+    expect((await readdir(target)).sort()).toEqual(['airi-window-report-trace.jsonl', 'report.json'])
+
+    await writeFile(join(sources, 'changed.log'), LOG)
+    await writeFile(join(sources, 'missing.log'), LOG)
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: missing, status: 'saved', name: 'airi-window-report-log.txt' }] })
+  })
+
+  it('keeps the files that are there, also behind a link', async () => {
+    const outside = join(profile, 'outside.txt')
+    await writeFile(join(target, 'airi-window-report-log.txt'), 'old')
+    await symlink(outside, join(target, 'airi-window-report-log-2.txt'))
+    const first = await approve('first.log', LOG)
+    const second = await approve('second.log', TRACE)
+    expect((await running.saveWithFiles(id)).files).toEqual([
+      { id: first, status: 'saved', name: 'airi-window-report-log-3.txt' },
+      { id: second, status: 'saved', name: 'airi-window-report-log-4.txt' },
+    ])
+    expect(await readFile(join(target, 'airi-window-report-log.txt'), 'utf8')).toBe('old')
+    expect(await readFile(join(target, 'airi-window-report-log-3.txt'))).toEqual(LOG)
+    await expect(readFile(outside)).rejects.toThrow()
+  })
+
+  it.each<[string, () => unknown]>([
+    ['the history is cleared', () => running.clear()],
+    ['all data is deleted', () => running.erase()],
+    ['the page reloads', () => settings.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
+    ['the page crashes', () => settings.webContents.emit('render-process-gone')],
+    ['the window closes', () => settings.close()],
+    ['the page discards the report', () => running.discard()],
+    ['the user previews another report', () => running.preview(LATEST)],
+  ])('forgets the files when %s', async (_, change) => {
+    const approved = await approve('approved.log', LOG)
+    showOpenDialog.mockImplementationOnce(async () => {
+      await change()
+      return { canceled: false, filePaths: [join(sources, 'approved.log')] }
+    })
+    expect(await running.chooseFile(id)).toEqual({ status: 'gone' })
+    const window = settings.isDestroyed() ? new FakeBrowserWindow() : settings
+    if (window !== settings)
+      registerWindowRole(window, 'settings')
+    expect(await running.decideFile(approved, true, window)).toBe(false)
+    const next = ready(await running.preview(LATEST, window))
+    expect(await defineInvoke(running.context, windowReportSave)({ id: next.id }, messageFrom(window))).toEqual({ status: 'saved', files: [] })
+    expect(await readdir(target)).toEqual(['report.json'])
+  })
+
+  it('takes files only from the page that shows the report, and nothing but an ID and a decision', async () => {
+    const other = new FakeBrowserWindow()
+    registerWindowRole(other, 'workspace')
+    const widget = new FakeBrowserWindow()
+    registerWindowRole(widget, 'widget')
+    const { id: file } = await review('own.log', LOG)
+    showOpenDialog.mockClear()
+
+    expect(await running.chooseFile(id, other)).toEqual({ status: 'gone' })
+    expect(await running.decideFile(file, true, other)).toBe(false)
+    await running.decideFile(file, false, other)
+    await expect(running.chooseFile(id, widget)).rejects.toThrow()
+    await expect(running.decideFile(file, true, widget)).rejects.toThrow()
+    const chooseFile = defineInvoke(running.context, windowReportChooseFile)
+    const decideFile = defineInvoke(running.context, windowReportDecideFile)
+    await expect(chooseFile({ id }, messageFrom(settings, {}))).rejects.toThrow()
+    await expect(decideFile({ id: file, approved: true }, messageFrom(settings, {}))).rejects.toThrow()
+    const forgedChoice = { id, path: join(sources, 'own.log') }
+    await expect(chooseFile(forgedChoice, messageFrom(settings))).rejects.toThrow()
+    const forgedDecision = { id: file, approved: true, bytes: LOG }
+    await expect(decideFile(forgedDecision, messageFrom(settings))).rejects.toThrow()
+    expect(showOpenDialog).not.toHaveBeenCalled()
+
+    expect((await running.saveWithFiles(id)).files).toEqual([])
+    expect(await running.decideFile(file, true)).toBe(true)
+  })
+
+  it('opens one dialog for two presses', async () => {
+    const chosen = Promise.withResolvers<unknown>()
+    showOpenDialog.mockReturnValueOnce(chosen.promise)
+    const presses = [running.chooseFile(id), running.chooseFile(id)]
+    chosen.resolve({ canceled: true, filePaths: [] })
+    expect(await Promise.all(presses)).toEqual([{ status: 'cancelled' }, { status: 'cancelled' }])
+    expect(showOpenDialog).toHaveBeenCalledOnce()
   })
 })

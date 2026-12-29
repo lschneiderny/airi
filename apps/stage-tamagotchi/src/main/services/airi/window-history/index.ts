@@ -16,7 +16,7 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { WindowMarkers } from './markers'
@@ -322,6 +322,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   })
   defineInvokeHandler(options.context, windowReportPreview, (request, options) => service.reports.preview(request, reportWindowOf(options)))
   defineInvokeHandler(options.context, windowReportSave, (request, options) => service.reports.save(request, reportWindowOf(options)))
+  defineInvokeHandler(options.context, windowReportChooseFile, (request, options) => service.reports.chooseFile(request, reportWindowOf(options)))
+  defineInvokeHandler(options.context, windowReportDecideFile, (request, options) => service.reports.decideFile(request, reportWindowOf(options)))
   defineInvokeHandler(options.context, windowReportDiscard, (_, options) => service.reports.discard(reportWindowOf(options)))
 
   return {
