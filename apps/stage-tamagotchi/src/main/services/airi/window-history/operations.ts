@@ -8,7 +8,7 @@ import { millisecondsInSecond } from 'date-fns/constants'
 import { is } from 'valibot'
 
 import { operationValue } from '../../../../shared/window-history/recording'
-import { readAlwaysOnTop, readWindowGeometry } from '../../electron/coordinates'
+import { readAlwaysOnTop, readConfirmedSize, readWindowRect } from '../../electron/coordinates'
 import { MOVEMENT_QUIET_MS } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
@@ -261,12 +261,15 @@ export class WindowOperations {
           : { observed: { property: 'display', display: this.options.displayNumberOf(display) }, trusted: true }
       }
       default: {
-        const { size: { width, height }, position } = readWindowGeometry(window)
         const { property } = request.target
-        if (property === 'size' || !position)
-          return { observed: { property: 'size', width, height }, trusted: property === 'size' }
-        const { x, y } = position
-        return { observed: property === 'position' ? { property, x, y } : { property, x, y, width, height }, trusted: true }
+        const size = readConfirmedSize(window)
+        if (!size)
+          return { observed: 'unavailable', trusted: false }
+        const rect = readWindowRect(window)
+        if (property === 'size' || !rect)
+          return { observed: { property: 'size', ...size }, trusted: property === 'size' }
+        const { x, y } = rect
+        return { observed: property === 'position' ? { property, x, y } : { property, x, y, ...size }, trusted: true }
       }
     }
   }

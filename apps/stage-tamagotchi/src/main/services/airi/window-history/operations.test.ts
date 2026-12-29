@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { requestPin } from '../../../windows/shared/pin'
-import { placeWindow, requestPlacement } from '../../../windows/shared/placement'
+import { placeWindow, requestPlacement, requestSize } from '../../../windows/shared/placement'
 import { resizeWindowByDelta } from '../../../windows/shared/window'
 import { defaultStageConfig } from '../../../windows/stage/config'
 import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
@@ -195,7 +195,7 @@ describe('a placement', () => {
     ])
   })
 
-  it('takes a size alone from Electron, also where KWin places the window', async () => {
+  it('takes a size alone from KWin, also when the window asks Electron for it', async () => {
     const { kwin, window, id } = await openInKwin('devtools')
     history.start()
 
@@ -216,7 +216,7 @@ describe('a placement', () => {
     await vi.advanceTimersByTimeAsync(1000)
 
     expect(operations().slice(0, 1)).toEqual([{ asked: 1, action: 'place', target: bounds(away) }])
-    expect(operations().at(-1)).toEqual({ ended: 1, action: 'place', outcome: 'unverifiable', observed: { property: 'size', width: 700, height: 500 }, durationMs: 1000 })
+    expect(operations().at(-1)).toEqual({ ended: 1, action: 'place', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 })
   })
 
   it('is cancelled when its window closes or a clear cuts it, and leaves nothing behind after a stop', async () => {
@@ -255,6 +255,55 @@ describe('a placement', () => {
     history.start()
     requestPlacement(other.window, { x: Number.NaN, y: 0, width: 1, height: 1 })
     expect(history.observed).toHaveLength(count + 1)
+  })
+})
+
+describe('a size alone', () => {
+  const size = (width: number, height: number) => ({ property: 'size', width, height })
+
+  it('succeeds when KWin shows it, not when Electron repeats it, also while nobody vouches for the position', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    // An output that no display matches. KWin still tells which window is which.
+    kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+    history.start()
+
+    requestSize(window, 700, 500, 'tray-layout')
+    await vi.advanceTimersByTimeAsync(39)
+    expect(history.observations.snapshot()).toMatchObject({ windows: [{ size: { width: 700, height: 500 }, position: 'unavailable' }] })
+    expect(ends()).toEqual([])
+    kwin.change(id, { width: 700, height: 500 })
+    expect(ends()).toEqual([{ ended: 1, action: 'tray-layout', outcome: 'succeeded', observed: size(700, 500), durationMs: 39 }])
+
+    // KWin keeps the window as it is.
+    requestSize(window, 900, 600)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome: 'timed-out', observed: size(700, 500), durationMs: 1000 }])
+  })
+
+  it('is unverifiable at the deadline while no window of KWin is known to be this one, and succeeds once one is', async () => {
+    useHost('linux-wayland')
+    const window = open('main')
+    history.start()
+    requestSize(window, 700, 500)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ends()).toEqual([{ ended: 1, action: 'resize', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 }])
+
+    requestSize(window, 720, 500)
+    const kwin = new FakeKwin()
+    kwin.adopt(window, { ...home, width: 720, height: 500 })
+    await vi.advanceTimersByTimeAsync(60)
+    reportLinuxDesktop({ backend: 'kwin', bridge: 'ready' })
+    detach = attachLinuxCoordinates(kwin)
+    await settled()
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome: 'succeeded', observed: size(720, 500), durationMs: 60 }])
+  })
+
+  it('takes Electron\'s word where Electron knows its windows', () => {
+    useHost('linux-x11')
+    const window = open('main')
+    history.start()
+    requestSize(window, 700, 500)
+    expect(ends()).toEqual([{ ended: 1, action: 'resize', outcome: 'succeeded', observed: size(700, 500), durationMs: 0 }])
   })
 })
 
