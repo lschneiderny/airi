@@ -46,6 +46,7 @@ The recorder keeps at most 14 days and 256 MiB of segments, counting the open on
 - A segment expires when its header is 14 days old, also while recording is off. The recorder checks this at app start, before each write, and when the next segment is due. Without a readable header of this format, the age of the file counts.
 - If a write would pass 256 MiB, the segments with the oldest headers go first.
 - If a segment that has to go cannot be deleted, nothing is written. The lost records are reported with the reason `storage-limit`.
+- A segment that someone puts back into the folder counts from the next write, also while AIRI records. It can be deleted at once.
 - Files with other names, and copies outside the folder, are never counted or deleted.
 
 The header holds the oldest time of its segment. If the system clock moves behind that time, the recorder starts a new segment with `clock-changed`. Readers never apply the age limit to a copy.
