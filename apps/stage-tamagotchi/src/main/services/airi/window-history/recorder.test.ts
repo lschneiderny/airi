@@ -313,6 +313,20 @@ describe('window history under load', () => {
 })
 
 describe('window history controls', () => {
+  it('keeps an unfinished move when it stops, and no place from before a clear', async () => {
+    await recorder.start('recording-enabled')
+    settings.setPosition(4111, 0)
+    tick()
+    await recorder.clear()
+    settings.setPosition(4222, 0)
+    tick()
+    await recorder.stop()
+
+    const { records, types } = await readBack()
+    expect(types).toEqual(['header', 'baseline', 'geometry-changed', 'recording-stopped'])
+    expect(records[2]).toMatchObject({ from: { position: { x: 4111 } }, to: { position: { x: 4222 } }, outcome: 'cancelled', durationMs: 1 })
+  })
+
   it('rolls back an enable that fails, but keeps trying after an app start', async () => {
     disk.full = true
     await expect(recorder.start('recording-enabled')).rejects.toMatchObject({ reason: 'write-failed' })
