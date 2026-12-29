@@ -538,6 +538,67 @@ describe('airi-diagnostics summary', () => {
   })
 })
 
+describe('airi-diagnostics markers', () => {
+  const OTHER = 'aaaaaaaaaaaaaaaa'
+  const marker = (seq: number, at: string, source = 'tray'): string => JSON.stringify({ ...JSON.parse(MARKER_SEGMENT_LINES[1]!), seq, at, source })
+  const blurred = (seq: number, at: string): string => JSON.stringify({ ...JSON.parse(HISTORY_LINES[2]!), seq, at })
+
+  /** A recording with a marker in it, and a later app session that only marked a problem. */
+  async function writeMarkers(): Promise<void> {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, blurred(3, '2026-12-20T10:01:00.000Z'), marker(4, '2026-12-20T10:10:00.000Z'), blurred(5, '2026-12-20T10:14:00.000Z')])
+    await writeSegment(directory, 1, [headerLine(1, { session: OTHER, at: '2026-12-20T10:16:00.000Z', startedBy: 'marker' }), marker(2, '2026-12-20T10:16:00.000Z', 'developers')], { session: OTHER })
+  }
+
+  it('lists the markers of every session in JSON and text, within the filters', async () => {
+    await writeMarkers()
+    const first = { id: `${FIXTURE_SESSION}-4`, session: FIXTURE_SESSION, segment: 1, seq: 4, at: '2026-12-20T10:10:00.000Z', source: 'tray' }
+    const second = { id: `${OTHER}-2`, session: OTHER, segment: 1, seq: 2, at: '2026-12-20T10:16:00.000Z', source: 'developers' }
+
+    const { code, stdout } = await runCommand(['markers', '--recording', directory, '--json'])
+    expect(code).toBe(0)
+    expect(JSON.parse(stdout)).toMatchObject({ command: 'markers', markers: [first, second], notices: [], errors: [] })
+    expect((await runCommand(['markers', '--recording', directory])).stdout).toBe(`2026-12-20T10:10:00.000Z  ${first.id}  from tray\n2026-12-20T10:16:00.000Z  ${second.id}  from developers\n`)
+
+    const late = await runCommand(['markers', '--recording', directory, '--since', '2026-12-20T10:12:00Z', '--json'])
+    expect(JSON.parse(late.stdout).markers).toEqual([second])
+  })
+
+  it('prints the history around one marker, also from another session', async () => {
+    await writeMarkers()
+    const around = async (...args: string[]): Promise<string[]> => {
+      const { code, stdout } = await runCommand(['history', '--recording', directory, '--marker', `${FIXTURE_SESSION}-4`, '--json', ...args])
+      expect(code).toBe(0)
+      return JSON.parse(stdout).entries.map(({ record }: { record: { type: string, at: string } }) => `${record.type} ${record.at.slice(11, 16)}`)
+    }
+
+    // The header comes along, because it names the build.
+    expect(await around()).toEqual(['header 10:00', 'marker 10:10', 'window-changed 10:14'])
+    expect(await around('--minutes', '7')).toEqual(['header 10:00', 'marker 10:10', 'window-changed 10:14', 'header 10:16', 'marker 10:16'])
+    expect(await around('--minutes', '7', '--session', FIXTURE_SESSION)).toEqual(['header 10:00', 'marker 10:10', 'window-changed 10:14'])
+    expect(await around('--minutes', '1', '--role', 'widget')).toEqual(['header 10:00', 'marker 10:10'])
+  })
+
+  it('refuses a marker that is not there, and arguments that do not fit together', async () => {
+    await writeMarkers()
+    const failure = async (...args: string[]): Promise<unknown> => {
+      const { code, stdout } = await runCommand([...args, '--recording', directory, '--json'])
+      return [code, JSON.parse(stdout).errors.map(({ code }: { code: string }) => code)]
+    }
+    const known = ['--marker', `${FIXTURE_SESSION}-4`]
+    // Record 3 is no marker.
+    expect(await failure('history', '--marker', `${FIXTURE_SESSION}-3`)).toEqual([3, ['marker-not-found']])
+    expect(await failure('history', '--marker', 'bbbbbbbbbbbbbbbb-4')).toEqual([3, ['marker-not-found']])
+    expect(await failure('history', '--marker', 'canary')).toEqual([2, ['invalid-marker']])
+    expect(await failure('history', ...known, '--since', '2026-12-20T10:00:00Z')).toEqual([2, ['conflicting-ranges']])
+    expect(await failure('history', '--minutes', '5')).toEqual([2, ['invalid-minutes']])
+    expect(await failure('history', ...known, '--minutes', '0')).toEqual([2, ['invalid-minutes']])
+
+    // The evidence that is damaged can be the marker itself.
+    await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE, '{"type":"marker"}'])
+    expect(await failure('history', '--marker', `${FIXTURE_SESSION}-9`)).toEqual([4, ['malformed-record', 'marker-not-found']])
+  })
+})
+
 describe('airi-diagnostics usage', () => {
   it('prints help and its version in text and JSON', async () => {
     for (const args of [[], ['help'], ['--help'], ['history', '--help']]) {
@@ -546,8 +607,8 @@ describe('airi-diagnostics usage', () => {
       expect(help.stdout).toContain('Usage: airi-diagnostics <command> [options]')
     }
     const help = JSON.parse((await runCommand(['help', '--json'])).stdout)
-    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'version', 'help'])
-    expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--json', '--help'])
+    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'markers', 'version', 'help'])
+    expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--marker', '--minutes', '--json', '--help'])
 
     expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nRuns from the installed AIRI.\nReads recording format 1.\n')
     expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
