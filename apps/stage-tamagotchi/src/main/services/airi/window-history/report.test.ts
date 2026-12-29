@@ -2,6 +2,7 @@ import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@mo
 
 import type { WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
+import { Buffer } from 'node:buffer'
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -357,6 +358,27 @@ describe('window report', () => {
     expect(await running.preview(LATEST)).toEqual({ status: 'too-large' })
     const { report } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000, untilMs: LATEST.sinceMs + 1003 }))
     expect(report.sessions[0].events.map(({ offsetMs }: { offsetMs: number }) => offsetMs)).toEqual([0, 1, 2])
+  })
+
+  it('takes a report of exactly 4 MiB, and refuses it when the problems at its end make it longer', async () => {
+    const limitBytes = 4 * 1024 * 1024
+    const events = 1056
+    const displays = JSON.stringify(Array.from({ length: 32 }, (_, index) => ({ id: index + 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1 })))
+    /** The report around a marker, whose snapshot does not change. Each byte of `padding` is a digit of an `elapsedMs`. */
+    const previewPadded = async (padding: number, ...damaged: string[]) => {
+      const lines = Array.from({ length: events }, (_, index) => {
+        const digits = Math.min(14, Math.max(0, padding - index * 14))
+        return `{"type":"displays-changed","seq":${index + 4},"at":"2026-12-20T10:00:06.000Z","elapsedMs":1${'0'.repeat(digits)},"displays":${displays}}`
+      })
+      await writeSegment(history, 1, [headerLine(1), BASELINE_LINE, LATER_LINES[4]!.replace('"seq":7', '"seq":3'), ...lines, ...damaged])
+      return running.preview({ marker: `${FIXTURE_SESSION}-3`, minutes: 5, utc: false })
+    }
+    const unpaddedBytes = Buffer.byteLength(ready(await previewPadded(0)).json)
+    const full = ready(await previewPadded(limitBytes - unpaddedBytes))
+    expect(Buffer.byteLength(full.json)).toBe(limitBytes)
+    expect(full.report.sessions[0].events).toHaveLength(events + 2)
+    const { status } = await previewPadded(limitBytes - unpaddedBytes, 'damaged')
+    expect(status).toBe('too-large')
   })
 
   it('has what began in the range and ended after it', async () => {
