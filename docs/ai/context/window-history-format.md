@@ -158,6 +158,8 @@ AIRI records an operation where it decides about a window, not for each frame of
 
 The time is 1 second from the request, unless the action has its own limit. `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 
+A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
+
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 
 A reader checks each record alone. It does not compare the end of an operation with its request, so `succeeded` with a value other than the `target` is still a valid record.

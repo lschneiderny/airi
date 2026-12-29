@@ -3,7 +3,7 @@ import type { BrowserWindow, Point, Rectangle } from 'electron'
 import type { WindowOperation, WindowOperationRequest } from './window-operation'
 
 import { placeOwnWindow, placesThroughKWin, readWindowGeometry } from '../../services/electron/coordinates'
-import { beginWindowOperation } from './window-operation'
+import { askHost, beginWindowOperation } from './window-operation'
 
 type BoundsWindow = Pick<BrowserWindow, 'setBounds'>
 type PositionWindow = Pick<BrowserWindow, 'setPosition' | 'getBounds'>
@@ -81,12 +81,6 @@ export function requestPlacement(window: Pick<BrowserWindow, 'getBounds' | 'setB
 /** Sets the size alone, for a window whose position nobody can read. Window history holds the request and its outcome. */
 export function requestSize(window: Pick<BrowserWindow, 'setSize'>, width: number, height: number, action: 'resize' | 'tray-layout' = 'resize'): void {
   const operation = beginWindowOperation(window, { action, target: { property: 'size', width, height } })
-  try {
-    window.setSize(width, height)
-  }
-  catch (error) {
-    operation.failed()
-    throw error
-  }
+  askHost(operation, () => window.setSize(width, height))
   operation.applied()
 }

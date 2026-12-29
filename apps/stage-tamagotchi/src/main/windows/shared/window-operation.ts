@@ -59,6 +59,17 @@ export function stepWindowOperation(window: object, request: Extract<WindowOpera
   return observer?.(window, request, true) ?? unobserved
 }
 
+/** Runs `ask`, and passes its error on after the operation failed with it. */
+export function askHost(operation: WindowOperation, ask: () => void): void {
+  try {
+    ask()
+  }
+  catch (error) {
+    operation.failed()
+    throw error
+  }
+}
+
 /** Returns the function that stops it. There is one observer at a time. */
 export function observeWindowOperations(next: Observer): () => void {
   observer = next

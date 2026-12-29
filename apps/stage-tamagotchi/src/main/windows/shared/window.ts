@@ -21,6 +21,7 @@ import { WindowBackdropService } from '../../services/electron/window-backdrop'
 import { requestPin } from './pin'
 import { placeWindow } from './placement'
 import { beginWindowMovement } from './window-movement'
+import { askHost, stepWindowOperation } from './window-operation'
 
 export function toggleWindowShow(window?: BrowserWindow | null): void {
   if (!window) {
@@ -213,10 +214,13 @@ export function resizeWindowByDelta(params: ResizeByDeltaOptions & { window: Bro
   const { width, height } = params.window.getBounds()
   const bounds = resizeBoundsByDelta(rect ?? { x: 0, y: 0, width, height }, params)
   beginWindowMovement(params.window, 'resize')
-  if (rect)
-    placeWindow(params.window, bounds)
-  else
-    params.window.setSize(bounds.width, bounds.height)
+  if (rect) {
+    placeWindow(params.window, bounds, stepWindowOperation(params.window, { action: 'resize', target: { property: 'bounds', ...bounds } }))
+    return
+  }
+  const operation = stepWindowOperation(params.window, { action: 'resize', target: { property: 'size', width: bounds.width, height: bounds.height } })
+  askHost(operation, () => params.window.setSize(bounds.width, bounds.height))
+  operation.applied()
 }
 
 export async function setupBaseWindowElectronInvokes(params: {
