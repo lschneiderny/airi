@@ -266,7 +266,8 @@ export class WindowObservations {
       nextNumber: () => this.#operations += 1,
       displayNumberOf: id => this.#displayNumberOf(id),
       elapsedMs: () => this.#session.now().elapsedMs,
-      report: facts => this.#observe?.({ ...facts, ...this.#session.now(), window: windowIdentityOf(window) }),
+      now: () => this.#session.now(),
+      report: facts => this.#observe?.({ ...facts, window: windowIdentityOf(window) }),
     })
     /** The movement reads first, so that it holds the change that confirms an operation. */
     const updateGeometry = (): void => {

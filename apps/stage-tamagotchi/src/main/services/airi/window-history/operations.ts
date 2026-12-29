@@ -3,6 +3,7 @@ import type { BrowserWindow, Rectangle, Size } from 'electron'
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
 import type { PlaceBeforeFullscreen, WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
 import type { WindowMovement } from './movement'
+import type { WindowHistoryInstant } from './session'
 
 import { millisecondsInSecond } from 'date-fns/constants'
 import { isEqual } from 'es-toolkit'
@@ -17,8 +18,8 @@ type Requested = RecordOf<'operation-requested'>
 type Finished = RecordOf<'operation-finished'>
 type OperationValue = Requested['target']
 
-/** The parts of a record that belong to the operation itself. */
-export type OperationFacts = Pick<Requested, 'type' | 'operation' | 'action' | 'target'> | Pick<Finished, 'type' | 'operation' | 'action' | 'outcome' | 'durationMs' | 'observed'>
+/** The parts of a record that belong to the operation itself, with the instant from which its duration counts or ends. */
+export type OperationFacts = WindowHistoryInstant & (Pick<Requested, 'type' | 'operation' | 'action' | 'target'> | Pick<Finished, 'type' | 'operation' | 'action' | 'outcome' | 'durationMs' | 'observed'>)
 
 interface WindowOperationsOptions {
   window: BrowserWindow
@@ -29,6 +30,8 @@ interface WindowOperationsOptions {
   displayNumberOf: (id: number) => number
   /** Milliseconds from a clock that never moves back. */
   elapsedMs: () => number
+  /** The time for a record, with its `elapsedMs` from the same clock. */
+  now: () => WindowHistoryInstant
   report: (facts: OperationFacts) => void
 }
 
@@ -223,11 +226,15 @@ export class WindowOperations {
   #request(tracked: Tracked): number {
     const { request, target } = tracked
     const number = this.options.nextNumber()
-    tracked.opened = { number, atMs: this.options.elapsedMs() }
-    this.#expireIn(tracked, request.deadlineMs ?? DEFAULT_DEADLINE_MS)
+    // Open before `attribute`, so that a movement that ends there does not open it again.
+    const opened = tracked.opened = { number, atMs: this.options.elapsedMs() }
     if (movesWindow(request))
       this.options.movement.attribute(number, completesGesture(request))
-    this.options.report({ type: 'operation-requested', operation: number, action: request.action, target })
+    // `attribute` can record the end of a movement, and the request comes after that.
+    const now = this.options.now()
+    opened.atMs = now.elapsedMs
+    this.#expireIn(tracked, request.deadlineMs ?? DEFAULT_DEADLINE_MS)
+    this.options.report({ ...now, type: 'operation-requested', operation: number, action: request.action, target })
     return number
   }
 
@@ -359,12 +366,14 @@ export class WindowOperations {
     else if (outcome === 'succeeded' || outcome === 'failed')
       this.#unshown = this.#unshown.filter(asked => asked !== tracked)
     const { number, atMs } = tracked.opened
+    const now = this.options.now()
     this.options.report({
+      ...now,
       type: 'operation-finished',
       operation: number,
       action: tracked.request.action,
       outcome,
-      durationMs: this.options.elapsedMs() - atMs,
+      durationMs: now.elapsedMs - atMs,
       observed: this.#read(tracked).observed,
     })
     // A way out that AIRI gives up leaves the mode on, and it can still end at the place from before it.
