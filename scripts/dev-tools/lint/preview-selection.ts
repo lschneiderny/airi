@@ -174,18 +174,21 @@ export const previewSelection: Rule.RuleModule = {
         return undefined
 
       const { id, init } = definition.node
+      // A variable that gets another value can hold a copy, so a selected value counts only in one that keeps its first.
+      const replacements = variable.references.filter(reference => reference.isWrite() && !reference.init).length
+      const keepsValue = replacements <= (init ? 0 : 1)
+      const held = (meaning: Meaning | undefined) => keepsValue || meaning?.type !== 'state' ? meaning : undefined
       if (id.type === 'ObjectPattern' && init) {
         const property = id.properties.find(property => targetsOf(property.type === 'Property' ? property.value : property)[0] === definition.name)
         const object = meaningOf(init)
-        return property?.type === 'Property' ? memberOf(object, keyOf(property)) : property && object
+        return property?.type === 'Property' ? held(memberOf(object, keyOf(property))) : property && held(object)
       }
       if (id.type !== 'Identifier')
         return undefined
-      // A `let` can get the store later. A selected value counts only in a constant, because a `let` can hold a copy.
-      const isConstant = definition.parent.kind === 'const'
+      // A `let` can get the store later.
       return variable.references
-        .flatMap(({ writeExpr }) => writeExpr ? [meaningOf(writeExpr)] : [])
-        .find(meaning => meaning && (isConstant || meaning.type !== 'state'))
+        .flatMap(({ writeExpr }) => writeExpr ? [held(meaningOf(writeExpr))] : [])
+        .find(meaning => meaning)
     }
 
     function meaningOf(start: Node): Meaning | undefined {
@@ -230,18 +233,25 @@ export const previewSelection: Rule.RuleModule = {
       return object?.type === 'store' ? object : undefined
     }
 
+    /** Whether a template name holds a ref. Vue unwraps it, so an assignment to the name writes the ref's value. */
+    function isUnwrappedRef(node: Node): boolean {
+      const variable = node.type === 'Identifier' && templateOf(node) ? variableOf(node) : undefined
+      return !!variable && meaningOfVariable(variable)?.type === 'ref'
+    }
+
     /** Reports a selected value that an assignment to this pattern changes. */
     function checkWrite(pattern: Node) {
       for (const target of targetsOf(pattern)) {
         const written = meaningOf(target)
-        // In the script, an assignment to a bare name changes a variable of the file.
-        if (written?.type === 'state' && (target.type === 'MemberExpression' || templateOf(target)))
+        // Any other assignment to a bare name changes a variable of the file.
+        if (written?.type === 'state' && (target.type === 'MemberExpression' || isUnwrappedRef(target)))
           context.report({ node: target, messageId: 'write', data: { name: written.name } })
       }
     }
 
     /** Reports the selected values that an object literal brings into the store. */
-    function checkMerge(store: Meaning | undefined, values: Node | undefined) {
+    function checkMerge(store: Meaning | undefined, source: Node | undefined) {
+      const values = source && unwrap(source)
       if (store?.type !== 'store' || values?.type !== 'ObjectExpression')
         return
       for (const property of values.properties) {
@@ -258,7 +268,12 @@ export const previewSelection: Rule.RuleModule = {
     }
 
     const visitor: Rule.RuleListener = {
-      AssignmentExpression: node => checkWrite(node.left),
+      AssignmentExpression(node) {
+        checkWrite(node.left)
+        // Pinia patches the store with an object given to `$state`, the only member that stands for the store.
+        if (node.left.type === 'MemberExpression')
+          checkMerge(meaningOf(node.left), node.right)
+      },
       UpdateExpression: node => checkWrite(node.argument),
       ForOfStatement: node => checkWrite(node.left),
       CallExpression(node) {
@@ -266,8 +281,13 @@ export const previewSelection: Rule.RuleModule = {
         checkMerge(patchedStore(node), node.arguments[0])
         const callee = unwrap(node.callee)
         const [target, ...sources] = node.arguments
-        if (target && callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.object.name === 'Object' && keyOf(callee) === 'assign')
-          sources.forEach(source => checkMerge(meaningOf(target), source))
+        if (target && callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.object.name === 'Object' && keyOf(callee) === 'assign') {
+          const written = meaningOf(target)
+          // A selected voice is the store's own object, so any source changes it.
+          if (written?.type === 'state' && sources.length > 0)
+            context.report({ node: target, messageId: 'write', data: { name: written.name } })
+          sources.forEach(source => checkMerge(written, source))
+        }
       },
     }
     const template: TemplateListener = {

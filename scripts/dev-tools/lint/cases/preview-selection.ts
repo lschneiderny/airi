@@ -48,6 +48,8 @@ export const previewSelection = {
       page('speechStore.activeSpeechModel ||= \'tts-1\''),
       page('speechStore.activeSpeechVoice!.name = \'Alloy\''),
       page('const voice = speechStore.activeSpeechVoice!\nvoice.id = \'alloy\''),
+      page('let voice = speechStore.activeSpeechVoice\nif (voice)\n  voice.name = \'Alloy\''),
+      page('let voice\nvoice = speechStore.activeSpeechVoice!\nvoice.name = \'Alloy\''),
       page('({ model: speechStore.activeSpeechModel } = config)'),
       page('[speechStore.activeSpeechModel = \'tts-1\'] = models'),
       page('for (speechStore.activeSpeechVoiceId of voices)\n  await play()'),
@@ -55,6 +57,10 @@ export const previewSelection = {
       page('speechStore.$patch((state) => {\n  state.activeSpeechProvider = providerId\n})'),
       page('hearingStore.$state.activeTranscriptionProvider = providerId'),
       page('Object.assign(speechStore, { activeSpeechModel: \'\' })'),
+      page('if (speechStore.activeSpeechVoice)\n  Object.assign(speechStore.activeSpeechVoice, { name: \'Alloy\' })'),
+      page('const { activeSpeechVoice } = storeToRefs(speechStore)\nObject.assign(activeSpeechVoice.value!, draft)'),
+      page('speechStore.$state = { ...speechStore.$state, activeSpeechModel: \'tts-1\' }'),
+      page('hearingStore.$state = { activeTranscriptionProvider: providerId } as typeof hearingStore.$state'),
     ],
     accepted: [
       // Preview inputs and results of the page.
@@ -63,7 +69,10 @@ export const previewSelection = {
       page('const activeTranscription = ref()\nactiveTranscription.value = await hearingStore.transcription(provider, \'whisper\', file)'),
       page('let model = speechStore.activeSpeechModel\nmodel = \'tts-1\''),
       page('const voice = { ...speechStore.activeSpeechVoice }\nvoice.name = \'Alloy\''),
+      page('const voice = Object.assign({}, speechStore.activeSpeechVoice, { name: \'Alloy\' })\nObject.assign(voice, { id: \'alloy\' })'),
       page('let voice = speechStore.activeSpeechVoice\nvoice = { id: \'alloy\' }\nvoice.name = \'Alloy\''),
+      page('let voice\nvoice = speechStore.activeSpeechVoice\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
+      page('let { activeSpeechVoice: voice } = speechStore\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
       page('function selectSource(id: string) {\n  source.value = id\n}\nselectSource(providerId)'),
       page('function preview(speechStore: { activeSpeechProvider: string }) {\n  speechStore.activeSpeechProvider = providerId\n}'),
       page('const preview = { activeSpeechModel: \'\' }\npreview.activeSpeechModel = speechStore.activeSpeechModel'),
@@ -71,6 +80,7 @@ export const previewSelection = {
       page('const { activeSpeechProvider } = storeToRefs(speechStore)\nconst isActive = computed(() => activeSpeechProvider.value === providerId)\nawait speechStore.loadVoicesForProvider(providerId)'),
       // Provider configuration, and settings that select nothing.
       page('const { configs } = storeToRefs(useProviderConfigStore())\nconfigs.value[providerId] = { ...configs.value[providerId], model: \'tts-1\', voice: \'alloy\' }'),
+      page('speechStore.$state = { ...speechStore.$state, pitch: 1 }'),
       page('speechStore.ssmlEnabled = true\nspeechStore.$patch({ pitch: 1 })\nconst { rate } = storeToRefs(speechStore)\nrate.value = 1.5'),
       // Another module's selection, which an explicit command on a provider page can make.
       page('const { activeProvider } = storeToRefs(useConsciousnessStore())\nactiveProvider.value = providerId'),
@@ -101,6 +111,8 @@ export const previewSelection = {
       page('const provider = computed({ get: () => configs.value[providerId], set: value => configs.value[providerId] = value })', '<FieldInput v-model="provider.model" />'),
       page('', '<Playground :voice="speechStore.activeSpeechVoiceId" :models="speechStore.providerModels" />'),
       page('const { activeSpeechVoiceId } = storeToRefs(speechStore)', '<Playground :voice="activeSpeechVoiceId" />'),
+      // A variable that holds a value, not a ref.
+      page('let model = speechStore.activeSpeechModel', '<FieldInput v-model="model" />'),
       page('', '<FieldCheckbox v-model="speechStore.ssmlEnabled" />'),
       page('', '<button @click="speechStore.loadVoicesForProvider(providerId)" />'),
       // Names of the template that hide the ones of the script.
