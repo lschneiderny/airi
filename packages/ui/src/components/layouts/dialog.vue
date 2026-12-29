@@ -9,6 +9,7 @@ import {
   DialogTrigger,
   VisuallyHidden,
 } from 'reka-ui'
+import { nextTick, watch } from 'vue'
 
 import { AnimatedContent } from '../animations'
 
@@ -65,6 +66,26 @@ const emit = defineEmits<{
 
 const open = defineModel<boolean>({ default: false })
 
+/** The last element in the content that had focus. */
+let lastFocused: HTMLElement | undefined
+
+function rememberFocus({ target }: FocusEvent) {
+  if (target instanceof HTMLElement)
+    lastFocused = target
+}
+
+// Closing content is inert, but it keeps focus until the next frame, and a key before that frame would still activate
+// the focused control. Reka moves focus only into content that it mounts, not into content that reopens during its exit.
+watch(open, async (isOpen) => {
+  if (!isOpen) {
+    lastFocused?.blur()
+    return
+  }
+  await nextTick()
+  if (lastFocused?.isConnected)
+    lastFocused.focus({ preventScroll: true })
+})
+
 const sizeClasses: Record<DialogSize, string> = {
   'sm': 'max-w-sm w-[calc(100dvw-2rem)]',
   'md': 'max-w-md w-[calc(100dvw-2rem)]',
@@ -119,6 +140,7 @@ const surfaceClasses: Record<DialogSurface, string[]> = {
       >
         <AnimatedContent
           data-side="bottom"
+          :inert="!open"
           :data-testid="props.contentTestId"
           :data-instant="props.instantOpen ? '' : undefined"
           :style="props.instantOpen ? { animation: 'none' } : undefined"
@@ -132,6 +154,7 @@ const surfaceClasses: Record<DialogSurface, string[]> = {
             props.padding ? 'p-6' : 'p-0',
             props.contentClass,
           ]"
+          @focusin="rememberFocus"
         >
           <VisuallyHidden v-if="props.hideTitle">
             <DialogTitle>{{ props.title }}</DialogTitle>
