@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -361,6 +362,24 @@ describe('erasing window history', () => {
     expect(await savedChoice()).toEqual({ enabled: false })
     expect(await running.get()).toMatchObject({ enabled: false, failure: { during: 'clear' }, choice: 'saved' })
   })
+
+  it('answers during the quit only for what is deleted by then', async () => {
+    await running.setEnabled({ enabled: true })
+    let ending = running.service.shutdown()
+    const erased = running.erase()
+    await ending
+    expect(readdirSync(history)).toEqual([])
+    expect(await erased).toEqual({ historyDeleted: true, offSaved: true })
+
+    running = startApp()
+    await running.setEnabled({ enabled: true })
+    await rm(history, { recursive: true })
+    await writeFile(history, '')
+    ending = running.service.shutdown()
+    expect(await running.erase()).toEqual({ historyDeleted: false, offSaved: true })
+    await ending
+  })
+
   it('ends a recording for good although the handler of the other main-process records fails', async () => {
     // The handler reads nothing of the Electron options that its type names.
     setupStoredData(running.context as unknown as Parameters<typeof setupStoredData>[0], {
