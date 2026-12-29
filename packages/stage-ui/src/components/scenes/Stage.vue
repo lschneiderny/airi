@@ -12,13 +12,13 @@ import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { SceneFrameMeter } from '@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter'
 import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
-import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
 import type { SpeechActingReport } from '../../composables/performance/speech-acting'
 import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
+import type { StageFeeling, StageSceneHandle } from '../../features/performance/scene-handle'
 import type { VrmTouchResponse } from '../../features/performance/vrm-touch'
 import type { AvatarTouch } from '../../libs/avatar-touch/notify'
 import type { ChatActivity, ChatComposerReport } from './chat-activity'
@@ -30,7 +30,7 @@ import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { SPEECH_LEAD_LIMIT_MS, turnKey } from '@proj-airi/core-agent'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
-import { isLibraryActLabel, LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
+import { LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
 import { normalizeActPayload, Playback } from '@proj-airi/pipelines-audio'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
 import { idleDriveOf, MOOD_CUE_MARKER, pepOf } from '@proj-airi/stage-shared/character-state'
@@ -64,11 +64,12 @@ import { useStagePerformanceConductor } from '../../composables/performance/use-
 import { useDataMaintenance } from '../../composables/use-data-maintenance'
 import { useLive2DStageItems } from '../../composables/use-live2d-stage-items'
 // import { useDuckDb } from '../../composables/use-duck-db'
-import { Emotion, EMOTION_EmotionMotionName_value, EMOTION_VRMExpressionName_value, EmotionThinkMotionName } from '../../constants/emotions'
+import { Emotion, EmotionThinkMotionName } from '../../constants/emotions'
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { useLive2DStageMotionMagic } from '../../features/motions/live2d/use-live2d-stage-motion-magic'
 import { useLive2DExpressionBackend, useMMDExpressionBackend } from '../../features/performance/expression-backend'
 import { selectStagePerformanceRenderer, VRM_STAGE_CAPABILITIES } from '../../features/performance/renderer'
+import { createSceneOperations } from '../../features/performance/scene-handle'
 import { vrmLocalTouch, vrmTouchAnswer, vrmTouchReport } from '../../features/performance/vrm-touch'
 import { createAvatarTouchAggregator } from '../../libs/avatar-touch/notify'
 import { syncedRoles, usePiniaSynced } from '../../libs/pinia/synced-context'
@@ -408,6 +409,22 @@ const performanceRenderer = computed(() => selectStagePerformanceRenderer(stageM
   capabilities: vrmStageModelKey.value ? VRM_STAGE_CAPABILITIES : NO_CAPABILITIES,
   expressionBackend: undefined,
 }))
+const sceneOperations = createSceneOperations({
+  renderer: () => stageModelRenderer.value,
+  capabilities: () => performanceRenderer.value.capabilities,
+  live2d: {
+    playMotion: (group) => {
+      currentMotion.value = { group }
+    },
+    executeExpression: request => live2d.expressions.execute(request),
+  },
+  mmd: () => mmdSceneRef.value,
+  vrm: () => vrmViewerRef.value,
+  spine: () => spineSceneRef.value,
+  tachie: () => tachieSceneRef.value,
+})
+/** The selected renderer with its operations. Read it again for each cue, because a cue can select another renderer. */
+const sceneHandle = computed<StageSceneHandle>(() => ({ ...performanceRenderer.value, ...sceneOperations(stageModelRenderer.value) }))
 /** Whether a VRM poke goes to the mind: VRM Natural plays and the stage declares her posture to the mind. */
 const vrmTouchesMind = computed(() => stageModelRenderer.value === 'vrm' && vrmNaturalReady.value && performanceRenderer.value.capabilities.posture)
 const situationStore = useSituationStore()
@@ -505,81 +522,13 @@ function performanceProfileOf(turnId: string | undefined) {
   return cards.getCard(characterId)?.extensions.airi.modules.performance
 }
 
-/** A performance cue with its origin; the turn id keeps speech-bound expressions inside their turn. */
-interface StageCue {
-  emotion?: EmotionPayload
-  /** An LLM-named expression from an ACT marker for the active renderer. */
-  expression?: string
-  source: 'act' | 'devtools'
-  turnId?: string
-  /** Set when the ACT also named a Live2D motion, which the stage already played. */
-  motionHandled?: boolean
-}
-
-const emotionsQueue = createQueue<StageCue>({
+const emotionsQueue = createQueue<StageFeeling>({
   handlers: [
-    async (ctx) => {
-      const { emotion, expression } = ctx.data
-      if (stageModelRenderer.value === 'live2d' || stageModelRenderer.value === 'mmd') {
-        // Declared faces use the mind; upstream drivers keep their own motion and expression paths.
-        if (emotion) {
-          if (performanceRenderer.value.capabilities.face) {
-            performanceConductor.emotion(emotion.name, emotion.intensity, ctx.data.source, ctx.data.turnId)
-          }
-          else if (stageModelRenderer.value === 'mmd') {
-            mmdSceneRef.value?.setClassicEmotion(emotion.name, emotion.intensity)
-          }
-          else if (!ctx.data.motionHandled) {
-            currentMotion.value = { group: EMOTION_EmotionMotionName_value[emotion.name] }
-          }
-        }
-        // After the emotion, so an explicit expression replaces the auto pick for its slot.
-        if (expression) {
-          if (performanceRenderer.value.capabilities.face)
-            performanceConductor.expression(expression, undefined, 'act', ctx.data.turnId)
-          else if (stageModelRenderer.value === 'live2d')
-            await live2d.expressions.execute({ name: expression })
-        }
-        return
-      }
-      if (!emotion)
-        return
-      if (stageModelRenderer.value === 'vrm') {
-        // console.debug('VRM emotion anime: ', ctx.data)
-        const value = EMOTION_VRMExpressionName_value[emotion.name]
-        if (!value)
-          return
-
-        await vrmViewerRef.value!.setExpression(value, emotion.intensity)
-      }
-      else if (stageModelRenderer.value === 'spine') {
-        spineSceneRef.value?.setEmotion(emotion.name, emotion.intensity)
-      }
-      else if (stageModelRenderer.value === 'tachie') {
-        tachieSceneRef.value?.setEmotion(toTachieEmotion(emotion.name), emotion.intensity)
-      }
-    },
+    ctx => sceneHandle.value.cue({ kind: 'feeling', feeling: ctx.data }, performanceConductor),
   ],
 })
 
 const streamingControl = useLlmStreamingControlStore()
-
-/**
- * Tachie archives only hold the nine original emotion images, so the newer stage emotions
- * show the nearest one: love as happy, flustered as awkward, and sleepy as neutral.
- */
-function toTachieEmotion(name: Emotion): TachieEmotion {
-  switch (name) {
-    case Emotion.Love:
-      return 'happy'
-    case Emotion.Flustered:
-      return 'awkward'
-    case Emotion.Sleepy:
-      return 'neutral'
-    default:
-      return name
-  }
-}
 
 function toStageEmotionPayload(payload: { name: string, intensity: number }): EmotionPayload | undefined {
   switch (payload.name) {
@@ -645,26 +594,18 @@ chatHookCleanups.push(streamingControl.onSignal(async (signal, context) => {
       // A cue from another turn never carries its gaze over.
       cueLook.value = null
     }
-    const motion = stageModelRenderer.value === 'live2d' && act.motion ? act.motion : undefined
-    if (motion)
-      currentMotion.value = { group: motion }
+    const motionHandled = act.motion ? sceneHandle.value.cue({ kind: 'motion', group: act.motion }, performanceConductor) : false
     // The mind hears it under every driver; the conductor plays its answer under the Natural driver of Live2D and MMD only.
     if (act.gesture)
       performanceConductor.gesture(act.gesture.kind, act.gesture.count, 'act', context.turnId)
-    // The MMD scene resolves the label against the clips the user exposed; the gesture rides along so it can be superseded.
-    if (act.action && stageModelRenderer.value === 'mmd')
-      performanceConductor.action(act.action, act.gesture)
-    // VRM Natural plays the library acts itself; a cue nod is its library nod.
-    if (stageModelRenderer.value === 'vrm') {
-      const label = act.action && isLibraryActLabel(act.action) ? act.action : act.gesture?.kind === 'nod' ? 'nod' : null
-      if (label)
-        vrmViewerRef.value?.performAct(label)
-    }
+    if (act.action)
+      sceneHandle.value.cue({ kind: 'exposed-action', label: act.action, gesture: act.gesture }, performanceConductor)
+    sceneHandle.value.cue({ kind: 'library-act', label: act.action, gesture: act.gesture }, performanceConductor)
     const emotion = act.emotion ? toStageEmotionPayload(act.emotion) : undefined
     if (emotion || act.expression) {
       // eslint-disable-next-line no-console
       console.debug('performance cue detected', emotion, act.expression)
-      emotionsQueue.enqueue({ emotion, expression: act.expression, source: 'act', turnId: context.turnId, motionHandled: motion !== undefined })
+      emotionsQueue.enqueue({ emotion, expression: act.expression, source: 'act', turnId: context.turnId, motionHandled })
     }
     return
   }

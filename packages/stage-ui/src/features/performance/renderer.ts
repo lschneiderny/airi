@@ -5,7 +5,7 @@ import type { StageExpressionBackend } from './expression-backend'
 
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 
-interface StagePerformanceRenderer {
+export interface StagePerformanceRenderer {
   scene: StagePerformanceScene | undefined
   capabilities: PerformerCapabilities
   expressionBackend: StageExpressionBackend | undefined
