@@ -3,6 +3,7 @@ import type { SpeechProvider } from '@proj-airi/provider-inference'
 
 import { createOpenAICompatibleProvider } from '@proj-airi/provider-inference'
 import { speech as speechModel } from '@xsai/audio'
+import { cloneDeep } from 'es-toolkit'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, watch } from 'vue'
@@ -542,6 +543,8 @@ describe('speech requests and the stored selection', () => {
   const compatible = 'openai-compatible-audio-speech'
   const segment = { sentenceIndex: 0, sentenceStart: true, streamId: 'stream-1', intentId: 'intent-1', segmentId: 'segment-1', sequence: 0, text: 'Hello', special: null, reason: 'flush', priority: 0, createdAt: 0 } as const
   const requests: unknown[] = []
+  /** A new object for each call, so a change to the store's voice cannot reach an expected one. */
+  const activeVoice = (provider: string) => ({ id: 'active-voice', name: 'Active', languages: [{ code: 'en', title: 'English' }], provider })
 
   beforeEach(() => {
     requests.length = 0
@@ -550,7 +553,7 @@ describe('speech requests and the stored selection', () => {
       requests.push(await new Request(input, init).json())
       return new Response(new Uint8Array([1, 2, 3]))
     })
-    vi.spyOn(useProviderStore(), 'listProviderVoices').mockImplementation(async provider => [{ id: 'active-voice', name: 'Active', languages: [], provider }])
+    vi.spyOn(useProviderStore(), 'listProviderVoices').mockImplementation(async provider => [activeVoice(provider)])
   })
 
   afterEach(() => {
@@ -559,7 +562,7 @@ describe('speech requests and the stored selection', () => {
 
   function selection() {
     const { activeSpeechProvider, activeSpeechModel, activeSpeechVoiceId, activeSpeechVoice } = useSpeechStore()
-    return { provider: activeSpeechProvider, model: activeSpeechModel, voiceId: activeSpeechVoiceId, voice: activeSpeechVoice?.id }
+    return { provider: activeSpeechProvider, model: activeSpeechModel, voiceId: activeSpeechVoiceId, voice: cloneDeep(activeSpeechVoice) }
   }
 
   /** Selects a provider and waits for its catalog, so that nothing changes the selection later. */
@@ -578,10 +581,10 @@ describe('speech requests and the stored selection', () => {
     await speech.speech(provider, 'preview-model', 'Hello', 'preview-voice')
 
     expect(requests).toEqual([expect.objectContaining({ input: 'Hello', model: 'preview-model', voice: 'preview-voice' })])
-    expect(selection()).toEqual({ provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: 'active-voice' })
+    expect(selection()).toEqual({ provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: activeVoice('elevenlabs') })
   })
 
-  const other = { provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: 'active-voice' }
+  const other = { provider: 'elevenlabs', model: 'active-model', voiceId: 'active-voice', voice: activeVoice('elevenlabs') }
   const unset = { provider: compatible, model: '', voiceId: '', voice: undefined }
 
   it.each([
