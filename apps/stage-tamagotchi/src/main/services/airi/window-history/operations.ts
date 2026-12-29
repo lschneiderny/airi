@@ -10,7 +10,7 @@ import { isEqual } from 'es-toolkit'
 import { is } from 'valibot'
 
 import { operationValue } from '../../../../shared/window-history/recording'
-import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readCurrentWindowRect, showsPlacesLate } from '../../electron/coordinates'
+import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readCurrentWindowRect, setsSizeBeforePlacement, showsPlacesLate } from '../../electron/coordinates'
 import { MOVEMENT_QUIET_MS } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
@@ -295,12 +295,17 @@ export class WindowOperations {
     if (window.isDestroyed() || !showsPlacesLate())
       return
     const [size, rect] = [readConfirmedSize(window), readCurrentWindowRect(window)]
-    const resized = isNew(size, this.#shown.size)
-    const moved = isNew(rect, this.#shown.rect)
-    this.#shown = { size: resized ? size : this.#shown.size ?? size, rect: moved ? rect : this.#shown.rect ?? rect }
+    const { size: lastSize, rect: lastRect } = this.#shown
+    const resized = isNew(size, lastSize)
+    const moved = isNew(rect, lastRect)
+    this.#shown = { size: resized ? size : lastSize ?? size, rect: moved ? rect : lastRect ?? rect }
     if (!this.#unshown.length || this.#overflowEndsAtMs || (!resized && !moved))
       return
-    const index = this.#unshown.findIndex((asked) => {
+    const sizedFirst = setsSizeBeforePlacement(window)
+    const index = this.#unshown.findIndex((asked, at) => {
+      // Electron can have set the size alone, so only the whole rectangle tells that KWin did it.
+      if (asked.sent && sizedFirst)
+        return moved && rect && lastRect && hasValues(rect, asked.sent) && !this.#isSizedOnly(rect, lastRect, at)
       // A placement holds both, so without a position the size alone tells that KWin did it.
       if (asked.sent && size && !rect)
         return resized && hasValues(asked.sent, size)
@@ -315,6 +320,16 @@ export class WindowOperations {
     // A size that Electron took later can look the same, and then nothing tells which of them this is.
     else if (!size || !kept.some(asked => !asked.sent && matches(asked.target, { property: 'size', ...size })))
       this.#unshown = kept
+  }
+
+  /**
+   * Whether `rect` can show the size that Electron set for a placement before the one at `index`, at a place where the
+   * window was before that placement moved it.
+   */
+  #isSizedOnly(rect: Rectangle, lastRect: Rectangle, index: number): boolean {
+    const sent = this.#unshown.slice(0, index).flatMap(asked => asked.sent ?? [])
+    const sizedFor = sent.findIndex(({ width, height }) => hasValues(rect, { width, height }))
+    return sizedFor >= 0 && [lastRect, ...sent.slice(0, sizedFor)].some(({ x, y }) => hasValues(rect, { x, y }))
   }
 
   #addUnshown(asked: Asked): void {

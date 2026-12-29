@@ -653,6 +653,29 @@ describe('floating chat resized by a held handle', () => {
       expect(moveEnds()).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place } }])
     })
 
+    it.each([
+      { then: 'goes there', shown: { x: 550 }, outcome: 'timed-out' },
+      { then: 'never goes there', shown: {}, outcome: 'unverifiable' },
+    ])('is $outcome for a chat let go where it was, when KWin shows only the size that Electron set for a placement before it, and then $then', async ({ shown, outcome }) => {
+      const { kwin, id } = await openChatInKwin()
+      const { signals } = getCurrentHostCapabilities()
+
+      // The left edge changes the place and the size. Electron sets the size, and KWin moves the chat only later.
+      mocks.handlers.get(electronChatFloatingResizeBy)!({ deltaX: -50, deltaY: 0, direction: 'w' })
+      await vi.advanceTimersByTimeAsync(0)
+      Object.assign(getCurrentHostCapabilities(), { signals: capabilitiesForHost('linux-wayland').signals })
+      kwin.change(id, { width: 490 })
+      Object.assign(getCurrentHostCapabilities(), { signals })
+      kwin.change(id, {})
+      await dragThrough(place.x)
+      expect(kwin.placeWindow.mock.calls).toEqual([[id, { ...place, x: 550, width: 490 }]])
+      expect(moveEnds()).toMatchObject([{ action: 'resize', outcome: 'superseded' }])
+      kwin.change(id, shown)
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(moveEnds().slice(1)).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place, width: 490, ...shown } }])
+    })
+
     it('holds one resize for the steps of a held edge, once no other one comes', async () => {
       const { resize } = await openChat({ x: start.x, y: start.y })
       history.start()
