@@ -4,14 +4,16 @@ import type { Point, Rectangle } from 'electron'
 
 import type { ChatFloatingPlacement, ChatFloatingState, ChatMagnetState } from '../../../shared/eventa'
 import type { ChatContact } from '../../../shared/utils/electron/chat-magnet'
+import type { WindowOperation } from '../shared/window-operation'
 import type { ChatAnchor } from './anchor'
 import type { ChatWindowSnapshot } from './attention-target'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { isRendererUnavailable } from '@proj-airi/electron-vueuse/main'
 import { animate } from 'animejs'
+import { millisecondsInSecond } from 'date-fns/constants'
 import { BrowserWindow } from 'electron'
-import { clamp, debounce } from 'es-toolkit'
+import { clamp, debounce, isEqual } from 'es-toolkit'
 import { isMacOS } from 'std-env'
 
 import icon from '../../../../resources/icon.png?asset'
@@ -40,6 +42,7 @@ import { requestPin } from '../shared/pin'
 import { placeWindow, requestPlacement } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
+import { askHost, beginWindowOperation, stepWindowOperation } from '../shared/window-operation'
 import { defaultAttachedOffset, followingOffset, keepChatOnDisplay, wholePixels } from './floating-placement'
 
 type EventaContext = ReturnType<typeof createContext>['context']
@@ -104,6 +107,9 @@ interface FloatingChatWindow {
 
 /** A place this far from the last one is at another edge of the main window, in pixels. */
 const jumpDistance = 24
+
+/** How long an attached chat takes to the place that its anchor leaves it, in milliseconds. */
+const followGlide = 280
 
 /** A work area without edges, for a place that no edge of the screen limits. */
 const everywhere: Rectangle = { x: -1e6, y: -1e6, width: 2e6, height: 2e6 }
@@ -175,6 +181,8 @@ export function setupFloatingChatWindow(params: {
   /** Where a `free` chat is meant to be, or an attached one while its anchor cannot be read. */
   let freePosition: Point = { x: 0, y: 0 }
   let move: ChatMove | undefined
+  /** Where the chat has to arrive for window history, and the operation that ends there. */
+  let destination: { bounds: Rectangle, operation: WindowOperation } | undefined
   const glide = { x: 0, y: 0 }
   let glideAnimation: ReturnType<typeof animate> | undefined
   /** `true` while a chat attaches because the main window came near. The magnet shows then, without a drag. */
@@ -210,8 +218,42 @@ export function setupFloatingChatWindow(params: {
     // these up, so a drag made the chat wide. Moves set `size` instead.
     // Source: https://github.com/electron/electron/issues/13043
     // Removal: Electron keeps the size of a moved non-resizable window.
+    const bounds = { x, y, ...size }
+    // The steps on the way to the destination are no operations of their own.
+    const operation = destination && isEqual(destination.bounds, bounds) ? destination.operation : undefined
     if (always || current.x !== x || current.y !== y || current.width !== size.width || current.height !== size.height)
-      placeWindow(target, { x, y, ...size })
+      placeWindow(target, bounds, operation)
+    else
+      operation?.applied()
+  }
+
+  /** Where the chat is meant to be. A place on an arc has fractions, and a window takes whole pixels. */
+  function meantBounds(): Rectangle {
+    const { x, y } = place()
+    return { x: wholePixels(x), y: wholePixels(y), ...size }
+  }
+
+  /**
+   * Tells window history that the chat goes to its place now. Call it before the first step. A chat that is there has
+   * nowhere to go, unless a `released` one was brought there by hand. `glideMs` is the way there.
+   */
+  function headForPlace(target: BrowserWindow, glideMs: number, released = false) {
+    const current = readWindowRect(target)
+    if (covered || !current)
+      return
+    const bounds = meantBounds()
+    const { x, y, width, height } = current
+    if (!released && isEqual({ x, y, width, height }, bounds))
+      return
+    destination = {
+      bounds,
+      operation: beginWindowOperation(target, {
+        action: 'floating-chat-move',
+        target: { property: 'bounds', ...bounds },
+        gesture: released,
+        deadlineMs: glideMs + millisecondsInSecond,
+      }),
+    }
   }
 
   /** The anchor's rectangle, or `undefined` while there is no main window, no anchor, or no origin to trust. */
@@ -327,6 +369,11 @@ export function setupFloatingChatWindow(params: {
     if (target.isDestroyed() || covered)
       return
     const { x, y, ...pull } = place()
+    // The anchor or the size changed on the way, so the chat goes elsewhere.
+    if (destination && !isEqual(destination.bounds, { x: wholePixels(x), y: wholePixels(y), ...size })) {
+      destination.operation.end('superseded')
+      destination = undefined
+    }
     const bounds = { x: wholePixels(x + glide.x), y: wholePixels(y + glide.y), ...size }
     placeAt(target, bounds.x, bounds.y, always)
     emitMagnet(bounds, pull)
@@ -433,6 +480,7 @@ export function setupFloatingChatWindow(params: {
     attaching = true
     emitMagnet(bounds, { tension: 0, pressure: 0 })
     changePlacement(target, 'attached')
+    headForPlace(target, 180)
     glideFrom(target, bounds, 180)
     attaching = true
     persistBounds()
@@ -445,8 +493,11 @@ export function setupFloatingChatWindow(params: {
     offset = undefined
   }
 
-  /** Takes an attached chat to the offset that `next` gives. A chat that changes its place moves there visibly. */
-  function followMain(target: BrowserWindow, next: (mainBounds: Rectangle) => Point | undefined) {
+  /**
+   * Takes an attached chat to the offset that `next` gives. A chat that changes its place moves there visibly. Only
+   * where the main window `rests` is that an operation of its own, because a window that moves reports many steps.
+   */
+  function followMain(target: BrowserWindow, next: (mainBounds: Rectangle) => Point | undefined, rests = false) {
     const mainBounds = attachableMain()
     if (!mainBounds || target.isDestroyed() || move)
       return
@@ -454,10 +505,12 @@ export function setupFloatingChatWindow(params: {
     const last = offset
     offset = next(mainBounds) ?? offset
     const changed = last !== undefined && offset !== undefined && (offset.x !== last.x || offset.y !== last.y)
+    if (rests)
+      headForPlace(target, followGlide)
     // The chat can cross the whole main window, so it starts slowly. It starts beside the main window: on macOS the bounds
     // of the chat itself are as old as the last report.
     if (changed && target.isVisible() && !folded)
-      glideFrom(target, { x: mainBounds.x + last.x + glide.x, y: mainBounds.y + last.y + glide.y }, 280, 'inOutQuad')
+      glideFrom(target, { x: mainBounds.x + last.x + glide.x, y: mainBounds.y + last.y + glide.y }, followGlide, 'inOutQuad')
     else if (changed || !glideAnimation)
       settle(target)
   }
@@ -511,7 +564,7 @@ export function setupFloatingChatWindow(params: {
     if (!main || main.isDestroyed() || covered)
       return
 
-    const rest = debounce(() => followMain(target, restingOffset), 150)
+    const rest = debounce(() => followMain(target, restingOffset, true), 150)
     const follow = () => {
       followMovingMain(target)
       rest()
@@ -683,10 +736,12 @@ export function setupFloatingChatWindow(params: {
   function endMove(target: BrowserWindow) {
     if (!move)
       return
-    endWindowMovement(target)
     const before = boundsOf(target)
     move = undefined
     offset = undefined
+    // Before the drag ends, so that its movement names the operation.
+    headForPlace(target, chatReleaseGlide, true)
+    endWindowMovement(target)
     if (glideAnimation || params.getPlacement() === 'attached')
       glideFrom(target, before, chatReleaseGlide)
     settle(target)
@@ -719,7 +774,9 @@ export function setupFloatingChatWindow(params: {
     // Without an origin only the size changes.
     if (!bounds) {
       size = { width: resized.width, height: resized.height }
-      target.setSize(size.width, size.height)
+      const operation = stepWindowOperation(target, { action: 'resize', target: { property: 'size', ...size } })
+      askHost(operation, () => target.setSize(size.width, size.height))
+      operation.applied()
       persistBounds()
       return
     }
@@ -731,6 +788,8 @@ export function setupFloatingChatWindow(params: {
     if (params.getPlacement() === 'attached' && anchored)
       attachAt(anchored, placed)
     freePosition = { x: placed.x, y: placed.y }
+    const meant = meantBounds()
+    destination = { bounds: meant, operation: stepWindowOperation(target, { action: 'resize', target: { property: 'bounds', ...meant } }) }
     // The compositor can still report the place of an earlier step, so a held chat is placed also when it reads as there.
     settle(target, from !== undefined)
 
@@ -742,9 +801,7 @@ export function setupFloatingChatWindow(params: {
    * from the place that the chat is meant to have: the compositor reports late, and the edges across must stay in place.
    */
   function resizeToHeldEdge(target: BrowserWindow, direction: ResizeDirection, heldEdge: Point) {
-    const { x, y } = place()
-    // A place on an arc has fractions, and a window takes whole pixels.
-    const meant = { x: wholePixels(x), y: wholePixels(y), ...size }
+    const meant = meantBounds()
     const { workArea } = displayMatching(meant)
     const left = direction.includes('w') ? meant.x : meant.x + meant.width
     const top = direction.includes('n') ? meant.y : meant.y + meant.height
@@ -843,6 +900,7 @@ export function setupFloatingChatWindow(params: {
       persistMove.cancel()
       stopGlide()
       move = undefined
+      destination = undefined
       attaching = false
       detachFromMain?.()
       detachFromMain = undefined
@@ -886,6 +944,7 @@ export function setupFloatingChatWindow(params: {
     try {
       await params.setupChatInvokes(target, targetContext)
       linkPlacement(target)
+      headForPlace(target, 0)
       settle(target)
       await load(target, withHashRoute(baseUrl(getRendererRoot()), '/chat-floating', {
         query: {
@@ -978,6 +1037,9 @@ export function setupFloatingChatWindow(params: {
       offset = undefined
       // The placement leaves the main window while it covers the display, and comes back to it after.
       linkPlacement(window)
+      if (value)
+        destination?.operation.end('cancelled')
+      headForPlace(window, 0)
       settle(window)
       if (value)
         window.hide()
