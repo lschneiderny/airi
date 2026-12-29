@@ -9,6 +9,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { encodeWindowHistoryRecord, parseWindowHistoryRecord } from '../../../../shared/window-history/recording'
+import { load as loadPage } from '../../../libs/electron/location'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
@@ -268,6 +269,40 @@ it('records how each load of the page ended, and nothing about a frame inside it
     { type: 'window-crashed', reason: 'oom' },
     { type: 'window-crashed', reason: 'other' },
   ])
+})
+
+it.each([
+  { first: 'succeeded', error: undefined },
+  { first: 'failed', error: Object.assign(new Error('load failed'), { code: 'ERR_CONNECTION_REFUSED', errno: -102 }) },
+])('records a reload after the first load of a window $first', async ({ first, error }) => {
+  observations.start(observation => observed.push(observation))
+  const window = open('settings')
+  const { webContents } = window
+  observed.length = 0
+  const navigate = () => webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  Object.assign(window, {
+    loadURL: async () => {
+      navigate()
+      if (error) {
+        webContents.emit('did-fail-load', {}, error.errno, error.code, 'https://example.com/', true)
+        throw error
+      }
+      webContents.emit('did-finish-load')
+    },
+  })
+
+  // Every window of AIRI loads its page this way, while the history already observes it.
+  await Promise.allSettled([loadPage(window as never, 'https://example.com/')])
+  navigate()
+  webContents.emit('did-finish-load')
+
+  expect(decoded()).toMatchObject([
+    { change: 'load-started' },
+    { type: 'window-loaded', outcome: first },
+    { change: 'load-started' },
+    { type: 'window-loaded', outcome: 'succeeded' },
+  ])
+  expect(window.listenerCount('close')).toBe(0)
 })
 
 it('stops reporting a cancelled load as loading once loading stops, unless another load replaced it', () => {
