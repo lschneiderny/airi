@@ -7,8 +7,11 @@ import { errorMessageFrom } from '@moeru/std'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { themeColorFromValue, useThemeColor } from '@proj-airi/stage-layouts/composables/theme-color'
 import { artistrySyncConfig } from '@proj-airi/stage-shared'
+import { useLive2DNaturalSettings } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-settings'
+import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-settings'
 import { ToasterRoot } from '@proj-airi/stage-ui/components'
 import { updateModelAssetStatus, useInferencePreload } from '@proj-airi/stage-ui/composables'
+import { useHostNoticeSettings } from '@proj-airi/stage-ui/features/host-capabilities/notice-settings'
 import { useSituationSettings } from '@proj-airi/stage-ui/features/situation/settings'
 import { copyArrayBuffer } from '@proj-airi/stage-ui/libs/data-transfer'
 import { LeaderTenure, usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
@@ -31,6 +34,7 @@ import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consci
 import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
 import { useSpeechStore } from '@proj-airi/stage-ui/stores/modules/speech'
 import { useVisionStore } from '@proj-airi/stage-ui/stores/modules/vision'
+import { useOnboardingStore } from '@proj-airi/stage-ui/stores/onboarding'
 import { usePerfTracerBridgeStore } from '@proj-airi/stage-ui/stores/perf-tracer-bridge'
 import { listProvidersForPluginHost, shouldPublishPluginHostCapabilities } from '@proj-airi/stage-ui/stores/plugin-host-capabilities'
 import { useCharacterBehaviorSettings, useSettings, useSettingsAudioDevice } from '@proj-airi/stage-ui/stores/settings'
@@ -147,6 +151,14 @@ const pluginToolsStore = useTamagotchiPluginToolsStore()
 useSituationSettings()
 // The settings window routes the undo of a chat import to the leader.
 useChatMigrationStore()
+// "Delete all data" in the settings window routes these resets to the leader, and a routed action fails when the leader
+// has not created its store. Otherwise only a stage page or a loaded model creates them.
+if (windowContext.leadership === 'leader-only') {
+  useHostNoticeSettings()
+  useLive2DNaturalSettings()
+  useMMDNaturalSettings()
+  useOnboardingStore()
+}
 const syncedPinia = usePiniaSynced()
 const isSpotlightWindow = initialRoutePath === '/spotlight'
 // The floating chat resizes from its own edges, which keep the edges beside the character in place.
