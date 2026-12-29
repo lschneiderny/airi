@@ -1,0 +1,320 @@
+import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
+import type { InferOutput } from 'valibot'
+
+import type { StageHostMode } from '../eventa'
+
+import { UTCDate } from '@date-fns/utc'
+import { addDays, isValid, parseISO } from 'date-fns'
+import { isEqual } from 'es-toolkit'
+import { array, boolean, check, finite, integer, literal, maxLength, maxValue, minValue, nullable, number, picklist, pipe, regex, safeParse, strictObject, string, union, variant } from 'valibot'
+
+/**
+ * Window history, recording format 1. `docs/ai/context/window-history-format.md` documents it for people who read a copy.
+ *
+ * Every list and shape here is frozen. The desktop app keeps files that an older release wrote, and an older release can
+ * read files that a newer one wrote, so any change to a vocabulary, a shape or a meaning needs a new format number.
+ * The lists are written out, not derived from the types they mirror, so that a new host or mode cannot change version 1.
+ *
+ * The schemas are closed. They are the reason a recording can be shared without a review: no field holds free text, and
+ * neither function here repeats a rejected value in its error.
+ */
+
+export const WINDOW_HISTORY_FORMAT = 'airi-window-history'
+export const WINDOW_HISTORY_VERSION = 1
+
+/** The folder below the profile that holds the segments. */
+export const WINDOW_HISTORY_DIRECTORY = 'window-history'
+
+/** A longer line is malformed. The recorder queues at most 1 MiB, so it never writes one. */
+export const MAX_RECORD_BYTES = 1024 * 1024
+
+/** The value of a fact that the host cannot vouch for. It never stands for "no". */
+const unavailable = literal('unavailable')
+
+export const WINDOW_ROLES = [
+  'about',
+  'beat-sync',
+  'caption',
+  'capture-preview',
+  'chat',
+  'controls-menu',
+  'dashboard',
+  'desktop-overlay',
+  'devtools',
+  'editor',
+  'floating-chat',
+  'inlay',
+  'main',
+  'notice',
+  'onboarding',
+  'settings',
+  'spotlight',
+  'stage',
+  'widget',
+  'workspace',
+  /** A window whose constructor registered no role. */
+  'unknown',
+] as const
+export type WindowRole = typeof WINDOW_ROLES[number]
+
+const DISPLAY_BACKENDS = ['macos', 'linux-wayland', 'linux-xwayland', 'linux-x11', 'windows'] as const satisfies readonly HostId[]
+const STAGE_MODES = ['window', 'desktop'] as const satisfies readonly StageHostMode[]
+const DESTINATIONS = ['stage', 'chat', 'workspace', 'settings', 'developers', 'editor', 'onboarding', 'other'] as const
+const DIALOGS = ['bug-report', 'unsaved-changes', 'delete-confirmation'] as const
+const EXTERNAL_STAGE_STATES = ['stopped', 'starting', 'running', 'stopping', 'failed'] as const
+
+const OUTCOMES = ['succeeded', 'failed', 'timed-out', 'superseded', 'cancelled', 'unverifiable'] as const
+
+/** Counters and session-local numbers. Zero never identifies anything. */
+const positiveInteger = pipe(number(), integer(), minValue(1), maxValue(Number.MAX_SAFE_INTEGER))
+const milliseconds = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
+
+const timestamp = pipe(
+  string(),
+  regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+  check(value => isValid(parseISO(value))),
+)
+
+/** Random for each app session, so it identifies neither the machine nor the time. */
+export const sessionIdSchema = pipe(string(), regex(/^[0-9a-f]{16}$/))
+
+/** Device-independent pixels. A scaled display can have fractional positions. */
+const coordinate = pipe(number(), finite(), minValue(-1_000_000), maxValue(1_000_000))
+const length = pipe(number(), finite(), minValue(0), maxValue(1_000_000))
+
+const size = strictObject({ width: length, height: length })
+const position = strictObject({ x: coordinate, y: coordinate })
+const rectangle = strictObject({ x: coordinate, y: coordinate, width: length, height: length })
+const geometry = strictObject({ size: union([size, unavailable]), position: union([position, unavailable]) })
+
+const observedBoolean = union([boolean(), unavailable])
+
+const windowReference = strictObject({ id: positiveInteger, role: picklist(WINDOW_ROLES) })
+
+const windowState = strictObject({
+  id: positiveInteger,
+  role: picklist(WINDOW_ROLES),
+  visible: observedBoolean,
+  focused: observedBoolean,
+  minimized: observedBoolean,
+  maximized: observedBoolean,
+  fullscreen: observedBoolean,
+  alwaysOnTop: observedBoolean,
+  responsive: observedBoolean,
+  load: picklist(['loading', 'loaded', 'failed', 'crashed', 'unavailable']),
+  size: union([size, unavailable]),
+  position: union([position, unavailable]),
+  destination: picklist([...DESTINATIONS, 'unavailable']),
+  dialogs: union([pipe(array(picklist(DIALOGS)), maxLength(DIALOGS.length)), unavailable]),
+})
+
+const display = strictObject({
+  id: positiveInteger,
+  bounds: rectangle,
+  workArea: union([rectangle, unavailable]),
+  scale: union([pipe(number(), finite(), minValue(0.1), maxValue(100)), unavailable]),
+})
+
+const displays = union([pipe(array(display), maxLength(64)), unavailable])
+
+/** Where every window is. A baseline and a marker carry it, so that each segment explains itself. */
+const snapshot = {
+  windows: pipe(array(windowState), maxLength(1024)),
+  displays,
+  externalStage: picklist([...EXTERNAL_STAGE_STATES, 'unavailable']),
+}
+
+/** What an operation asks for, and what a trusted read found afterwards. */
+const operationValue = variant('property', [
+  strictObject({ property: literal('position'), x: coordinate, y: coordinate }),
+  strictObject({ property: literal('size'), width: length, height: length }),
+  strictObject({ property: literal('bounds'), x: coordinate, y: coordinate, width: length, height: length }),
+  strictObject({ property: literal('display'), display: positiveInteger }),
+  strictObject({ property: literal('fullscreen'), enabled: boolean() }),
+  strictObject({ property: literal('always-on-top'), enabled: boolean() }),
+])
+const operationAction = picklist(['place', 'display-hand-off', 'floating-chat-move', 'resize', 'fullscreen', 'pin', 'tray-layout'])
+
+/** `seq` counts the records of a session, `at` is the UTC time, and `elapsedMs` is the monotonic age of the session. */
+const envelope = { seq: positiveInteger, at: timestamp, elapsedMs: milliseconds }
+const instant = strictObject({ at: timestamp, elapsedMs: milliseconds })
+
+const header = strictObject({
+  format: literal(WINDOW_HISTORY_FORMAT),
+  version: literal(WINDOW_HISTORY_VERSION),
+  type: literal('header'),
+  ...envelope,
+  session: sessionIdSchema,
+  segment: pipe(positiveInteger, maxValue(999_999)),
+  startedBy: picklist(['app-start', 'recording-enabled', 'size-limit', 'new-day', 'clock-changed', 'build-changed', 'history-cleared', 'storage-recovered', 'marker']),
+  build: strictObject({
+    /** The channel names and digits only, because a hand-made prerelease name can hold a branch. */
+    version: union([pipe(string(), regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|nightly|dev)(?:\.[0-9a-f]{1,40}){0,3})?$/)), unavailable]),
+    releaseId: union([positiveInteger, unavailable]),
+    commit: union([pipe(string(), regex(/^[0-9a-f]{40}$/)), unavailable]),
+    electron: union([pipe(string(), regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|nightly)\.\d{1,8})?$/)), unavailable]),
+  }),
+  os: picklist(['linux', 'macos', 'windows']),
+  displayBackend: picklist([...DISPLAY_BACKENDS, 'unavailable']),
+  stageMode: picklist(STAGE_MODES),
+})
+
+const outcome = picklist(OUTCOMES)
+
+const bodyRecords = variant('type', [
+  strictObject({ type: literal('baseline'), ...envelope, ...snapshot }),
+  strictObject({ type: literal('marker'), ...envelope, source: picklist(['tray', 'developers']), ...snapshot }),
+
+  strictObject({ type: literal('window-created'), ...envelope, window: windowState }),
+  strictObject({
+    type: literal('window-changed'),
+    ...envelope,
+    window: windowReference,
+    change: picklist([
+      'closed',
+      'shown',
+      'hidden',
+      'focused',
+      'blurred',
+      'minimized',
+      'restored',
+      'maximized',
+      'unmaximized',
+      'fullscreen-entered',
+      'fullscreen-left',
+      'always-on-top-enabled',
+      'always-on-top-disabled',
+      'unresponsive',
+      'responsive',
+      'load-started',
+    ]),
+  }),
+  strictObject({ type: literal('window-loaded'), ...envelope, window: windowReference, outcome: picklist(['succeeded', 'failed', 'cancelled']) }),
+  strictObject({
+    type: literal('window-crashed'),
+    ...envelope,
+    window: windowReference,
+    reason: picklist(['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction', 'other']),
+  }),
+
+  pipe(
+    strictObject({
+      type: literal('geometry-changed'),
+      ...envelope,
+      window: windowReference,
+      cause: picklist(['drag', 'resize', 'animation', 'unattributed']),
+      from: geometry,
+      to: geometry,
+      endedBy: picklist(['signal', 'quiet']),
+      outcome,
+      durationMs: milliseconds,
+      operation: nullable(positiveInteger),
+    }),
+    check(record => record.outcome !== 'succeeded' || record.to.size !== 'unavailable' || record.to.position !== 'unavailable'),
+  ),
+  strictObject({ type: literal('displays-changed'), ...envelope, displays }),
+  strictObject({ type: literal('external-stage-changed'), ...envelope, state: picklist(EXTERNAL_STAGE_STATES) }),
+
+  strictObject({ type: literal('operation-requested'), ...envelope, operation: positiveInteger, action: operationAction, window: windowReference, target: operationValue }),
+  pipe(
+    strictObject({
+      type: literal('operation-finished'),
+      ...envelope,
+      operation: positiveInteger,
+      action: operationAction,
+      window: windowReference,
+      outcome,
+      durationMs: milliseconds,
+      observed: union([operationValue, unavailable]),
+    }),
+    check(record => record.outcome !== 'succeeded' || record.observed !== 'unavailable'),
+  ),
+
+  strictObject({ type: literal('navigation'), ...envelope, window: windowReference, destination: picklist(DESTINATIONS), outcome }),
+  strictObject({ type: literal('dialog'), ...envelope, window: windowReference, dialog: picklist(DIALOGS), change: picklist(['opened', 'closed']) }),
+  strictObject({
+    type: literal('action'),
+    ...envelope,
+    /** `null` when the tray, not a window, asked for it. */
+    window: nullable(windowReference),
+    action: picklist(['open-settings', 'show-floating-chat', 'apply-window-layout']),
+    outcome,
+    durationMs: milliseconds,
+    operation: nullable(positiveInteger),
+  }),
+
+  strictObject({ type: literal('gap'), ...envelope, reason: picklist(['queue-full', 'write-failed', 'storage-limit']), dropped: positiveInteger, from: instant, to: instant }),
+  strictObject({ type: literal('recording-stopped'), ...envelope, reason: picklist(['disabled', 'app-quit']) }),
+])
+
+export type WindowHistoryHeader = InferOutput<typeof header>
+export type WindowHistoryBodyRecord = InferOutput<typeof bodyRecords>
+export type WindowHistoryRecord = WindowHistoryHeader | WindowHistoryBodyRecord
+
+/** Any version of the format starts its first line this way, so a reader can name a version that it does not know. */
+const versionedLine = strictObject({ format: literal(WINDOW_HISTORY_FORMAT), version: positiveInteger })
+
+/** The version that a header line declares, or `null` when the line is no header of this format. */
+export function windowHistoryVersionOf(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('format' in value) || !('version' in value))
+    return null
+  const parsed = safeParse(versionedLine, { format: value.format, version: value.version })
+  return parsed.success ? parsed.output.version : null
+}
+
+/** Returns the record that `value` holds, or `null` when anything in it is outside format 1. */
+export function parseWindowHistoryRecord(value: unknown): WindowHistoryRecord | null {
+  const isHeader = typeof value === 'object' && value !== null && 'type' in value && value.type === 'header'
+  const parsed = safeParse(isHeader ? header : bodyRecords, value)
+  // Valibot looks a key up with `in`, so it takes `constructor` or `__proto__` for a known key and drops it. A closed
+  // format rejects the record instead.
+  return parsed.success && isEqual(parsed.output, value) ? parsed.output : null
+}
+
+/** The line of a record, with its newline. Throws a fixed message when the record is outside format 1. */
+export function encodeWindowHistoryRecord(record: WindowHistoryRecord): string {
+  const parsed = parseWindowHistoryRecord(record)
+  if (!parsed)
+    throw new Error('The record does not match window history format 1.')
+  return `${JSON.stringify(parsed)}\n`
+}
+
+/**
+ * - `active`: the recorder still appends to it, or the app ended before it could recover the file.
+ * - `completed`: closed after a whole line. It never changes again, so a tool can archive it.
+ * - `interrupted`: recovered after a crash or a failed write. Its last line can be incomplete.
+ */
+export type SegmentState = 'active' | 'completed' | 'interrupted'
+
+export interface SegmentFile {
+  session: string
+  /** Counts from 1 in each session, also over cleared and expired segments. */
+  segment: number
+  state: SegmentState
+}
+
+const SEGMENT_SUFFIXES: Record<SegmentState, string> = {
+  active: '.active.jsonl',
+  completed: '.jsonl',
+  interrupted: '.interrupted.jsonl',
+}
+
+export function segmentFileName({ session, segment, state }: SegmentFile): string {
+  return `${session}-${String(segment).padStart(6, '0')}${SEGMENT_SUFFIXES[state]}`
+}
+
+/** `null` for every name that the recorder does not write. */
+export function parseSegmentFileName(name: string): SegmentFile | null {
+  const match = /^([0-9a-f]{16})-(\d{6})(?:\.(active|interrupted))?\.jsonl$/.exec(name)
+  if (!match || Number(match[2]) === 0)
+    return null
+  return { session: match[1]!, segment: Number(match[2]), state: (match[3] as SegmentState | undefined) ?? 'completed' }
+}
+
+/** Local history expires as whole segments, when the oldest record reaches this age. */
+export const WINDOW_HISTORY_RETENTION_DAYS = 14
+
+/** Whether local retention ends a segment that starts at `startedAt`. The header holds the oldest time of its segment. */
+export function isSegmentExpired(startedAt: string, nowMs: number): boolean {
+  return addDays(new UTCDate(startedAt), WINDOW_HISTORY_RETENTION_DAYS).getTime() <= nowMs
+}
