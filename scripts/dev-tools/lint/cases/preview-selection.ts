@@ -63,6 +63,11 @@ export const previewSelection = {
       page('hearingStore.$state = { activeTranscriptionProvider: providerId } as typeof hearingStore.$state'),
       page('if (speechStore.activeSpeechVoice)\n  delete speechStore.activeSpeechVoice.description'),
       page('delete speechStore.activeSpeechVoice?.languages[0]'),
+      // Object rest copies the store. The selected voice object and the actions stay the store's own.
+      page('const { activeSpeechProvider, ...rest } = speechStore\nrest.activeSpeechVoice!.name = \'Alloy\''),
+      page('const { activeSpeechProvider, ...rest } = speechStore\nrest.selectSource(providerId)'),
+      page('const { activeSpeechProvider, ...rest } = speechStore\nrest.$patch({ activeSpeechModel: \'tts-1\' })'),
+      page('const { id, ...voice } = speechStore.activeSpeechVoice!\nvoice.languages[0].title = \'English\''),
     ],
     accepted: [
       // Preview inputs and results of the page.
@@ -76,6 +81,8 @@ export const previewSelection = {
       page('let voice\nvoice = speechStore.activeSpeechVoice\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
       page('let { activeSpeechVoice: voice } = speechStore\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
       page('const voice = { ...speechStore.activeSpeechVoice }\ndelete voice.description'),
+      page('const { activeSpeechProvider, ...rest } = speechStore\nrest.activeSpeechModel = \'tts-1\'\nrest.activeSpeechVoice = undefined\nObject.assign(rest, { activeSpeechVoiceId: \'alloy\' })'),
+      page('const { id, ...voice } = speechStore.activeSpeechVoice!\nvoice.name = \'Alloy\''),
       page('function selectSource(id: string) {\n  source.value = id\n}\nselectSource(providerId)'),
       page('function preview(speechStore: { activeSpeechProvider: string }) {\n  speechStore.activeSpeechProvider = providerId\n}'),
       page('const preview = { activeSpeechModel: \'\' }\npreview.activeSpeechModel = speechStore.activeSpeechModel'),

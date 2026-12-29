@@ -54,6 +54,8 @@ type Meaning
     /** A selected value in the store, or a part of the selected voice object. */
     | { type: 'state', name: string }
     | { type: 'command', name: string }
+    /** What object rest makes. Its own properties are local, and an object or a method in one is still the original's. */
+    | { type: 'copy', of: Meaning }
 
 /** Drops the TypeScript and optional-chaining nodes around an expression. ESTree has no types for the TypeScript ones. */
 function unwrap(node: Node): Node {
@@ -135,6 +137,8 @@ export const previewSelection: Rule.RuleModule = {
     }
 
     function memberOf(object: Meaning | undefined, key: string | undefined): Meaning | undefined {
+      if (object?.type === 'copy')
+        return memberOf(object.of, key)
       if (object?.type === 'state')
         return object
       if (!object || key === undefined)
@@ -181,7 +185,9 @@ export const previewSelection: Rule.RuleModule = {
       if (id.type === 'ObjectPattern' && init) {
         const property = id.properties.find(property => targetsOf(property.type === 'Property' ? property.value : property)[0] === definition.name)
         const object = meaningOf(init)
-        return property?.type === 'Property' ? held(memberOf(object, keyOf(property))) : property && held(object)
+        const meaning = property && held(property.type === 'Property' ? memberOf(object, keyOf(property)) : object)
+        const isRest = sourceCode.getAncestors(definition.name).at(-1)?.type === 'RestElement'
+        return meaning && isRest ? { type: 'copy', of: meaning } : meaning
       }
       if (id.type !== 'Identifier')
         return undefined
@@ -229,7 +235,8 @@ export const previewSelection: Rule.RuleModule = {
 
     function patchedStore(call: Extract<Node, { type: 'CallExpression' }>): Meaning | undefined {
       const callee = unwrap(call.callee)
-      const object = callee.type === 'MemberExpression' && keyOf(callee) === '$patch' ? meaningOf(callee.object) : undefined
+      // The `$patch` of a copy changes the store, which `$state` stands for.
+      const object = callee.type === 'MemberExpression' && keyOf(callee) === '$patch' ? memberOf(meaningOf(callee.object), '$state') : undefined
       return object?.type === 'store' ? object : undefined
     }
 
@@ -244,7 +251,8 @@ export const previewSelection: Rule.RuleModule = {
       for (const target of targetsOf(pattern)) {
         const written = meaningOf(target)
         // Any other assignment to a bare name changes a variable of the file.
-        if (written?.type === 'state' && (target.type === 'MemberExpression' || isUnwrappedRef(target)))
+        const isShared = target.type === 'MemberExpression' ? meaningOf(target.object)?.type !== 'copy' : isUnwrappedRef(target)
+        if (written?.type === 'state' && isShared)
           context.report({ node: target, messageId: 'write', data: { name: written.name } })
       }
     }
