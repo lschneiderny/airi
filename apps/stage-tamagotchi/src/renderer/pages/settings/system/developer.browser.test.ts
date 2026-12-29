@@ -6,6 +6,7 @@ import { MotionPlugin } from '@vueuse/motion'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
+import { page } from 'vitest/browser'
 import { defineComponent, nextTick, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -21,6 +22,9 @@ const invokeMocks = vi.hoisted(() => ({
   windowHistoryGet: vi.fn(),
   windowHistoryMark: vi.fn(),
   windowHistoryMarkers: vi.fn(),
+  windowReportPreview: vi.fn(),
+  windowReportSave: vi.fn(),
+  windowReportDiscard: vi.fn(async () => undefined),
   other: vi.fn(async () => undefined),
   listeners: [] as Array<{ event: unknown, handler: (event: { body: unknown }) => void }>,
 }))
@@ -46,6 +50,12 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
       return invokeMocks.windowHistoryMark
     if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:markers-receive')
       return invokeMocks.windowHistoryMarkers
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-preview-receive')
+      return invokeMocks.windowReportPreview
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-save-receive')
+      return invokeMocks.windowReportSave
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-discard-receive')
+      return invokeMocks.windowReportDiscard
     return invokeMocks.other
   },
 }))
@@ -85,6 +95,9 @@ beforeEach(() => {
   invokeMocks.windowHistoryGet.mockReset().mockRejectedValue(new Error('not ready'))
   invokeMocks.windowHistoryMark.mockReset()
   invokeMocks.windowHistoryMarkers.mockReset()
+  invokeMocks.windowReportPreview.mockReset()
+  invokeMocks.windowReportSave.mockReset()
+  invokeMocks.windowReportDiscard.mockClear()
   invokeMocks.listeners.length = 0
 })
 
@@ -216,5 +229,74 @@ describe('developer settings page: mark window problem', () => {
     publish({ marker: { ...marker, state: 'failed' }, markersRevision: 1 })
     await expect.element(markers.getByRole('status')).toHaveTextContent(/could not save/)
     await expect.element(screen.getByRole('switch', { name: i18n.global.t('tamagotchi.settings.devtools.pages.window-history.title') })).not.toBeChecked()
+  })
+})
+
+describe('developer settings page: window report', () => {
+  const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }
+  const marker = { id: '0123456789abcdef-7', at: '2026-12-20T10:00:05.000Z', source: 'tray' } as const
+  /** As main writes it: a line for each event, and text that a page must not read as markup. */
+  const json = '{"format":"airi-window-report","version":1,"times":"relative",\n"events":[\n{"type":"navigation","offsetMs":-4000,"note":"<b>&amp;</b>"}\n]\n}\n'
+  const text = (key: string, count = 1) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.report.${key}`, count)
+
+  async function openReport(name: RegExp) {
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    invokeMocks.windowHistoryGet.mockResolvedValue(state)
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [marker], total: 1, incomplete: false })
+    const screen = await renderPage()
+    await screen.getByRole('button', { name }).click()
+    return page.getByTestId('window-report')
+  }
+
+  it('shows the exact report around a marker, and saves that one by its ID until it works', async () => {
+    invokeMocks.windowReportPreview.mockResolvedValue({ status: 'ready', id: 'first', json, events: 1, incomplete: false })
+    const report = await openReport(/^Report on the marker/)
+    const save = report.getByRole('button', { name: text('save') })
+    await expect.element(save).toBeDisabled()
+    await report.getByRole('button', { name: text('preview') }).click()
+
+    const content = report.getByRole('region', { name: text('content') })
+    await expect.element(content).toBeVisible()
+    expect(content.element().textContent).toBe(json)
+    expect(invokeMocks.windowReportPreview.mock.calls).toEqual([[{ marker: marker.id, minutes: 5, utc: false }]])
+
+    for (const result of ['cancelled', 'failed', 'saved'] as const) {
+      invokeMocks.windowReportSave.mockResolvedValueOnce(result)
+      await save.click()
+      await expect.element(report).toHaveTextContent(text(`result.${result}`))
+      expect(content.element().textContent).toBe(json)
+    }
+    expect(invokeMocks.windowReportSave.mock.calls).toEqual([[{ id: 'first' }], [{ id: 'first' }], [{ id: 'first' }]])
+  })
+
+  it('drops a report that no longer fits the choice, and never shows a late answer', async () => {
+    const late = Promise.withResolvers<unknown>()
+    invokeMocks.windowReportPreview.mockReturnValueOnce(late.promise)
+    // The row is the label of its button.
+    const report = await openReport(new RegExp(`^${text('title')}`))
+    const preview = report.getByRole('button', { name: text('preview') })
+    await preview.click()
+    await report.getByRole('switch').click()
+    expect(invokeMocks.windowReportDiscard).toHaveBeenCalledOnce()
+    late.resolve({ status: 'ready', id: 'late', json: 'late report', events: 1, incomplete: false })
+
+    invokeMocks.windowReportPreview.mockResolvedValue({ status: 'ready', id: 'utc', json, events: 1, incomplete: true })
+    await preview.click()
+    await expect.element(report).toHaveTextContent(text('incomplete'))
+    await expect.element(report).not.toHaveTextContent('late report')
+    const [[first], [second]] = invokeMocks.windowReportPreview.mock.calls
+    expect(first).toMatchObject({ utc: false })
+    expect(second).toEqual({ ...first, utc: true })
+    expect(first.untilMs - first.sinceMs).toBeGreaterThanOrEqual(3_600_000)
+
+    // Main dropped it, for example because the history was cleared.
+    invokeMocks.windowReportSave.mockResolvedValue('gone')
+    await report.getByRole('button', { name: text('save') }).click()
+    await expect.element(report).toHaveTextContent(text('refused.gone'))
+    await expect.element(report.getByRole('region', { name: text('content') })).not.toBeInTheDocument()
+
+    await report.getByRole('textbox', { name: text('from') }).fill('2999-01-01T00:00')
+    await expect.element(report).toHaveTextContent(text('invalid-range'))
+    await expect.element(preview).toBeDisabled()
   })
 })
