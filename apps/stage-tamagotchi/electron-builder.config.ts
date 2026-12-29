@@ -9,7 +9,7 @@ import { env } from 'node:process'
 
 import { isMacOS } from 'std-env'
 
-import { checkLauncher } from './scripts/check-launcher'
+import { buildDiagnosticsWrapper } from './scripts/build-diagnostics-wrapper'
 import { releaseRepository } from './src/shared/release-repository'
 
 function hasXcode26OrAbove() {
@@ -76,10 +76,16 @@ function checkGodotStageOutput(platformName: string, projectDir: string) {
   console.warn(`[electron-builder/config] Warning: ${message} Continuing without it; set AIRI_REQUIRE_GODOT_STAGE=true to fail instead.`)
 }
 
+/** The shell command that starts the diagnostic command. Windows has none, because it is not a checked platform. */
+const diagnosticsShellCommand = { from: 'build/airi-diagnostics', to: 'airi-diagnostics' }
+/** Installs the command of the package in the `PATH`. The default install script links only the app itself. */
+const diagnosticsPathEntry = `${resolve(import.meta.dirname, 'build/linux/airi-diagnostics')}=/usr/bin/airi-diagnostics`
+
 export default {
   beforePack: async (context) => {
     // Every packaging command runs this hook, so no installer can hold a launcher that trusts upstream's updates.
-    await checkLauncher(context.packager.projectDir)
+    // The diagnostic command gets its wrapper from the settings of the launcher that passed the check.
+    await buildDiagnosticsWrapper(context.packager.projectDir)
     checkGodotStageOutput(context.electronPlatformName, context.packager.projectDir)
   },
   // `build.appId` in `package.json` sets the app ID, and it overrides this file. The ergosphere-it CLI reads its product
@@ -170,6 +176,7 @@ export default {
     runAfterFinish: true,
   },
   mac: {
+    extraResources: [diagnosticsShellCommand],
     entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.plist',
     // NOTICE: Same channel rule as Windows. Keep `${arch}` here so generated metadata resolves
@@ -261,6 +268,7 @@ export default {
     artifactName: '${productName}-${version}-darwin-${arch}.${ext}',
   },
   linux: {
+    extraResources: [diagnosticsShellCommand],
     target: [
       'deb',
       'rpm',
@@ -283,13 +291,16 @@ export default {
     // would install as one 1024 px icon, a size hicolor 0.18 has no directory for.
     icon: 'icon.icns',
   },
+  deb: {
+    fpm: [diagnosticsPathEntry],
+  },
   rpm: {
     // NOTICE:
     // Two Electron rpm packages conflict on the same `/usr/lib/.build-id` links, so one of them fails to install.
     // rpmbuild creates these links for each ELF file. Electron ships the same Chromium binaries in each app.
     // https://github.com/jordansissel/fpm/issues/1503, https://github.com/jgraph/drawio-desktop/issues/259
     // Remove it when fpm stops the creation of build-id links by default.
-    fpm: ['--rpm-rpmbuild-define', '_build_id_links none'],
+    fpm: ['--rpm-rpmbuild-define', '_build_id_links none', diagnosticsPathEntry],
   },
   npmRebuild: false,
 

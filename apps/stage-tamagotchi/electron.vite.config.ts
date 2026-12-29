@@ -30,6 +30,7 @@ import { resolveModelEndpoint, Sherpaw } from '@proj-airi/vite-plugin-sherpaw'
 import { defineConfig } from 'electron-vite'
 import { isAgent } from 'std-env'
 
+import { diagnosticsImports } from './scripts/diagnostics-imports'
 import { errorReportSourceFromEnv } from './src/shared/error-report-source'
 
 const stageUIAssetsRoot = resolve(join(import.meta.dirname, '..', '..', 'packages', 'stage-ui', 'src', 'assets'))
@@ -113,11 +114,13 @@ export default defineConfig(({ command }) => ({
         entry: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
           terminal: resolve(import.meta.dirname, 'src/main/terminal.ts'),
+          diagnostics: resolve(import.meta.dirname, 'src/main/diagnostics.ts'),
         },
       },
     },
     plugins: [
       ErgosphereMain({ launcher: 'src/launcher/index.ts' }),
+      diagnosticsImports(),
 
       {
         // To replace `build.rolldownOptions`, as electron-vite still uses the deprecated
