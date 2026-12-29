@@ -331,6 +331,29 @@ describe('window history limits', () => {
     expect(await segmentsLeft()).toEqual([3])
   })
 
+  it('reads at most the length of one record to find the age of a segment', async () => {
+    let readBytes = 0
+    const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
+      const handle = await nodeFs.open(...args)
+      const read = handle.read.bind(handle)
+      Object.assign(handle, { read: async (buffer: Buffer, offset: number, length: number, position: number | null) => {
+        const result = await read(buffer, offset, length, position)
+        readBytes += result.bytesRead
+        return result
+      } })
+      return handle
+    }
+    // A damaged or restored file can have no newline at all.
+    const path = await writeSegment(history, 1, [], { session: OLD, tail: HEADER_LINE.slice(0, 30) })
+    await truncate(path, 50 * MIB)
+    await utimes(path, new Date(START), new Date('2026-12-06T10:00:00.000Z'))
+
+    await openStorage({ fs: { ...nodeFs, open } })
+
+    expect(await segmentsLeft()).toEqual([])
+    expect(readBytes).toBeLessThanOrEqual(MIB + 1)
+  })
+
   it('deletes expired segments before an append when the clock jumps ahead of the timer', async () => {
     await seed(1, '2026-12-07T10:00:00.000Z')
     const storage = await openStorage()
