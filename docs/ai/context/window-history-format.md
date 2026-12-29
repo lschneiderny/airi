@@ -47,7 +47,8 @@ The recorder keeps at most 14 days and 256 MiB of segments, counting the open on
 
 - A segment expires when its header is 14 days old, also while recording is off. The recorder checks this at app start, before each write, and when the next segment is due. Without a readable header of this format, the age of the file counts.
 - If the open segment expires, a new one starts with `new-day`. A record that is itself 14 days old is not stored.
-- If a write would pass 256 MiB, the segments with the oldest headers go first.
+- If a write would pass 256 MiB, the segments with the oldest headers go first. If the open one is the oldest, because the clock moved back, it ends with `size-limit` and goes first too.
+- A record never pushes out a segment with a later header. While such segments fill the folder, new records are lost with the reason `storage-limit` until the clock has passed the oldest of them.
 - If a segment that has to go cannot be deleted, nothing is written. The lost records are reported with the reason `storage-limit`.
 - A segment that someone puts back into the folder counts from the next write, also while AIRI records. It can be deleted at once.
 - Files with other names, and copies outside the folder, are never counted or deleted.
@@ -181,7 +182,7 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 | --- | --- | --- |
 | The queue is full | Drops new records until the queue is empty | One `queue-full` for the whole overflow, after the records that were waiting |
 | A write fails | Loses that record, keeps the ones behind it, and tries again after 5 seconds or when the user asks | One for the record, in its place and with its time, at the start of a new segment |
-| A record waits until it is 14 days old, for example because the clock jumped forward | Loses it and what waits from before the next record that can be stored | One for each reason, with the time of that next record or of a new observation. `from` and `to` keep the time of the loss. |
+| A record is 14 days old when its turn comes, or only later segments could make room for it | Loses it and what waits from before the next record that can be stored | One for each reason, with the time of that next record or of a new observation. `from` and `to` keep the time of the loss. |
 | Recording stops while the disk refuses writes | Tries once more, then counts everything that waits | At the start of the next recording in the same app session, one for each reason |
 
 - `dropped` is exact, also when writing the `gap` fails. Each reason has its own count and range, so the ranges of two gaps can overlap.

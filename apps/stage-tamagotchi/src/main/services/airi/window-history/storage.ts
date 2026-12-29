@@ -12,7 +12,7 @@ import { UTCDate } from '@date-fns/utc'
 import { Mutex } from 'async-mutex'
 import { isSameDay } from 'date-fns'
 import { millisecondsInHour } from 'date-fns/constants'
-import { isEqual, sortBy } from 'es-toolkit'
+import { isEqual, sortBy, sumBy } from 'es-toolkit'
 
 import { encodeWindowHistoryRecord, isSegmentExpired, segmentExpiryMs, segmentFileName, WINDOW_HISTORY_FORMAT, WINDOW_HISTORY_VERSION } from '../../../../shared/window-history/recording'
 import { isSameFile, listStoredSegments, securePrivateDirectory, unlessMissing } from './directory'
@@ -212,10 +212,11 @@ export class WindowHistoryStorage {
 
     const bytes = Buffer.byteLength(text)
     const reason = rotationReason(active, observation, bytes, this.#now())
+      // After the clock moved back, the open segment can be the oldest one. Then it has to go before the others.
+      ?? (await this.#makeRoom(bytes, segment => isOlder(segment, active)) ? null : 'size-limit')
     if (reason)
       return this.#begin(reason, observation, [event])
 
-    await this.#makeRoom(bytes)
     try {
       await orFail('write-failed', () => active.handle.appendFile(text))
     }
@@ -244,7 +245,11 @@ export class WindowHistoryStorage {
     await this.#prepare(true)
     await this.#complete()
     const bytes = Buffer.byteLength(text)
-    await this.#makeRoom(bytes)
+    if (!await this.#makeRoom(bytes, ({ startedAt }) => startedAt <= observation.at)) {
+      // Only newer evidence is left. The limit has to hold for that too.
+      await this.#makeRoom(0)
+      throw new WindowHistoryStorageFailure('storage-limit', true)
+    }
 
     const handle = await orFail('write-failed', async () => {
       await this.#checkFolder()
@@ -357,37 +362,42 @@ export class WindowHistoryStorage {
     }
   }
 
-  /** Deletes expired segments, then the oldest ones until `bytes` more fit. */
-  async #makeRoom(bytes: number): Promise<void> {
-    await orFail('storage-limit', async () => {
+  /**
+   * Deletes expired segments, then the oldest ones until `bytes` more fit. Returns `false`, and deletes only the expired
+   * ones, when that takes more than the segments that `mayGo` allows.
+   */
+  #makeRoom(bytes: number, mayGo: (segment: StoredSegment) => boolean = () => true): Promise<boolean> {
+    return orFail('storage-limit', async () => {
       const nowMs = this.#now()
       for (const segment of this.#stored.filter(({ startedAt }) => isSegmentExpired(startedAt, nowMs)))
         await this.#delete(segment)
 
-      let total = this.#stored.reduce((sum, segment) => sum + segment.bytes, (this.#active?.bytes ?? 0) + bytes)
-      if (total <= HISTORY_MAX_BYTES)
-        return
-      for (const segment of sortBy(this.#stored, ['startedAt', ({ file }) => file.segment])) {
-        await this.#delete(segment)
-        total -= segment.bytes
-        if (total <= HISTORY_MAX_BYTES)
-          return
+      let excessBytes = sumBy(this.#stored, segment => segment.bytes) + (this.#active?.bytes ?? 0) + bytes - HISTORY_MAX_BYTES
+      const oldest: StoredSegment[] = []
+      for (const segment of sortBy(this.#stored.filter(mayGo), ['startedAt', ({ file }) => file.segment])) {
+        if (excessBytes <= 0)
+          break
+        oldest.push(segment)
+        excessBytes -= segment.bytes
       }
-      throw new WindowHistoryStorageFailure('storage-limit')
+      if (excessBytes > 0)
+        return false
+      for (const segment of oldest)
+        await this.#delete(segment)
+      return true
     })
   }
 
   async #retain(): Promise<void> {
     let retained = false
     try {
-      if (this.#active && isSegmentExpired(this.#active.startedAt, this.#now())) {
-        // The new segment completes the open one, which then goes with the other expired ones.
+      await this.#prepare()
+      const active = this.#active
+      // The new segment completes the open one, which then goes with the others that are expired or too much.
+      if (active && isSegmentExpired(active.startedAt, this.#now()))
         await this.#begin('new-day', this.options.observe(), [])
-      }
-      else {
-        await this.#prepare()
-        await this.#makeRoom(0)
-      }
+      else if (!await this.#makeRoom(0, segment => !active || isOlder(segment, active)))
+        await this.#begin('size-limit', this.options.observe(), [])
       retained = true
     }
     finally {
@@ -443,6 +453,11 @@ export class WindowHistoryStorage {
 
 function storedSegmentOf({ file, startedAt, bytes, changedNs, dev, ino }: ActiveSegment): StoredSegment {
   return { file, startedAt, bytes, changedNs, dev, ino }
+}
+
+/** The order in which segments go. The numbers decide between segments of one session that start together. */
+function isOlder(a: StoredSegment, b: StoredSegment): boolean {
+  return a.startedAt < b.startedAt || (a.startedAt === b.startedAt && a.file.segment <= b.file.segment)
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
