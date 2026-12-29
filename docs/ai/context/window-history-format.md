@@ -128,7 +128,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
 - For a window that was open before the recording started, `responsive` and `load` can be `unavailable` until the next event. Electron reports both only as they change.
-- On native Wayland, `minimized` is `unavailable`, and so is `alwaysOnTop` until the host can vouch for it. The matching changes are left out.
+- On native Wayland, `minimized` and `alwaysOnTop` are `unavailable`, and the matching changes are left out. Electron knows there only what AIRI asked for.
 - `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts.
 
 ## Lost records

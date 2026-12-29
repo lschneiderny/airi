@@ -58,10 +58,13 @@ const EXTERNAL_STAGE_STATES: Record<ElectronGodotStageState, ExternalStageState>
 /** Which window facts this host vouches for. The others read `unavailable`, and their events are left out. */
 function observableFacts(): { alwaysOnTop: boolean, minimized: boolean } {
   const { host, signals } = getCurrentHostCapabilities()
+  const nativeWayland = host === 'linux-wayland'
   return {
-    alwaysOnTop: signals.alwaysOnTop.kind === 'live',
+    // On native Wayland the live signal means that KWin keeps a window above. Electron's flag and event there only
+    // repeat what AIRI asked for.
+    alwaysOnTop: !nativeWayland && signals.alwaysOnTop.kind === 'live',
     // The Wayland window protocol lets an app ask to be minimized, but never tells it whether it is.
-    minimized: host !== 'linux-wayland',
+    minimized: !nativeWayland,
   }
 }
 
