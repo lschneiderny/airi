@@ -1462,6 +1462,60 @@ devtools:
       recording:
         title: Record IO traces automatically
         description: Save trace records as JSON Lines in the app data folder so coding agents can analyze them. Files older than seven days are removed.
+    window-history:
+      section: Window history
+      title: Record window history
+      description: Saves changes to AIRI's windows, such as opening, closing, focus, and crashes. It saves nothing that a window shows, nothing you type or click, and nothing about other apps. The times can show when you used AIRI.
+      storage: Kept on this device in AIRI's data folder for 14 days, up to 256 MiB in total. The oldest history is removed first. Turning recording off keeps what is saved. AIRI cannot remove copies that you or other tools saved elsewhere.
+      lost: 1 window change is missing from the history of this session. | {count} window changes are missing from the history of this session.
+      state:
+        'off': 'Off'
+        starting: Starting
+        recording: Recording
+        recording-with-gaps: Recording, with gaps
+        stopping: Stopping
+        clearing: Clearing
+        unknown: Unknown
+      clear:
+        title: Clear window history
+        description-recording: Deletes all saved window history. Recording continues from a new start.
+        description-off: Deletes all saved window history. Recording stays off.
+        button: Clear
+        confirm: Delete history
+        cancel: Cancel
+      action:
+        try-again: Try again
+        try-now: Try now
+        stop: Stop recording
+        save-off: Save as off
+      notice:
+        start-failed:
+          title: Recording did not start
+          write-failed: AIRI could not write to its history folder.
+          storage-limit: AIRI could not remove old history, so it saves nothing new.
+          not-saved: AIRI could not save this setting, so it turned recording off again.
+        still-on:
+          title: Recording is off, but the saved setting may still be on
+          description: Recording can start again the next time AIRI starts.
+        clear-failed:
+          title: The history was not deleted
+          description: Some of it may still be on this device.
+        limit:
+          title: Old history could not be removed
+          recording: AIRI saves nothing new while the history is older than 14 days or larger than 256 MiB. It keeps trying.
+          'off': Some of it may be older than 14 days. AIRI tries again within an hour.
+        write-failed:
+          title: 1 window change was not saved | {count} window changes were not saved
+          title-waiting: Nothing is saved yet
+          description: AIRI could not write to its history folder from {from} to {to}. It tries again every 5 seconds. The history marks the gap once writing works again.
+          description-waiting: AIRI could not write to its history folder. It tries again every 5 seconds.
+        overload:
+          description: AIRI could not keep up from {from} to {to}. The history marks the gap.
+        end-lost:
+          description: Recording stopped before AIRI could save the changes from {from} to {to}.
+        unreachable:
+          title: AIRI could not read the recording state
+          description: Recording may be on.
     performance-recording:
       title: Record performance
       description: Saves CPU, memory and frame timing every 5 seconds for pnpm perf. On by default in development builds.

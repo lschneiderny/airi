@@ -103,9 +103,22 @@ The desktop app writes local performance records that `pnpm perf` reads. The **R
 
 Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../packages/qa-tools/README.md#perf-reports). The design is in the [usage performance recording ADR](../../docs/ai/adr/2026-11-14-usage-performance-recording.md).
 
+## Window history
+
+**Record window history** in Settings > System > Developers saves changes to AIRI's own windows: opening, closing, focus, visibility, loading, and crashes. It is off in every build until the user turns it on, and it then stays on across restarts and updates. No environment variable or development default overrides it. The IO trace, performance, and analytics switches are separate.
+
+- A segment holds no window titles, URLs, input, or facts about other apps. Its times can still show when AIRI was in use. The [window history format](../../docs/ai/context/window-history-format.md) lists every field.
+- The files are in `window-history` under the Electron user data directory. AIRI keeps at most 14 days and 256 MiB, and removes the oldest segments first. It cannot remove copies that were made elsewhere.
+- Turning recording off takes effect at once and keeps the saved history. When that choice cannot be saved, the section warns that recording can start again with the next app start.
+- **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so.
+- **Delete all data** in Settings > Data turns recording off and deletes the history, also when another part of that deletion fails.
+- The section shows failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.
+
+Main owns the state (`src/main/services/airi/window-history/index.ts`), and every window that shows the section shows the same state.
+
 ## Window history command
 
-`airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. It needs no source checkout and no Node.js installation. AIRI does not record window history yet. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
+`airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. It needs no source checkout and no Node.js installation. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
 
 | Platform | Command |
 | --- | --- |
