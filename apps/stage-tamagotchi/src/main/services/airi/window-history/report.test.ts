@@ -16,7 +16,7 @@ import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistor
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
-import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 
 const showSaveDialog = vi.hoisted(() => vi.fn())
@@ -41,13 +41,6 @@ let history: string
 let settings: FakeBrowserWindow
 let running: ReturnType<typeof startApp>
 
-/** The IPC event of a request from the page of `window`. */
-function from(window: FakeBrowserWindow): ElectronMainEmitOptions {
-  const mainFrame = {}
-  const sender = Object.assign(window.webContents, { mainFrame })
-  return { raw: { ipcMainEvent: { sender, senderFrame: mainFrame }, event: null } } as unknown as ElectronMainEmitOptions
-}
-
 function startApp() {
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
   const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
@@ -63,9 +56,9 @@ function startApp() {
     markers: defineInvoke(context, windowHistoryMarkers),
     clear: defineInvoke(context, windowHistoryClear),
     erase: defineInvoke(context, windowHistoryErase),
-    save: (id: string, window = settings) => save({ id }, from(window)),
-    discard: (window = settings) => discard(undefined, from(window)),
-    preview: (request: WindowReportRequest, window = settings) => preview(request, from(window)),
+    save: (id: string, window = settings) => save({ id }, messageFrom(window)),
+    discard: (window = settings) => discard(undefined, messageFrom(window)),
+    preview: (request: WindowReportRequest, window = settings) => preview(request, messageFrom(window)),
   }
 }
 
@@ -323,9 +316,7 @@ describe('window report', () => {
 
   it('refuses pages that do not show the report, and requests with anything else in them', async () => {
     const preview = defineInvoke(running.context, windowReportPreview)
-    const frame = from(settings)
-    frame.raw.ipcMainEvent = { ...frame.raw.ipcMainEvent, senderFrame: {} } as typeof frame.raw.ipcMainEvent
-    await expect(preview(LATEST, frame)).rejects.toThrow()
+    await expect(preview(LATEST, messageFrom(settings, {}))).rejects.toThrow()
     const widget = new FakeBrowserWindow()
     await expect(running.preview(LATEST, widget)).rejects.toThrow()
     registerWindowRole(widget, 'widget')
@@ -334,7 +325,7 @@ describe('window report', () => {
     const { id } = ready(await running.preview(LATEST))
     const save = defineInvoke(running.context, windowReportSave)
     const forged = { id, path: join(profile, 'forged.json'), json: 'canary' }
-    await expect(save(forged, from(settings))).rejects.toThrow()
+    await expect(save(forged, messageFrom(settings))).rejects.toThrow()
     for (const request of [{ ...LATEST, directory: '/home/user' }, { ...LATEST, sinceMs: Number.NaN }, { marker: `../${MARKER}`, minutes: 5, utc: false }, { marker: MARKER, minutes: 0, utc: false }])
       await expect(running.preview(request)).rejects.toThrow()
     expect(showSaveDialog).not.toHaveBeenCalled()
