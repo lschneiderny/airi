@@ -5,12 +5,13 @@ import type { WindowReportFileCopy, WindowReportFileKind, WindowReportFileReview
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, rm, stat } from 'node:fs/promises'
+import { link, open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { dialog } from 'electron'
 
 import { inspectReportFile, MAX_FILE_BYTES } from './report-file-content'
+import { publishWhole } from './report-write'
 
 /** The names of the copies. They say nothing about the original file. */
 const COPY_NAMES: Record<WindowReportFileKind, { base: string, extension: string }> = {
@@ -144,6 +145,8 @@ async function copyFile(folder: string, { kind, path, sha256 }: ReportFile, isHe
   if (!isHeld())
     return { status: 'gone' }
   const source = await readSource(path)
+  if (!isHeld())
+    return { status: 'gone' }
   if (source.status === 'unreadable')
     return { status: 'unreadable' }
   if (source.status !== 'read' || hashOf(source.bytes) !== sha256)
@@ -159,39 +162,25 @@ async function copyFile(folder: string, { kind, path, sha256 }: ReportFile, isHe
 }
 
 /**
- * Writes `bytes` under the first free name and returns that name, or `null` when the file was dropped first. It never
- * replaces a file or follows a link, and it removes what a failed write leaves.
+ * Writes `bytes` under the first free name and returns that name, or `null` when the file was dropped first. A link takes
+ * a name only when it is free, so this never replaces a file. A drive without hard links, such as one with FAT or exFAT,
+ * takes no copy: Node has no other way that is as safe.
  */
 async function writeNewFile(folder: string, { base, extension }: { base: string, extension: string }, bytes: Buffer, isHeld: () => boolean): Promise<string | null> {
-  for (let number = 1; isHeld(); number += 1) {
-    const name = `${base}${number === 1 ? '' : `-${number}`}${extension}`
-    const path = join(folder, name)
-    const handle = await open(path, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'EEXIST')
-        return null
-      throw error
-    })
-    if (!handle)
-      continue
-    // From here on the file is ours to remove.
-    let written = false
-    try {
+  return publishWhole(folder, bytes, async (written) => {
+    for (let number = 1; isHeld(); number += 1) {
+      const name = `${base}${number === 1 ? '' : `-${number}`}${extension}`
       try {
-        await handle.writeFile(bytes)
-        await handle.sync()
+        await link(written, join(folder, name))
+        return name
       }
-      finally {
-        await handle.close()
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+          throw error
       }
-      written = isHeld()
     }
-    finally {
-      if (!written)
-        await rm(path, { force: true })
-    }
-    return written ? name : null
-  }
-  return null
+    return null
+  })
 }
 
 /** Which file a path leads to, or `null` when there is none. */

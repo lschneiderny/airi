@@ -6,8 +6,8 @@ import type { WindowHistoryRecorder } from './recorder'
 import type { ReportSnapshot } from './report'
 
 import { randomUUID } from 'node:crypto'
-import { rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { rename } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import { millisecondsInSecond } from 'date-fns/constants'
 import { BrowserWindow, dialog } from 'electron'
@@ -19,6 +19,7 @@ import { requireMainFrameSender } from '../../../libs/electron/window-context'
 import { windowIdentityOf } from '../../../windows/shared/identity'
 import { buildWindowReport } from './report'
 import { WindowReportFiles } from './report-files'
+import { publishWhole } from './report-write'
 import { markerEvent } from './storage'
 
 /** The last millisecond whose ISO form has a year of four digits, as every time of the format. */
@@ -141,11 +142,17 @@ export class WindowReports {
       const report = this.#held(id, owner)
       if (!report)
         return { status: 'gone', files: [] }
-      // The user confirmed in the dialog that a file there can go, but a source would take the only original with it.
-      if (await report.files.isSource(filePath))
-        return { status: 'source', files: [] }
-      await replaceFile(filePath, report.json)
-      return { status: 'saved', files: await report.files.copyTo(dirname(filePath), files) }
+      const folder = dirname(filePath)
+      const status = await publishWhole<WindowReportSaved['status']>(folder, report.json, async (written) => {
+        // The user confirmed in the dialog that a file there can go, but a source would take the only original with it.
+        if (await report.files.isSource(filePath))
+          return 'source'
+        if (!this.#held(id, owner))
+          return 'gone'
+        await rename(written, filePath)
+        return 'saved'
+      })
+      return { status, files: status === 'saved' ? await report.files.copyTo(folder, files) : [] }
     }
     catch {
       // The error can name a path.
@@ -197,18 +204,5 @@ export class WindowReports {
       webContents.off('render-process-gone', discard)
       offClosed()
     }
-  }
-}
-
-/** Writes the whole file or leaves what was there, so that a failed save never looks like a report. */
-async function replaceFile(path: string, content: string): Promise<void> {
-  const temporary = join(dirname(path), `.airi-window-report-${randomUUID()}.tmp`)
-  try {
-    await writeFile(temporary, content, { flag: 'wx', mode: 0o600, flush: true })
-    await rename(temporary, path)
-  }
-  catch (error) {
-    await rm(temporary, { force: true }).catch(() => {})
-    throw error
   }
 }
