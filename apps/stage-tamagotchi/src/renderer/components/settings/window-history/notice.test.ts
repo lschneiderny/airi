@@ -54,6 +54,19 @@ describe('window history notice', () => {
       .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description'], actions: ['clear'] })
   })
 
+  it('says that the end may be missing after a stop that failed, also without a lost change', () => {
+    const failed: WindowHistoryState = { ...off, failure: { during: 'stop', reason: 'write-failed', retrying: false } }
+    expect(read(failed)).toEqual({ tone: 'warning', text: ['stop-failed.title', 'stop-failed.description'], actions: [] })
+    expect(read({ ...failed, choice: 'still-on' }))
+      .toEqual({ tone: 'warning', text: ['stop-failed.title', 'stop-failed.description', 'still-on.description'], actions: ['save-off'] })
+
+    const lossy: WindowHistoryState = { ...failed, unreported: [loss('write-failed', 2, 1, 3)], lost: 2 }
+    expect(read(lossy)).toEqual({ tone: 'warning', text: ['write-failed.title', 'end-lost.description'], actions: [] })
+    expect(read({ ...lossy, choice: 'still-on' }))
+      .toEqual({ tone: 'warning', text: ['write-failed.title', 'end-lost.description', 'still-on.description'], actions: ['save-off'] })
+    expect(windowHistoryNotice({ ...lossy, choice: 'still-on' }, false)?.loss).toMatchObject({ dropped: 2, from: at(1), to: at(3) })
+  })
+
   it('says why recording did not start', () => {
     const reasonOf = (state: WindowHistoryState) => read(state)?.text[1]
     expect(reasonOf({ ...off, choice: 'start-not-saved' })).toBe('start-failed.not-saved')
