@@ -184,6 +184,20 @@ describe('window history choice', () => {
     expect(await savedChoice()).toEqual({ enabled: false })
   })
 
+  // ROOT CAUSE:
+  // The config wrote its default over an invalid file in the background, outside the order of the saves. That write
+  // could land on a choice that the user had saved meanwhile.
+  it('replaces an invalid choice only with what the user chooses', async () => {
+    await writeFile(join(profile, 'window-history-options.json'), '{"enabled":"yes"}')
+    await restartApp()
+    expect(await running.get()).toMatchObject({ state: 'off', choice: 'saved' })
+    await running.setEnabled({ enabled: true })
+
+    expect((await readdir(profile)).toSorted()).toEqual(['window-history', 'window-history-options.json'])
+    await restartApp()
+    expect(await running.get()).toMatchObject({ enabled: true, choice: 'saved' })
+  })
+
   it('says that a choice it cannot read may still be on', async () => {
     await mkdir(join(profile, 'window-history-options.json'))
     await restartApp()
