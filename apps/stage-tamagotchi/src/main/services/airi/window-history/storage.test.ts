@@ -259,11 +259,15 @@ describe('window history storage', () => {
 
     const invalid: WindowHistoryEvent = Object.assign({}, BLURRED, { title: 'canary-title' })
     await expect(storage.append(invalid, observation('2026-12-21T10:00:00.000Z'))).rejects.toThrow('format 1')
+    for (const opening of [HEADER_LINE, BASELINE_LINE])
+      await expect(storage.append(eventOf(opening), observation())).rejects.toThrow('open a segment')
     await storage.append(BLURRED, observation())
+    // A marker has every field of a snapshot, and a type of its own.
+    await storage.append(BLURRED, observation('2026-12-21T10:00:00.000Z', { snapshot: JSON.parse(MARKER_SEGMENT_LINES[1]!) }))
 
     const result = await readBack()
     expect(result).toMatchObject({ code: 0, notices: [], errors: [] })
-    expect(result.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed'])
+    expect(result.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed', 'header', 'baseline', 'window-changed'])
   })
 })
 
