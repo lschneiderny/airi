@@ -27,6 +27,9 @@ interface ReportFile {
   approved: boolean
 }
 
+/** The files of one save. `file` is `null` when main holds no approval for that ID. */
+interface SelectedFile { id: string, file: ReportFile | null }
+
 type SourceRead = { status: 'read', bytes: Buffer } | { status: 'too-large' | 'unreadable' | 'changed' | 'unsupported' }
 
 /**
@@ -110,12 +113,23 @@ export class WindowReportFiles {
     return false
   }
 
-  /** Writes a new file into `folder` for each approved one. A saved or changed file is dropped. Never rejects. */
-  async copyTo(folder: string): Promise<WindowReportFileCopy[]> {
+  /**
+   * The files for one save, from the IDs that the page shows as approved. Take them when the user asks for the save: a
+   * later decision can only take a file away, and an approval that the page does not show is never one of them.
+   */
+  select(ids: string[]): SelectedFile[] {
+    return [...new Set(ids)].map((id) => {
+      const file = this.#files.get(id)
+      return { id, file: file?.approved ? file : null }
+    })
+  }
+
+  /** Writes a new file into `folder` for each selected one. A saved or changed file is dropped. Never rejects. */
+  async copyTo(folder: string, selected: SelectedFile[]): Promise<WindowReportFileCopy[]> {
     const copies: WindowReportFileCopy[] = []
-    for (const [id, file] of [...this.#files].filter(([, { approved }]) => approved)) {
+    for (const { id, file } of selected) {
       const isHeld = (): boolean => !this.signal.aborted && this.#files.has(id)
-      const result = await copyFile(folder, file, isHeld)
+      const result: CopyResult = file ? await copyFile(folder, file, isHeld) : { status: 'gone' }
       if (result.status === 'saved' || result.status === 'changed')
         this.#files.delete(id)
       copies.push({ id, ...result })

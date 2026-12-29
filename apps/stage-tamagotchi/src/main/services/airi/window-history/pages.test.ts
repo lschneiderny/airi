@@ -329,7 +329,7 @@ describe('markers in window history', () => {
 
     const file = join(profile, 'report.json')
     showSaveDialog.mockResolvedValue({ canceled: false, filePath: file })
-    expect(await defineInvoke(airi.context, windowReportSave)({ id: preview.id }, messageFrom(settings))).toEqual({ status: 'saved', files: [] })
+    expect(await defineInvoke(airi.context, windowReportSave)({ id: preview.id, files: [] }, messageFrom(settings))).toEqual({ status: 'saved', files: [] })
     const saved = await readFile(file, 'utf8')
     expect(saved).toBe(preview.json)
     expect(saved).not.toContain(CANARY)

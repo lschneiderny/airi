@@ -134,7 +134,7 @@ export type WindowReportFileCopy = { id: string } & (
   | { status: 'changed' }
   /** Still approved, so the next save tries again. */
   | { status: 'unreadable' | 'failed' }
-  /** The report or the file was dropped while the save ran. */
+  /** Main holds no approval for the file from before the save, or the report or the file was dropped while the save ran. */
   | { status: 'gone' }
 )
 
@@ -144,7 +144,7 @@ export interface WindowReportSaved {
    * - `source`: the user chose the place of a file that they added to this report. Main changed nothing there.
    */
   status: 'saved' | 'cancelled' | 'failed' | 'gone' | 'source'
-  /** One for each approved file. Empty unless the report itself was saved. */
+  /** One for each file that the request named. Empty unless the report itself was saved. */
   files: WindowReportFileCopy[]
 }
 
@@ -172,14 +172,17 @@ export const windowHistoryPageReport = defineEventa<PageReport>('eventa:event:el
 /** Builds a report from what is saved now, and holds it for the window that asks until it asks for another one. */
 export const windowReportPreview = defineInvokeEventa<WindowReportPreview, WindowReportRequest>('eventa:invoke:electron:window-history:report-preview')
 /**
- * Asks the user for a file and writes the previewed report there, then a copy of each approved private file beside it.
+ * Asks the user for a file and writes the previewed report there, then a copy of each private file in `files` beside it.
  * The report stays for another try.
+ *
+ * `files` has the IDs of the approved files that the page shows. Main copies no other file, also when it holds an
+ * approval that the page did not hear of, and it copies none without an approval from before this request.
  */
-export const windowReportSave = defineInvokeEventa<WindowReportSaved, { id: string }>('eventa:invoke:electron:window-history:report-save')
+export const windowReportSave = defineInvokeEventa<WindowReportSaved, { id: string, files: string[] }>('eventa:invoke:electron:window-history:report-save')
 /** Asks the user for one private file to review for the report with this ID. An earlier file without a decision is dropped. */
 export const windowReportChooseFile = defineInvokeEventa<WindowReportFileReview, { id: string }>('eventa:invoke:electron:window-history:report-choose-file')
 /**
- * Approves the reviewed bytes for the next save, or drops the file, also after an approval. The answer is `false` when
+ * Approves the reviewed bytes for the next save that names the file, or drops the file, also after an approval. The answer is `false` when
  * main no longer holds a file to approve.
  */
 export const windowReportDecideFile = defineInvokeEventa<boolean, { id: string, approved: boolean }>('eventa:invoke:electron:window-history:report-decide-file')
