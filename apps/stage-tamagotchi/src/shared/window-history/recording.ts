@@ -1,5 +1,5 @@
 import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
-import type { InferOutput } from 'valibot'
+import type { GenericSchema, InferOutput } from 'valibot'
 
 import type { StageHostMode } from '../eventa'
 
@@ -183,8 +183,8 @@ function isConfirmedVersion(version: string, commit: string): boolean {
   return isValid(date) && format(date, 'yyyy.M') === month && suffix === (/^.{8,}?[a-f]/.exec(commit)?.[0] ?? commit)
 }
 
-/** The code that runs. The collector checks each value here, because an unusual build can have one that no field accepts. */
-export const windowHistoryBuildSchema = pipe(
+/** The code that runs. An unusual build can have a value that no field accepts, see {@link windowHistoryBuildOf}. */
+const windowHistoryBuildSchema = pipe(
   strictObject({
     version: union([pipe(string(), regex(NUMBERED_VERSION)), pipe(string(), regex(NIGHTLY_VERSION)), unavailable]),
     releaseId: union([positiveInteger, unavailable]),
@@ -193,6 +193,25 @@ export const windowHistoryBuildSchema = pipe(
   }),
   check(({ version, commit }) => isConfirmedVersion(version, commit)),
 )
+
+export type WindowHistoryBuild = InferOutput<typeof windowHistoryBuildSchema>
+
+/** Replaces each value that could hold a branch name or other free text with `unavailable`. */
+export function windowHistoryBuildOf(build: { version: string, releaseId: number, commit: string | null, electron: string }): WindowHistoryBuild {
+  const { version, releaseId, commit, electron } = windowHistoryBuildSchema.entries
+  const known = <Output>(schema: GenericSchema<unknown, Output>, value: unknown): Output | 'unavailable' => {
+    const parsed = safeParse(schema, value)
+    return parsed.success ? parsed.output : 'unavailable'
+  }
+  const checked = {
+    version: known(version, build.version),
+    releaseId: known(releaseId, build.releaseId),
+    commit: known(commit, build.commit),
+    electron: known(electron, build.electron),
+  }
+  // Each value is valid now, so only a nightly version that the commit does not confirm can fail here.
+  return safeParse(windowHistoryBuildSchema, checked).success ? checked : { ...checked, version: 'unavailable' }
+}
 
 const header = strictObject({
   format: literal(WINDOW_HISTORY_FORMAT),
