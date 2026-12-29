@@ -1,4 +1,5 @@
 import type { ChatDraftHandover, ChatWindowMode } from '../../../shared/eventa'
+import type { Asked } from '../shared/ui-action'
 
 import { Mutex, withTimeout } from 'es-toolkit/promise'
 
@@ -18,8 +19,8 @@ interface ChatModeWindow {
   ownsWindow: boolean
   /** Whether the chat of this mode is open now, shown or hidden. */
   isOpen: () => boolean
-  /** Shows the chat in this mode, creating the window when needed. */
-  open: () => Promise<void>
+  /** Shows the chat in this mode, creating the window when needed. `asked` says who asked to see it, if anyone did. */
+  open: (asked?: Asked) => Promise<void>
   /**
    * Tells the page of the open window that a switch carries a draft to it. A page that has not mounted yet misses
    * it, and takes the draft when it mounts.
@@ -134,9 +135,9 @@ export function createChatModeSwitch(params: {
      * the mode. No draft moves. A window that shows the chat beside other
      * content stays as it is.
      */
-    show: () => run(async () => {
+    show: (asked?: Asked) => run(async () => {
       const mode = params.getMode()
-      await params.windows[mode].open()
+      await params.windows[mode].open(asked)
       closeOtherWindows(mode)
     }),
     /**

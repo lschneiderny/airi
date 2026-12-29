@@ -11,6 +11,7 @@ import { electronDisplays, FakeKwin } from '../../services/airi/window-history/f
 import { RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
 import { attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
+import { registerWindowRole } from '../shared/identity'
 import { onWindowMovement } from '../shared/window-movement'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf } from './attention-target'
@@ -20,7 +21,7 @@ const mocks = vi.hoisted(() => {
   const handlers = new Map<unknown, (payload?: unknown) => unknown>()
   /** Glides that have started and not finished. A test ends them with `finishGlides`. */
   const glides = new Set<() => void>()
-  return { handlers, glides, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
+  return { load: async (): Promise<void> => {}, handlers, glides, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
 })
 
 vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost({
@@ -55,7 +56,7 @@ vi.mock('../../libs/electron/location', () => ({
   getPreloadPath: () => '/main/preload/index.mjs',
   getRendererRoot: () => '/main/renderer',
   withHashRoute: (_base: string, route: string) => route,
-  load: async () => {},
+  load: () => mocks.load(),
 }))
 vi.mock('../shared/window', async importOriginal => ({
   resizeBoundsByDelta: (await importOriginal<typeof import('../shared/window')>()).resizeBoundsByDelta,
@@ -775,5 +776,74 @@ describe('character anchor', () => {
 
     expect(listener).not.toHaveBeenCalled()
     expect(listenerCount()).toBe(0)
+  })
+})
+
+describe('showing the floating chat in window history', () => {
+  let history: RecordedHistory
+  let main: FakeBrowserWindow
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
+    main = new FakeBrowserWindow()
+    registerWindowRole(main, 'main')
+    history = new RecordedHistory()
+    history.start()
+  })
+
+  afterEach(() => {
+    history.observations.stop()
+    for (const floating of opened.splice(0))
+      floating.close()
+    vi.useRealTimers()
+  })
+
+  /** The chat page of the window arrives, as the page itself reports it. */
+  function arrive(floating: ReturnType<typeof setupFloatingChatWindow>) {
+    history.observations.receivePageReport(floating.getOpenWindow()!, { sequence: 1, type: 'navigation', destination: 'chat', outcome: 'succeeded' })
+  }
+
+  const actions = () => history.records().flatMap(record => record.type === 'action' ? [[record.window?.role, record.action, record.outcome, record.durationMs]] : [])
+
+  // Catches a fold that counts as showing the chat, and a chat that counts as shown before its page is there.
+  it('succeeds once an unfolded chat is visible with its page, and records no fold', async () => {
+    const { floating } = setup(() => undefined)
+    await floating.toggle({ by: main })
+    vi.advanceTimersByTime(200)
+    expect(actions()).toEqual([])
+    arrive(floating)
+    await floating.toggle({ by: main })
+    await floating.toggle({ by: main })
+    await floating.open()
+    expect(actions()).toEqual([
+      ['main', 'show-floating-chat', 'succeeded', 200],
+      ['main', 'show-floating-chat', 'succeeded', 0],
+    ])
+  })
+
+  // Catches a chat that main hides, folds or closes and that history calls shown.
+  it('tells a covered, a folded, a closed and a broken chat apart', async () => {
+    const { floating } = setup(() => undefined)
+    await floating.open()
+    arrive(floating)
+    floating.setCovered(true)
+    await floating.open({ by: main })
+    vi.advanceTimersByTime(1000)
+    await floating.open({ by: main })
+    await floating.toggle({ by: main })
+    await floating.open({ by: main })
+    floating.close()
+    await floating.open({ by: main })
+    vi.advanceTimersByTime(1000)
+    expect(actions().map(([, , outcome]) => outcome)).toEqual(['timed-out', 'superseded', 'cancelled', 'timed-out'])
+
+    floating.close()
+    mocks.load = async () => {
+      throw new Error('canary')
+    }
+    onTestFinished(() => void (mocks.load = async () => {}))
+    await expect(floating.open({ by: main })).rejects.toThrow('canary')
+    expect(actions().at(-1)?.[2]).toBe('failed')
   })
 })

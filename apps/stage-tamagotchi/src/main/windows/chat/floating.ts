@@ -4,6 +4,7 @@ import type { Point, Rectangle } from 'electron'
 
 import type { ChatFloatingPlacement, ChatFloatingState, ChatMagnetState } from '../../../shared/eventa'
 import type { ChatContact } from '../../../shared/utils/electron/chat-magnet'
+import type { Asked, ReadDestination, UiAction } from '../shared/ui-action'
 import type { WindowOperation } from '../shared/window-operation'
 import type { ChatAnchor } from './anchor'
 import type { ChatWindowSnapshot } from './attention-target'
@@ -33,6 +34,7 @@ import { clampBoundsWithinRect } from '../../../shared/utils/electron/display'
 import { focusWindow } from '../../libs/electron/focus'
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { WindowClosedDuringCreationError } from '../../libs/electron/window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { acceptCurrentPlace, displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
@@ -40,6 +42,7 @@ import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
 import { requestPin } from '../shared/pin'
 import { placeWindow, requestPlacement } from '../shared/placement'
+import { beginUiAction } from '../shared/ui-action'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 import { askHost, beginWindowOperation, stepWindowOperation } from '../shared/window-operation'
@@ -86,10 +89,13 @@ interface ChatMove {
 
 /** The transparent chat window of the `floating` chat mode. */
 interface FloatingChatWindow {
-  /** Shows the chat unfolded and focused, creating the window when needed. */
-  open: () => Promise<void>
+  /**
+   * Shows the chat unfolded and focused, creating the window when needed. `asked` says who asked for it, and is absent
+   * when AIRI does it by itself.
+   */
+  open: (asked?: Asked) => Promise<void>
   /** Folds a shown chat, or opens a folded or hidden one. The chat button calls this. */
-  toggle: () => Promise<void>
+  toggle: (asked?: Asked) => Promise<void>
   /** Closes the window, including one that is still being created. */
   close: () => void
   /** Returns the window without creating one. */
@@ -176,6 +182,8 @@ export function setupFloatingChatWindow(params: {
 }): FloatingChatWindow {
   let context: EventaContext | undefined
   let folded = true
+  /** The latest request of the user to show the chat. It ends when the chat folds or closes. */
+  let showing: UiAction | undefined
   let side: 'left' | 'right' = 'left'
   let resizeEdges: readonly ResizeDirection[] = allResizeEdges
   let attachedOffset: Point | undefined
@@ -906,6 +914,7 @@ export function setupFloatingChatWindow(params: {
     onWindowClosed(target, () => {
       persistMove.cancel()
       stopGlide()
+      showing?.end('cancelled')
       move = undefined
       destination = undefined
       attaching = false
@@ -961,6 +970,8 @@ export function setupFloatingChatWindow(params: {
       }))
     }
     catch (error) {
+      // Before the window goes away, which would end the request as cancelled.
+      showing?.failed()
       target.destroy()
       throw error
     }
@@ -970,10 +981,32 @@ export function setupFloatingChatWindow(params: {
 
   const reusable = createReusableWindow(createWindow)
 
-  async function open() {
-    const target = await reusable.getWindow()
+  /** Whether the user can see the chat, as far as Electron and the page tell. `null` while the page did not report. */
+  function readShown(destinationOf: ReadDestination): boolean | null {
+    const target = reusable.getOpenWindow()
+    if (!target || folded || !target.isVisible() || target.isMinimized())
+      return false
+    const destination = destinationOf(target)
+    return destination === 'unavailable' ? null : destination === 'chat'
+  }
+
+  async function open(asked?: Asked) {
+    const action = asked && beginUiAction({ action: 'show-floating-chat', asked, read: readShown })
+    showing = action ?? showing
+    let target: BrowserWindow
+    try {
+      target = await reusable.getWindow()
+    }
+    catch (error) {
+      if (error instanceof WindowClosedDuringCreationError)
+        action?.end('cancelled')
+      else
+        action?.failed()
+      throw error
+    }
     setFolded(false)
     emitState()
+    action?.applied()
     // The chat shows once the main window stops covering the display.
     if (covered)
       return
@@ -985,9 +1018,11 @@ export function setupFloatingChatWindow(params: {
     // The updates above ran while a folded chat was still hidden, and a macOS child window can become visible without
     // a `show` event, so the stage would not see the unfolded chat until the next move.
     params.onWindowChange()
+    action?.check()
   }
 
   function fold(target: BrowserWindow) {
+    showing?.end('superseded')
     setFolded(true)
     endMove(target)
     // A renderer that cannot animate would never report the fold as settled.
@@ -1001,7 +1036,7 @@ export function setupFloatingChatWindow(params: {
 
   return {
     open,
-    async toggle() {
+    async toggle(asked) {
       const window = reusable.getOpenWindow()
       // The chat button shows the fold state, so a press always flips it. A
       // minimized or covered chat folds on this press and opens on the next.
@@ -1010,7 +1045,7 @@ export function setupFloatingChatWindow(params: {
         return
       }
 
-      await open()
+      await open(asked)
     },
     close: reusable.close,
     getOpenWindow: reusable.getOpenWindow,

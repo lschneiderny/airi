@@ -445,7 +445,8 @@ app.whenReady().then(async () => {
       ...dependsOn,
       getRuntime: () => userFacingMainWindow?.webContents,
       isChatWindow: window => chatWindowManager?.owns(window) === true,
-      openChat: () => chatWindowManager?.open(),
+      // The approval comes from the page of the main window, so its notification acts for that window.
+      openChat: () => chatWindowManager?.open(userFacingMainWindow && { by: userFacingMainWindow }),
     }),
   })
   const approvalDispatch: { presentComputerUse?: (request: ComputerUseApprovalRequest, signal?: AbortSignal) => Promise<boolean> } = {}
