@@ -43,6 +43,8 @@ interface Tracked {
   /** Shared by the steps of one gesture, because the host can refuse a step after the next one replaced it. */
   readonly refusal: { heard: boolean }
   timer: NodeJS.Timeout | undefined
+  /** On the clock of `elapsedMs`. A busy main process runs `timer` later than this. */
+  expiresAtMs: number
 }
 
 interface Reading {
@@ -82,7 +84,7 @@ export class WindowOperations {
     if (request.action === 'fullscreen' && request.target.enabled)
       this.#beforeFullscreen = request.readPlace()
 
-    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined }
+    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined, expiresAtMs: Infinity }
     this.#current.set(channel, tracked)
     if (step)
       tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
@@ -97,12 +99,12 @@ export class WindowOperations {
       failed: () => {
         tracked.refusal.heard = true
         const current = this.#current.get(channel)
-        if (current?.refusal === tracked.refusal)
+        if (current?.refusal === tracked.refusal && !this.#expireIfLate(current))
           this.#finish(current, 'failed')
       },
       end: outcome => this.#end(tracked, outcome),
       extend: (deadlineMs) => {
-        if (tracked.opened && this.#isCurrent(tracked))
+        if (tracked.opened && this.#isCurrent(tracked) && !this.#expireIfLate(tracked))
           this.#expireIn(tracked, deadlineMs)
       },
     }
@@ -168,16 +170,29 @@ export class WindowOperations {
 
   #expireIn(tracked: Tracked, deadlineMs: number): void {
     clearTimeout(tracked.timer)
+    tracked.expiresAtMs = this.options.elapsedMs() + deadlineMs
     tracked.timer = setTimeout(() => {
       this.#check(tracked)
-      const { observed, trusted } = this.#read(tracked)
-      // A match without an answer can be a reading from before the request.
-      this.#finish(tracked, trusted && !matches(tracked.target, observed) ? 'timed-out' : 'unverifiable')
+      this.#expire(tracked)
     }, deadlineMs)
   }
 
+  #expire(tracked: Tracked): void {
+    const { observed, trusted } = this.#read(tracked)
+    // A match without an answer can be a reading from before the request, and a late one says nothing about the deadline.
+    this.#finish(tracked, trusted && !matches(tracked.target, observed) ? 'timed-out' : 'unverifiable')
+  }
+
+  /** Returns whether the time was up already, for whatever a busy main process handles before the timer. */
+  #expireIfLate(tracked: Tracked): boolean {
+    if (this.options.elapsedMs() <= tracked.expiresAtMs)
+      return false
+    this.#expire(tracked)
+    return true
+  }
+
   #check(tracked: Tracked): void {
-    if (!tracked.opened || !tracked.applied || !this.#isCurrent(tracked))
+    if (!tracked.opened || !this.#isCurrent(tracked) || this.#expireIfLate(tracked) || !tracked.applied)
       return
     const { observed, trusted } = this.#read(tracked)
     if (trusted && matches(tracked.target, observed))
