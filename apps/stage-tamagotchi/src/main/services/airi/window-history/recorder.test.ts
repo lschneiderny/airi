@@ -44,6 +44,8 @@ function controlledDisk() {
     /** How often the recorder looked at everything in the folder. */
     scans: 0,
     full: false,
+    /** How many of the next appends fail. The disk works again after them. */
+    failNext: 0,
     /** Lets this much of the next append reach the file before it fails. */
     tearAfterBytes: null as number | null,
     undeletable: false,
@@ -67,6 +69,10 @@ function controlledDisk() {
       for (const { reached } of waiting.filter(({ count }) => count === state.appends))
         reached()
       await held?.promise
+      if (state.failNext > 0) {
+        state.failNext -= 1
+        throw new Error('EIO: canary')
+      }
       if (state.full)
         throw Object.assign(new Error(`ENOSPC: canary ${profile}`), { code: 'ENOSPC' })
       if (state.tearAfterBytes !== null) {
@@ -346,6 +352,54 @@ describe('window history under load', () => {
     await recorder.stop()
     // Without a lost change, only the failure says that the end is missing.
     expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'stop', reason: 'write-failed', retrying: false }, unreported: [] })
+  })
+
+  // ROOT CAUSE:
+  // Only a failed change got one more try with everything that was lost. When a waiting `gap` failed instead, the recorder
+  // dropped it with the changes behind it and still wrote the end of the recording, which then looked complete.
+  it('reports every loss before the end when a waiting gap fails at quit and the disk works again', async () => {
+    await recorder.start('app-start')
+    disk.failNext = 2
+    tick()
+    settings.focus()
+    await reported(status => status.failure !== null)
+    tick()
+    settings.hide()
+    tick()
+    settings.show()
+    await recorder.shutdown()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'recording-stopped'])
+    expect(records[4]).toMatchObject({ reason: 'write-failed', dropped: 3, seq: 8, from: { at: '2026-12-28T09:00:00.001Z' }, to: { at: '2026-12-28T09:00:00.003Z' } })
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: null, unreported: [], lost: 3 })
+  })
+
+  it('writes no end when the last try to report the losses fails, and reports each once in the next recording', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    for (let count = 0; count < 1100; count += 1)
+      settings.emit('focus')
+    disk.failNext = 2
+    const stopping = recorder.stop()
+    release()
+    await stopping
+
+    const status = recorder.status()
+    expect(status).toMatchObject({ state: 'off', failure: { during: 'stop', reason: 'write-failed', retrying: false }, lost: 1100 })
+    expect(status.unreported.map(({ reason }) => reason).sort()).toEqual(['queue-full', 'write-failed'])
+    expect(status.unreported.reduce((sum, { dropped }) => sum + dropped, 0)).toBe(1100)
+    expect((await readBack()).types).toEqual(['header', 'baseline'])
+    expect(await readdir(history)).toEqual([expect.stringMatching(/\.interrupted\.jsonl$/)])
+
+    await recorder.start('recording-enabled')
+    await recorder.stop()
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'gap', 'recording-stopped'])
+    expect(records.slice(4, 6).map(({ reason, dropped }) => ({ reason, dropped }))).toEqual(status.unreported.map(({ reason, dropped }) => ({ reason, dropped })))
+    expect(recorder.status()).toMatchObject({ failure: null, unreported: [], lost: 1100 })
   })
 
   it('goes on after a disk that was full for 14 days, and counts what became too old to store', async () => {

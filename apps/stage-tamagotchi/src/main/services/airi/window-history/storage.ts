@@ -193,6 +193,14 @@ export class WindowHistoryStorage {
     })
   }
 
+  /** Ends the recording without a record of its end, because evidence from before it is missing. Never rejects. */
+  interrupt(): Promise<void> {
+    return this.#mutex.runExclusive(async () => {
+      this.#recording = false
+      await this.#interrupt()
+    })
+  }
+
   /**
    * Deletes every segment, also those of other sessions and formats. Recording is off afterwards. When it rejects, a
    * segment could not be deleted, and the others are gone.
