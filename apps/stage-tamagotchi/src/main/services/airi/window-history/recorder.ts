@@ -17,7 +17,7 @@ export interface WindowHistoryRecorderOptions {
   /** The `window-history` folder of the profile. */
   directory: string
   /** The host capabilities have to be known, because the recorder reads the facts of the session at once. */
-  session: Pick<WindowHistorySession, 'now' | 'context'>
+  session: Pick<WindowHistorySession, 'now' | 'cutoff' | 'context'>
   windows: Pick<WindowObservations, 'start' | 'stop' | 'snapshot' | 'cutMovements'>
   /**
    * Receives each change of the status, a first loss at once and a growing count once a second. It can run inside a
@@ -227,9 +227,12 @@ export class WindowHistoryRecorder {
     return { at: observation.at, stored: this.#shutdown ? Promise.resolve(false) : this.#enqueueMarker(source, observation) }
   }
 
-  /** AIRI's windows and what runs them, as they are in this call. Nothing is recorded. */
+  /**
+   * AIRI's windows and what runs them, as they are in this call. Nothing is recorded. Only what is observed later in this
+   * session has a greater `elapsedMs`, whatever happens to the system clock.
+   */
   current(): WindowHistoryObservation & { context: WindowHistoryContext } {
-    return { ...this.#observation(), context: this.options.session.context() }
+    return { ...this.#observation(this.options.session.cutoff()), context: this.options.session.context() }
   }
 
   /**
