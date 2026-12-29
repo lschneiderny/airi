@@ -245,6 +245,11 @@ export class WindowObservations {
         if (errorCode === ERR_ABORTED)
           failLoad(errorCode, isMainFrame)
       },
+      'did-stop-loading': () => {
+        // A cancelled load can still count as loading when its failure arrives. Here only a load that replaced it does.
+        if (state.load === 'loading' && !webContents.isLoadingMainFrame())
+          state.load = 'unavailable'
+      },
       'render-process-gone': (_event: unknown, { reason }: RenderProcessGoneDetails) => {
         state.load = 'crashed'
         state.responsive = 'unavailable'
