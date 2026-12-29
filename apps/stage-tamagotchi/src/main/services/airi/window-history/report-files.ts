@@ -80,7 +80,9 @@ export class WindowReportFiles {
         return { status: 'gone' }
       if (source.status !== 'read')
         return source
-      const content = inspectReportFile(path, source.bytes)
+      const content = await inspectReportFile(path, source.bytes, this.signal)
+      if (this.signal.aborted)
+        return { status: 'gone' }
       if (content.status !== 'ok')
         return content
       const id = randomUUID()

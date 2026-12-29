@@ -111,7 +111,7 @@ export type WindowReportFileReview
     kind: WindowReportFileKind
     /** The whole file. */
     bytes: Uint8Array<ArrayBuffer>
-    /** What the file holds and the picture does not show, such as the metadata of a PNG. Compressed text is unpacked. */
+    /** The parts of a PNG that are not for its picture, such as metadata. Compressed text is unpacked. Data inside the pixels is not here. */
     hidden: { type: string, text: string }[]
   }
   | { status: 'cancelled' }

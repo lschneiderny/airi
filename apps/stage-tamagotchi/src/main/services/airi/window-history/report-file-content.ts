@@ -2,13 +2,20 @@ import type { WindowReportFileKind, WindowReportFileReview } from '../../../../s
 
 import { Buffer, isUtf8 } from 'node:buffer'
 import { extname } from 'node:path'
-import { crc32, inflateSync } from 'node:zlib'
+import { pipeline } from 'node:stream/promises'
+import { crc32, createInflate, inflateSync } from 'node:zlib'
 
 /** The largest private file, and the most bytes that all the hidden data of one image can have, unpacked. */
 export const MAX_FILE_BYTES = 16 * 1024 * 1024
 
 /** A picture of 8192 × 8192 takes 256 MiB to draw. A small file can claim a much larger one. */
 const MAX_IMAGE_PIXELS = 8192 * 8192
+
+/**
+ * The most bytes that one pixel takes unpacked: four channels of 16 bits, and the filter byte of its row when the row has
+ * no other pixel. With {@link MAX_IMAGE_PIXELS}, no image unpacks to more than 576 MiB.
+ */
+const MAX_PIXEL_BYTES = 9
 
 /**
  * The most parts of one PNG. Encoders write parts of a few KiB, so an image of 16 MiB has some thousands. Without a limit,
@@ -23,13 +30,14 @@ type Content = { status: 'ok', kind: WindowReportFileKind, hidden: HiddenData } 
 
 /**
  * Checks that `bytes` are what the extension of `path` says, and collects what a review of an image has to show beside the
- * picture. It does not decode the pixels, so it does not notice what is wrong or hidden in them.
+ * picture. It unpacks the pixels only to find where they end, and does not decode them, so it does not notice what is wrong
+ * or hidden in them. An abort of `signal` ends the check early, and its result then means nothing.
  */
-export function inspectReportFile(path: string, bytes: Buffer): Content {
+export async function inspectReportFile(path: string, bytes: Buffer, signal: AbortSignal): Promise<Content> {
   const kind = KINDS[extname(path).toLowerCase()]
   try {
     if (kind === 'image')
-      return inspectPng(bytes)
+      return await inspectPng(bytes, signal)
     if (kind && isText(bytes, kind))
       return { status: 'ok', kind, hidden: [] }
   }
@@ -90,7 +98,7 @@ const PICTURE_CHUNKS = new Map<string, [min: number, max: number]>([
 const ANIMATION_CHUNKS = new Set(['acTL', 'fcTL', 'fdAT'])
 
 /** Accepts one still PNG with nothing before or after it, and collects what the picture does not show. */
-function inspectPng(bytes: Buffer): Content {
+async function inspectPng(bytes: Buffer, signal: AbortSignal): Promise<Content> {
   if (!bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE))
     return { status: 'unsupported' }
 
@@ -98,6 +106,8 @@ function inspectPng(bytes: Buffer): Content {
   let hiddenBytes = 0
   let chunks = 0
   const pictureTypes = new Set<string>()
+  const packedPixels: Buffer[] = []
+  let pixels = 0
   let type = ''
   let offset = PNG_SIGNATURE.length
   while (type !== 'IEND') {
@@ -120,12 +130,14 @@ function inspectPng(bytes: Buffer): Content {
     if (pictureTypes.has(type) && (type !== 'IDAT' || previous !== 'IDAT'))
       return { status: 'unsupported' }
     if (type === 'IHDR') {
-      const pixels = data.readUInt32BE(0) * data.readUInt32BE(4)
+      pixels = data.readUInt32BE(0) * data.readUInt32BE(4)
       if (!pixels)
         return { status: 'unsupported' }
       if (pixels > MAX_IMAGE_PIXELS)
         return { status: 'too-large' }
     }
+    if (type === 'IDAT')
+      packedPixels.push(data)
     if (pictureBytes) {
       pictureTypes.add(type)
     }
@@ -136,7 +148,29 @@ function inspectPng(bytes: Buffer): Content {
     }
     offset = dataEnd + 4
   }
-  return pictureTypes.has('IDAT') && offset === bytes.length ? { status: 'ok', kind: 'image', hidden } : { status: 'unsupported' }
+  if (offset !== bytes.length)
+    return { status: 'unsupported' }
+  await checkPixels(packedPixels, pixels * MAX_PIXEL_BYTES, signal)
+  return { status: 'ok', kind: 'image', hidden }
+}
+
+/**
+ * Throws unless `parts` together are exactly one zlib stream of at most `maxBytes` unpacked. It drops what it unpacks, so
+ * it needs little memory, and zlib works outside the main thread.
+ */
+async function checkPixels(parts: Buffer[], maxBytes: number, signal: AbortSignal): Promise<void> {
+  const inflate = createInflate()
+  let unpackedBytes = 0
+  await pipeline(parts, inflate, async (unpacked) => {
+    for await (const { length } of unpacked) {
+      unpackedBytes += length
+      if (unpackedBytes > maxBytes)
+        throw new RangeError('The image has more data than its pixels can take.')
+    }
+  }, { signal })
+  // zlib stops at the end of the stream. When more follows, the pipeline throws or this count is short.
+  if (inflate.bytesWritten !== parts.reduce((sum, { length }) => sum + length, 0))
+    throw new Error('The image has data after its pixels.')
 }
 
 /** The whole chunk with its compressed part unpacked. Throws when that is damaged or longer than `maxBytes`. */
