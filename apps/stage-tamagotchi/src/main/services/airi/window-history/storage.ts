@@ -174,7 +174,8 @@ export class WindowHistoryStorage {
    * Appends the first record as {@link append} does. The same write takes the next ones up to one that needs a new
    * segment or more room. Resolves with how many it stored, which is at least one.
    *
-   * When a write fails halfway, `stored` of the failure counts the first records that are in the history all the same.
+   * When a write fails halfway, `stored` of the failure counts the first records that are in the history all the same. It
+   * is 0 when the file cannot tell, although some of them can be there.
    */
   appendRun([first, ...following]: readonly [WindowHistoryEntry, ...WindowHistoryEntry[]]): Promise<number> {
     return this.#mutex.runExclusive(() => this.#write(first.event, first.observation, following))

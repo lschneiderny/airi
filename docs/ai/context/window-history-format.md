@@ -61,7 +61,7 @@ The header holds the oldest time of its segment. If the system clock moves behin
 | Field | Meaning |
 | --- | --- |
 | `type` | The record type. |
-| `seq` | A counter for the session. It rises within a segment and also counts records that were lost. |
+| `seq` | A counter for the session. It rises within a segment and also counts records that were lost. A jump can be larger than the [loss](#lost-records). |
 | `at` | The UTC time as `2026-12-28T09:00:00.000Z`. For a record with `durationMs`, this is the end. |
 | `elapsedMs` | Whole milliseconds since the app session started, from a clock that never moves back. |
 
@@ -221,10 +221,11 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 | A record is 14 days old when its turn comes, or only later segments could make room for it | Loses it and what waits from before the next record that can be stored | One for each reason, with the time of that next record or of a new observation. `from` and `to` keep the time of the loss. |
 | Recording stops while the disk refuses writes | Counts everything that waits and tries once more to report it. If that fails too, ends the segment without `recording-stopped`. | One for each reason, with the time of the stop, or else at the start of the next recording in the same app session |
 
-- `dropped` is exact, also when writing the `gap` fails. Each reason has its own count and range, so the ranges of two gaps can overlap.
+- `dropped` is exact, also when writing the `gap` fails, with one exception at quit, described below. Each reason has its own count and range, so the ranges of two gaps can overlap.
 - After a `gap`, the full state of the windows is known again only at the next `baseline`.
 - A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` is missing.
 - Before each write, the recorder looks at every segment. At quit, one write therefore takes up to 16 waiting records, each still on its own line with its own `seq` and time. It ends before a `gap`, a record that needs a new segment, and a record that an older segment has to go for. If such a write fails halfway, its whole lines stay, and the `gap` counts only the others. The write under way when the second is over can still reach the file.
+- If a write of several records fails and the recorder cannot read the length of the file afterwards, it does not know which lines are whole. It counts every record of that write as lost, so `dropped` can include up to 15 records that are still in the file. The numbers of the whole write stay reserved, and the `gap` skips `dropped` more, so `seq` jumps by more than the loss.
 - Clearing the history also forgets the losses from before it.
 
 ## Example
