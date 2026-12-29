@@ -1,8 +1,8 @@
 import type { WindowHistoryStatus } from '../../../../shared/eventa'
 import type { WindowHistoryFs } from './directory'
 
-import { mkdir, readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, rm, truncate } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 
 import * as nodeFs from 'node:fs/promises'
 
@@ -10,8 +10,8 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
-import { runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
+import { BASELINE_LINE, MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
+import { headerLine, runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { WindowHistoryRecorder } from './recorder'
@@ -376,6 +376,25 @@ describe('window history under load', () => {
     expect(records[2]).toMatchObject({ reason: 'storage-limit', dropped: 1, from: { at: '2026-12-28T09:00:00.001Z' } })
     expect(records[3]).toMatchObject({ change: 'hidden' })
     expect(recorder.status()).toMatchObject({ failure: null, lost: 1 })
+  })
+
+  it('starts by itself when the clock is past the newer history that fills the folder', async () => {
+    await mkdir(history, { mode: 0o700 })
+    const session = 'cccccccccccccccc'
+    const newer = await writeSegment(history, 1, [headerLine(1, { session, at: '2026-12-28T10:00:00.000Z' }), BASELINE_LINE.replace('2026-12-20', '2026-12-28')], { session })
+    await truncate(newer, 256 * 1024 * 1024)
+
+    await recorder.start('app-start')
+    expect(recorder.status()).toMatchObject({ state: 'starting', failure: { during: 'start', reason: 'storage-limit', retrying: true } })
+    expect(await readdir(history)).toEqual([basename(newer)])
+
+    vi.setSystemTime('2026-12-28T10:00:00.001Z')
+    tick(5000)
+    await reported(status => status.failure === null)
+    await recorder.stop()
+    const { records, types } = await readBack()
+    expect(types).toEqual(['header', 'baseline', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ startedBy: 'app-start', at: '2026-12-28T10:00:05.001Z' })
   })
 })
 
