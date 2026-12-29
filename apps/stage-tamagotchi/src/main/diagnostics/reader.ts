@@ -261,9 +261,12 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
     yield { kind: 'error', error: { code: 'malformed-record', session, segment, reason, count, firstLine } }
 }
 
-/** The start that the header of an open segment gives, or `null` when it has no header of format 1. */
+/**
+ * The start that the header of an open segment gives, or `null` when it has no header of format 1. It reads no further
+ * than the longest valid first line, because a damaged file can hold a single line of any length.
+ */
 export async function readSegmentStart(handle: FileHandle): Promise<string | null> {
-  const { value: line } = await readLines(handle, MAX_RECORD_BYTES).next()
+  const { value: line } = await readLines(handle, MAX_RECORD_BYTES, MAX_RECORD_BYTES + 1).next()
   const record = line?.terminated ? parseWindowHistoryRecord(parseLine(line)) : null
   return record?.type === 'header' ? record.at : null
 }

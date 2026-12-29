@@ -14,12 +14,16 @@ export interface FileLine {
 const READ_BYTES = 64 * 1024
 const NEWLINE = 0x0A
 
-/** Reads lines up to the current end of the file and holds at most one line of `maxBytes` in memory. */
-export async function* readLines(file: FileHandle, maxBytes: number): AsyncGenerator<FileLine> {
+/**
+ * Reads lines up to the current end of the file and holds at most one line of `maxBytes` in memory. After `readLimit`
+ * bytes it stops as it does at the end of the file, for a caller that needs only the first line.
+ */
+export async function* readLines(file: FileHandle, maxBytes: number, readLimit = Number.POSITIVE_INFINITY): AsyncGenerator<FileLine> {
   const chunk = Buffer.allocUnsafe(READ_BYTES)
   let parts: Buffer[] = []
   let length = 0
   let number = 1
+  let remaining = readLimit
 
   const add = (part: Buffer): void => {
     length += part.length
@@ -37,9 +41,10 @@ export async function* readLines(file: FileHandle, maxBytes: number): AsyncGener
   }
 
   while (true) {
-    const { bytesRead } = await file.read(chunk, 0, READ_BYTES, null)
+    const { bytesRead } = await file.read(chunk, 0, Math.min(READ_BYTES, remaining), null)
     if (bytesRead === 0)
       break
+    remaining -= bytesRead
     let start = 0
     for (let end = chunk.indexOf(NEWLINE); end !== -1 && end < bytesRead; end = chunk.indexOf(NEWLINE, start)) {
       add(chunk.subarray(start, end))
