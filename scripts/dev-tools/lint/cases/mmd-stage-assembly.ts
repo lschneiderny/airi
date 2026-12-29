@@ -7,6 +7,11 @@ function host(code: string) {
   return `const body = new MMDBody(mmd, rig, { modelKey, input })\n${code}\n${imports}`
 }
 
+/** A host with its own assembly. */
+function assembled(code: string) {
+  return `const assembly = new MMDStageAssembly(inputs)\n${code}\nimport { MMDStageAssembly } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-assembly'\n`
+}
+
 const rule = 'airi/mmd-stage-assembly'
 
 /** Cases of `airi/mmd-stage-assembly` for `project-boundaries.test.ts`. */
@@ -47,9 +52,20 @@ export const mmdStageAssembly = {
       `run(new MMDBody(mmd, rig, options).poseStages)\n${imports}`,
       `function stagesOf(torso: MMDBody) {\n  return torso.poseStages\n}\n${imports}`,
       `function stagesOf({ poseStages }: MMDBody) {\n  return poseStages\n}\n${imports}`,
-      'run(assembly.body.poseStages)',
-      'const { body } = assembly\nrun(body.poseStages)',
-      'const { body: { poseStages } } = assembly',
+      `run((preview as MMDBody).surfaceStage)\n${imports}`,
+      assembled('run(assembly.body.poseStages)'),
+      assembled('run(assembly.body.surfaceStage)'),
+      assembled('const { body } = assembly\nrun(body.poseStages)'),
+      assembled('const { body: { poseStages } } = assembly'),
+      assembled('const { body: { surfaceStage } } = assembly'),
+      'let active: MMDStageAssembly | undefined\nrun(active?.body.surfaceStage)',
+      'function stagesOf({ body }: MMDStageAssembly) {\n  return body.poseStages\n}',
+      // A host that holds the body in a field or an object.
+      'class Host {\n  readonly body\n  constructor() {\n    this.body = new MMDBody(mmd, rig, options)\n    run(this.body.surfaceStage)\n  }\n}',
+      'class Host {\n  private torso: MMDBody | null = null\n  run() {\n    run(this.torso?.poseStages)\n  }\n}',
+      'class Host {\n  constructor(private readonly body: MMDBody) {}\n  run() {\n    run(this.body.poseStages)\n  }\n}',
+      'const own = { body: new MMDBody(mmd, rig, options) }\nrun(own.body.poseStages)',
+      'interface Host { body: MMDBody }\nfunction stagesOf(own: Host) {\n  return own.body.poseStages\n}',
     ],
     accepted: [
       // The assembly, with the frame pipeline that the host owns.
@@ -59,6 +75,14 @@ export const mmdStageAssembly = {
       host('const pipeline = new MMDFramePipeline({ mmd, mixer })\nread(body.traits, body.bodyModel)\npipeline.step(1 / 60)'),
       host('const pipeline = new MMDFramePipeline({ mmd, mixer, poseStages: [library.stage] })\npipeline.poseStages.push({ id: \'probe\', run })'),
       'const summary = summarize({ poseStages: source.stages.pose })\nread(input.poseStages)',
+      // Other values with the same property names.
+      'run(preview.surfaceStage)',
+      'const { surfaceStage } = preview',
+      'run(preview.body.poseStages)',
+      'const { body: { poseStages } } = preview',
+      'const assembly = createPreview()\nrun(assembly.body.poseStages, assembly.body.surfaceStage)',
+      'class Preview {\n  body = new PreviewBody()\n  run() {\n    run(this.body.poseStages, this.body.surfaceStage)\n  }\n}',
+      host('function show(preview: { body: MMDBody, surfaceStage: PreviewStage }) {\n  run(preview.surfaceStage)\n}'),
       // The body makes its own stages.
       'class MMDBody {\n  constructor() {\n    this.surfaceStage = { id: \'body-diagnostics\', run }\n  }\n}',
       // The VRM host has the director and a renderer of its own.

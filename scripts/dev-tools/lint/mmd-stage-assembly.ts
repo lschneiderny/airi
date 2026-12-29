@@ -2,37 +2,61 @@ import type { Rule, Scope } from 'eslint'
 
 type Node = Parameters<Rule.RuleContext['sourceCode']['getAncestors']>[0]
 type Identifier = Extract<Node, { type: 'Identifier' }>
-type MemberExpression = Extract<Node, { type: 'MemberExpression' }>
-type ObjectPattern = Extract<Node, { type: 'ObjectPattern' }>
-type Property = Extract<Node, { type: 'Property' }>
+
+/** The parts of the TypeScript parser's nodes that the rule reads. ESTree has no types for them. */
+interface TypeScriptNode {
+  type: string
+  expression?: Node
+  typeAnnotation?: Node
+  typeName?: Node
+  typeArguments?: { params: Node[] }
+  types?: Node[]
+  members?: Node[]
+  /** The name and type of a constructor parameter that is also a field. */
+  parameter?: Node
+}
+
+/** A node with a property name. */
+interface Keyed {
+  key: Node
+  computed: boolean
+}
+
+/** Where a value or a type comes from: one of the two classes, or a node that lists its members. */
+type Origin = 'MMDBody' | 'MMDStageAssembly' | Node
 
 const composer = 'composeMMDStages'
-
-/** Drops the TypeScript and optional-chaining nodes around an expression. ESTree has no types for the TypeScript ones. */
-function unwrap(node: Node): Node {
-  let inner = node
-  while ((inner.type.startsWith('TS') || inner.type === 'ChainExpression') && 'expression' in inner && typeof inner.expression === 'object')
-    inner = inner.expression
-  return inner
-}
+const stageKeys = new Set<string | undefined>(['poseStages', 'surfaceStage'])
+/** Utility types that keep the members of their first argument. */
+const views = new Set(['Readonly', 'Partial', 'Required', 'NonNullable', 'Pick', 'Omit'])
 
 function nameOf(node: Node): string | undefined {
   if (node.type === 'Literal')
     return String(node.value)
+  if (node.type === 'PrivateIdentifier')
+    return `#${node.name}`
   return node.type === 'Identifier' ? node.name : undefined
 }
 
-function keyOf(node: Property | MemberExpression): string | undefined {
-  const key = node.type === 'Property' ? node.key : node.property
-  return node.computed && key.type !== 'Literal' ? undefined : nameOf(key)
+function keyOf({ key, computed }: Keyed): string | undefined {
+  return computed && key.type !== 'Literal' ? undefined : nameOf(key)
+}
+
+function memberKey(node: Extract<Node, { type: 'MemberExpression' }>): string | undefined {
+  return keyOf({ key: node.property, computed: node.computed })
+}
+
+function typeScript(node: Node): TypeScriptNode {
+  return node as TypeScriptNode
 }
 
 /**
  * `MMDStageAssembly` composes the stages of an MMD scene and runs the frame around them, for the app and the headless
  * runner. A host that composes them itself skips the director section and drifts from the other host. The rule reports
  * `composeMMDStages` and the stages of an `MMDBody` outside the assembly. A body built for what it measures, and a
- * pipeline with other stages, pass. The rule reads one file: it does not see a body that a class field holds under
- * another name, that a helper returns without a type, or that an object copy hides.
+ * pipeline with other stages, pass. A stage property counts only on a value that this file traces to `MMDBody` or to the
+ * body of an `MMDStageAssembly`: through names, casts, destructuring, class fields, object literals and local types. The
+ * rule does not see a body that a call or an array returns, or that an object copy hides.
  */
 export const mmdStageAssembly: Rule.RuleModule = {
   meta: {
@@ -56,54 +80,127 @@ export const mmdStageAssembly: Rule.RuleModule = {
       return undefined
     }
 
-    /** Whether a name stands for the class, under its own name or the name of its import. */
-    function isBodyClass(node: Identifier): boolean {
-      const definition = variableOf(node)?.defs[0]
-      return definition?.type === 'ImportBinding' && definition.node.type === 'ImportSpecifier'
-        ? nameOf(definition.node.imported) === 'MMDBody'
-        : node.name === 'MMDBody'
+    // Guards against a name that takes its value from itself.
+    const following = new Set<Node>()
+    /** The values that a class gives its own fields, by class body. */
+    const fieldWrites = new Map<Node, { key: string | undefined, value: Node }[]>()
+    /** Checked at the end, when every field write is known. */
+    const stageReads: { node: Node, from: () => Origin[] }[] = []
+
+    function classAround(node: Node) {
+      return sourceCode.getAncestors(node).findLast(ancestor => ancestor.type === 'ClassDeclaration' || ancestor.type === 'ClassExpression')
     }
 
-    /** Whether the type annotation of a name or a pattern names the class. */
-    function isTypedBody(node: Node): boolean {
-      const annotation = 'typeAnnotation' in node ? node.typeAnnotation as Node | undefined : undefined
-      return !!annotation && sourceCode.getTokens(annotation).some(token => token.type === 'Identifier'
-        && isBodyClass({ ...node, type: 'Identifier', name: token.value }))
+    function ofClass(node: Extract<Node, { type: 'ClassDeclaration' | 'ClassExpression' }>): Origin[] {
+      return [node.body, ...(node.superClass ? ofName(node.superClass) : [])]
     }
 
-    /** Whether an object pattern takes its properties from a body. */
-    function isBodyPattern(pattern: ObjectPattern, seen: Set<Scope.Variable>): boolean {
-      if (isTypedBody(pattern))
-        return true
-      const parent = sourceCode.getAncestors(pattern).at(-1)
-      if (parent?.type === 'VariableDeclarator')
-        return !!parent.init && isBody(parent.init, seen)
-      if (parent?.type === 'AssignmentExpression')
-        return isBody(parent.right, seen)
-      return parent?.type === 'Property' && keyOf(parent) === 'body'
+    /** What the name of a class or a type stands for. An import counts under the name that its module exports. */
+    function ofName(node: Node): Origin[] {
+      const definition = node.type === 'Identifier' ? variableOf(node)?.defs[0] : undefined
+      const imported = definition?.type === 'ImportBinding' && definition.node.type === 'ImportSpecifier' ? definition.node.imported : node
+      const name = imported.type === 'MemberExpression' ? memberKey(imported) : nameOf(imported)
+      if (name === 'MMDBody' || name === 'MMDStageAssembly')
+        return [name]
+      const declared = definition?.node as Node | undefined
+      if (declared?.type === 'ClassDeclaration')
+        return ofClass(declared)
+      if (!declared || !typeScript(declared).type.startsWith('TS'))
+        return []
+      return 'body' in declared ? [declared.body as Node] : ofType(declared)
     }
 
-    function isBody(expression: Node, seen = new Set<Scope.Variable>()): boolean {
-      const node = unwrap(expression)
-      if (node.type === 'NewExpression') {
-        const callee = unwrap(node.callee)
-        return callee.type === 'Identifier' ? isBodyClass(callee) : callee.type === 'MemberExpression' && keyOf(callee) === 'MMDBody'
+    function ofType(node: Node): Origin[] {
+      const { type, typeAnnotation, typeName, typeArguments, types } = typeScript(node)
+      if (type === 'TSTypeLiteral')
+        return [node]
+      if (types)
+        return types.flatMap(originsOf)
+      if (typeAnnotation)
+        return originsOf(typeAnnotation)
+      if (!typeName)
+        return []
+      const name = nameOf(typeName)
+      return name && views.has(name) && typeArguments ? originsOf(typeArguments.params[0]) : ofName(typeName)
+    }
+
+    /** What a name or an object pattern takes from its type and from the value it is bound to. */
+    function ofTarget(target: Node): Origin[] {
+      const { typeAnnotation } = typeScript(target)
+      const typed = typeAnnotation ? originsOf(typeAnnotation) : []
+      const [pattern, parent] = sourceCode.getAncestors(target).slice(-2)
+      if (parent?.type === 'VariableDeclarator' && parent.init)
+        return [...typed, ...originsOf(parent.init)]
+      if (parent?.type === 'AssignmentExpression' && parent.left === target)
+        return [...typed, ...originsOf(parent.right)]
+      if (parent?.type === 'Property' && pattern.type === 'ObjectPattern')
+        return [...typed, ...ofField(ofTarget(pattern), keyOf(parent as Keyed))]
+      return typed
+    }
+
+    function ofField(origins: Origin[], key: string | undefined): Origin[] {
+      return key === undefined
+        ? []
+        : origins.flatMap((origin) => {
+            if (typeof origin === 'string')
+              return origin === 'MMDStageAssembly' && key === 'body' ? ['MMDBody'] : []
+            const members = origin.type === 'ObjectExpression' ? origin.properties : typeScript(origin).members ?? ('body' in origin ? origin.body as Node[] : [])
+            const written = (fieldWrites.get(origin) ?? []).filter(write => write.key === key).flatMap(({ value }) => originsOf(value))
+            return [...written, ...members.flatMap((member) => {
+              if (member.type === 'MethodDefinition' && member.kind === 'constructor') {
+                return member.value.params.flatMap((param) => {
+                  const { parameter } = typeScript(param)
+                  return parameter && nameOf(parameter) === key ? ofTarget(parameter) : []
+                })
+              }
+              if (!('key' in member) || keyOf(member as Keyed) !== key)
+                return []
+              const { typeAnnotation } = typeScript(member)
+              const value = 'value' in member ? member.value as Node | null : null
+              return [typeAnnotation, value].flatMap(part => part ? originsOf(part) : [])
+            })]
+          })
+    }
+
+    function follow(node: Node): Origin[] {
+      const { type, expression } = typeScript(node)
+      if (type.startsWith('TS'))
+        return [...ofType(node), ...(expression ? originsOf(expression) : [])]
+      switch (node.type) {
+        case 'ChainExpression':
+          return originsOf(node.expression)
+        case 'NewExpression':
+          return ofName(node.callee)
+        case 'ObjectExpression':
+          return [node]
+        case 'ConditionalExpression':
+          return [node.consequent, node.alternate].flatMap(originsOf)
+        case 'LogicalExpression':
+          return [node.left, node.right].flatMap(originsOf)
+        case 'ThisExpression': {
+          const owner = classAround(node)
+          return owner ? ofClass(owner) : []
+        }
+        case 'MemberExpression':
+          return ofField(originsOf(node.object), memberKey(node))
+        case 'Identifier': {
+          const variable = variableOf(node)
+          const written = variable?.references.filter(reference => reference.writeExpr).map(({ identifier }) => identifier as Node)
+          return [...new Set<Node>([...variable?.identifiers ?? [], ...written ?? []])].flatMap(ofTarget)
+        }
+        default:
+          return []
       }
-      // The assembly and the test fixture both hand out their body under this name.
-      if (node.type === 'MemberExpression')
-        return keyOf(node) === 'body'
-      const variable = node.type === 'Identifier' ? variableOf(node) : undefined
-      if (!variable || seen.has(variable))
-        return false
-      seen.add(variable)
-      return variable.identifiers.some((name) => {
-        const parent = sourceCode.getAncestors(name).at(-1)
-        return isTypedBody(name) || (parent?.type === 'Property' && sourceCode.getAncestors(name).at(-2)?.type === 'ObjectPattern' && keyOf(parent) === 'body')
-      }) || variable.references.some(({ identifier, writeExpr }) => {
-        const parent = identifier.type === 'Identifier' ? sourceCode.getAncestors(identifier).at(-1) : undefined
-        // A name inside a pattern takes a part of the value, not the value.
-        return !!writeExpr && (parent?.type === 'VariableDeclarator' || parent?.type === 'AssignmentExpression') && isBody(writeExpr, seen)
-      })
+    }
+
+    /** Where an expression or a type comes from, as far as this file tells. */
+    function originsOf(node: Node): Origin[] {
+      if (following.has(node))
+        return []
+      following.add(node)
+      const origins = follow(node)
+      following.delete(node)
+      return origins
     }
 
     return {
@@ -121,23 +218,36 @@ export const mmdStageAssembly: Rule.RuleModule = {
         if (/(?:^|\/)stage-composition$/.test(String(node.source.value)))
           context.report({ node, messageId: 'compose' })
       },
+      AssignmentExpression({ left, right }) {
+        if (left.type !== 'MemberExpression' || left.object.type !== 'ThisExpression')
+          return
+        const owner = classAround(left)?.body
+        if (owner)
+          fieldWrites.set(owner, [...fieldWrites.get(owner) ?? [], { key: memberKey(left), value: right }])
+      },
       MemberExpression(node) {
-        const key = keyOf(node)
+        const key = memberKey(node)
         const parent = sourceCode.getAncestors(node).at(-1)
         const writes = parent?.type === 'AssignmentExpression' && parent.left === node
         if (key === composer)
           context.report({ node, messageId: 'compose' })
-        // Only a body has a `surfaceStage`. A pipeline has `poseStages` too. `MMDBody` writes its own stages.
-        else if (!writes && (key === 'surfaceStage' || (key === 'poseStages' && isBody(node.object))))
-          context.report({ node, messageId: 'stages' })
+        // `MMDBody` writes its own stages.
+        else if (!writes && stageKeys.has(key))
+          stageReads.push({ node, from: () => originsOf(node.object) })
       },
       ObjectPattern(node) {
         for (const property of node.properties) {
-          const key = property.type === 'Property' ? keyOf(property) : undefined
+          const key = property.type === 'Property' ? keyOf(property as Keyed) : undefined
           if (key === composer)
             context.report({ node: property, messageId: 'compose' })
-          else if (key === 'surfaceStage' || (key === 'poseStages' && isBodyPattern(node, new Set())))
-            context.report({ node: property, messageId: 'stages' })
+          else if (stageKeys.has(key))
+            stageReads.push({ node: property as Node, from: () => ofTarget(node) })
+        }
+      },
+      'Program:exit': function () {
+        for (const { node, from } of stageReads) {
+          if (from().includes('MMDBody'))
+            context.report({ node, messageId: 'stages' })
         }
       },
     }
