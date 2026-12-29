@@ -162,12 +162,12 @@ The time is 1 second from the request, with these exceptions:
 - `display-hand-off` has 1.5 seconds, the limit of the stage itself. When it is over, the stage goes back, and that is a hand-off of its own.
 - `fullscreen` starts again with each step of the page, and has the length of the step and 1 second.
 
-`fullscreen` tells whether the main window covers the work area of a display, because the mode is AIRI's own and not the host's. After the mode, it is `false` once the window is back at its place from before it. `display` is the display whose work area the stage covers, to the pixel.
+`fullscreen` tells whether the main window covers the work area of a display, because the mode is AIRI's own and not the host's. After the mode, it is `false` once the window is back at its place from before it. `display` is the display whose work area the stage covers, give or take one pixel, which rounding to another scale can cost.
 
 Both compare the window only with what the host vouches for at that moment, as `displays` holds it. AIRI can ask for a place that nobody can vouch for:
 
-- On native Wayland, where `workArea` is `unavailable`, the window has to cover the whole display. If it covers less, `observed` is `unavailable`, also when the window is where AIRI wanted it.
-- While `displays` is `unavailable`, or when mirrored displays share the place of the stage, no display is named.
+- On native Wayland, where `workArea` is `unavailable`, the window has to cover the whole display, and the stage may not lack a single pixel of it. If it covers less, `observed` is `unavailable`, also when the window is where AIRI wanted it.
+- While `displays` is `unavailable`, or when mirrored displays share the place of the stage, no display is named. On native Wayland, a stage that covers two displays at once names none either.
 - Where a compositor places the window, `fullscreen` can turn `false` only if the place from before the mode was known and the displays were not rearranged since. AIRI keeps that place only while it records the mode, so it cannot turn `false` for a mode that began before the recording or before a clear.
 
 `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
