@@ -97,7 +97,9 @@ export class WindowHistoryService {
   }
 
   async shutdown(): Promise<void> {
-    await Promise.all([this.#recorder.shutdown(), this.#saves.runExclusive(() => {})])
+    await this.#recorder.shutdown()
+    // Takes its turn only now, because the user can still turn recording off or delete the history until here.
+    await this.#saves.runExclusive(() => {})
     clearImmediate(this.#announcing)
   }
 
