@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { electronFullscreenExit, electronMainWindowEnterFullscreen, electronMainWindowSetFullscreenBounds } from '../../../shared/eventa'
 import { electronHost, FakeBrowserWindow as FakeWindow } from '../../libs/electron/testing/electron-host'
 import { electronDisplays, FakeKwin } from '../../services/airi/window-history/fake-kwin.test-helper'
-import { RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
+import { afterBusy, RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
 import { attachLinuxCoordinates, readWindowRect } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../services/electron/host-capabilities'
 import { setupMainWindow } from './index'
@@ -137,6 +137,13 @@ describe('the fullscreen mode in window history', () => {
     vi.advanceTimersByTime(1000)
 
     expect(history.ends()).toEqual([{ ended: 1, action: 'fullscreen', outcome: 'timed-out', observed: mode(false), durationMs: 1000 }])
+  })
+
+  it('gets no more time from a step that comes after the time was up, before the timer of a busy process runs', async () => {
+    enter()
+    await afterBusy(1001, () => setBounds({ bounds: workArea }))
+
+    expect(history.ends()).toEqual([{ ended: 1, action: 'fullscreen', outcome: 'timed-out', observed: mode(false), durationMs: 1001 }])
   })
 
   it('is superseded when the mode ends on the way', () => {
