@@ -18,6 +18,7 @@ import type { NoticeWindowManager } from '../notice'
 import type { OnboardingWindowManager } from '../onboarding'
 import type { SettingsWindowManager } from '../settings'
 import type { FullscreenPlace } from '../shared/fullscreen'
+import type { UiAction } from '../shared/ui-action'
 import type { PlaceBeforeFullscreen, WindowOperation } from '../shared/window-operation'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
@@ -97,7 +98,7 @@ export async function setupMainWindow(params: {
    * Receives the function that shows a surface in fullscreen mode, for the settings entry points of the app. It
    * returns `false` unless the mode is `single-window`, so the caller opens settings elsewhere.
    */
-  onFullscreenOpener?: (open: (surface: FullscreenSurfaceId, route?: string) => boolean) => void
+  onFullscreenOpener?: (open: (surface: FullscreenSurfaceId, route?: string, action?: UiAction) => boolean) => void
   /** Reports when fullscreen mode starts and ends. */
   onFullscreenChange?: (active: boolean) => void
   /**
@@ -326,6 +327,8 @@ export async function setupMainWindow(params: {
   let fullscreenSurface: FullscreenSurfaceId | undefined
   /** The surfaces that the page keeps mounted, shown or hidden, as it reports them. */
   let fullscreenMounted: readonly FullscreenSurfaceId[] = []
+  /** The latest request of the user for a surface. The page shows it once the mode is open. */
+  let fullscreenRequest: UiAction | undefined
   /** The fullscreen mode that the user chose, as the page reports it. Off until the page reports. */
   let fullscreenMode: FullscreenMode = 'off'
   const fullscreenLog = useLogg('main-window-fullscreen').useGlobalConfig()
@@ -406,6 +409,7 @@ export async function setupMainWindow(params: {
     stopFullscreenGlide()
     fullscreenSurface = undefined
     fullscreenMounted = []
+    fullscreenRequest?.end('cancelled')
     if (!boundsBeforeFullscreen || window.isDestroyed())
       return
     fullscreenLog.log(`Leaving fullscreen mode: ${reason}`)
@@ -463,7 +467,9 @@ export async function setupMainWindow(params: {
         operation.applied()
     }
     // The page brings the window there in steps, so each step gets its own time.
-    operation.extend((delay ?? 0) + (duration ?? 0) + millisecondsInSecond)
+    const stepDeadlineMs = (delay ?? 0) + (duration ?? 0) + millisecondsInSecond
+    operation.extend(stepDeadlineMs)
+    fullscreenRequest?.extend(stepDeadlineMs)
     if (!duration) {
       askHost(operation, () => window.setBounds(bounds))
       applied()
@@ -508,6 +514,7 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronFullscreenSurfaceChanged, (payload) => {
     fullscreenSurface = boundsBeforeFullscreen ? payload?.surface : undefined
     fullscreenMounted = boundsBeforeFullscreen ? payload?.mounted ?? [] : []
+    fullscreenRequest?.check()
   })
   defineInvokeHandler(fullscreenContext, electronFullscreenExit, payload => leaveFullscreen(payload?.reason ?? 'the page gave no reason'))
   defineInvokeHandler(fullscreenContext, electronMainWindowGetFullscreenState, () => boundsBeforeFullscreen
@@ -537,9 +544,10 @@ export async function setupMainWindow(params: {
    * Shows a surface, or what another host packed, in fullscreen mode. It returns `false` without doing anything unless
    * the mode is `single-window`. A hidden or minimized window comes back first, because the surface lives here.
    */
-  function openFullscreen(request: FullscreenOpenRequest) {
+  function openFullscreen(request: FullscreenOpenRequest, action?: UiAction) {
     if (fullscreenMode !== 'single-window' || window.isDestroyed())
       return false
+    fullscreenRequest = action
     if (window.isMinimized())
       window.restore()
     if (!window.isVisible())
@@ -548,7 +556,7 @@ export async function setupMainWindow(params: {
     return true
   }
 
-  params.onFullscreenOpener?.((surface, route) => openFullscreen({ surface, route }))
+  params.onFullscreenOpener?.((surface, route, action) => openFullscreen({ surface, route }, action))
   const requestPack = defineInvoke(fullscreenContext, electronFullscreenPack)
   const requestClose = defineInvoke(fullscreenContext, electronFullscreenRequestClose)
   params.onFullscreenPlace?.({
@@ -557,6 +565,7 @@ export async function setupMainWindow(params: {
     open: async (pack) => {
       openFullscreen({ surface: pack.surface, pack })
     },
+    settingsShownIn: () => fullscreenSurface === 'settings' ? window : undefined,
   })
   params.chatWindow.attachFullscreen({
     window,

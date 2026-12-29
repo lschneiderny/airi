@@ -8,8 +8,10 @@ import type { AutoUpdater } from '../../services/electron/auto-updater'
 import type { GlobalShortcutService } from '../../services/electron/global-shortcut'
 import type { DevtoolsWindowManager } from '../devtools'
 import type { EditorWindowManager } from '../editor'
+import type { UiAction } from '../shared/ui-action'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
+import type { OpenSettings } from './open-settings'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { initScreenCaptureForWindow } from '@proj-airi/electron-screen-capture/main'
@@ -30,13 +32,22 @@ import { registerWindowRole } from '../shared/identity'
 import { setupWindowStageInvokes } from '../stage'
 import { setupSettingsWindowInvokes } from './rpc/index.electron'
 
-export interface SettingsWindowManager {
+/** The settings window itself, which shows settings while the fullscreen mode is off. */
+export interface SettingsWindow {
   getWindow: () => Promise<BrowserWindow>
-  openWindow: (route?: string) => Promise<void>
+  /** Returns the window without creating one. */
+  getOpenWindow: () => BrowserWindow | undefined
+  /** Shows the window. `action` is what the user asked for, or absent when AIRI moves settings here by itself. */
+  openWindow: (route?: string, action?: UiAction) => Promise<void>
   /** The route that the open settings window shows, or `undefined` while it is closed. */
   shownRoute: () => string | undefined
   /** Closes the settings window when it is open. */
   closeWindow: () => void
+}
+
+/** What every settings entry point asks. The fullscreen mode decides where settings open. */
+export interface SettingsWindowManager extends Omit<SettingsWindow, 'openWindow'> {
+  openWindow: OpenSettings
 }
 
 export function setupSettingsWindowReusableFunc(params: {
@@ -56,9 +67,11 @@ export function setupSettingsWindowReusableFunc(params: {
   perfRecording: PerfRecordingService
   /** The stage config and the host this launch built, so the settings page can edit the mode and the home display. */
   stage: Omit<Parameters<typeof setupWindowStageInvokes>[0], 'window'>
-}): SettingsWindowManager {
+}): SettingsWindow {
   const defaultRoute = '/settings'
   let currentRoute = defaultRoute
+  /** The latest request of the user for this window. It ends with the window. */
+  let opening: UiAction | undefined
   let settingsContext: Awaited<ReturnType<typeof setupSettingsWindowInvokes>> | undefined
 
   const reusable = createReusableWindow(async () => {
@@ -111,6 +124,7 @@ export function setupSettingsWindowReusableFunc(params: {
     onWindowClosed(window, () => {
       if (settingsContext)
         settingsContext = undefined
+      opening?.end('cancelled')
     })
 
     initScreenCaptureForWindow(window, createWindowContext(window).context)
@@ -118,14 +132,17 @@ export function setupSettingsWindowReusableFunc(params: {
     return window
   })
 
-  async function openWindow(route?: string) {
+  async function openWindow(route?: string, action?: UiAction) {
+    opening = action
     if (route) {
       currentRoute = route
     }
 
     const window = await reusable.getWindow().catch(ignoreWindowClosedDuringCreation)
-    if (!window)
+    if (!window) {
+      action?.end('cancelled')
       return
+    }
 
     if (route && settingsContext) {
       settingsContext.emit(electronSettingsNavigate, { route })
@@ -142,6 +159,7 @@ export function setupSettingsWindowReusableFunc(params: {
 
   return {
     getWindow: reusable.getWindow,
+    getOpenWindow: reusable.getOpenWindow,
     openWindow,
     shownRoute,
     closeWindow: reusable.close,

@@ -21,6 +21,7 @@ function place(options: { packs?: FullscreenPack, closes?: boolean } = {}) {
     open: vi.fn(async () => {
       steps.push('open')
     }),
+    settingsShownIn: () => undefined,
   }
   return { target, steps }
 }

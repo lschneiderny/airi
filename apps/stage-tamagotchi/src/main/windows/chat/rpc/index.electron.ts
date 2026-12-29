@@ -32,5 +32,5 @@ export async function setupChatWindowElectronInvokes(params: {
   createMcpServersService({ context, manager: params.mcpManager })
 
   defineInvokeHandler(context, electronOpenMainDevtools, () => params.window.webContents.openDevTools({ mode: 'detach' }))
-  defineInvokeHandler(context, electronOpenSettings, payload => params.openSettingsWindow(payload?.route))
+  defineInvokeHandler(context, electronOpenSettings, payload => params.openSettingsWindow(payload?.route, { by: params.window }))
 }

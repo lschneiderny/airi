@@ -5,8 +5,10 @@ import type { ComputerUseApprovalRequest } from './services/airi/computer-use/re
 import type { AutoUpdater } from './services/electron/auto-updater'
 import type { GlobalShortcutServiceOptions } from './services/electron/global-shortcut'
 import type { ChatWindowManager } from './windows/chat'
-import type { SettingsWindowManager } from './windows/settings'
+import type { SettingsWindow } from './windows/settings'
+import type { OpenSettings } from './windows/settings/open-settings'
 import type { FullscreenPlace } from './windows/shared/fullscreen'
+import type { UiAction } from './windows/shared/ui-action'
 import type { StageWindowHost } from './windows/stage'
 import type { WorkspaceWindowManager } from './windows/workspace'
 
@@ -95,6 +97,7 @@ import { setupMainWindow } from './windows/main'
 import { setupNoticeWindowManager } from './windows/notice'
 import { setupOnboardingWindowManager } from './windows/onboarding'
 import { setupSettingsWindowReusableFunc } from './windows/settings'
+import { followSettings } from './windows/settings/open-settings'
 import { moveFullscreen } from './windows/shared/fullscreen'
 import { setupSpotlightWindowManager } from './windows/spotlight'
 import { createStageConfig, createStageStateBroadcast, defaultStageConfig, isLinuxStageEligible, selectHostMode, setupStageWindow, setupWindowStageInvokes } from './windows/stage'
@@ -210,14 +213,14 @@ if (isLinux)
 // The second-instance handler should restore the main UI instead of accidentally surfacing internals.
 let userFacingMainWindow: BrowserWindow | undefined
 let chatWindowManager: ChatWindowManager | undefined
-let settingsWindowManager: SettingsWindowManager | undefined
+let settingsWindowManager: SettingsWindow | undefined
 /** The desktop stage host, set when the launch builds the desktop stage. The chat attaches to its character placement. */
 let stageHost: StageWindowHost | undefined
 let workspaceWindowManager: WorkspaceWindowManager | undefined
 /** The fullscreen mode that the user chose, as the main window page reports it. */
 let fullscreenMode: FullscreenMode = 'off'
 /** Shows a surface in the fullscreen mode of the main window, and returns `false` unless the mode is `single-window`. */
-let openFullscreenInMainWindow: ((surface: FullscreenSurfaceId, route?: string) => boolean) | undefined
+let openFullscreenInMainWindow: ((surface: FullscreenSurfaceId, route?: string, action?: UiAction) => boolean) | undefined
 /** The main window as a place of the fullscreen mode, once it exists. */
 let mainWindowPlace: FullscreenPlace | undefined
 /** Keeps the main window above the others, for the window of the `multi-window` mode that covers the screen under it. */
@@ -227,15 +230,20 @@ let extensionManagementWebContentsId: number | undefined
 let windowHistory: ReturnType<typeof setupWindowHistory> | undefined
 
 /** Opens settings where the fullscreen mode says: in the main window, in the window of the `multi-window` mode, or in the settings window. */
-async function openSettings(route?: string) {
-  if (openFullscreenInMainWindow?.('settings', route))
-    return
-  if (fullscreenMode === 'multi-window' && workspaceWindowManager) {
-    await workspaceWindowManager.open('settings', route)
-    return
-  }
-  await settingsWindowManager?.openWindow(route)
-}
+const openSettings: OpenSettings = (route, asked) => followSettings({
+  route,
+  asked,
+  shownIn: () => placeOf(fullscreenMode)?.settingsShownIn(),
+  open: async (action) => {
+    if (openFullscreenInMainWindow?.('settings', route, action))
+      return
+    if (fullscreenMode === 'multi-window' && workspaceWindowManager) {
+      await workspaceWindowManager.open('settings', { route, action })
+      return
+    }
+    await settingsWindowManager?.openWindow(route, action)
+  },
+})
 
 /** The settings window as a place of the fullscreen mode. It shows settings while the mode is off. */
 const settingsWindowPlace: FullscreenPlace = {
@@ -253,6 +261,7 @@ const settingsWindowPlace: FullscreenPlace = {
     if (settings)
       await settingsWindowManager?.openWindow(typeof settings.state === 'string' ? settings.state : undefined)
   },
+  settingsShownIn: () => settingsWindowManager?.getOpenWindow(),
 }
 
 /** The move in progress. Each change of the window mode waits for the move before it, so two moves never interleave. */
