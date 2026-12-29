@@ -6,7 +6,7 @@ import { animate, utils } from 'animejs'
 import { millisecondsInSecond } from 'date-fns/constants'
 import { isEqual } from 'es-toolkit'
 
-import { readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
+import { readWindowRect, skipConfirmedPlacements, windowOriginTrusted } from '../../services/electron/coordinates'
 import { placeWindow, requestSize } from './placement'
 import { beginWindowMovement, endWindowMovement } from './window-movement'
 import { askHost, beginWindowOperation } from './window-operation'
@@ -65,6 +65,9 @@ export class Animator {
       deadlineMs: duration + millisecondsInSecond,
     })
     this.operation = operation
+    // Many frames can round to the last place. Once KWin confirmed it, one more changes nothing that KWin could show, so
+    // window history could not tell it from a placement that can still move the window.
+    skipConfirmedPlacements(operation)
     beginWindowMovement(this.window, 'animation')
     if (current.width !== target.width || current.height !== target.height)
       askHost(operation, () => this.window.setSize(target.width, target.height))
