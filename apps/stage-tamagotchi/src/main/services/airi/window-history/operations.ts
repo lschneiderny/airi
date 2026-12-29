@@ -53,6 +53,8 @@ interface Asked {
   operation?: WindowOperation
   /** The last time at which the host can have got it, on the clock of `elapsedMs`. */
   askedAtMs: number
+  /** The placement that KWin got for it. Absent while it waits, and for what Electron alone takes. */
+  sent?: Rectangle
 }
 
 interface Tracked extends Asked {
@@ -173,12 +175,13 @@ export class WindowOperations {
     if (operation)
       this.#unshown = this.#unshown.filter(asked => asked.operation !== operation)
     if (operation && current?.operation === operation) {
+      current.sent = rect
       this.#addUnshown(current)
       return
     }
     const { x, y, width, height } = rect
     const target = { property: 'bounds' as const, x, y, width, height }
-    this.#addUnshown({ request: { action: 'place', target }, target, askedAtMs: this.options.elapsedMs() })
+    this.#addUnshown({ request: { action: 'place', target }, target, askedAtMs: this.options.elapsedMs(), sent: rect })
   }
 
   /** Compares every operation with the window. Call it whenever a reading can have changed. */
@@ -262,8 +265,9 @@ export class WindowOperations {
   }
 
   /**
-   * Takes each new size or place for the work of the earliest request that it matches. Nothing from before that one can
-   * show any more, and what was asked for after it still can.
+   * Takes each new size or place for the work of the earliest request that it matches. What was asked for after that one
+   * can still show, and nothing from before it can, with one exception: Electron can overtake KWin, so a size from
+   * Electron says nothing about a placement that KWin got before it.
    */
   #followShown(): void {
     const { window } = this.options
@@ -275,10 +279,21 @@ export class WindowOperations {
     this.#shown = { size: resized ? size : this.#shown.size ?? size, rect: moved ? rect : this.#shown.rect ?? rect }
     if (!this.#unshown.length || this.#overflowEndsAtMs || (!resized && !moved))
       return
-    this.#unshown.splice(0, 1 + this.#unshown.findIndex((asked) => {
+    const index = this.#unshown.findIndex((asked) => {
+      // A placement holds both, so without a position the size alone tells that KWin did it.
+      if (asked.sent && size && !rect)
+        return resized && hasValues(asked.sent, size)
       const { observed, trusted } = this.#read(asked)
       return (asked.target.property === 'size' ? resized : moved) && trusted && matches(asked.target, observed)
-    }))
+    })
+    if (index < 0)
+      return
+    const kept = this.#unshown.slice(index + 1)
+    if (!this.#unshown[index].sent)
+      this.#unshown = [...this.#unshown.slice(0, index).filter(asked => asked.sent), ...kept]
+    // A size that Electron took later can look the same, and then nothing tells which of them this is.
+    else if (!size || !kept.some(asked => !asked.sent && matches(asked.target, { property: 'size', ...size })))
+      this.#unshown = kept
   }
 
   #addUnshown(asked: Asked): void {
@@ -291,14 +306,12 @@ export class WindowOperations {
       this.#overflowEndsAtMs = this.#unshown.shift()!.askedAtMs + DEFAULT_DEADLINE_MS
   }
 
-  /** The host can still show a request after its end, so its time starts again. What it got after it stays after it. */
+  /**
+   * The host can still show a request after its end, so its time starts again. What it got after it stays after it, and
+   * one that it showed already does not come back.
+   */
   #keepUnshown(tracked: Tracked): void {
-    if (!movesWindow(tracked.request))
-      return
-    if (this.#unshown.includes(tracked))
-      tracked.askedAtMs = this.options.elapsedMs()
-    else
-      this.#addUnshown(tracked)
+    tracked.askedAtMs = this.options.elapsedMs()
   }
 
   #forgetOld(): void {
@@ -311,7 +324,7 @@ export class WindowOperations {
 
   /** Whether another request for something else can still show after the reading of now. */
   #isAmbiguous(tracked: Tracked): boolean {
-    return this.#overflowEndsAtMs > 0 || this.#unshown.some(asked => asked !== tracked && !isEqual(asked.target, tracked.target))
+    return this.#overflowEndsAtMs > 0 || this.#unshown.some(asked => asked !== tracked && !agrees(asked, tracked.target))
   }
 
   #expire(tracked: Tracked): void {
@@ -452,6 +465,13 @@ function hasValues(read: object, wanted: object): boolean {
 
 function matches(target: OperationValue, observed: Finished['observed']): boolean {
   return observed !== 'unavailable' && hasValues(observed, target)
+}
+
+/** Whether the window is at `target` also after the host did what was asked for. */
+function agrees({ target: other, sent }: Asked, target: OperationValue): boolean {
+  if (target.property === 'size' && sent)
+    return hasValues(sent, { width: target.width, height: target.height })
+  return isEqual(other, target)
 }
 
 /** Whether the host shows something else than before. It does not say so while it vouches for nothing. */
