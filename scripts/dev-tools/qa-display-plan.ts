@@ -812,6 +812,24 @@ export function qaDisplayReuseConflict(args: Pick<QaDisplayArgs, 'compositor' | 
     || (args.audio !== 'none' && args.audio !== running.audio)
 }
 
+/** What a session is, for messages: its compositor and every mode that differs from the defaults. */
+export function describeSession(session: Omit<QaSession, 'env'>): string {
+  return `${session.compositor}${session.portals ? ' with portals' : ''}${session.noActivation ? ' without service activation' : ''}${session.outputs > 1 ? `, ${session.outputs} outputs` : ''}${session.audio === 'none' ? '' : `, ${session.audio} audio`}`
+}
+
+/**
+ * Why `up` must not hand out a session that is ready under its name, or null when the session fits the flags.
+ * `running` is a session that ran before this `up`. `started` is the one that became ready after this `up` started its
+ * unit. Another `up` or `run` can replace that unit before it is ready, so the session can belong to that invocation.
+ */
+export function qaDisplaySessionRefusal(args: Pick<QaDisplayArgs, 'name' | 'compositor' | 'portals' | 'noActivation' | 'outputs' | 'audio'>, session: Omit<QaSession, 'env'>, origin: 'running' | 'started'): string | null {
+  if (!qaDisplayReuseConflict(args, session))
+    return null
+  if (origin === 'started')
+    return `"${args.name}" was replaced during startup by another up or run, and now runs ${describeSession(session)}. That session was left running; choose another --name`
+  return `"${args.name}" already runs ${describeSession(session)}. Stop it first with: pnpm qa:display down --name ${args.name}`
+}
+
 const allowHostSessionFlag = '--allow-host-session'
 
 /** Removes every `--allow-host-session` from a command's arguments and reports whether one was there. */

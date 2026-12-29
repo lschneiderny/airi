@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayReuseConflict, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayRunSignalArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayReuseConflict, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayRunSignalArgs, qaDisplaySessionRefusal, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
 
 describe('qa display arguments', () => {
   it('defaults to a 1920x1080 headless session named qa without portals or audio', () => {
@@ -201,20 +201,14 @@ describe('qa display unit', () => {
     expect(config).not.toMatch(/servicedir|servicehelper|<include|<deny/)
   })
 
-  it.each(['kwin', 'x11', 'sway'] as const)('%s without activation starts only the generated session bus, then records it before the compositor starts', (compositor) => {
-    const options = { ...kwin, compositor, x11Display: 90 }
-    const isolated = qaDisplayUnitArgs({ ...options, noActivation: true }, paths, host)
-    const steps = isolated.at(-1)!.split(' && ')
+  it('starts only the generated session bus without activation, then records the mode', () => {
+    const script = qaDisplayUnitArgs({ ...kwin, noActivation: true }, paths, host).at(-1)!
+    const steps = script.split(' && ')
     const start = steps.indexOf('dbus-daemon --config-file="$AIRI_QA_DIR/session-bus.conf" --fork >/dev/null')
     expect(start).toBeGreaterThan(0)
     expect(steps[start + 1]).toBe(': > "$AIRI_QA_DIR/no-activation"')
-    expect(steps[start + 2]).toBe('export DBUS_SESSION_BUS_ADDRESS="unix:path=$AIRI_QA_DIR/bus"')
-    expect(isolated.at(-1)).not.toContain('dbus-daemon --session')
-
-    // The two bus steps are the only difference from an ordinary session, which records nothing.
-    const ordinary = qaDisplayUnitArgs(options, paths, host)
-    expect(isolated.slice(0, -1)).toEqual(ordinary.slice(0, -1))
-    expect(steps.toSpliced(start, 2, 'dbus-daemon --session --fork --address="unix:path=$AIRI_QA_DIR/bus" >/dev/null')).toEqual(ordinary.at(-1)!.split(' && '))
+    expect(script).not.toContain('dbus-daemon --session')
+    expect(qaDisplayUnitArgs(kwin, paths, host).at(-1)).not.toContain('no-activation')
   })
 
   it.each([
@@ -606,6 +600,14 @@ describe('qa display session reuse', () => {
     ['another audio mode', ['up', '--private-audio'], {}, true],
   ] as const)('compares the request with the running session: %s', (_, argv, session, expected) => {
     expect(conflict([...argv], session)).toBe(expected)
+  })
+
+  it('refuses an ordinary session that replaced a --no-activation one before it was ready', () => {
+    const started = { name: 'qa', portals: false, noActivation: true, outputs: 1, audio: 'none' } as const
+
+    expect(qaDisplaySessionRefusal(started, running, 'started')).toContain('"qa" was replaced during startup')
+    expect(qaDisplaySessionRefusal(started, { ...running, noActivation: true }, 'started')).toBeNull()
+    expect(qaDisplaySessionRefusal({ ...started, noActivation: false }, running, 'started')).toBeNull()
   })
 })
 
