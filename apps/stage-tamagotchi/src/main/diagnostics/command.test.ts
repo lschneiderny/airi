@@ -543,6 +543,32 @@ describe('airi-diagnostics usage', () => {
     expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
   })
 
+  it('names its build only in a form that a release has, in every output', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE])
+    const commit = '03b70720d603b70720d603b70720d603b70720d6'
+    const nightly = '2026.12.0-nightly.20261228.03b70720d'
+    const otherNightly = '2026.12.0-nightly.20261228.deadbeefa'
+    const builds = [
+      { version: nightly, commit, shown: { version: nightly, commit } },
+      { version: otherNightly, commit, shown: { version: 'unavailable', commit } },
+      { version: otherNightly, commit: null, shown: { version: 'unavailable', commit: null } },
+      { version: '2026.12.0-canary-branch', commit: 'canary-branch', shown: { version: 'unavailable', commit: null } },
+    ]
+    for (const { version, commit, shown } of builds) {
+      const options = { commit, selection: { fromInstaller: true, releaseId: 7, version, rejected: [], uncertain: false } }
+      for (const args of [['version'], ['help'], ['history', '--recording', directory], ['summary', '--recording', directory], ['wrong']]) {
+        const text = await runCommand(args, options)
+        const json = await runCommand([...args, '--json'], options)
+        expect(JSON.parse(json.stdout).selection.version).toBe(shown.version)
+        const output = text.stdout + text.stderr + json.stdout + json.stderr
+        expect(output).not.toContain('canary-branch')
+        expect(output).not.toContain('deadbeefa')
+      }
+      expect((await runCommand(['version'], options)).stdout).toContain(`airi-diagnostics ${shown.version}, release 7, commit ${shown.commit ?? 'unavailable'}\n`)
+      expect(JSON.parse((await runCommand(['version', '--json'], options)).stdout).build).toEqual({ ...shown, releaseId: 7 })
+    }
+  })
+
   it('refuses wrong arguments with a code and never repeats them', async () => {
     const wrong: [string[], string][] = [
       [['canary'], 'unknown-command'],

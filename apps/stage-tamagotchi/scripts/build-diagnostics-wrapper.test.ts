@@ -314,11 +314,13 @@ describe('the command of the app', () => {
     const copy = join(target.directory, 'copy')
     await record(join(target.profile, profileHistory))
     await record(copy)
-    const selection = { fromInstaller: true, releaseId: 1000, version: '1.0.0-A', rejected: [], uncertain: false }
+    // The build has a version that no release has, so it could hold a branch name.
+    const selection = { fromInstaller: true, releaseId: 1000, version: 'unavailable', rejected: [], uncertain: false }
 
     const version = await target.run({ args: ['version', '--json'] })
     expect(version).toMatchObject({ code: 0, stderr: '' })
-    expect(JSON.parse(version.stdout)).toMatchObject({ command: 'version', selection, build: { version: '1.0.0-A', releaseId: 1000 }, recordingVersions: [1] })
+    expect(JSON.parse(version.stdout)).toMatchObject({ command: 'version', selection, build: { version: 'unavailable', releaseId: 1000 }, recordingVersions: [1] })
+    expect((await target.run({ args: ['version'] })).stdout).toMatch(/^airi-diagnostics unavailable, release 1000, commit /)
 
     // The local segment is past its retention. A copy has none.
     const local = JSON.parse((await target.run({ args: ['summary', '--json'] })).stdout)

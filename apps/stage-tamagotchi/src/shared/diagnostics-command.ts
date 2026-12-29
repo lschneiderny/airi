@@ -17,6 +17,7 @@ export type BundleRejection
 export interface CommandSelection {
   fromInstaller: boolean
   releaseId: number
+  /** As the manifest says it, so it can hold a branch name. Show it only as `windowHistoryBuildOf` returns it. */
   version: string
   /** Bundles that the updater would try before this one, and why it cannot run them. */
   rejected: { releaseId: number, reason: BundleRejection }[]
