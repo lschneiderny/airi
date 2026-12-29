@@ -5,6 +5,7 @@ import type { WindowOperation } from '../shared/window-operation'
 import type { StageConfig } from './config'
 
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
+import { readVerifiedDisplays } from '../../services/electron/coordinates'
 import { beginWindowOperation } from '../shared/window-operation'
 import { resolveHomeDisplay } from './config'
 
@@ -116,10 +117,17 @@ export function bindStageWindowToDisplay(params: {
   /** Ends the move in flight as unconfirmed. */
   let abortMove: (() => void) | null = null
 
-  /** The display whose work area the window covers, or `null` while it covers none, or none for sure. */
+  /**
+   * The display that the window covers, for window history, or `null` while it covers none for sure. It takes only what
+   * the host vouches for, so it can be `null` for a move that {@link StageDisplayBinding.moveToDisplay} confirms.
+   */
   function readDisplay(): number | null {
     const rect = params.readRect()
-    return rect && (params.displays.getAllDisplays().find(({ workArea }) => nearRect(rect, workArea))?.id ?? null)
+    if (!rect)
+      return null
+    const covered = readVerifiedDisplays()?.filter(({ bounds, workArea }) => nearRect(rect, workArea ?? bounds)) ?? []
+    // Mirrored displays share their place, so the rectangle does not tell which one it is.
+    return covered.length === 1 ? covered[0]!.id : null
   }
 
   /** Tells window history that the window goes to `displayId`. It ends the hand-off before it as superseded. */
