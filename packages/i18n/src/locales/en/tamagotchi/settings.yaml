@@ -1536,7 +1536,7 @@ devtools:
             image: Image
             log: Log
             trace: Trace
-          review: Check everything that the file shows before you approve it. Hidden characters show as codes.
+          review: Check everything that the file shows before you approve it. Hidden characters show as codes. AIRI copies the original file unchanged, and an image can contain data that the preview does not show.
           content: Content of the file
           part: Part {part} of {total}
           previous: Previous
