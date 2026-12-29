@@ -21,7 +21,10 @@ import { WindowObservations } from './windows'
 const bundle = vi.hoisted(() => ({ version: '2026.12.0', releaseId: 7 }))
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
-vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11') }))
+vi.mock('../../electron/host-capabilities', () => ({
+  getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11'),
+  onHostCapabilitiesChange: () => () => {},
+}))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: bundle }))
 
 let profile: string
