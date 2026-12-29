@@ -67,7 +67,7 @@ export class WindowReports {
   #report: Report | null = null
   #saving: { id: string, done: Promise<WindowReportSaved> } | null = null
 
-  constructor(private readonly options: { directory: string, recorder: Pick<WindowHistoryRecorder, 'current' | 'settled' | 'status'> }) {}
+  constructor(private readonly options: { directory: string, recorder: Pick<WindowHistoryRecorder, 'current' | 'settled'> }) {}
 
   async preview(input: WindowReportRequest, owner: BrowserWindow): Promise<WindowReportPreview> {
     const request = parse(requestSchema, input)
@@ -78,9 +78,9 @@ export class WindowReports {
     this.#report = report
     const { signal } = report.reading
     try {
-      const waiting = await this.options.recorder.settled(SETTLE_MAX_MS)
+      const { waiting, losses } = await this.options.recorder.settled(SETTLE_MAX_MS)
       signal.throwIfAborted()
-      const built = await buildWindowReport({ directory: this.options.directory, request, current, unreported: this.options.recorder.status().unreported, waiting, signal })
+      const built = await buildWindowReport({ directory: this.options.directory, request, current, losses, waiting, signal })
       signal.throwIfAborted()
       if (built.status !== 'ready') {
         this.discard()

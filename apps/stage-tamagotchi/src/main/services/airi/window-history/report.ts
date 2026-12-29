@@ -23,8 +23,8 @@ interface ReportOptions {
   request: WindowReportRequest
   /** The state when the user asked for the report. Nothing observed at its time or later is in the report. */
   current: ReportSnapshot
-  /** Losses from before `current` that no `gap` in the history reports yet. */
-  unreported: readonly WindowHistoryLoss[]
+  /** Losses from before `current`. A `gap` from before it can report them too. */
+  losses: readonly WindowHistoryLoss[]
   /** Observations from before `current` that the disk does not have yet. */
   waiting: number
   signal: AbortSignal
@@ -195,7 +195,9 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       const shown = record.type === 'header' ? start : record
       if (!shown || (record.type === 'baseline' && !start))
         continue
-      if (!inRange(record, { sinceMs, untilMs }) || (session === found?.header.session && record.seq === found.marker.seq))
+      // A record that lasts is in the range when any part of it is, but it was observed at its end. A `gap` from the
+      // preview or later can also count later losses, so `losses` stands for it.
+      if (timeOf(record.at) >= cutoffMs || !inRange(record, { sinceMs, untilMs }) || (session === found?.header.session && record.seq === found.marker.seq))
         continue
       if (record.type === 'gap')
         gaps.push(record)
@@ -209,7 +211,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
-  const unrecorded = options.unreported.filter(({ reason, from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < untilMs
+  const unrecorded = options.losses.filter(({ reason, from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < untilMs
     && !gaps.some(gap => gap.reason === reason && isEqual(gap.from, from)))
   if (options.waiting)
     problems.set('waiting-observations', options.waiting)

@@ -34,8 +34,11 @@ interface QueuedRecord {
   event: WindowHistoryEvent
   observation: WindowHistoryObservation
   bytes: number
-  /** Only a marker has it, because its user waits for the result. It says whether the record is stored. */
-  settle?: (stored: boolean) => void
+  /**
+   * Hears once whether the record is stored, for a marker or a report that waits for it. `loss` says what is lost. It is
+   * missing when nobody counts the record any longer, as after a clear.
+   */
+  settle?: (stored: boolean, loss?: WindowHistoryLoss) => void
 }
 
 /** A marker while recording is off. It is tried once, because the user can mark the problem again. */
@@ -230,24 +233,43 @@ export class WindowHistoryRecorder {
   }
 
   /**
-   * Waits until everything observed before this call is written or lost, for `limitMs` at most. Resolves with how many
-   * of these observations still wait then, for example because the disk refuses them.
+   * Waits until everything observed before this call is written or lost, for `limitMs` at most.
+   *
+   * `waiting` is how many of these observations still wait then, for example because the disk refuses them. `losses` are
+   * those among them that no stored `gap` reported before this call or in the meantime. A `gap` that is written later can
+   * add up losses from before and after this call, so read neither it nor the status for what was lost before.
    */
-  async settled(limitMs: number): Promise<number> {
-    const waiting = this.#queue.filter(item => item.type === 'record')
-    const last = waiting.at(-1)
-    if (!last)
-      return 0
-    const { settle } = last
-    const { promise, resolve } = Promise.withResolvers<void>()
-    last.settle = (stored) => {
-      settle?.(stored)
-      resolve()
+  async settled(limitMs: number): Promise<{ waiting: number, losses: WindowHistoryLoss[] }> {
+    let losses = this.#losses
+    const open = new Set(this.#queue.filter(item => item.type === 'record'))
+    if (open.size) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      let unsettled = open.size
+      for (const item of open) {
+        const { settle } = item
+        item.settle = (stored, loss) => {
+          settle?.(stored, loss)
+          if (loss)
+            losses = withLoss(losses, loss)
+          if (stored || loss)
+            open.delete(item)
+          unsettled -= 1
+          if (!unsettled)
+            resolve()
+        }
+      }
+      const timer = setTimeout(resolve, limitMs)
+      await promise
+      clearTimeout(timer)
     }
-    const timer = setTimeout(resolve, limitMs)
-    await promise
-    clearTimeout(timer)
-    return waiting.filter(item => this.#queue.includes(item)).length
+    let waiting = 0
+    for (const { event } of open) {
+      if (event.type === 'gap')
+        losses = withLoss(losses, event)
+      else
+        waiting += 1
+    }
+    return { waiting, losses }
   }
 
   /** Tries a failed start or write again now, not in a few seconds. */
@@ -475,12 +497,12 @@ export class WindowHistoryRecorder {
   }
 
   #countLost({ event, observation: { at, elapsedMs }, settle }: QueuedRecord, reason: WindowHistoryLoss['reason']): WindowHistoryLoss {
-    settle?.(false)
     // What a `gap` reports is counted already.
-    if (event.type === 'gap')
-      return event
-    this.#lost += 1
-    return { reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } }
+    if (event.type !== 'gap')
+      this.#lost += 1
+    const loss = event.type === 'gap' ? event : { reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } }
+    settle?.(false, loss)
+    return loss
   }
 
   /** Turns the losses into records, which the caller has to queue. */

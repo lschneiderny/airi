@@ -2,23 +2,28 @@ import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@mo
 
 import type { WindowRole } from '../../../../shared/window-history/recording'
 
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { setupWindowHistory } from '.'
 import { installPageReports } from '../../../../renderer/bridges/window-history'
-import { windowHistoryMarkers, windowHistoryPageReport, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryMarkers, windowHistoryPageReport, windowHistorySetEnabled, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { runCommand, temporaryDirectory } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 
-vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
+const showSaveDialog = vi.hoisted(() => vi.fn())
+vi.mock('electron', async () => ({
+  ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(),
+  dialog: { showSaveDialog },
+}))
 vi.mock('../../electron/host-capabilities', () => ({
   getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11'),
   onHostCapabilitiesChange: () => () => {},
@@ -38,11 +43,15 @@ function startApp() {
   return { context, service, setEnabled: (enabled: boolean) => defineInvoke(context, windowHistorySetEnabled)({ enabled }) }
 }
 
-/** What Electron hands to main for a message of `window`. */
-function sendFrom(window: FakeBrowserWindow, body: unknown, senderFrame: unknown = window.webContents.mainFrame): void {
+/** What Electron hands to main with a message of `window`. */
+function messageFrom(window: FakeBrowserWindow, senderFrame: unknown = window.webContents.mainFrame): ElectronMainEmitOptions {
   const ipcMainEvent: unknown = { sender: window.webContents, senderFrame }
+  return { raw: { ipcMainEvent, event: null } } as ElectronMainEmitOptions
+}
+
+function sendFrom(window: FakeBrowserWindow, body: unknown, senderFrame?: unknown): void {
   // The channel carries whatever a page sends, so the test passes over the type of the contract.
-  void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, { raw: { ipcMainEvent, event: null } } as ElectronMainEmitOptions)
+  void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, messageFrom(window, senderFrame))
 }
 
 function openWindow(role?: Exclude<WindowRole, 'unknown'>): FakeBrowserWindow {
@@ -293,5 +302,52 @@ describe('markers in window history', () => {
     const listed = await defineInvoke(airi.context, windowHistoryMarkers)()
     expect(listed).toMatchObject({ total: 2, incomplete: false })
     expect(JSON.parse(stdout).markers.map(({ id }: { id: string }) => id)).toEqual(listed!.markers.map(({ id }) => id).toReversed())
+  })
+
+  // Catches a report that lacks what the pages said, takes in what they say after the preview, or lets anything else of them out.
+  it('lead a report with the page and the dialogs until the preview, and to the file that the user saves', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-20T10:00:00.000Z') })
+    onTestFinished(() => void vi.useRealTimers())
+    const at = (time: string) => vi.setSystemTime(`2026-12-20T10:${time}.000Z`)
+    const settings = openWindow('settings')
+    const { router, dialogs } = loadPage(settings)
+    await airi.setEnabled(true)
+    at('00:01')
+    await router.push(`/settings/airi-card/${CANARY}/edit?q=${CANARY}#${CANARY}`)
+    at('00:02')
+    const closeUnsaved = dialogs.opened('unsaved-changes')
+    at('00:03')
+    await airi.service.markers.mark('tray')
+    at('00:04')
+    closeUnsaved()
+    sendFrom(settings, { sequence: 9, type: 'dialog', dialog: CANARY, change: 'opened' })
+
+    at('00:05')
+    const { markers } = (await defineInvoke(airi.context, windowHistoryMarkers)())!
+    const asked = defineInvoke(airi.context, windowReportPreview)({ marker: markers[0]!.id, minutes: 5, utc: false }, messageFrom(settings))
+    at('00:06')
+    dialogs.opened('bug-report')
+    await router.push('/chat')
+    const preview = await asked
+    if (preview.status !== 'ready')
+      throw new Error(`The preview is ${preview.status}.`)
+
+    const file = join(profile, 'report.json')
+    showSaveDialog.mockResolvedValue({ canceled: false, filePath: file })
+    expect(await defineInvoke(airi.context, windowReportSave)({ id: preview.id }, messageFrom(settings))).toBe('saved')
+    const saved = await readFile(file, 'utf8')
+    expect(saved).toBe(preview.json)
+    expect(saved).not.toContain(CANARY)
+
+    const report = JSON.parse(saved)
+    expect(report.snapshot).toMatchObject({ taken: 'at-marker', windows: [{ role: 'settings', destination: 'settings', dialogs: ['unsaved-changes'] }] })
+    expect(report.sessions).toHaveLength(1)
+    const window = { id: expect.any(Number), role: 'settings' }
+    expect(report.sessions[0].events.slice(2)).toEqual([
+      { type: 'navigation', offsetMs: -2000, elapsedMs: expect.any(Number), window, destination: 'settings', outcome: 'succeeded' },
+      { type: 'dialog', offsetMs: -1000, elapsedMs: expect.any(Number), window, dialog: 'unsaved-changes', change: 'opened' },
+      { type: 'dialog', offsetMs: 1000, elapsedMs: expect.any(Number), window, dialog: 'unsaved-changes', change: 'closed' },
+    ])
+    expect(report).toMatchObject({ unrecorded: [], problems: [] })
   })
 })
