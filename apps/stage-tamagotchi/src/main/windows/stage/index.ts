@@ -12,6 +12,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { initScreenCaptureForWindow } from '@proj-airi/electron-screen-capture/main'
 import { HostReasons } from '@proj-airi/stage-shared/host-capabilities'
 import { app, dialog, BrowserWindow as ElectronBrowserWindow, powerMonitor, screen } from 'electron'
+import { once } from 'es-toolkit'
 
 import icon from '../../../../resources/icon.png?asset'
 
@@ -47,9 +48,13 @@ export interface StageWindowHost extends Pick<StageWindowInvokes, 'getCharacterP
   stageDisplayId: () => string
 }
 
+/** Electron starts one app for each call, and the user can ask again while the shutdown runs. */
+const scheduleRelaunch = once(() => app.relaunch())
+
+/** Ends the app as every other quit does, so that window history and a delete finish first. */
 function relaunchApp(): void {
-  app.relaunch()
-  app.exit()
+  scheduleRelaunch()
+  app.quit()
 }
 
 /** Stage display geometry, in the same space as the window rectangles the coordinate provider reads. */
