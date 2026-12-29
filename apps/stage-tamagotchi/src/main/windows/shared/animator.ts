@@ -6,7 +6,7 @@ import { animate, utils } from 'animejs'
 import { millisecondsInSecond } from 'date-fns/constants'
 import { isEqual } from 'es-toolkit'
 
-import { readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
+import { holdsPlacement, readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
 import { placeWindow, requestSize } from './placement'
 import { beginWindowMovement, endWindowMovement } from './window-movement'
 import { askHost, beginWindowOperation } from './window-operation'
@@ -80,8 +80,13 @@ export class Animator {
         if (this.window.isDestroyed() || !windowOriginTrusted())
           return
         const point = { x: toWindowPixel(state.x), y: toWindowPixel(state.y) }
+        const arrives = isEqual(point, arrival)
+        // Many frames can round to the last place. Once KWin confirmed it, one more changes nothing that KWin could show,
+        // so window history could not tell it from a placement that can still move the window.
+        if (arrives && holdsPlacement(this.window, operation))
+          return
         // Only the last place is what the operation asks for.
-        placeWindow(this.window, point, isEqual(point, arrival) ? operation : undefined)
+        placeWindow(this.window, point, arrives ? operation : undefined)
       },
       onComplete: () => endWindowMovement(this.window),
     })

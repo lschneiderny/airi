@@ -95,6 +95,8 @@ class LinuxCoordinates {
    * late answer to an earlier request must not decide who hears of its end.
    */
   private readonly placementListeners = new WeakMap<object, HostRequestListener>()
+  /** The last placement that each window got, while the compositor window that accepted it exists. */
+  private readonly acceptedPlacements = new WeakMap<object, PlacementRequest>()
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
   /** Placements asked for before the window proved its compositor identity; applied when it binds. */
   private readonly deferredPlacements = new WeakMap<BrowserWindow, PlacementRequest>()
@@ -110,6 +112,7 @@ class LinuxCoordinates {
       source: bridge,
       onUnbound: (window) => {
         this.keepAboveWanted.get(window)?.listener?.withdrawn?.()
+        this.acceptedPlacements.delete(window)
         this.placementListeners.get(window)?.withdrawn?.()
       },
     })
@@ -210,6 +213,15 @@ class LinuxCoordinates {
     return this.placer.busy(window as BrowserWindow)
   }
 
+  holdsPlacement(window: CoordinateWindow, listener: HostRequestListener): boolean {
+    const accepted = this.acceptedPlacements.get(window)
+    if (accepted?.listener !== listener || this.placementUnanswered(window))
+      return false
+    const { width, height } = window.getBounds()
+    const rect = readCurrentWindowRect(window)
+    return accepted.rect.width === width && accepted.rect.height === height && rect !== null && isSamePixel(rect, accepted.rect)
+  }
+
   recordPointerSample(window: CoordinateWindow, sample: PointerSample) {
     if (!this.binds())
       return
@@ -294,7 +306,9 @@ class LinuxCoordinates {
       listener?.applied()
   }
 
-  private async applyPlacement(window: BrowserWindow, { rect, listener }: PlacementRequest) {
+  private async applyPlacement(window: BrowserWindow, request: PlacementRequest) {
+    const { rect, listener } = request
+    this.acceptedPlacements.delete(window)
     const id = this.kwinTarget(window)
     if (!id)
       return
@@ -314,8 +328,10 @@ class LinuxCoordinates {
         listener?.failed()
       throw error
     }
-    if (this.currentTarget(window) === id)
-      listener?.applied()
+    if (this.currentTarget(window) !== id)
+      return
+    this.acceptedPlacements.set(window, request)
+    listener?.applied()
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
@@ -538,6 +554,15 @@ export function placementUnanswered(window: object): boolean {
 }
 
 /**
+ * Whether KWin accepted the placement that was asked for with `listener`, still shows the window at that whole rectangle,
+ * and has nothing else to answer. Asking for the same place again then changes nothing. It is `false` as soon as anything
+ * moves the window or changes its size, and always for a window that Electron places.
+ */
+export function holdsPlacement(window: CoordinateWindow, listener: HostRequestListener): boolean {
+  return linux?.holdsPlacement(window, listener) ?? false
+}
+
+/**
  * Calls `listener` when KWin gets a placement of a window. One that waited for an earlier answer can come long after it
  * was asked for, and after a newer size that Electron took at once. It can run while that window is being placed, so the
  * listener must not block or throw.
@@ -656,6 +681,11 @@ export function readCursor(): Point | null {
  */
 export function onCompositorCursor(listener: (point: Point | null) => void): () => void {
   return linux?.bridge.onCursor(listener) ?? (() => {})
+}
+
+/** A scaled display can put a window between two pixels, and AIRI asks for whole ones. */
+function isSamePixel(shown: Rectangle, asked: Rectangle): boolean {
+  return (['x', 'y', 'width', 'height'] as const).every(key => Math.abs(shown[key] - asked[key]) < 1)
 }
 
 /** Global positions are usable only while the host reports a live window origin. */
