@@ -74,6 +74,10 @@ describe('mapDisplaysWithoutTies', () => {
     expect(mapDisplaysWithoutTies(displays, outputs)?.map(({ id, bounds }) => [id, bounds.x, bounds.y])).toEqual([[1, 0, 300], [2, 2560, 0], [3, 1280, 0]])
   })
 
+  it('takes the size of the output, which Electron can round to another pixel', () => {
+    expect(mapDisplaysWithoutTies([display(1, 0, 0, 1919, 1080)], [left])?.map(({ bounds }) => bounds)).toEqual([{ x: 0, y: 300, width: 1920, height: 1080 }])
+  })
+
   it.each([
     ['two displays of the same mode', display(2, 1920, 0, 1920, 1080), right],
     ['sizes that only rounding tells apart', display(2, 1920, 0, 1921, 1080), { ...right, width: 1921 }],
