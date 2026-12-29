@@ -1,4 +1,5 @@
 import type { WindowHistoryLoss, WindowHistoryStatus } from '../../../../shared/eventa'
+import type { SegmentFile } from '../../../../shared/window-history/recording'
 import type { WindowHistoryFs } from './directory'
 import type { StorageFailureReason } from './failure'
 import type { WindowHistoryInstant, WindowHistorySession } from './session'
@@ -23,6 +24,8 @@ export interface WindowHistoryRecorderOptions {
    * window event, so it must not block or throw.
    */
   onStatus: (status: WindowHistoryStatus) => void
+  /** Hears of each segment that is deleted, also while recording is off. It must not block or throw. */
+  onRemoved?: (segment: SegmentFile) => void
   fs?: WindowHistoryFs
 }
 
@@ -131,6 +134,7 @@ export class WindowHistoryRecorder {
       session: { id, os, displayBackend, stageMode },
       observe: () => this.#oldestWaiting() ?? this.#observation(),
       onRetention: failure => this.#setRetentionFailure(failure),
+      onRemoved: options.onRemoved,
       fs: options.fs,
     })
   }

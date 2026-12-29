@@ -2,7 +2,7 @@ import type { WindowHistoryState } from '../../../../shared/eventa'
 
 import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { effectScope, shallowRef } from 'vue'
+import { effectScope, nextTick, shallowRef } from 'vue'
 
 import { windowHistoryChanged, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { useWindowHistory } from './use-window-history'
@@ -17,7 +17,7 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
   useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
 }))
 
-const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }
 const starting: WindowHistoryState = { ...off, state: 'starting', enabled: true }
 
 beforeEach(() => {
@@ -99,4 +99,27 @@ it('reads the markers again after a mark, and never shows those from before a cl
   slow.resolve()
   await slowRead
   expect(markers.list.value).toEqual({ markers: [], total: 0, incomplete: false })
+})
+
+it.each([
+  ['fails', () => Promise.reject(new Error('main is busy'))],
+  ['is late', () => new Promise<never>(() => {})],
+])('shows no removed marker when the read after the removal %s', async (_, read) => {
+  const saved = { markers: [{ id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' as const }], total: 1, incomplete: false }
+  let answer: () => Promise<typeof saved> = async () => saved
+  defineInvokeHandler(main.context, windowHistoryMarkers, () => answer())
+  const state = shallowRef(off)
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  const markers = scope.run(() => useWindowMarkers(() => state.value))!
+  await vi.waitFor(() => expect(markers.list.value).toEqual(saved))
+
+  // A new marker removes nothing, so the old ones stay.
+  answer = read
+  state.value = { ...off, markersRevision: 1 }
+  await nextTick()
+  expect(markers.list.value).toEqual(saved)
+  state.value = { ...off, markersRevision: 2, markerRemovals: 1 }
+  await nextTick()
+  expect(markers.list.value).toBeUndefined()
 })

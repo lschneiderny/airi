@@ -146,7 +146,7 @@ describe('developer settings page: record performance', () => {
 
 describe('developer settings page: mark window problem', () => {
   it('says when saved markers can be missing, also from an empty list, until another read is complete', async () => {
-    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
+    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }
     const text = (key: string) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.${key}`)
     invokeMocks.perfRecordingGet.mockResolvedValue(recording)
     invokeMocks.windowHistoryGet.mockResolvedValue(state)
@@ -168,8 +168,30 @@ describe('developer settings page: mark window problem', () => {
     await expect.element(markers.getByRole('listitem')).toHaveTextContent(readable.id)
   })
 
+  it('shows no marker that is gone, although the list cannot be read again', async () => {
+    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }
+    const text = (key: string) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.${key}`)
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    invokeMocks.windowHistoryGet.mockResolvedValue(state)
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [{ id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' }], total: 1, incomplete: false })
+    const screen = await renderPage()
+    const markers = screen.getByTestId('window-markers')
+    await expect.element(markers.getByRole('listitem')).toHaveTextContent('0123456789abcdef-2')
+
+    invokeMocks.windowHistoryMarkers.mockRejectedValue(new Error('main is busy'))
+    for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowHistoryChanged))
+      handler({ body: { ...state, markersRevision: 1, markerRemovals: 1 } })
+    await expect.element(markers).toHaveTextContent(text('marker.list.failed'))
+    await expect.element(markers).not.toHaveTextContent('0123456789abcdef-2')
+    await expect.element(markers).not.toHaveTextContent(text('marker.list.empty'))
+
+    invokeMocks.windowHistoryMarkers.mockResolvedValue({ markers: [], total: 0, incomplete: false })
+    await markers.getByRole('button', { name: text('action.try-again') }).click()
+    await expect.element(markers).toHaveTextContent(text('marker.list.empty'))
+  })
+
   it('marks while recording is off, then shows whether that worked and what is saved', async () => {
-    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }
+    const state: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }
     const publish = (next: Partial<WindowHistoryState>) => {
       for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowHistoryChanged))
         handler({ body: { ...state, ...next } })

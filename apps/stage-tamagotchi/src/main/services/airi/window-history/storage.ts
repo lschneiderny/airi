@@ -71,6 +71,8 @@ export interface WindowHistoryStorageOptions {
    * says that a run succeeded.
    */
   onRetention: (failure: WindowHistoryStorageFailure | null) => void
+  /** Hears of each segment that is gone, for whatever reason. It runs between file operations, so it must not throw. */
+  onRemoved?: (segment: SegmentFile) => void
   fs?: WindowHistoryFs
   /** The wall clock in epoch milliseconds. Only the age limit uses it. */
   now?: () => number
@@ -557,6 +559,7 @@ export class WindowHistoryStorage {
     if (found)
       await this.#fs.rm(found.path, { force: true })
     this.#stored = this.#stored.filter(stored => stored !== segment)
+    this.options.onRemoved?.(segment.file)
   }
 
   async #rename(segment: StoredSegment, state: SegmentState): Promise<void> {
