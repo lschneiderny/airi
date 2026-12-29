@@ -1,6 +1,6 @@
 # Window history format
 
-Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content.
+Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content. The [desktop README](../../../apps/stage-tamagotchi/README.md#window-history-command) describes the command that reads it.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. No app code writes these files yet. The recorder must use the same encoder.
 

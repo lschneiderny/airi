@@ -1,0 +1,74 @@
+import type { FailureCode } from './failure'
+import type { HistoryError, HistoryNotice } from './reader'
+
+import { WINDOW_ROLES } from '../../shared/window-history/recording'
+
+export type CommandError = HistoryError | { code: FailureCode }
+
+/** The exit codes of the command. Scripts depend on them, so a number never changes its meaning. */
+export const EXIT_CODES = {
+  success: 0,
+  internal: 1,
+  usage: 2,
+  unavailable: 3,
+  malformed: 4,
+  unsupported: 5,
+}
+
+const segments = (first: number, last: number): string => first === last ? `Segment ${first}` : `Segments ${first} to ${last}`
+
+export function noticeText(notice: HistoryNotice): string {
+  switch (notice.code) {
+    case 'missing-segments': {
+      return `${segments(notice.first, notice.last)} of session ${notice.session} ${notice.first === notice.last ? 'is' : 'are'} not in this recording.`
+    }
+    case 'incomplete-tail': return `Segment ${notice.segment} of session ${notice.session} ends in an incomplete line, which is left out.`
+    case 'expired-segments': return `${notice.count === 1 ? '1 segment' : `${notice.count} segments`} of session ${notice.session} passed the retention limit and ${notice.count === 1 ? 'is' : 'are'} left out.`
+    case 'removed-segment': return `Segment ${notice.segment} of session ${notice.session} was removed during the read.`
+  }
+}
+
+export function errorText(error: CommandError): string {
+  switch (error.code) {
+    case 'unknown-command': return 'This command does not exist. Run airi-diagnostics help.'
+    case 'unexpected-argument': return 'Name one command only. Run airi-diagnostics help.'
+    case 'unknown-option': return 'An option does not exist. Run airi-diagnostics help.'
+    case 'invalid-option-value': return 'An option has no value, or a value that it does not take. Run airi-diagnostics help.'
+    case 'conflicting-sources': return 'Use either --profile or --recording.'
+    case 'invalid-role': return `Use one of these roles: ${WINDOW_ROLES.join(', ')}.`
+    case 'invalid-session': return 'A session ID has 16 characters from 0 to 9 and a to f. The summary lists them.'
+    case 'invalid-time': return 'Write a time with its zone, such as 2026-12-28T09:00:00Z.'
+    case 'invalid-time-range': return 'The --since time must be before the --until time.'
+    case 'unsupported-platform': return 'This system has no known AIRI profile. Use --profile or --recording.'
+    case 'session-not-found': return 'The selected window history does not hold this session.'
+    case 'internal-error': return 'The command failed unexpectedly.'
+    case 'recording-not-found': return 'There is no window history in the selected location.'
+    case 'recording-unreadable': return 'The selected window history cannot be read.'
+    case 'segment-unreadable': return `Segment ${error.segment} of session ${error.session} cannot be read.`
+    case 'malformed-record': {
+      const lines = error.count === 1 ? `a malformed line (${error.reason}) at line ${error.firstLine}` : `${error.count} malformed lines (${error.reason}), the first at line ${error.firstLine}`
+      return `Segment ${error.segment} of session ${error.session} has ${lines}.`
+    }
+    case 'unsupported-recording-version': return `Segment ${error.segment} of session ${error.session} uses recording format ${error.encountered}. This command supports ${error.supported.join(', ')}.`
+  }
+}
+
+function exitCodeOf(error: CommandError): number {
+  switch (error.code) {
+    case 'internal-error': return EXIT_CODES.internal
+    case 'unsupported-platform':
+    case 'recording-not-found':
+    case 'recording-unreadable':
+    case 'session-not-found':
+    case 'segment-unreadable':
+      return EXIT_CODES.unavailable
+    case 'malformed-record': return EXIT_CODES.malformed
+    case 'unsupported-recording-version': return EXIT_CODES.unsupported
+    default: return EXIT_CODES.usage
+  }
+}
+
+/** With several errors the highest code wins, so an unsupported version is never hidden behind another fault. */
+export function exitCodeFor(errors: readonly CommandError[]): number {
+  return Math.max(EXIT_CODES.success, ...errors.map(exitCodeOf))
+}
