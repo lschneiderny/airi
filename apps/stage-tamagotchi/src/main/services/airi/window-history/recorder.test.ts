@@ -150,6 +150,22 @@ function tick(ms = 1): void {
   vi.advanceTimersByTime(ms)
 }
 
+/** Lets the hourly age check start, and holds it while it looks at the folder until the returned function runs. */
+async function holdRetention(): Promise<() => void> {
+  const looking = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  const { readdir } = disk.fs
+  disk.fs.readdir = (async (...args: Parameters<typeof nodeFs.readdir>) => {
+    disk.fs.readdir = readdir
+    looking.resolve()
+    await held.promise
+    return readdir(...args)
+  }) as typeof nodeFs.readdir
+  tick(60 * 60 * 1000)
+  await looking.promise
+  return held.resolve
+}
+
 /** Reads the profile with the shipped command, as an investigator does. */
 async function readBack() {
   const { code, stdout } = await runCommand(['history', '--profile', profile, '--json'], { nowMs: Date.now() })
@@ -397,6 +413,46 @@ describe('window history under load', () => {
     expect(records[2]).toMatchObject({ reason: 'storage-limit', dropped: 1, from: { at: '2026-12-28T09:00:00.001Z' } })
     expect(records[3]).toMatchObject({ change: 'hidden' })
     expect(recorder.status()).toMatchObject({ failure: null, lost: 1 })
+  })
+
+  // ROOT CAUSE:
+  // The timer took the current windows for the new segment, although an older change waited for the scan to end. That
+  // change then had a time from before the segment, so it went into another one that blamed the clock.
+  it('opens the segment after an expired one with the oldest change that waits', async () => {
+    await recorder.start('recording-enabled')
+    vi.setSystemTime('2027-01-11T08:30:00.000Z')
+    const release = await holdRetention()
+    settings.focus()
+    tick()
+    settings.hide()
+    tick()
+    release()
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ segment: 2, startedBy: 'new-day', at: '2027-01-11T09:30:00.000Z' })
+    expect(records[1]).toMatchObject({ windows: [{ focused: true, visible: true }] })
+    expect(records.slice(2).map(({ at }) => at)).toEqual(['2027-01-11T09:30:00.000Z', '2027-01-11T09:30:00.001Z', '2027-01-11T09:30:00.002Z'])
+  })
+
+  it('deletes an expired segment although the oldest change that waits has expired too', async () => {
+    await recorder.start('recording-enabled')
+    const release = await holdRetention()
+    settings.focus()
+    vi.setSystemTime('2027-01-12T09:00:00.000Z')
+    settings.hide()
+    tick()
+    release()
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ segment: 2, startedBy: 'new-day', at: '2027-01-12T09:00:00.000Z' })
+    expect(records[2]).toMatchObject({ reason: 'storage-limit', dropped: 1 })
+    expect(statuses.filter(({ failure }) => failure?.during === 'retention')).toEqual([])
   })
 
   it('starts by itself when the clock is past the newer history that fills the folder', async () => {

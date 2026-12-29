@@ -54,8 +54,8 @@ export interface WindowHistoryStorageOptions {
   /** Facts that hold for the app session. `id` must be new for every session. */
   session: { id: string } & Pick<WindowHistoryHeader, 'os' | 'displayBackend' | 'stageMode'>
   /**
-   * Observes the windows now. The storage asks only when the open segment expires although no window changed, because
-   * the recording then needs a new baseline.
+   * Gives the baseline of a segment that no write asked for, because the timer had to end the open one. Return the oldest
+   * observation that still waits for its write, or the windows of now without one. Later writes must not be older.
    */
   observe: () => WindowHistoryObservation
   /**
