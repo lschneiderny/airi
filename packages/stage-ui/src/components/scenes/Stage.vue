@@ -4,10 +4,10 @@ import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd, TurnRef } from 
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { AudioPlayback, ReadyAudio, StreamingControlLook } from '@proj-airi/pipelines-audio'
+import type { AudioPlayback, ReadyAudio } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { Moment } from '@proj-airi/stage-shared/expression-performance'
-import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
+import type { PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { SceneFrameMeter } from '@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter'
@@ -15,6 +15,7 @@ import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-a
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
 import type { SpeechActingReport } from '../../composables/performance/speech-acting'
+import type { StageLook } from '../../composables/performance/stage-director'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
 import type { StageFeeling, StageSceneHandle } from '../../features/performance/scene-handle'
@@ -57,6 +58,7 @@ import StageRenderError from './stage-render-error.vue'
 
 import { useHostDataDeletion } from '../../composables/host-data-deletion'
 import { SpeechActing } from '../../composables/performance/speech-acting'
+import { StageDirector } from '../../composables/performance/stage-director'
 import { useIdleProps } from '../../composables/performance/use-idle-props'
 import { useStagePerformanceConductor } from '../../composables/performance/use-stage-performance-conductor'
 import { useDataMaintenance } from '../../composables/use-data-maintenance'
@@ -563,17 +565,12 @@ function toStageEmotionPayload(payload: { name: string, intensity: number }): Em
   }
 }
 
-const cueAttentionByLook: Record<StreamingControlLook, PerformanceCueAttention> = {
-  you: 'camera',
-  screen: 'screen',
-  away: 'aside',
-}
-
 /**
  * Attention that an ACT cue's `look` asked for, with the turn that asked. A later ACT of the
  * same turn without `look` keeps it; it ends when that turn leaves the active voice turns.
+ * Only the stage director writes it.
  */
-const cueLook = shallowRef<{ turnId: string | undefined, attention: PerformanceCueAttention } | null>(null)
+const cueLook = shallowRef<StageLook | null>(null)
 
 /**
  * Whether a cue of this session may move the character on stage. In a chat with another character the stage gives only
@@ -584,31 +581,23 @@ function movesStage(sessionId: string | undefined) {
   return sessionId === undefined || chatSession.isStageSession(sessionId)
 }
 
+const stageDirector = new StageDirector({
+  look: cueLook,
+  conductor: performanceConductor,
+  scene: () => sceneHandle.value,
+  feel: ({ emotion: cued, ...feeling }) => {
+    const emotion = cued ? toStageEmotionPayload(cued) : undefined
+    // eslint-disable-next-line no-console
+    console.debug('performance cue detected', emotion, feeling.expression)
+    emotionsQueue.enqueue({ ...feeling, emotion })
+  },
+})
+
 chatHookCleanups.push(streamingControl.onSignal(async (signal, context) => {
   if (signal.type === 'act') {
     if (!movesStage(context.sessionId))
       return
-    const act = normalizeActPayload(signal.payload)
-    if (act.look) {
-      cueLook.value = { turnId: context.turnId, attention: cueAttentionByLook[act.look] }
-    }
-    else if (cueLook.value && cueLook.value.turnId !== context.turnId) {
-      // A cue from another turn never carries its gaze over.
-      cueLook.value = null
-    }
-    const motionHandled = act.motion ? sceneHandle.value.cue({ kind: 'motion', group: act.motion }, performanceConductor) : false
-    // The mind hears it under every driver; the conductor plays its answer under the Natural driver of Live2D and MMD only.
-    if (act.gesture)
-      performanceConductor.gesture(act.gesture.kind, act.gesture.count, 'act', context.turnId)
-    if (act.action)
-      sceneHandle.value.cue({ kind: 'exposed-action', label: act.action, gesture: act.gesture }, performanceConductor)
-    sceneHandle.value.cue({ kind: 'library-act', label: act.action, gesture: act.gesture }, performanceConductor)
-    const emotion = act.emotion ? toStageEmotionPayload(act.emotion) : undefined
-    if (emotion || act.expression) {
-      // eslint-disable-next-line no-console
-      console.debug('performance cue detected', emotion, act.expression)
-      emotionsQueue.enqueue({ emotion, expression: act.expression, source: 'act', turnId: context.turnId, motionHandled })
-    }
+    stageDirector.act(normalizeActPayload(signal.payload), context.turnId)
     return
   }
 
@@ -1062,11 +1051,7 @@ const actedClips = new Set<string>()
 
 /** Ends the look and the speech leases of each turn that no longer moves the character on stage. */
 function syncStageTurns() {
-  const turns = voice.activeTurns.filter(turn => movesStage(turn.sessionId))
-  const cueTurnId = cueLook.value?.turnId
-  if (cueLook.value && !turns.some(turn => turn.turnId === cueTurnId))
-    cueLook.value = null
-  performanceConductor.syncActiveTurns(turns.map(turn => turn.turnId))
+  stageDirector.syncTurns(voice.activeTurns.filter(turn => movesStage(turn.sessionId)).map(turn => turn.turnId))
 }
 
 // A response leaves the active turns after its playback drains, or at once
