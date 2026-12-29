@@ -2,7 +2,7 @@ import process from 'node:process'
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -224,6 +224,10 @@ describe('the installer bundle', () => {
       await writeFile(join(app, 'out/marker.mjs'), await readFile(join(app, 'out/bundle', chunk)))
       await writeFile(path, (await readFile(path, 'utf8')).replace(chunk, 'main/../../marker.mjs'))
     } },
+    { name: 'a directory of code that links out of the bundle', code: 'path-unsafe', damage: async ({ app }) => {
+      await rename(join(app, 'out/bundle/main'), join(app, 'out/elsewhere'))
+      await symlink(join(app, 'out/elsewhere'), join(app, 'out/bundle/main'))
+    } },
   ])('refuses $name', async ({ code, damage }) => {
     const target = await install()
     await damage(target)
@@ -423,16 +427,31 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     expect(await target.run()).toMatchObject(refusal('command-missing'))
   })
 
-  it('runs only verified bytes behind a link', async () => {
+  it.each([
+    { name: 'its command', path: `bundles/2000/${command}` },
+    { name: 'a directory of its code', path: 'bundles/2000/main' },
+    { name: 'the whole update', path: 'bundles/2000' },
+  ])('refuses an update when a link moves $name elsewhere, even with the same bytes', async ({ path }) => {
+    const target = await install()
+    await activate(target, B)
+    const elsewhere = join(target.directory, 'elsewhere')
+    await rename(downloaded(target, path), elsewhere)
+    await symlink(elsewhere, downloaded(target, path))
+    expect(await target.run()).toMatchObject(refusal('path-unsafe'))
+  })
+
+  it('runs only verified bytes behind a link inside the update, also in a linked profile', async () => {
     const target = await install()
     await activate(target, B)
     // Node.js would resolve the import of a linked file next to the target of the link.
-    const elsewhere = join(target.directory, 'elsewhere')
+    const elsewhere = downloaded(target, 'bundles/2000/elsewhere')
     await cp(downloaded(target, 'bundles/2000/main'), elsewhere, { recursive: true })
     await writeFile(join(elsewhere, 'chunks/marker.mjs'), 'export const marker = \'X\'\n')
     await rm(downloaded(target, `bundles/2000/${command}`))
     await symlink(join(elsewhere, 'diagnostics.mjs'), downloaded(target, `bundles/2000/${command}`))
-    expect(await target.run()).toMatchObject({ code: 7, ran: { marker: 'B' } })
+    const linkedProfile = join(target.directory, 'linked-profile')
+    await symlink(target.profile, linkedProfile)
+    expect(await target.run({ args: ['--profile', linkedProfile] })).toMatchObject({ code: 7, ran: { marker: 'B' } })
   })
 
   it('selects again when the update state changes once, and gives up when it changes twice', async () => {

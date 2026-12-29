@@ -1,9 +1,9 @@
 import type { BundleComponent } from 'virtual:airi-diagnostics/updater'
 
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { isBuiltin, registerHooks } from 'node:module'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { isSafeManifestPath } from 'virtual:airi-diagnostics/updater'
@@ -17,20 +17,28 @@ export type VerifiedModules = ReadonlyMap<string, Uint8Array>
 /**
  * Reads every main-process file of a bundle and compares it with the hash that the bundle lists. The updater does this
  * for downloaded bundles only, and for a downloaded one the files could change after its check.
+ *
+ * It refuses a file that a link places outside the bundle. Links above `root` are fine, such as a linked profile, but
+ * one between `root` and `dir` would move the bundle itself.
  */
-export async function readVerifiedModules({ components, dir }: { components: BundleComponent[], dir: string }): Promise<VerifiedModules> {
+export async function readVerifiedModules({ components, dir, root }: { components: BundleComponent[], dir: string, root: string }): Promise<VerifiedModules> {
   const files = components.filter(component => component.type === 'electron-main').flatMap(component => component.files)
   if (!files.some(file => file.path === diagnosticsCommandPath))
     throw new Refusal('command-missing')
   if (!files.every(file => isSafeManifestPath(file.path)))
     throw new Refusal('path-unsafe')
 
+  const missing = () => {
+    throw new Refusal('code-missing')
+  }
+  const realDir = join(await realpath(root).catch(missing), relative(root, dir))
   const modules = new Map<string, Uint8Array>()
   for (const { path, sha256 } of files) {
     const file = join(dir, ...path.split('/'))
-    const content = await readFile(file).catch(() => {
-      throw new Refusal('code-missing')
-    })
+    const realFile = await realpath(file).catch(missing)
+    if (!realFile.startsWith(realDir + sep))
+      throw new Refusal('path-unsafe')
+    const content = await readFile(realFile).catch(missing)
     if (createHash('sha256').update(content).digest('hex') !== sha256)
       throw new Refusal('code-altered')
     if (path.endsWith('.mjs'))
