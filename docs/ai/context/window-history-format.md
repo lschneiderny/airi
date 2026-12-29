@@ -154,7 +154,7 @@ AIRI records an operation where it decides about a window, not for each frame of
 | `timed-out` | The host vouches for the property, and it was not the `target` when the time was up. That a host accepted the request does not change this. |
 | `superseded` | A newer operation on the same window decides about the property. The pin is one property, and everything else is the other. |
 | `cancelled` | The window closed, recording stopped, or AIRI gave the request up. |
-| `unverifiable` | The time was up, and nobody could vouch for the property, or the host never took the request, or AIRI learned only later that the window reached the `target`. |
+| `unverifiable` | The time was up, and nobody could vouch for the property, or the host never took the request, or AIRI learned only later that the window reached the `target`, or an earlier request could still move the window away from it. |
 
 The time is 1 second from the request, with these exceptions:
 
@@ -175,6 +175,8 @@ Both compare the window only with what the host vouches for at that moment, as `
 A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. A step that comes later begins another resize, also when AIRI was too busy to notice the pause. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. While KWin still has to answer a step that it got, the resize is not `succeeded`. A position that is lost during a resize ends the first part of it as an operation of its own, and a refused step of that part refuses the rest too. If the host stops vouching for the position during a drag, the `target` is where the last step before that was to bring the chat. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
 
 On native Wayland, a window has a new size only when the compositor shows it. Until then, Electron already reports the size that AIRI asked for, so that size never ends an operation as `succeeded` or `timed-out`, and `observed` never holds it. A `size` target needs a window that proved which compositor window it is, but no known `position` or `displays`. Without that proof, the operation ends as `unverifiable`.
+
+The compositor can also still show what AIRI asked for before. For 1 second after a request was `superseded` or `cancelled` before it showed, a window that is at the `target` of the next one proves nothing yet: the earlier size or place can follow. The operation then succeeds only when the compositor shows the `target` again after that earlier request. If it never shows the change in between, the operation is `unverifiable`.
 
 A hide ends that proof, because the next show makes a new compositor window. The compositor can list the old one for a while. That confirms no operation, and an answer about it neither confirms nor refuses one. Until the window proves its new compositor window, its `position` is `unavailable`, also in snapshots. An operation can still succeed when the window proves its new compositor window in time. For a pin, KWin also has to take the request for that new window. That also holds for a pin that AIRI asked for while it had no connection to KWin. AIRI does not repeat a placement that KWin got for the old window, so that one ends as `unverifiable`.
 

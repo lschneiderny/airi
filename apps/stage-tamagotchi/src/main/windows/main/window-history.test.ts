@@ -105,7 +105,9 @@ describe('the fullscreen mode in window history', () => {
   })
 
   afterEach(() => {
-    window.close()
+    // The inlay of each test too, or every later bridge listens to it.
+    for (const open of FakeWindow.getAllWindows())
+      open.close()
     history.observations.stop()
     vi.unstubAllEnvs()
     vi.useRealTimers()
@@ -338,6 +340,17 @@ describe('the fullscreen mode in window history', () => {
         { ended: 1, outcome: 'succeeded', observed: mode(true) },
         { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
       ])
+    })
+
+    it('is not back before KWin showed where the way in went', () => {
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      exit()
+      expect(history.ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+      kwin.change(id, output)
+      kwin.change(id, place)
+
+      expect(history.ends().slice(1)).toMatchObject([{ ended: 2, outcome: 'succeeded', observed: mode(false) }])
     })
 
     it('is cancelled on the way out when a reloaded page takes the mode up again, and still knows the old place', () => {

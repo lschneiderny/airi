@@ -351,12 +351,66 @@ describe('a size alone', () => {
     expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome: 'succeeded', observed: size(720, 500), durationMs: 60 }])
   })
 
+  it('waits for KWin to show an earlier size before it takes the one from before it for a success', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+
+    requestSize(window, 700, 500)
+    await vi.advanceTimersByTimeAsync(10)
+    requestSize(window, 640, 480)
+    // The window moved, and KWin has not heard of any size yet.
+    kwin.change(id, { x: 120 })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+
+    kwin.change(id, { width: 700, height: 500 })
+    await vi.advanceTimersByTimeAsync(20)
+    kwin.change(id, { width: 640, height: 480 })
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome: 'succeeded', observed: size(640, 480), durationMs: 30 }])
+  })
+
+  it('does not take a size that KWin shows for an earlier request for the last one', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+
+    requestSize(window, 700, 500)
+    requestSize(window, 800, 600)
+    requestSize(window, 700, 500)
+    kwin.change(id, { width: 700, height: 500 })
+    kwin.change(id, { x: 120 })
+    kwin.change(id, { width: 800, height: 600 })
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }, { ended: 2, outcome: 'superseded' }])
+    kwin.change(id, { width: 700, height: 500 })
+    expect(ends().slice(2)).toMatchObject([{ ended: 3, outcome: 'succeeded' }])
+  })
+
+  it('is unverifiable when KWin never shows the size in between, and succeeds at once where nothing is under way', async () => {
+    const { window } = await openInKwin('main')
+    history.start()
+
+    requestSize(window, 700, 500)
+    requestSize(window, 640, 480)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome: 'unverifiable', observed: size(640, 480), durationMs: 1000 }])
+
+    requestSize(window, 640, 480)
+    expect(ends().slice(2)).toEqual([{ ended: 3, action: 'resize', outcome: 'succeeded', observed: size(640, 480), durationMs: 0 }])
+  })
+
   it('takes Electron\'s word where Electron knows its windows', () => {
     useHost('linux-x11')
     const window = open('main')
     history.start()
     requestSize(window, 700, 500)
-    expect(ends()).toEqual([{ ended: 1, action: 'resize', outcome: 'succeeded', observed: size(700, 500), durationMs: 0 }])
+    // Electron refuses this size without a word, and it knows at once that the window is back.
+    window.setSize.mockImplementationOnce(() => {})
+    requestSize(window, 100, 100)
+    requestSize(window, 700, 500)
+    expect(ends()).toMatchObject([
+      { ended: 1, outcome: 'succeeded', observed: size(700, 500), durationMs: 0 },
+      { ended: 2, outcome: 'superseded', observed: size(700, 500) },
+      { ended: 3, outcome: 'succeeded', observed: size(700, 500), durationMs: 0 },
+    ])
   })
 })
 
@@ -659,6 +713,20 @@ describe('a resize by hand', () => {
     ])
   })
 
+  it('waits for KWin to show the way out of a resize that ends where it began', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+
+    // KWin still shows the first size at each step, so the second one goes back to it.
+    step(window, 11)
+    step(window, 0)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(ends()).toEqual([])
+    kwin.change(id, { width: 651 })
+    kwin.change(id, { width: 640 })
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'succeeded', observed: bounds(home), durationMs: 50 }])
+  })
+
   it.each([
     { by: 'a newer placement', interrupt: (window: FakeBrowserWindow) => requestPlacement(window, away), outcome: 'superseded' },
     { by: 'the end of the recording', interrupt: () => history.observations.cutMovements(), outcome: 'cancelled' },
@@ -787,6 +855,18 @@ describe('a display hand-off', () => {
     kwin.adopt(window, target === 2 ? second : first)
     await vi.advanceTimersByTimeAsync(1500)
     expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: onDisplay(target), durationMs: 1500 }])
+  })
+
+  it('does not take the place that the stage is about to leave for the one it came back to', async () => {
+    const { kwin, id, stage } = await openStage()
+
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY))
+    await settled()
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+    kwin.change(id, second)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(ends().slice(1)).toMatchObject([{ ended: 2, outcome: 'timed-out', observed: onDisplay(2) }])
   })
 
   it('does not take the work area that Electron claims on Wayland for a display, though the stage does', async () => {
