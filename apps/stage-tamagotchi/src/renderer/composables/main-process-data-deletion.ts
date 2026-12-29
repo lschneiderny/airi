@@ -1,6 +1,7 @@
-import type { HostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
+import type { HostDataDeletion, HostDataLeftover } from '@proj-airi/stage-ui/composables/host-data-deletion'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { HostDataLeftError } from '@proj-airi/stage-ui/composables/host-data-deletion'
 
 import { electronApplyServerChannelConfig, windowHistoryErase } from '../../shared/eventa'
 import { homeAssistantSetConfig } from '../../shared/eventa/home-assistant'
@@ -36,12 +37,19 @@ export function createMainProcessDataDeletion(): HostDataDeletion {
   return {
     all: async () => {
       // Recording must stop although another step fails or hangs, so this one starts first and waits for none.
-      const results = await Promise.allSettled([eraseWindowHistory(), deleteOtherRecords()])
-      const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
-      if (failures.length > 1)
-        throw new AggregateError(failures, 'AIRI could not delete all records of its main process.')
-      if (failures.length)
-        throw failures[0]
+      const [erased, others] = await Promise.allSettled([eraseWindowHistory(), deleteOtherRecords()])
+      const otherFailures = others.status === 'rejected' ? [others.reason] : []
+      // Without an answer from main, both parts can be left.
+      const { historyDeleted, offSaved } = erased.status === 'fulfilled' ? erased.value : { historyDeleted: false, offSaved: false }
+      const left: HostDataLeftover[] = []
+      if (!historyDeleted)
+        left.push('window-history')
+      if (!offSaved)
+        left.push('window-history-recording')
+      if (left.length)
+        throw new HostDataLeftError(left, otherFailures, erased.status === 'rejected' ? { cause: erased.reason } : undefined)
+      if (otherFailures.length)
+        throw otherFailures[0]
     },
     providerKeys: async () => {
       await clearGoConfigurations()

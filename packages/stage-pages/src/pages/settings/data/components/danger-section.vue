@@ -7,6 +7,7 @@ import { DataChangeRunningError, useDataMaintenance } from '@proj-airi/stage-ui/
 import { DoubleCheckButton } from '@proj-airi/ui'
 import { useI18n } from 'vue-i18n'
 
+import { deleteAllDataForPage } from '../delete-all-data'
 import { createDataSettingsStatusHelpers } from '../status'
 
 const emit = defineEmits<DataSettingsStatusEmits>()
@@ -28,11 +29,13 @@ async function resetProviders() {
 }
 
 async function deleteAll() {
-  try {
-    await deleteAllDataWithHost(hostData?.all)
-  }
-  catch (error) {
-    handleActionError(error, error instanceof DataChangeRunningError ? t('settings.pages.data.status.change_running') : undefined)
+  const failure = await deleteAllDataForPage(deleteAllDataWithHost, hostData?.all)
+  if (failure) {
+    const { error, messages } = failure
+    if (error instanceof DataChangeRunningError)
+      handleActionError(error, t('settings.pages.data.status.change_running'))
+    else
+      handleActionError(error, messages.map(({ textKey }) => t(textKey)).join(' ') || undefined)
     return
   }
   trackDataAction({ action: 'app_data_cleared' })

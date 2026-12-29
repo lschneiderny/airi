@@ -6,7 +6,7 @@ import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ref, watch } from 'vue'
 
-import { electronApplyServerChannelConfig, electronGetServerChannelConfig } from '../../../shared/eventa'
+import { electronApplyServerChannelConfig, electronGetServerChannelConfig, windowHistoryErase } from '../../../shared/eventa'
 import { createMainProcessDataDeletion } from '../../composables/main-process-data-deletion'
 import { useServerChannelSettingsStore } from './server-channel'
 
@@ -41,6 +41,8 @@ vi.mock('@proj-airi/electron-vueuse', () => ({
         return { ...next }
       }
     }
+    if (event === windowHistoryErase)
+      return async () => ({ historyDeleted: true, offSaved: true })
     return async () => {}
   },
 }))
