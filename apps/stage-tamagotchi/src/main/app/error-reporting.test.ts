@@ -28,6 +28,9 @@ describe('errorReporting', async () => {
       update: (newData) => {
         data = newData
       },
+      store: async (newData) => {
+        data = newData
+      },
       setup: () => ({ status: 'ok', path: '' }),
       getDiagnostics: () => undefined,
     }

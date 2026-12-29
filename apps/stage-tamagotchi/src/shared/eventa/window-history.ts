@@ -1,0 +1,54 @@
+import type { WindowHistoryBodyRecord } from '../window-history/recording'
+
+import { defineEventa, defineInvokeEventa } from '@moeru/eventa'
+
+type Gap = Extract<WindowHistoryBodyRecord, { type: 'gap' }>
+
+/** Observations that are not in the history: how many, the first and the last one, and why. */
+export type WindowHistoryLoss = Pick<Gap, 'reason' | 'dropped' | 'from' | 'to'>
+
+/** What the recorder does now. It holds no error text, because that can name a path with the user's login. */
+export interface WindowHistoryStatus {
+  /**
+   * - `starting`: the first records are not stored yet. It stays so while the disk refuses them after an app start.
+   * - `stopping`: nothing is observed any more, and what was observed is still being stored.
+   */
+  state: 'off' | 'starting' | 'recording' | 'stopping' | 'clearing'
+  /** Whether the windows are observed, or will be as soon as a clear is done. A stop turns it off at once. */
+  enabled: boolean
+  /** The latest failure, until something is stored again. */
+  failure: {
+    during: 'start' | 'write' | 'stop' | 'clear' | 'retention'
+    /** The reasons of a `gap`, so a lost observation can be reported as is. */
+    reason: Exclude<Gap['reason'], 'queue-full'>
+    /** The recorder tries again by itself. Otherwise the user has to repeat the action. */
+    retrying: boolean
+  } | null
+  /** What no `gap` record reports yet, at most one entry for each reason. */
+  unreported: WindowHistoryLoss[]
+  /** Every lost observation since the app started or the history was cleared, also the ones that a `gap` reports. */
+  lost: number
+}
+
+/** The recorder and the user's saved choice. Main owns both. */
+export interface WindowHistoryState extends WindowHistoryStatus {
+  /**
+   * Whether the next app start does what the user sees now.
+   *
+   * - `start-not-saved`: recording was turned off again, because the choice to record could not be saved.
+   * - `still-on`: recording is off, but the saved choice is on or cannot be read, so it can start again with the app.
+   */
+  choice: 'saved' | 'start-not-saved' | 'still-on'
+}
+
+export const windowHistoryGet = defineInvokeEventa<WindowHistoryState>('eventa:invoke:electron:window-history:get')
+export const windowHistoryChanged = defineEventa<WindowHistoryState>('eventa:event:electron:window-history:changed')
+
+/** Resolves when the change is done or has failed. {@link windowHistoryChanged} says which. */
+export const windowHistorySetEnabled = defineInvokeEventa<void, { enabled: boolean }>('eventa:invoke:electron:window-history:set-enabled')
+/** Deletes the history and keeps the choice. It resolves as {@link windowHistorySetEnabled} does. */
+export const windowHistoryClear = defineInvokeEventa<void>('eventa:invoke:electron:window-history:clear')
+/** Tries a failed start or write again now. */
+export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')
+/** For "Delete all data": stops, saves that recording is off, and deletes the history. Rejects unless all of it worked. */
+export const windowHistoryErase = defineInvokeEventa<void>('eventa:invoke:electron:window-history:erase')

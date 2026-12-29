@@ -564,6 +564,7 @@ export * from './plugin/host'
 export * from './plugin/tools'
 export * from './presence'
 export * from './window-backdrop'
+export * from './window-history'
 
 export interface DesktopOverlayReadiness {
   state: 'booting' | 'ready' | 'degraded'
