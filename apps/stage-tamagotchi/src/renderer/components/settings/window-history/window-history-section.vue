@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { WindowHistoryNoticeAction } from './notice'
+import type { WindowReportSubject } from './use-window-report'
 
 import { Bar, CheckBar } from '@proj-airi/stage-ui/components'
 import { Alert, Badge, Button, DoubleCheckButton } from '@proj-airi/ui'
 import { intlFormat } from 'date-fns'
-import { computed } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import WindowMarkers from './window-markers.vue'
+import WindowReport from './window-report.vue'
 
 import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 import { useWindowHistory } from './use-window-history'
@@ -18,6 +20,9 @@ const { state, unreachable, run } = useWindowHistory()
 const switchedOn = computed(() => windowHistorySwitch(state.value))
 const label = computed(() => windowHistoryLabel(state.value))
 const notice = computed(() => windowHistoryNotice(state.value, unreachable.value))
+
+/** What the open report dialog is about. */
+const reportSubject = shallowRef<WindowReportSubject>()
 
 const range = computed(() => {
   const loss = notice.value?.loss
@@ -87,7 +92,21 @@ const noticeActions: Record<WindowHistoryNoticeAction, { labelKey: string }> = {
       >
         {{ t('tamagotchi.settings.devtools.pages.window-history.lost', state.lost) }}
       </p>
-      <WindowMarkers :state="state" @mark="run('mark')" />
+      <WindowMarkers :state="state" @mark="run('mark')" @report="marker => reportSubject = { marker }" />
+      <Bar
+        text="tamagotchi.settings.devtools.pages.window-history.report.title"
+        description="tamagotchi.settings.devtools.pages.window-history.report.description"
+      >
+        <Button
+          color="neutral"
+          variant="secondary"
+          :class="['ml-4 shrink-0']"
+          @click="reportSubject = 'range'"
+        >
+          {{ t('tamagotchi.settings.devtools.pages.window-history.report.button') }}
+        </Button>
+      </Bar>
+      <WindowReport v-model="reportSubject" />
       <Bar
         text="tamagotchi.settings.devtools.pages.window-history.clear.title"
         :description="switchedOn

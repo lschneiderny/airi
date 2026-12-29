@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { WindowHistoryState } from '../../../../shared/eventa'
+import type { WindowHistoryState, WindowMarkerList } from '../../../../shared/eventa'
 
 import { Bar } from '@proj-airi/stage-ui/components'
-import { Alert, Button, CopyableLabel, Skeleton } from '@proj-airi/ui'
+import { Alert, Button, CopyableLabel, GhostButton, Skeleton } from '@proj-airi/ui'
 import { intlFormat } from 'date-fns'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,7 +11,7 @@ import { windowMarkerResult } from './notice'
 import { useWindowMarkers } from './use-window-markers'
 
 const props = defineProps<{ state: WindowHistoryState | undefined }>()
-const emit = defineEmits<{ mark: [] }>()
+const emit = defineEmits<{ mark: [], report: [marker: WindowMarkerList['markers'][number]] }>()
 
 const { t, locale } = useI18n()
 const { list, failed, load } = useWindowMarkers(() => props.state)
@@ -79,7 +79,16 @@ const sources: Record<'tray' | 'developers', { labelKey: string }> = {
               <time :datetime="marker.at">{{ time(marker.at) }}</time>
               <span :class="['ml-2', 'text-xs text-neutral-500 dark:text-neutral-400']">{{ t(sources[marker.source].labelKey) }}</span>
             </span>
-            <CopyableLabel :value="marker.id" :class="['font-mono text-xs', 'text-neutral-500 dark:text-neutral-400']" />
+            <span :class="['flex items-center gap-2']">
+              <CopyableLabel :value="marker.id" :class="['font-mono text-xs', 'text-neutral-500 dark:text-neutral-400']" />
+              <GhostButton
+                size="sm"
+                :aria-label="t('tamagotchi.settings.devtools.pages.window-history.report.for-marker-label', { time: time(marker.at) })"
+                @click="emit('report', marker)"
+              >
+                {{ t('tamagotchi.settings.devtools.pages.window-history.report.for-marker') }}
+              </GhostButton>
+            </span>
           </li>
         </ul>
         <p v-if="list.total > list.markers.length" :class="['mt-1', 'text-xs text-neutral-500 dark:text-neutral-400']">
