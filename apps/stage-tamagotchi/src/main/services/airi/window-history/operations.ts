@@ -190,9 +190,6 @@ export class WindowOperations {
     const tracked = this.#current.get('place')
     if (tracked && (this.#gestureOver(tracked) || gesture === 'drag'))
       this.#end(tracked, 'superseded')
-    // The steps of a drag ask for places too, and the host shows them after everything from before.
-    if (gesture === 'drag')
-      this.#unshown = []
   }
 
   /** Records the operation of a gesture whose movement just ended, and returns its number. */

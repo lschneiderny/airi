@@ -556,12 +556,11 @@ describe('floating chat resized by a held handle', () => {
       expect(window.getBounds()).toEqual(held)
     })
 
-    it.each([
-      { hides: false, outcome: 'succeeded' },
-      { hides: true, outcome: 'unverifiable' },
-    ])('is $outcome for a chat that KWin shows in place already, when it hides before the hand lets go: $hides', async ({ hides, outcome }) => {
+    const place = { ...start, y: 700 }
+
+    /** Records a free chat that KWin shows at `place`. */
+    async function openChatInKwin() {
       const { window } = await openChat()
-      const place = { ...start, y: 700 }
       const { displays } = electronHost()
       const before = displays.splice(0, Infinity, ...electronDisplays as never[])
       onTestFinished(() => void displays.splice(0, Infinity, ...before))
@@ -569,7 +568,7 @@ describe('floating chat resized by a held handle', () => {
       // KWin knows nothing of the main windows here.
       for (const other of FakeBrowserWindow.getAllWindows().filter(open => open !== window as never))
         other.hide()
-      kwin.adopt(window as never, place)
+      const id = kwin.adopt(window as never, place)
       const detach = attachLinuxCoordinates(kwin)
       onTestFinished(detach)
       await vi.advanceTimersByTimeAsync(0)
@@ -578,6 +577,65 @@ describe('floating chat resized by a held handle', () => {
       Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'), { signals })
       expect(readWindowRect(window)).toEqual(place)
       history.start()
+      return { kwin, id, window }
+    }
+
+    /** Drags the chat by its grip through each `x`, so fast that KWin shows nothing on the way, and lets go. */
+    async function dragThrough(...xs: number[]) {
+      for (const x of xs) {
+        mocks.handlers.get(electronChatFloatingMoveTo)!({ x, y: place.y })
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      mocks.handlers.get(electronChatFloatingMoveEnd)!()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    /** The ends of the moves, without the pin. */
+    const moveEnds = () => history.ends().filter(({ action }) => action !== 'pin')
+
+    it.each([
+      { shows: 'follows', shown: 500, outcome: 'timed-out' },
+      { shows: 'never shows', shown: place.x, outcome: 'unverifiable' },
+    ])('is $outcome for a drag out and back when the way out $shows, though KWin showed the chat in place as the hand let go', async ({ shown, outcome }) => {
+      const { kwin, id } = await openChatInKwin()
+
+      await dragThrough(500, place.x)
+      // The chat reads as there already, so AIRI asks for no way back.
+      expect(kwin.placeWindow.mock.calls).toEqual([[id, { ...place, x: 500 }]])
+      expect(moveEnds()).toEqual([])
+      kwin.change(id, { x: shown })
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(moveEnds()).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place, x: shown } }])
+    })
+
+    it('does not take the first pass of a drag through its last place for the last one', async () => {
+      const { kwin, id } = await openChatInKwin()
+
+      await dragThrough(500, 400, 500)
+      kwin.change(id, { x: 500 })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(moveEnds()).toEqual([])
+      kwin.change(id, { x: 400 })
+      kwin.change(id, { x: 500 })
+      expect(moveEnds()).toMatchObject([{ outcome: 'succeeded', observed: { ...place, x: 500 } }])
+      expect(JSON.stringify(history.records())).not.toMatch(/400/)
+    })
+
+    it('succeeds for a drag whose steps KWin left out, once it shows the last one', async () => {
+      const { kwin, id } = await openChatInKwin()
+
+      await dragThrough(500, 450, 400)
+      expect(moveEnds()).toEqual([])
+      kwin.change(id, { x: 400 })
+      expect(moveEnds()).toMatchObject([{ outcome: 'succeeded', observed: { ...place, x: 400 } }])
+    })
+
+    it.each([
+      { hides: false, outcome: 'succeeded' },
+      { hides: true, outcome: 'unverifiable' },
+    ])('is $outcome for a chat that KWin shows in place already, when it hides before the hand lets go: $hides', async ({ hides, outcome }) => {
+      const { kwin, window } = await openChatInKwin()
 
       mocks.handlers.get(electronChatFloatingMoveTo)!({ x: place.x, y: place.y })
       if (hides) {
@@ -592,7 +650,7 @@ describe('floating chat resized by a held handle', () => {
       await vi.advanceTimersByTimeAsync(2000)
 
       expect(kwin.placeWindow).not.toHaveBeenCalled()
-      expect(history.ends().filter(({ action }) => action !== 'pin')).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place } }])
+      expect(moveEnds()).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place } }])
     })
 
     it('holds one resize for the steps of a held edge, once no other one comes', async () => {
