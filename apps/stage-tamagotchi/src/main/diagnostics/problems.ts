@@ -39,7 +39,6 @@ export function errorText(error: CommandError): string {
     case 'invalid-session': return 'A session ID has 16 characters from 0 to 9 and a to f. The summary lists them.'
     case 'invalid-time': return 'Write a time with its zone, such as 2026-12-28T09:00:00Z.'
     case 'invalid-time-range': return 'The --since time must be before the --until time.'
-    case 'unsupported-platform': return 'This system has no known AIRI profile. Use --profile or --recording.'
     case 'session-not-found': return 'The selected window history does not hold this session.'
     case 'internal-error': return 'The command failed unexpectedly.'
     case 'recording-not-found': return 'There is no window history in the selected location.'
@@ -56,7 +55,6 @@ export function errorText(error: CommandError): string {
 function exitCodeOf(error: CommandError): number {
   switch (error.code) {
     case 'internal-error': return EXIT_CODES.internal
-    case 'unsupported-platform':
     case 'recording-not-found':
     case 'recording-unreadable':
     case 'session-not-found':
