@@ -496,6 +496,14 @@ The mouth writer during speech. On Live2D a final-stage plugin writes `ParamMout
 **Not to be confused with:** Natural's silent mouth (`silentMouthOpen`), which moves the mouth only outside speech.
 **Avoid:** "lip sync" and "lip-sync" in prose (the code says `lipSync`), "mouth flap".
 
+### Local diagnostics
+
+Information AIRI keeps on the device to help explain how the app behaved, including IO traces and performance recordings. Each recorder has its own controls, independent of consent to send usage analytics and error reports.
+
+**Code:** `apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/index.ts` `IOTraceRecordingService`; `apps/stage-tamagotchi/src/main/services/airi/perf-recording/index.ts` `PerfRecordingService`.
+
+The [window diagnostics design](../adr/2026-12-28-window-diagnostics.md#two-independent-permissions) distinguishes **window history**, a record of earlier changes to AIRI windows, from **live inspection**, a read of their current state during a [session the user authorizes](../adr/2026-12-28-window-diagnostics-access.md#live-inspection). A [window marker](../adr/2026-12-28-window-diagnostic-reports.md#what-a-marker-preserves) is a timestamped snapshot of AIRI windows that the user saves when they notice a problem, even with recording off.
+
 ### Locomotion
 
 An MMD character walking across the desktop stage. The body director picks a ground goal and an urgency with a reason (`approach-chat`, `tool`, `debug`, `approach-cursor`, `return-home`, `enter-stage`, `wander`, or `visit`) in its `BodyIntent`, and the scene runs a deterministic procedural gait toward the goal that moves the root, pelvis, and feet. It needs the desktop stage host; under the window host the root never moves.
