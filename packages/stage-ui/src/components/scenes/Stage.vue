@@ -15,7 +15,6 @@ import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-a
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
 import type { SpeechActingReport } from '../../composables/performance/speech-acting'
-import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
 import type { StageFeeling, StageSceneHandle } from '../../features/performance/scene-handle'
@@ -30,7 +29,6 @@ import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { SPEECH_LEAD_LIMIT_MS, turnKey } from '@proj-airi/core-agent'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
-import { LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
 import { normalizeActPayload, Playback } from '@proj-airi/pipelines-audio'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
 import { idleDriveOf, MOOD_CUE_MARKER, pepOf } from '@proj-airi/stage-shared/character-state'
@@ -216,8 +214,6 @@ function playVrmTouch(response: VrmTouchResponse) {
 const vrmMotionStatus = useVRMMotionStatus()
 /** Whether VRM Natural plays the model on stage now; the animation mode, a load and a failure do not. */
 const vrmNaturalReady = computed(() => vrmMotionStatus.status?.mode === 'natural' && vrmMotionStatus.status.state === 'ready')
-/** The library acts VRM Natural offers ACT. VRM has no `perform_action` port yet, so the bow is offered as a gesture too. */
-const VRM_LIBRARY_ACTIONS: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(label => ({ label, kind: 'gesture', exposed: true }))
 
 const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, onStreamEnd, onAssistantResponseEnd } = useChatStore()
 // This context registers the hooks that speak a reply, so chat actions must run here.
@@ -417,9 +413,12 @@ const sceneOperations = createSceneOperations({
       currentMotion.value = { group }
     },
     executeExpression: request => live2d.expressions.execute(request),
+    mood: () => live2dSceneRef.value?.getMood(),
   },
   mmd: () => mmdSceneRef.value,
   vrm: () => vrmViewerRef.value,
+  vrmBody: () => vrmStageModelKey.value ? vrmStage.value?.host.bodyTools : undefined,
+  vrmReady: () => vrmNaturalReady.value,
   spine: () => spineSceneRef.value,
   tachie: () => tachieSceneRef.value,
 })
@@ -444,16 +443,11 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   scene: () => performanceRenderer.value.scene,
   capabilities: () => performanceRenderer.value.capabilities,
   expressionBackend: () => performanceRenderer.value.expressionBackend,
-  bodyPort: () => stageModelRenderer.value === 'mmd'
-    ? mmdSceneRef.value?.bodyPort ?? undefined
-    : stageModelRenderer.value === 'vrm' && vrmStageModelKey.value ? vrmStage.value?.host.bodyTools : undefined,
-  actionPort: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.actionPort : undefined,
-  listActions: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.listActions() ?? [] : stageModelRenderer.value === 'vrm' ? VRM_LIBRARY_ACTIONS : [],
-  // VRM Natural performs library acts; the animation mode performs none.
-  performsActions: () => stageModelRenderer.value === 'vrm'
-    ? vrmNaturalReady.value
-    : performanceRenderer.value.capabilities.body,
-  mood: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.getMood() ?? null : live2dSceneRef.value?.getMood() ?? null,
+  bodyPort: () => sceneHandle.value.bodyPort(),
+  actionPort: () => sceneHandle.value.actionPort(),
+  listActions: () => sceneHandle.value.listActions(),
+  performsActions: () => sceneHandle.value.performsActions(),
+  mood: () => sceneHandle.value.mood(),
   profile: performanceProfileOf,
   characterReading,
   idleHabits: () => activeProfile.value.habits,

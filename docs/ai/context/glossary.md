@@ -779,7 +779,7 @@ A looping motion that a Live2D rig's author drew for it, such as eating or sleep
 
 ### Scene handle
 
-A [stage](#stage)'s access to the renderer that is selected now: its performance scene, capabilities, and expression backend, and one `cue` entry. A cue is a motion group, an exposed action, a library act, or a queued feeling (an emotion, an expression, or both). The handle sends a cue to the [conductor](#conductor) or to the renderer's own method and ignores a cue that the renderer does not support. It exists without a mounted scene and without an attached stage. A cue can select another renderer, so `Stage.vue` reads the handle again for each cue.
+A [stage](#stage)'s access to the renderer that is selected now: its performance scene, capabilities, and expression backend, one `cue` entry, and the body tools, actions, and mood that the conductor reads. A cue is a motion group, an exposed action, a library act, or a queued feeling (an emotion, an expression, or both). The handle sends a cue to the [conductor](#conductor) or to the renderer's own method and ignores a cue that the renderer does not support. It exists without a mounted scene and without an attached stage. A cue can select another renderer, so `Stage.vue` reads the handle again for each cue.
 
 **Code:** `packages/stage-ui/src/features/performance/scene-handle.ts` `StageSceneHandle`, `SceneCue`, `createSceneOperations`; `packages/stage-ui/src/features/performance/renderer.ts` `selectStagePerformanceRenderer`.
 **Not to be confused with:** `MindStageHandle`, which the mind's host returns to an attached stage; `StagePerformanceScene`, the mounted scene that the conductor dispatches to; and a [scene session](#scene-session), which is a chat session.
