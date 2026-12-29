@@ -35,6 +35,8 @@ export interface HostRequestListener {
 }
 
 interface PlacementRequest { rect: Rectangle, listener?: HostRequestListener }
+/** `listener` is the one that the placement was asked for with. */
+type SentPlacementListener = (window: object, rect: Rectangle, listener?: HostRequestListener) => void
 interface KeepAboveRequest { on: boolean, listener?: HostRequestListener }
 
 type OwnWindowEntry = NonNullable<ReturnType<LinuxCoordinateBridge['ownWindows']>>[number]
@@ -43,6 +45,7 @@ const log = useLogg('linux-desktop').useGlobalConfig()
 const cursorLoops = new Set<object>()
 const rectListeners = new WeakMap<object, Set<() => void>>()
 const coordinateListeners = new Set<() => void>()
+const sentPlacementListeners = new Set<SentPlacementListener>()
 const displayEvents = ['display-added', 'display-removed', 'display-metrics-changed'] as const
 const placementSettleMs = 1000
 /** Windows that {@link setSizeBeforePlacement} registered. */
@@ -295,6 +298,8 @@ class LinuxCoordinates {
     const id = this.kwinTarget(window)
     if (!id)
       return
+    for (const onSent of sentPlacementListeners)
+      onSent(window, rect, listener)
     try {
       if (sizedBeforePlacement.has(window)) {
         const { width, height } = window.getBounds()
@@ -530,6 +535,18 @@ export function acceptCurrentPlace(window: object, listener: HostRequestListener
  */
 export function placementUnanswered(window: object): boolean {
   return linux?.placementUnanswered(window) ?? false
+}
+
+/**
+ * Calls `listener` when KWin gets a placement of a window. One that waited for an earlier answer can come long after it
+ * was asked for, and after a newer size that Electron took at once. It can run while that window is being placed, so the
+ * listener must not block or throw.
+ */
+export function onPlacementSent(listener: SentPlacementListener): () => void {
+  sentPlacementListeners.add(listener)
+  return () => {
+    sentPlacementListeners.delete(listener)
+  }
 }
 
 /**
