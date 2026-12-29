@@ -147,7 +147,7 @@ The desktop app's main process writes files under the Electron user data directo
 
 ## Settings documents
 
-The desktop `mountRenderer` boundary creates the synchronization runtime and mounts App without an intervening await. App setup registers its chat, speech, and other action owners before election can expose their RPC API. `main.ts` opens the client data before it calls `mountRenderer`. Consent and MMD initialization start in that same synchronous sequence; startup awaits their acknowledgments after mounting, so a slow main consent response cannot expose an elected but unregistered leader.
+The desktop `mountRenderer` boundary creates the synchronization runtime and mounts App without an intervening await. App setup registers its chat, speech, and other action owners before election can expose their RPC API. In the leader it also creates every store whose reset is leader-routed, because a routed reset fails while the leader has no such store. `main.ts` opens the client data before it calls `mountRenderer`. Consent and MMD initialization start in that same synchronous sequence; startup awaits their acknowledgments after mounting, so a slow main consent response cannot expose an elected but unregistered leader.
 
 Behavior settings form one user-wide document; renderer documents contain realisation settings only. App creates the behavior owner first and schedules its acknowledged import before mind startup. Presence and expression commands await the import before narrowing their stored documents. Renderer settings controls and QA do the same before writing renderer documents, so renderer packages do not depend on stage-ui. Once saved or reset, initialization cannot recreate the document after the deletion sweep.
 
