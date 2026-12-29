@@ -52,7 +52,7 @@ export interface SpeechOutputHostOptions {
  * captions, the speaking state, the audio graph after the playback, and every watcher.
  *
  * Create one per stage in its setup, call `trackActedClips` and then `connect` once, call `trackDeferredSurfaceResets`
- * before the chat hooks, and call the function that `connect` returns on unmount. Each mount needs a new host.
+ * before the chat hooks, and call the function that `connect` returns on unmount.
  */
 export class SpeechOutputHost {
   private readonly browserPlayback: BrowserPlayback
