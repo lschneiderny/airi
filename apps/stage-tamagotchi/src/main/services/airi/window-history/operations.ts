@@ -40,7 +40,8 @@ interface Tracked {
   /** `null` while more steps of its gesture can come. Nothing is recorded until then. */
   opened: { number: number, atMs: number } | null
   applied: boolean
-  failed: boolean
+  /** Shared by the steps of one gesture, because the host can refuse a step after the next one replaced it. */
+  readonly refusal: { heard: boolean }
   timer: NodeJS.Timeout | undefined
 }
 
@@ -73,14 +74,15 @@ export class WindowOperations {
     const channel = channelOf(request)
     const previous = this.#current.get(channel)
     // A step replaces the step before it, and only the last one of a gesture is an operation.
-    if (previous && !previous.opened && step)
-      clearTimeout(previous.timer)
+    const replaced = previous && !previous.opened && step ? previous : undefined
+    if (replaced)
+      clearTimeout(replaced.timer)
     else if (previous)
       this.#end(previous, 'superseded')
     if (request.action === 'fullscreen' && request.target.enabled)
       this.#beforeFullscreen = request.readPlace()
 
-    const tracked: Tracked = { request, target, opened: null, applied: false, failed: false, timer: undefined }
+    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined }
     this.#current.set(channel, tracked)
     if (step)
       tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
@@ -93,9 +95,10 @@ export class WindowOperations {
         this.#check(tracked)
       },
       failed: () => {
-        tracked.failed = true
-        if (tracked.opened)
-          this.#finish(tracked, 'failed')
+        tracked.refusal.heard = true
+        const current = this.#current.get(channel)
+        if (current?.refusal === tracked.refusal)
+          this.#finish(current, 'failed')
       },
       end: outcome => this.#end(tracked, outcome),
       extend: (deadlineMs) => {
@@ -156,7 +159,7 @@ export class WindowOperations {
 
   #open(tracked: Tracked): number {
     const number = this.#request(tracked)
-    if (tracked.failed)
+    if (tracked.refusal.heard)
       this.#finish(tracked, 'failed')
     else
       this.#check(tracked)
@@ -188,7 +191,7 @@ export class WindowOperations {
   #end(tracked: Tracked, outcome: 'cancelled' | 'superseded'): void {
     if (this.#isCurrent(tracked) && !tracked.opened)
       this.#request(tracked)
-    this.#finish(tracked, tracked.failed ? 'failed' : outcome)
+    this.#finish(tracked, tracked.refusal.heard ? 'failed' : outcome)
   }
 
   #finish(tracked: Tracked, outcome: Finished['outcome']): void {
