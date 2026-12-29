@@ -579,12 +579,23 @@ export function electronOwnsWindowPlaces(): boolean {
 
 /**
  * The size of a window, with its position or `null` while nobody can vouch for it. Electron knows the size of its own
- * window on every host, also where it can only make up the origin.
+ * window on every host, also where it can only make up the origin. To learn whether a resize arrived, use
+ * {@link readConfirmedSize}.
  */
 export function readWindowGeometry(window: CoordinateWindow): { size: Size, position: Point | null } {
   const rect = readWindowRect(window)
   const { width, height } = rect ?? window.getBounds()
   return { size: { width, height }, position: rect && { x: rect.x, y: rect.y } }
+}
+
+/**
+ * The size that the window has on the screen, or `null` while nobody can vouch for it. On native Wayland, Electron
+ * reports the size that AIRI asked for before the compositor has it, so only the compositor confirms one there, and only
+ * for a window that proved its identity. It needs no live origin and no known displays.
+ */
+export function readConfirmedSize(window: CoordinateWindow): Size | null {
+  const rect = getCurrentHostCapabilities().host === 'linux-wayland' ? linux?.entryFor(window) : window.getBounds()
+  return rect ? { width: rect.width, height: rect.height } : null
 }
 
 /**
