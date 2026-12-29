@@ -66,12 +66,16 @@ const emit = defineEmits<{
 
 const open = defineModel<boolean>({ default: false })
 
-/** The last element in the content that had focus. */
+/** The last element in the content that had focus. Kept through the exit and cleared at unmount, so removed content can be freed. */
 let lastFocused: HTMLElement | undefined
 
 function rememberFocus({ target }: FocusEvent) {
   if (target instanceof HTMLElement)
     lastFocused = target
+}
+
+function forgetFocus() {
+  lastFocused = undefined
 }
 
 // Closing content is inert, but it keeps focus until the next frame, and a key before that frame would still activate
@@ -155,6 +159,7 @@ const surfaceClasses: Record<DialogSurface, string[]> = {
             props.contentClass,
           ]"
           @focusin="rememberFocus"
+          @vue:unmounted="forgetFocus"
         >
           <VisuallyHidden v-if="props.hideTitle">
             <DialogTitle>{{ props.title }}</DialogTitle>
