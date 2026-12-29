@@ -1,4 +1,4 @@
-import type { BodySide } from './channels'
+import type { BodySide, ReadonlyChannels } from './channels'
 import type { BodyActFeedback, BodyArmForm, BodyCapabilities, BodyCueReport, BodyEmotionReport, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyGestureReport, BodyPerformanceFrame, BodyPerformanceInput, BodyReactionReport, BodyRigTraits } from './contracts'
 import type { BodyReach } from './reach'
 
@@ -35,13 +35,13 @@ export interface PerformanceContext {
   readonly input: BodyPerformanceInput
   readonly traits: BodyRigTraits
   readonly capabilities: BodyCapabilities
-  readonly rest: Float32Array
+  readonly rest: ReadonlyChannels
   /**
    * The arm generator's rest this tick. Its hand (9 to 25 of each arm block) lives (`HandLife`), where `rest` holds the
    * hand the performer started with; a layer that adds a hand shape adds it from here, so the hand's life does not leak
    * into the shape it holds.
    */
-  readonly hand: Float32Array
+  readonly hand: ReadonlyChannels
   /** The rig's reach fitted to `rest`. A layer that solves arm keys solves them on its own `fork`. */
   readonly reach: BodyReach
   /** The last tick's channels and support, as its frame carried them. */

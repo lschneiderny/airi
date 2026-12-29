@@ -1,3 +1,5 @@
+import type { WritableChannels } from './channels'
+
 import { DEG } from './channels'
 
 export type HandShape = 'relaxed' | 'open' | 'flat' | 'point' | 'cup' | 'fist' | 'thinking' | 'comb' | 'wrap'
@@ -115,7 +117,7 @@ export function orderedCurve(order: number, share: number): number {
  * - The spread moves as the four fingers' first joints together: fingers close together as they curl and fan out as
  *   they finish opening.
  */
-export function handOrder(from: ArrayLike<number>, to: ArrayLike<number>, order: { [index: number]: number }, fromStart = 0, toStart = 0): void {
+export function handOrder(from: ArrayLike<number>, to: ArrayLike<number>, order: WritableChannels, fromStart = 0, toStart = 0): void {
   let fingers = 0
   for (let digit = 0; digit < 5; digit++) {
     const first = 9 + digit * 3
@@ -143,7 +145,7 @@ const ordered = new Float64Array(26)
  * Writes one side's hand `share` of the way from `from` to `to` into `out` (each a side's arm block, from its own
  * start, channels 9 to 25), in the closing order of `handOrder`. `out` may be `from`.
  */
-export function blendHand(from: ArrayLike<number>, to: ArrayLike<number>, share: number, out: { [index: number]: number }, fromStart = 0, toStart = 0, outStart = 0): void {
+export function blendHand(from: ArrayLike<number>, to: ArrayLike<number>, share: number, out: WritableChannels, fromStart = 0, toStart = 0, outStart = 0): void {
   handOrder(from, to, ordered, fromStart, toStart)
   for (let j = 9; j < 26; j++) {
     const a = from[fromStart + j]
@@ -157,7 +159,7 @@ export function blendHand(from: ArrayLike<number>, to: ArrayLike<number>, share:
  * the opposition, in the closing order of `handOrder`, so a hand partly closed toward a fist leads with its knuckles
  * instead of hooking its fingertips. An additive layer's hand (the emotion layer's open and fist hands).
  */
-export function addHandShape(shape: HandShape, share: number, rest: ArrayLike<number>, channels: { [index: number]: number }, start: number, spread = 1): void {
+export function addHandShape(shape: HandShape, share: number, rest: ArrayLike<number>, channels: WritableChannels, start: number, spread = 1): void {
   writeHandShape(shape, shaped)
   shaped[24] *= spread
   handOrder(rest, shaped, ordered, start, 0)

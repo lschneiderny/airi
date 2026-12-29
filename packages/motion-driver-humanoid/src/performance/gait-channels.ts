@@ -1,5 +1,5 @@
 import type { LocomotionFrame } from '../locomotion'
-import type { BodySide } from './channels'
+import type { BodySide, WritableChannels } from './channels'
 
 import { GAIT_STYLE_BOUNDS } from '../locomotion/style'
 import { channelIndex, NECK_HEAD_SPLIT, SIDES } from './channels'
@@ -84,7 +84,7 @@ writeHandShape('fist', walkHands.fist)
  * shape and into the `fist`, so the most closed walking hand is a fist with its thumb across the fingers, not the rest
  * hand's curl scaled past it.
  */
-export function writeWalkHand(handCurl: number, side: BodySide, out: { [index: number]: number }): void {
+export function writeWalkHand(handCurl: number, side: BodySide, out: WritableChannels): void {
   const [least, most] = GAIT_STYLE_BOUNDS.handCurl
   const toward = handCurl < 1 ? walkHands.open : walkHands.fist
   const share = Math.min(1, handCurl < 1 ? (1 - handCurl) / (1 - least) : (handCurl - 1) / (most - 1))

@@ -1127,7 +1127,8 @@ optional additive channels, morph requests, foot-step events and act feedback.
 The stack supplies smooth entry/exit and inertializes sequence changes,
 taking the new target as at rest.
 Mixed override/additive output supports arm gestures with additive torso
-motion. The context exposes full intent, capabilities, initial rest, the
+motion. The context exposes full intent, capabilities, initial rest and the
+living rest hand (`rest` and `hand`, which a layer reads and cannot write), the
 last tick's channels and support, the posture's support target
 (`shiftTarget`), the gesture layers' report and arm activation (`gesture`,
 this tick's for a layer after them in stack order, the last tick's before),

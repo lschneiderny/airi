@@ -7,6 +7,23 @@ export const DEG = Math.PI / 180
 export const SIDES = ['left', 'right'] as const
 export type BodySide = typeof SIDES[number]
 
+/**
+ * A live channel buffer lent to be read. `slice` copies it; `subarray` allocates only the view, which reads only too.
+ * `Readonly<Float32Array>` would not do: `fill`, `set`, `buffer` and the array that `forEach` hands its callback all write.
+ */
+export interface ReadonlyChannels extends ArrayLike<number>, Iterable<number>, Pick<Float32Array, 'slice'> {
+  subarray: (begin?: number, end?: number) => ReadonlyChannels
+}
+
+/**
+ * The array a helper writes into. TypeScript takes a readonly index for a writable one, so an index signature alone
+ * would accept `ReadonlyChannels`; `fill`, which every writable array has, keeps it out.
+ */
+export interface WritableChannels {
+  [index: number]: number
+  fill: (value: number) => unknown
+}
+
 /** Stable indices; append channels rather than inserting them. Pelvis is in leg lengths, all angles in radians. */
 export const BODY_CHANNELS = [
   'pelvisX',
