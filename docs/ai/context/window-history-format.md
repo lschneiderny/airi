@@ -119,7 +119,7 @@ A `geometry-changed` sums up one movement of a window. It holds the first and th
 | `endedBy` | When | `outcome` |
 | --- | --- | --- |
 | `quiet` | Nothing moved for 250 ms. `durationMs` includes them. | `succeeded` with a trusted last `position`, otherwise `unverifiable` |
-| `signal` | The owner of the movement ended it, or a movement with another cause began. Where KWin places the windows, a signaled end also waits for 250 ms without a change, because KWin reports the last places later. | As for `quiet` |
+| `signal` | The owner of the movement ended it, or a movement with another cause or another gesture began. Where KWin places the windows, a signaled end also waits for 250 ms without a change, because KWin reports the last places later. | As for `quiet` |
 | `signal` | The host stopped vouching for the position. The record follows at once, and another one when the position is back. | `unverifiable` |
 | `signal` | The window closed, or recording stopped, during the movement. | `cancelled` |
 
@@ -172,7 +172,7 @@ Both compare the window only with what the host vouches for at that moment, as `
 
 `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 
-A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. If the host stops vouching for the position during a drag, the `target` is where the last step before that was to bring the chat. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
+A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. A step that comes later begins another resize, also when AIRI was too busy to notice the pause. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. If the host stops vouching for the position during a drag, the `target` is where the last step before that was to bring the chat. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
 
 On native Wayland, a window has a new size only when the compositor shows it. Until then, Electron already reports the size that AIRI asked for, so that size never ends an operation as `succeeded` or `timed-out`, and `observed` never holds it. A `size` target needs a window that proved which compositor window it is, but no known `position` or `displays`. Without that proof, the operation ends as `unverifiable`.
 
