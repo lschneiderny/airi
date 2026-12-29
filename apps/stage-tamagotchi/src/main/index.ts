@@ -44,6 +44,7 @@ import { createGlobalAppConfig } from './configs/global'
 import { createIOTraceHubConfig } from './configs/io-trace-hub'
 import { createIOTraceRecordingConfig } from './configs/io-trace-recording'
 import { createPerfRecordingConfig } from './configs/perf-recording'
+import { createWindowHistoryConfig } from './configs/window-history'
 import { emitAppBeforeQuit, emitAppWindowAllClosed, onAppBeforeQuit } from './libs/bootkit/lifecycle'
 import { getRendererRoot, setElectronMainDirname } from './libs/electron/location'
 import { onWindowClosed } from './libs/electron/on-window-closed'
@@ -72,6 +73,7 @@ import { setupExtensionHost } from './services/airi/plugins'
 import { createBuiltInExtensionKits } from './services/airi/plugins/kits'
 import { setupStoredData } from './services/airi/stored-data'
 import { setupArtistryBridge } from './services/airi/widgets/artistry-bridge'
+import { setupWindowHistory } from './services/airi/window-history'
 import { setupAutoUpdater } from './services/electron/auto-updater'
 import { setupSherpawModelAssetsProtocol } from './services/electron/bundled-sherpaw-assets'
 import { attachLinuxCoordinates } from './services/electron/coordinates'
@@ -221,6 +223,8 @@ let mainWindowPlace: FullscreenPlace | undefined
 /** Keeps the main window above the others, for the window of the `multi-window` mode that covers the screen under it. */
 let keepMainWindowAbove: ((above: boolean) => void) | undefined
 let extensionManagementWebContentsId: number | undefined
+/** Set once the app start knows the host, just before the first window. */
+let windowHistory: ReturnType<typeof setupWindowHistory> | undefined
 
 /** Opens settings where the fullscreen mode says: in the main window, in the window of the `multi-window` mode, or in the settings window. */
 async function openSettings(route?: string) {
@@ -631,6 +635,11 @@ app.whenReady().then(async () => {
   const hostMode = selectHostMode(stageConfig.get() ?? defaultStageConfig, platform, env, { development: import.meta.env.DEV }, linuxStageEligible)
   log.log(`Building the ${hostMode === 'desktop' ? 'desktop stage' : 'classic window'} host${isLinux ? ` (Linux desktop stage eligible: ${linuxStageEligible})` : ''}`)
 
+  // `injeca.start` below builds the windows, so a recording that the user left on observes each of them from its creation.
+  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode })
+  windowHistory = history
+  history.restore()
+
   const settingsWindow = injeca.provide('windows:settings', {
     dependsOn: { widgetsManager, beatSync, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording, goNetwork },
     build: async ({ dependsOn }) => {
@@ -768,6 +777,11 @@ app.whenReady().then(async () => {
     },
   })
 
+  injeca.invoke({
+    dependsOn: { godotStageManager },
+    callback: deps => history.attachExternalStage(deps.godotStageManager),
+  })
+
   // The update launcher keeps a new bundle only after it reports healthy, and rolls it back otherwise. The updater service
   // reports it when every module has started and the main window has mounted its page.
   let updates: AutoUpdater | undefined
@@ -827,6 +841,8 @@ async function shutdownApp(): Promise<boolean> {
   }
 
   await Promise.all([
+    // First, so that the end of the recording precedes the windows that the other steps close.
+    logIfError('end window history', () => windowHistory?.shutdown()),
     logIfError('execute onAppBeforeQuit hooks', () => emitAppBeforeQuit()),
     logIfError('stop injeca', () => injeca.stop()),
   ])
