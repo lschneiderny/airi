@@ -39,7 +39,8 @@ describe('airi-diagnostics history', () => {
   })
 
   it('prints a readable line for each record', async () => {
-    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES])
+    const signaled = JSON.stringify({ ...JSON.parse(HISTORY_LINES[6]!), seq: 17, at: '2026-12-20T10:00:12.000Z', endedBy: 'signal' })
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES, signaled])
 
     const result = await runCommand(['history', '--recording', directory])
 
@@ -50,7 +51,10 @@ describe('airi-diagnostics history', () => {
     expect(lines).toContain('  display #2: 1920x1080 at -1920,0, work area unavailable, scale unavailable')
     expect(lines).toContain('2026-12-20T10:00:03.000Z  floating-chat #3 blurred')
     expect(lines).toContain('2026-12-20T10:00:06.000Z  main #1 display-hand-off timed-out after 1000 ms, observed unavailable (operation 1)')
-    expect(lines).toContain('2026-12-20T10:00:07.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80')
+    expect(lines).toContain('2026-12-20T10:00:07.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80, end inferred from a quiet period')
+    expect(lines).toContain('2026-12-20T10:00:12.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80, end signaled')
+    expect(lines).toContain('  floating-chat #3: hidden, not focused, size 420x640, position unavailable, loading, always on top, dialogs unavailable')
+    expect(lines).toContain('  main #1: visible, focused, size 450x600 at -1200.5,80, loaded, always on top, showing stage')
     expect(lines).toContain('2026-12-20T10:00:10.000Z  gap: 3 records lost (queue-full) from 2026-12-20T10:00:09.100Z to 2026-12-20T10:00:09.900Z')
   })
 })
