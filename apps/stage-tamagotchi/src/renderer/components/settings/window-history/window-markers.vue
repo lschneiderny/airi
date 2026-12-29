@@ -59,7 +59,7 @@ const sources: Record<'tray' | 'developers', { labelKey: string }> = {
           ? t('tamagotchi.settings.devtools.pages.window-history.marker.list.failed')
           : t('tamagotchi.settings.devtools.pages.window-history.marker.list.incomplete') }}
         <template #actions>
-          <Button size="sm" color="neutral" variant="secondary" @click="load">
+          <Button size="sm" color="neutral" variant="secondary" @click="load()">
             {{ t('tamagotchi.settings.devtools.pages.window-history.action.try-again') }}
           </Button>
         </template>

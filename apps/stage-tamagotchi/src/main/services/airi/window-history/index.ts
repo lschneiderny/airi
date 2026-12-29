@@ -1,8 +1,9 @@
 import type { InvocableEventContext } from '@moeru/eventa'
 
-import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowHistoryStatus } from '../../../../shared/eventa'
+import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowMarkerList } from '../../../../shared/eventa'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
 import type { RestartPreparation } from '../../electron/auto-updater'
+import type { WindowHistoryRecorderOptions } from './recorder'
 import type { WindowMarkerSource } from './storage'
 import type { ExternalStageSource } from './windows'
 
@@ -16,7 +17,7 @@ import { delay } from 'es-toolkit'
 
 import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
-import { listWindowMarkers } from './markers'
+import { WindowMarkers } from './markers'
 import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
@@ -25,7 +26,9 @@ type WindowHistoryConfig = Pick<ReturnType<typeof createWindowHistoryConfig>, 'g
 
 interface WindowHistoryServiceOptions {
   config: WindowHistoryConfig
-  createRecorder: (onStatus: (status: WindowHistoryStatus) => void) => WindowHistoryRecorder
+  /** The `window-history` folder of the profile. */
+  directory: string
+  createRecorder: (options: Pick<WindowHistoryRecorderOptions, 'directory' | 'onStatus' | 'onRemoved'>) => WindowHistoryRecorder
   /** Receives the latest state after a change, never inside the window event that caused it. */
   onChange: (state: WindowHistoryState) => void
 }
@@ -53,12 +56,22 @@ export class WindowHistoryService {
   #controls = { asked: 0, underWay: 0 }
   /** The newest marker of this app start that no clear has deleted. */
   #marker: WindowHistoryState['marker'] = null
+  readonly #markers: WindowMarkers
   #markersRevision = 0
+  #markerRemovals = 0
   #announcing: NodeJS.Immediate | undefined
 
   constructor(private readonly options: WindowHistoryServiceOptions) {
     this.#saved = options.config.getDiagnostics()?.status === 'read-error' ? null : options.config.get()?.enabled ?? false
-    this.#recorder = options.createRecorder(() => this.#announce())
+    this.#markers = new WindowMarkers(options.directory)
+    this.#recorder = options.createRecorder({
+      directory: options.directory,
+      onStatus: () => this.#announce(),
+      onRemoved: (segment) => {
+        if (this.#markers.remove(segment))
+          this.#countRemoval()
+      },
+    })
   }
 
   /** Observes the windows from this call on if the user chose so. Call it once, before any window exists. */
@@ -75,7 +88,7 @@ export class WindowHistoryService {
       choice = this.#saving ? 'saving-on' : 'saving-off'
     else if (!status.enabled && this.#saved !== false)
       choice = 'still-on'
-    return { ...status, choice, startNotSaved: this.#startNotSaved, marker: this.#marker, markersRevision: this.#markersRevision }
+    return { ...status, choice, startNotSaved: this.#startNotSaved, marker: this.#marker, markersRevision: this.#markersRevision, markerRemovals: this.#markerRemovals }
   }
 
   /** Never rejects. The state says what failed. */
@@ -92,6 +105,11 @@ export class WindowHistoryService {
     this.#reviseMarkers()
   }
 
+  /** See {@link windowHistoryMarkers}. */
+  markers(options?: { ifChanged: true }): Promise<WindowMarkerList | null> {
+    return this.#markers.list(options)
+  }
+
   retry(): void {
     this.#recorder.retry()
   }
@@ -106,8 +124,10 @@ export class WindowHistoryService {
     this.#marker = marker
     this.#announce()
     const saved = await stored
-    if (saved)
+    if (saved) {
+      this.#markers.expectNew()
       this.#reviseMarkers()
+    }
     // A newer marker or a clear has taken its place.
     if (this.#marker === marker) {
       this.#marker = { ...marker, state: saved ? 'saved' : 'failed' }
@@ -180,6 +200,11 @@ export class WindowHistoryService {
     this.#announce()
   }
 
+  #countRemoval(): void {
+    this.#markerRemovals += 1
+    this.#reviseMarkers()
+  }
+
   async #turnOn(call: number): Promise<void> {
     const saved = await this.#save(true)
     if (call !== this.#newest)
@@ -232,6 +257,9 @@ export class WindowHistoryService {
   /** The recorder reports from inside window events, so the windows hear of it in the next turn, and once. */
   #announce(): void {
     this.#announcing ??= setImmediate(() => {
+      // An expired segment that cannot be deleted is announced as a failure, and no read shows it any longer.
+      if (this.#markers.removeExpired())
+        this.#countRemoval()
       this.#announcing = undefined
       this.options.onChange(this.state())
     })
@@ -255,15 +283,10 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
     log.warn('A window did not get the state of window history')
   }
   const broadcast = createWindowBroadcast(reportUnsent)
-  const directory = join(app.getPath('userData'), 'window-history')
   const service = new WindowHistoryService({
     config: options.config,
-    createRecorder: onStatus => new WindowHistoryRecorder({
-      directory,
-      session,
-      windows,
-      onStatus,
-    }),
+    directory: join(app.getPath('userData'), 'window-history'),
+    createRecorder: recorder => new WindowHistoryRecorder({ ...recorder, session, windows }),
     onChange: (state) => {
       try {
         broadcast(BrowserWindow.getAllWindows(), windowHistoryChanged, state)
@@ -280,7 +303,7 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
   defineInvokeHandler(options.context, windowHistoryMark, async () => {
     await service.mark('developers')
   })
-  defineInvokeHandler(options.context, windowHistoryMarkers, () => listWindowMarkers(directory))
+  defineInvokeHandler(options.context, windowHistoryMarkers, options => service.markers(options ?? undefined))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
   defineInvokeHandler(options.context, windowHistoryErase, () => service.erase())
 

@@ -1,13 +1,14 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { UTCDate } from '@date-fns/utc'
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { format } from 'date-fns'
+import { millisecondsInDay } from 'date-fns/constants'
 import { app, BrowserWindow } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
 import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
@@ -132,6 +133,7 @@ afterEach(async () => {
   disk.beforeRename = undefined
   disk.beforeRemove = undefined
   await acceptSettings()
+  await chmod(history, 0o700).catch(() => {})
   await running.service.shutdown()
   for (const window of BrowserWindow.getAllWindows())
     window.close()
@@ -142,7 +144,7 @@ describe('window history choice', () => {
   it('records nothing before the user turns it on, then goes on after a restart until it is turned off', async () => {
     settings.focus()
     await restartApp()
-    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 })
+    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 })
     expect(await readdir(profile)).toEqual([])
 
     await running.setEnabled({ enabled: true })
@@ -164,7 +166,7 @@ describe('window history choice', () => {
     await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ enabled: true }))
     await enabling
     await running.setEnabled({ enabled: false })
-    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }))
+    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 }))
   })
 
   // ROOT CAUSE:
@@ -321,7 +323,7 @@ describe('window history choice', () => {
 
     await rm(file, { recursive: true })
     await running.setEnabled({ enabled: true })
-    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 })
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0, markerRemovals: 0 })
   })
 })
 
@@ -403,6 +405,78 @@ describe('window markers', () => {
 
     await chmod(closed, 0o600)
     expect(await running.markers()).toMatchObject({ total: 2, incomplete: false })
+  })
+
+  const expiringMarker = (segment: number, expiresAtMs: number) => {
+    const at = new Date(expiresAtMs - 14 * millisecondsInDay).toISOString()
+    return writeSegment(history, segment, MARKER_SEGMENT_LINES.map(line => line.replace('"segment":2', `"segment":${segment}`).replaceAll('2026-12-20T10:00:00.000Z', at)))
+  }
+
+  /** What a window with the page open knows: the removals that main counted, and the list that it gets then. */
+  async function removalAfter(before: { markerRemovals: number }): Promise<Awaited<ReturnType<typeof running.markers>>> {
+    await vi.waitFor(() => expect(published).toContainEqual(expect.objectContaining({ markerRemovals: before.markerRemovals + 1 })))
+    return running.markers({ ifChanged: true })
+  }
+
+  it.each([
+    ['is deleted', 0o700],
+    ['can no longer be deleted', 0o500],
+  ])('takes back a marker that expires while it is listed and recording is off, when its file %s', async (_, folderMode) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    await running.service.shutdown()
+    await mkdir(history, { mode: 0o700 })
+    await expiringMarker(1, Date.now() + 100)
+    const keptAt = new Date(Date.now() - 13 * millisecondsInDay).toISOString()
+    const kept = await expiringMarker(2, Date.parse(keptAt) + 14 * millisecondsInDay)
+    running = startApp()
+    expect(await running.markers()).toMatchObject({ total: 2, incomplete: false })
+    const before = await running.get()
+    expect(before.state).toBe('off')
+
+    // The marker that stays is still listed although its file cannot be read again.
+    await chmod(kept, 0o000)
+    await chmod(history, folderMode)
+    const list = await removalAfter(before)
+    expect(list).toMatchObject({ total: 1, incomplete: false })
+    expect(list!.markers).toEqual([expect.objectContaining({ at: keptAt })])
+  })
+
+  it('takes back a marker whose segment goes for newer history', async () => {
+    await running.mark()
+    expect(await running.markers()).toMatchObject({ total: 1 })
+    const newest = await writeSegment(history, 1, [headerLine(1, { at: new Date().toISOString() })])
+    await truncate(newest, 256 * 1024 * 1024)
+    const before = await running.get()
+    await running.setEnabled({ enabled: true })
+    expect(await removalAfter(before)).toEqual({ markers: [], total: 0, incomplete: false })
+  })
+
+  it.each(['clear', 'erase'] as const)('takes back what a %s deletes, and keeps what it cannot delete', async (control) => {
+    await running.mark()
+    expect(await running.markers()).toMatchObject({ total: 1 })
+    const before = await running.get()
+    await chmod(history, 0o500)
+    await running[control]()
+    expect((await running.get()).markerRemovals).toBe(before.markerRemovals)
+    expect(await running.markers({ ifChanged: true })).toMatchObject({ total: 1 })
+
+    await chmod(history, 0o700)
+    await running[control]()
+    await rm(history, { recursive: true })
+    await writeFile(history, '')
+    expect(await removalAfter(before)).toEqual({ markers: [], total: 0, incomplete: false })
+  })
+
+  it('stays at the saved count while a recording goes on without a change of the markers', async () => {
+    await running.mark()
+    await running.setEnabled({ enabled: true })
+    await running.markers()
+    const before = await running.get()
+    for (let i = 0; i < 20; i += 1)
+      settings[i % 2 ? 'hide' : 'show']()
+    await running.setEnabled({ enabled: false })
+    expect(await running.get()).toMatchObject({ markersRevision: before.markersRevision, markerRemovals: before.markerRemovals })
   })
 
   it('lists no marker that has expired while AIRI was closed', async () => {
