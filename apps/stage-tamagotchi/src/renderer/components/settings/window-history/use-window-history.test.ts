@@ -72,8 +72,8 @@ it('says that the state cannot be read, and recovers', async () => {
 
 it('reads the markers again after a mark, and never shows those from before a clear', async () => {
   const slow = Promise.withResolvers<void>()
-  const old = { markers: [{ id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' as const }], total: 1 }
-  let answer = async () => ({ markers: [], total: 0 } as typeof old)
+  const old = { markers: [{ id: '0123456789abcdef-2', at: '2026-12-28T09:00:00.000Z', source: 'tray' as const }], total: 1, incomplete: false }
+  let answer = async () => ({ markers: [], total: 0, incomplete: false } as typeof old)
   defineInvokeHandler(main.context, windowHistoryGet, () => off)
   defineInvokeHandler(main.context, windowHistoryMarkers, () => answer())
   defineInvokeHandler(main.context, windowHistoryMark, () => main.context.emit(windowHistoryChanged, { ...off, markersRevision: 1 }))
@@ -83,7 +83,7 @@ it('reads the markers again after a mark, and never shows those from before a cl
     const controls = useWindowHistory()
     return { controls, markers: useWindowMarkers(() => controls.state.value) }
   })!
-  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0 }))
+  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0, incomplete: false }))
 
   answer = async () => old
   await controls.run('mark')
@@ -93,10 +93,10 @@ it('reads the markers again after a mark, and never shows those from before a cl
   answer = reading
   const slowRead = markers.load()
   await vi.waitFor(() => expect(reading).toHaveBeenCalled())
-  answer = async () => ({ markers: [], total: 0 })
+  answer = async () => ({ markers: [], total: 0, incomplete: false })
   main.context.emit(windowHistoryChanged, { ...off, markersRevision: 2 })
-  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0 }))
+  await vi.waitFor(() => expect(markers.list.value).toEqual({ markers: [], total: 0, incomplete: false }))
   slow.resolve()
   await slowRead
-  expect(markers.list.value).toEqual({ markers: [], total: 0 })
+  expect(markers.list.value).toEqual({ markers: [], total: 0, incomplete: false })
 })

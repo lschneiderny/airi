@@ -1489,6 +1489,7 @@ devtools:
           title: Saved markers
           empty: No markers yet.
           failed: AIRI could not read the saved markers.
+          incomplete: AIRI could not read part of the window history. Saved markers can be missing here.
           more: The newest {shown} of {total} markers
         source:
           tray: From the tray

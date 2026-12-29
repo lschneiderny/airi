@@ -7,7 +7,7 @@ import { constants } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isSegmentExpired, MAX_RECORD_BYTES, parseSegmentFileName, parseWindowHistoryRecord, segmentFileName, WINDOW_HISTORY_VERSION, windowHistoryVersionOf } from '../../shared/window-history/recording'
+import { BODY_RECORD_TYPES, isSegmentExpired, MAX_RECORD_BYTES, parseSegmentFileName, parseWindowHistoryRecord, segmentFileName, WINDOW_HISTORY_VERSION, windowHistoryVersionOf } from '../../shared/window-history/recording'
 import { DiagnosticsFailure } from './failure'
 import { readLines } from './lines'
 
@@ -60,14 +60,27 @@ export interface ReadOptions {
   /** Applies local retention at this time. `null` reads segments of any age, as in a copy. */
   retentionAtMs: number | null
   /**
-   * Yields only headers and markers, and passes over the other lines without parsing them, so that a long history costs
-   * the caller little time. Use the entries alone: notices and errors do not cover what was passed over.
+   * Passes over the records behind the baseline that are no markers without parsing them, so that a long history costs
+   * the caller little time. An error then means that a marker can be missing. Faults in what was passed over are not
+   * reported.
    */
   markersOnly?: boolean
 }
 
-/** The recorder writes no spaces, and no value of the format can hold this text. */
+/** No value of the format can hold this text. */
 const MARKER_TYPE = '"type":"marker"'
+
+/** The recorder writes the type first and no spaces. */
+const LEADING_TYPE = /^\{"type":"([a-z-]+)"/
+/** Longer than the start of any record up to the end of its type. */
+const LEADING_TYPE_BYTES = 64
+
+/** Whether the line can be told apart from a marker without parsing it. A damaged line cannot. */
+function isOtherRecord({ bytes }: FileLine): boolean {
+  const type = bytes && LEADING_TYPE.exec(bytes.toString('latin1', 0, LEADING_TYPE_BYTES))?.[1]
+  // Two lines that a failed write joined can start with one type and hold another.
+  return !!type && BODY_RECORD_TYPES.has(type) && !bytes.includes(MARKER_TYPE)
+}
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
@@ -223,7 +236,7 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
         report('unterminated-line', line.number)
       break
     }
-    if (markersOnly && order && !line.bytes?.includes(MARKER_TYPE))
+    if (markersOnly && order?.explained && isOtherRecord(line))
       continue
     const value = parseLine(line)
     if (!order) {
