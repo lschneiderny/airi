@@ -4,7 +4,7 @@ import type { SegmentFile, SegmentState, WindowHistoryHeader, WindowHistoryRecor
 import type { FileLine } from './lines'
 
 import { constants } from 'node:fs'
-import { open, readdir } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isSegmentExpired, MAX_RECORD_BYTES, parseSegmentFileName, parseWindowHistoryRecord, segmentFileName, WINDOW_HISTORY_VERSION, windowHistoryVersionOf } from '../../shared/window-history/recording'
@@ -66,29 +66,56 @@ function isMissing(error: unknown): boolean {
   return ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(codeOf(error) ?? '')
 }
 
+/**
+ * The segments in the folder by session. A number stays listed after its file is gone, so that a removed segment is
+ * told apart from one that was never here.
+ */
+class SegmentListing {
+  readonly #sessions = new Map<string, Set<number>>()
+  #changedNs: bigint | undefined
+
+  constructor(private readonly directory: string) {}
+
+  get sessions(): string[] {
+    return [...this.#sessions.keys()]
+  }
+
+  /** The numbers of a session from `first` on, in order. */
+  segments(session: string, first = 1): number[] {
+    return [...this.#sessions.get(session) ?? []].filter(segment => segment >= first).sort((a, b) => a - b)
+  }
+
+  /**
+   * Scans the folder unless nothing was added, renamed or removed since the last scan, and returns whether it did. A
+   * reader can therefore ask at every gap and at the end of every session.
+   */
+  async refresh(): Promise<boolean> {
+    try {
+      // Taken before the scan, so a change during the scan leads to another one.
+      const { mtimeNs } = await stat(this.directory, { bigint: true })
+      if (mtimeNs === this.#changedNs)
+        return false
+      for (const entry of await readdir(this.directory, { withFileTypes: true })) {
+        const file = entry.isFile() ? parseSegmentFileName(entry.name) : null
+        if (!file)
+          continue
+        const segments = this.#sessions.get(file.session) ?? new Set()
+        this.#sessions.set(file.session, segments.add(file.segment))
+      }
+      this.#changedNs = mtimeNs
+      return true
+    }
+    catch (error) {
+      if (!isMissing(error))
+        throw new DiagnosticsFailure('recording-unreadable')
+      // A folder that is gone adds nothing to what is listed.
+      return false
+    }
+  }
+}
+
 /** The states in the order in which a doubled segment is preferred, as in an archive that kept an older active copy. */
 const STATE_PREFERENCE = ['completed', 'interrupted', 'active'] as const satisfies readonly SegmentState[]
-
-/** The segments in the folder by session, each segment once and in order. */
-async function listSegments(directory: string): Promise<Map<string, SegmentFile[]>> {
-  let files: SegmentFile[]
-  try {
-    const entries = await readdir(directory, { withFileTypes: true })
-    files = entries.filter(entry => entry.isFile()).map(entry => parseSegmentFileName(entry.name)).filter(file => file !== null)
-  }
-  catch (error) {
-    throw new DiagnosticsFailure(isMissing(error) ? 'recording-not-found' : 'recording-unreadable')
-  }
-  files.sort((a, b) => a.segment - b.segment || STATE_PREFERENCE.indexOf(a.state) - STATE_PREFERENCE.indexOf(b.state))
-  const sessions = new Map<string, SegmentFile[]>()
-  for (const file of files) {
-    const segments = sessions.get(file.session) ?? []
-    if (segments.at(-1)?.segment !== file.segment)
-      segments.push(file)
-    sessions.set(file.session, segments)
-  }
-  return sessions
-}
 
 /**
  * Opens a segment under the name that it has now, or returns `null` when it is gone.
@@ -225,7 +252,7 @@ export async function readSegmentStart(handle: FileHandle): Promise<string | nul
   return record?.type === 'header' ? record.at : null
 }
 
-async function segmentStart(directory: string, { session, segment }: SegmentFile): Promise<string | null> {
+async function segmentStart(directory: string, session: string, segment: number): Promise<string | null> {
   const opened = await openSegment(directory, session, segment).catch(() => null)
   if (!opened)
     return null
@@ -242,42 +269,46 @@ async function segmentStart(directory: string, { session, segment }: SegmentFile
 }
 
 /** The sessions by their first known start. A session without a readable header comes last. */
-async function orderSessions(directory: string, sessions: Map<string, SegmentFile[]>): Promise<[string, SegmentFile[]][]> {
-  const started: { start: string | null, entry: [string, SegmentFile[]] }[] = []
-  for (const entry of sessions) {
+async function orderSessions(directory: string, listing: SegmentListing): Promise<string[]> {
+  const started: { start: string | null, session: string }[] = []
+  for (const session of listing.sessions) {
     let start: string | null = null
-    for (const file of entry[1]) {
-      start = await segmentStart(directory, file)
+    for (const segment of listing.segments(session)) {
+      start = await segmentStart(directory, session, segment)
       if (start !== null)
         break
     }
-    started.push({ start, entry })
+    started.push({ start, session })
   }
-  const key = ({ start, entry }: typeof started[number]): string => `${start ?? '~'} ${entry[0]}`
-  return started.sort((a, b) => key(a) < key(b) ? -1 : 1).map(({ entry }) => entry)
+  const key = ({ start, session }: typeof started[number]): string => `${start ?? '~'} ${session}`
+  return started.sort((a, b) => key(a) < key(b) ? -1 : 1).map(({ session }) => session)
 }
 
 /** Reads one session, also the segments that the recorder starts or renames in the meantime. */
-async function* readSession(directory: string, session: string, listed: SegmentFile[], retentionAtMs: number | null): AsyncGenerator<HistoryEvent> {
+async function* readSession(directory: string, session: string, listing: SegmentListing, retentionAtMs: number | null): AsyncGenerator<HistoryEvent> {
   let expired = 0
-  const known = new Set(listed.map(file => file.segment))
-  const last = Math.max(...known)
-  for (let segment = 1; ; segment += 1) {
-    if (segment < last && !known.has(segment)) {
-      // A listing can miss a file that is renamed at that moment, so look again before calling a segment missing.
-      for (const file of (await listSegments(directory)).get(session) ?? [])
-        known.add(file.segment)
-      const next = Math.min(...[...known].filter(candidate => candidate >= segment))
-      if (next > segment)
-        yield { kind: 'notice', notice: { code: 'missing-segments', session, first: segment, last: next - 1 } }
-      segment = next
+  let listed = listing.segments(session)
+  let cursor = 0
+  for (let next = 1; ; next += 1) {
+    // Before a segment counts as missing or as the last one, look for files that a scan missed during a rename and for
+    // those that came later. A clear can leave a gap in front of them.
+    if (listed[cursor] !== next && await listing.refresh()) {
+      listed = listing.segments(session, next)
+      cursor = 0
+    }
+    const known = listed[cursor]
+    if (known !== undefined) {
+      if (known > next)
+        yield { kind: 'notice', notice: { code: 'missing-segments', session, first: next, last: known - 1 } }
+      next = known
+      cursor += 1
     }
     try {
-      const opened = await openSegment(directory, session, segment)
+      const opened = await openSegment(directory, session, next)
       if (!opened) {
-        if (segment > last)
+        if (known === undefined)
           break
-        yield { kind: 'notice', notice: { code: 'removed-segment', session, segment } }
+        yield { kind: 'notice', notice: { code: 'removed-segment', session, segment: next } }
         continue
       }
       try {
@@ -295,7 +326,7 @@ async function* readSession(directory: string, session: string, listed: SegmentF
     catch (error) {
       if (codeOf(error) === undefined)
         throw error
-      yield { kind: 'error', error: { code: 'segment-unreadable', session, segment } }
+      yield { kind: 'error', error: { code: 'segment-unreadable', session, segment: next } }
     }
   }
   if (expired)
@@ -308,16 +339,12 @@ async function* readSession(directory: string, session: string, listed: SegmentF
  * A fault never ends the read: the sound records around it are still evidence.
  */
 export async function* readWindowHistory(directory: string, { session: chosen, retentionAtMs }: ReadOptions): AsyncGenerator<HistoryEvent> {
-  const sessions = await listSegments(directory)
-  if (!sessions.size)
+  const listing = new SegmentListing(directory)
+  await listing.refresh()
+  if (!listing.sessions.length)
     throw new DiagnosticsFailure('recording-not-found')
-  if (chosen !== undefined) {
-    const files = sessions.get(chosen)
-    if (!files)
-      throw new DiagnosticsFailure('session-not-found')
-    yield* readSession(directory, chosen, files, retentionAtMs)
-    return
-  }
-  for (const [session, files] of await orderSessions(directory, sessions))
-    yield* readSession(directory, session, files, retentionAtMs)
+  if (chosen !== undefined && !listing.sessions.includes(chosen))
+    throw new DiagnosticsFailure('session-not-found')
+  for (const session of chosen === undefined ? await orderSessions(directory, listing) : [chosen])
+    yield* readSession(directory, session, listing, retentionAtMs)
 }
