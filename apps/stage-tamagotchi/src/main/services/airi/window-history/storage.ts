@@ -204,13 +204,14 @@ export class WindowHistoryStorage {
     if (OPENING_TYPES.has(event.type))
       throw new Error('Only the storage writes the records that open a segment.')
     const { text, seq } = encode([event], observation, this.#seq)
+    this.#refuseExpired(observation)
     await this.#prepare()
     const active = this.#active
     if (!active)
       return this.#begin('storage-recovered', observation, [event])
 
     const bytes = Buffer.byteLength(text)
-    const reason = rotationReason(active, observation, bytes)
+    const reason = rotationReason(active, observation, bytes, this.#now())
     if (reason)
       return this.#begin(reason, observation, [event])
 
@@ -239,6 +240,7 @@ export class WindowHistoryStorage {
       ...events,
     ], observation, this.#seq)
 
+    this.#refuseExpired(observation)
     await this.#prepare(true)
     await this.#complete()
     const bytes = Buffer.byteLength(text)
@@ -267,6 +269,12 @@ export class WindowHistoryStorage {
     this.#segment = file.segment
     this.#seq = seq
     this.#scheduleRetention()
+  }
+
+  /** A segment never holds a record that is older than its header, so an expired one would expire with its segment at once. */
+  #refuseExpired({ at }: WindowHistoryObservation): void {
+    if (isSegmentExpired(at, this.#now()))
+      throw new WindowHistoryStorageFailure('storage-limit', true)
   }
 
   async #complete(): Promise<void> {
@@ -438,11 +446,12 @@ function storedSegmentOf({ file, startedAt, bytes, changedNs, dev, ino }: Active
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
-function rotationReason({ startedAt, build, bytes }: ActiveSegment, observation: WindowHistoryObservation, addedBytes: number): StartReason | null {
+function rotationReason({ startedAt, build, bytes }: ActiveSegment, observation: WindowHistoryObservation, addedBytes: number, nowMs: number): StartReason | null {
   // Retention goes by the header, so no record may be older. The format makes both times comparable as text.
   if (observation.at < startedAt)
     return 'clock-changed'
-  if (!isSameDay(new UTCDate(observation.at), new UTCDate(startedAt)))
+  // An open segment that is due goes as a whole, and a record that is not due must not go with it.
+  if (!isSameDay(new UTCDate(observation.at), new UTCDate(startedAt)) || isSegmentExpired(startedAt, nowMs))
     return 'new-day'
   if (!isEqual(observation.build, build))
     return 'build-changed'

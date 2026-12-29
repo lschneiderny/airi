@@ -465,6 +465,20 @@ describe('window history limits', () => {
 
     expect(await segmentsLeft()).toEqual([])
     expect(await readBack()).toMatchObject({ code: 0, errors: [], notices: [] })
+
+    // The open segment is due now, but a record of the same day that waited since then is not.
+    nowMs = Date.parse('2027-01-03T10:00:00.000Z')
+    await storage.append(BLURRED, observation('2026-12-20T10:00:01.000Z'))
+    const kept = await readBack()
+    expect(headersOf(kept)).toEqual([[2, 'new-day']])
+    expect(kept.entries.at(-1)?.record).toMatchObject({ type: 'window-changed', at: '2026-12-20T10:00:01.000Z' })
+    expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([2])
+
+    const outdated = { reason: 'storage-limit', outdated: true }
+    await expect(storage.append(BLURRED, observation('2026-12-20T10:00:00.000Z'))).rejects.toMatchObject(outdated)
+    expect((await readBack()).entries).toEqual(kept.entries)
+    await expect(storage.start('recording-enabled', observation('2026-12-20T10:00:00.000Z'))).rejects.toMatchObject(outdated)
+    expect((await readBack()).entries).toEqual(kept.entries)
   })
 
   it('replaces an open segment that expires while no window changes', async () => {

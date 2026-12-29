@@ -310,6 +310,73 @@ describe('window history under load', () => {
     expect(records[4]).toMatchObject({ dropped: 3, from: { at: '2026-12-28T09:00:00.001Z' }, to: { at: '2026-12-28T09:00:00.003Z' } })
     expect(recorder.status()).toMatchObject({ failure: null, unreported: [] })
   })
+
+  it('goes on after a disk that was full for 14 days, and counts what became too old to store', async () => {
+    await recorder.start('recording-enabled')
+    disk.full = true
+    tick()
+    settings.focus()
+    await reported(status => status.failure !== null)
+    tick()
+    settings.hide()
+    vi.setSystemTime('2027-01-11T10:00:00.000Z')
+    settings.show()
+    disk.full = false
+    recorder.retry()
+    expect(await reported(status => status.failure === null && status.unreported.length === 0)).toEqual({ state: 'recording', enabled: true, failure: null, unreported: [], lost: 2 })
+    await recorder.stop()
+
+    const { code, errors, records, types } = await readBack()
+    expect({ code, errors }).toEqual({ code: 0, errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'gap', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ at: '2027-01-11T10:00:00.000Z' })
+    expect(records[2]).toMatchObject({ reason: 'write-failed', dropped: 1, from: { at: '2026-12-28T09:00:00.001Z' }, to: { at: '2026-12-28T09:00:00.001Z' } })
+    expect(records[3]).toMatchObject({ reason: 'storage-limit', dropped: 1, from: { at: '2026-12-28T09:00:00.002Z' }, to: { at: '2026-12-28T09:00:00.002Z' } })
+    expect(records[4]).toMatchObject({ change: 'shown', at: '2027-01-11T10:00:00.000Z' })
+  })
+
+  it('reports a loss from the current windows when nothing newer waits behind it', async () => {
+    await recorder.start('recording-enabled')
+    disk.full = true
+    tick()
+    settings.focus()
+    await reported(status => status.failure !== null)
+    disk.full = false
+    vi.setSystemTime('2027-01-11T10:00:00.000Z')
+    recorder.retry()
+    // Only the clock moved, so the recorder waits before it tries the new observation.
+    await reported(status => status.failure?.reason === 'storage-limit')
+    recorder.retry()
+    await reported(status => status.failure === null)
+    await recorder.stop()
+
+    const { records, types } = await readBack()
+    expect(types).toEqual(['header', 'baseline', 'gap', 'recording-stopped'])
+    expect(records[1]).toMatchObject({ at: '2027-01-11T10:00:00.000Z', windows: [{ focused: true }] })
+    expect(records[2]).toMatchObject({ reason: 'write-failed', dropped: 1, from: { at: '2026-12-28T09:00:00.001Z' } })
+    expect(recorder.status().lost).toBe(1)
+  })
+
+  it('starts from the first observation that can still be stored when an app start had to wait too long', async () => {
+    disk.full = true
+    await recorder.start('app-start')
+    tick()
+    settings.focus()
+    vi.setSystemTime('2027-01-11T10:00:00.000Z')
+    settings.hide()
+    disk.full = false
+    recorder.retry()
+    await reported(status => status.state === 'recording' && status.unreported.length === 0)
+    await recorder.stop()
+
+    const { code, errors, records, types } = await readBack()
+    expect({ code, errors }).toEqual({ code: 0, errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ startedBy: 'app-start', at: '2027-01-11T10:00:00.000Z' })
+    expect(records[2]).toMatchObject({ reason: 'storage-limit', dropped: 1, from: { at: '2026-12-28T09:00:00.001Z' } })
+    expect(records[3]).toMatchObject({ change: 'hidden' })
+    expect(recorder.status()).toMatchObject({ failure: null, lost: 1 })
+  })
 })
 
 describe('window history controls', () => {
