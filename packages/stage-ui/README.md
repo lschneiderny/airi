@@ -890,7 +890,7 @@ Use it for leader-only work in a host: list the holders in their start order and
 
 When you add persisted state, add a registration in the same commit and run `src/persistence/state-registry.browser.test.ts` and `src/composables/use-data-maintenance.browser.test.ts`. The first creates and resets every owner in a leader and a follower window, and fails on a write that no registration owns and on two registrations that claim the same storage. The second fills every registered location, runs "Delete all data", and fails on a location that still holds data. [State persistence](../../docs/ai/context/state-persistence.md#state-registry) states the rules.
 
-Use the registry for renderer storage only. The desktop app's main process deletes its own files through `storedDataDeleteActivity`.
+Use the registry for renderer storage only. The desktop app's main process deletes its own files through `storedDataDeleteActivity` and `windowHistoryErase`.
 
 ## Experimental task working sets (desktop)
 
