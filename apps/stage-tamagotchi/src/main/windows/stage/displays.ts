@@ -195,7 +195,6 @@ export function bindStageWindowToDisplay(params: {
         clearTimeout(timer)
         stopWatching()
         if (confirmed) {
-          operation.applied()
           stageDisplayId = target.id
           params.onMoved?.()
         }
@@ -218,7 +217,11 @@ export function bindStageWindowToDisplay(params: {
           params.place({ ...from.workArea }, beginHandOff(from.id))
       }, stageMoveTimeoutMs)
 
-      if (!arrived())
+      // The stage can arrive by the work of an earlier request, so for window history only the answer to this one counts.
+      // A stage that is there already asks for nothing.
+      if (arrived())
+        operation.applied()
+      else
         params.place({ ...target.workArea }, operation)
       if (arrived())
         settle(true)

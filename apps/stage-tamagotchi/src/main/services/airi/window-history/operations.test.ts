@@ -468,6 +468,28 @@ describe('a display hand-off', () => {
     ])
   })
 
+  it('takes the arrival by an earlier request for no answer to a repeated one, but needs none where the stage is already', async () => {
+    const { kwin, id, stage } = await openStage()
+    const [older, own] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    kwin.placeWindow.mockReturnValueOnce(older.promise).mockReturnValueOnce(own.promise)
+
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    const repeated = stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    kwin.change(id, second)
+    await expect(repeated).resolves.toBe(true)
+    older.resolve()
+    await settled()
+    expect(kwin.placeWindow).toHaveBeenCalledTimes(2)
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+    own.reject(new Error(KWIN_CANARY))
+    await settled()
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'display-hand-off', outcome: 'failed', observed: onDisplay(2), durationMs: 0 }])
+
+    await expect(stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))).resolves.toBe(true)
+    expect(kwin.placeWindow).toHaveBeenCalledTimes(2)
+    expect(ends().slice(2)).toMatchObject([{ ended: 3, outcome: 'succeeded', observed: onDisplay(2) }])
+  })
+
   it('does not take the work area that Electron claims on Wayland for a display, though the stage does', async () => {
     electronHost().displays.splice(0, Infinity, ...electronDisplays as never[])
     const { kwin, id, stage } = await openStage(second)
