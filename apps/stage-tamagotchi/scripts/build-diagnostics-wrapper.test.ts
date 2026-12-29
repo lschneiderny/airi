@@ -281,6 +281,15 @@ describe('the installer bundle', () => {
     expect(await target.run()).toMatchObject(refusal('command-missing'))
   })
 
+  it.each([
+    { name: 'exports nothing', code: 'export {}\n' },
+    { name: 'exports something else as its command', code: 'export const run = 1\n' },
+  ])('refuses a bundle whose command file $name', async ({ code }) => {
+    const target = await install({ installed: await release('A', 1000, { files: { [command]: code } }) })
+    expect(await target.run()).toMatchObject(refusal('command-missing'))
+    expectJsonRefusal(await target.run({ args: ['history', '--json'] }), 'command-missing')
+  })
+
   it('runs the verified command with its arguments, and returns its exit code', async () => {
     const target = await install()
     expect(await target.run({ args: ['history', '--json'] })).toMatchObject({
