@@ -291,6 +291,7 @@ export class WindowObservations {
       elapsedMs: () => this.#session.now().elapsedMs,
       now: () => this.#session.now(),
       report: facts => this.#observe?.({ ...facts, window: windowIdentityOf(window) }),
+      layoutFinished: layout => this.#observe?.({ ...layout, type: 'action', window: null, action: 'apply-window-layout' }),
     })
     /** The movement reads first, so that it holds the change that confirms an operation. */
     const updateGeometry = (): void => {

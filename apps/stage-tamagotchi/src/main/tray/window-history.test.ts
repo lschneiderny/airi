@@ -1,10 +1,18 @@
 import type { MenuItemConstructorOptions } from 'electron'
 
-import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
-import { afterEach, expect, it, vi } from 'vitest'
+import { rm } from 'node:fs/promises'
 
+import { createContext, defineInvoke } from '@moeru/eventa'
+import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { app } from 'electron'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+
+import { windowHistorySetEnabled } from '../../shared/eventa'
+import { createWindowHistoryConfig } from '../configs/window-history'
+import { runCommand, temporaryDirectory } from '../diagnostics/command.test-helper'
 import { emitAppBeforeQuit } from '../libs/bootkit/lifecycle'
 import { FakeBrowserWindow } from '../libs/electron/testing/electron-host'
+import { setupWindowHistory } from '../services/airi/window-history'
 import { RecordedHistory } from '../services/airi/window-history/recorded-history.test-helper'
 import { getCurrentHostCapabilities } from '../services/electron/host-capabilities'
 import { registerWindowRole } from '../windows/shared/identity'
@@ -50,21 +58,35 @@ vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.
 vi.mock('../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
 vi.mock('../../../resources/tray-icon-macos.png?asset', () => ({ default: 'tray.png' }))
 vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
-vi.mock('../libs/electron/window-context', () => ({ createAppContext: () => ({ context: {} }) }))
-vi.mock('@moeru/eventa', async original => ({
-  ...await original<typeof import('@moeru/eventa')>(),
-  defineInvokeHandler: () => () => {},
-}))
+vi.mock('../libs/electron/window-context', () => ({ createAppContext: () => ({ context: createContext() }) }))
 vi.mock('../windows/shared/app-icon', () => ({ AppIconVisibility: class { hidden = false } }))
 vi.mock('../windows/shared/window', () => ({ toggleWindowShow: () => {} }))
 
 const history = new RecordedHistory()
+const openSettings = vi.fn()
+let window: FakeBrowserWindow
 
-afterEach(async () => {
+// AIRI sets the tray up once, so the tests share it.
+beforeAll(async () => {
+  vi.useFakeTimers()
+  Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
+  window = Object.assign(new FakeBrowserWindow({ x: 500, y: 300, width: 450, height: 600 }), { setResizable: () => {} })
+  registerWindowRole(window, 'main')
+  setupTray({
+    mainWindow: window,
+    settingsWindow: { openWindow: openSettings },
+    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
+    i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
+  } as never)
+  await vi.advanceTimersByTimeAsync(50)
+})
+
+afterEach(() => {
   history.observations.stop()
-  await emitAppBeforeQuit()
   vi.useRealTimers()
 })
+
+afterAll(() => emitAppBeforeQuit())
 
 /** Presses an item of a submenu that the tray built last. */
 function press(submenu: string, item: string) {
@@ -75,17 +97,15 @@ function press(submenu: string, item: string) {
   click({} as never, {} as never, {} as never)
 }
 
-it('records an alignment as one layout until the last frame, and a size that cuts it as the next one', async () => {
-  vi.useFakeTimers()
-  Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
-  const window = Object.assign(new FakeBrowserWindow({ x: 500, y: 300, width: 450, height: 600 }), { setResizable: () => {} })
-  registerWindowRole(window, 'main')
-  setupTray({
-    mainWindow: window,
-    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
-    i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
-  } as never)
-  await vi.advanceTimersByTimeAsync(50)
+/** What the user asked the tray for, with the layout operation that each one names. */
+function actions() {
+  const numbers = history.records().flatMap(record => record.type === 'operation-requested' ? [record.operation] : [])
+  return history.records().flatMap(record => record.type === 'action'
+    ? [{ by: record.window, action: record.action, outcome: record.outcome, durationMs: record.durationMs, operation: record.operation && numbers.indexOf(record.operation) + 1 }]
+    : [])
+}
+
+it('records an alignment as one layout until the last frame, and a size that cuts it as the next one', () => {
   history.start()
 
   press('align_to', 'top_left')
@@ -106,4 +126,43 @@ it('records an alignment as one layout until the last frame, and a size that cut
     { ended: 2, action: 'tray-layout', outcome: 'superseded', observed: { ...corner, x: 7 }, durationMs: 0 },
     { ended: 3, action: 'tray-layout', outcome: 'succeeded', observed: { property: 'bounds', x: 0, y: 25, width: 1440, height: 801 }, durationMs: 0 },
   ])
+
+  const layout = { by: null, action: 'apply-window-layout' }
+  expect(actions()).toEqual([
+    { ...layout, outcome: 'succeeded', durationMs: 350, operation: 1 },
+    { ...layout, outcome: 'superseded', durationMs: 0, operation: 2 },
+    { ...layout, outcome: 'succeeded', durationMs: 0, operation: 3 },
+  ])
+
+  // A crashed page takes no size, so there is no operation, and the press still leaves a record.
+  window.webContents.isCrashed.mockReturnValue(true)
+  press('adjust_sizes', 'full_screen')
+  expect(actions().slice(3)).toEqual([{ ...layout, outcome: 'cancelled', durationMs: 0, operation: null }])
+
+  mocks.menu.find(({ label }) => label === 'settings')?.click?.({} as never, {} as never, {} as never)
+  expect(openSettings).toHaveBeenCalledExactlyOnceWith('/settings', { by: null })
+})
+
+// Catches a layout that the recorder or the first reader of format 1 refuses.
+it('writes the layout of a tray item to a history that the command reads', async () => {
+  const profile = await temporaryDirectory()
+  vi.mocked(app.getPath).mockReturnValue(profile)
+  window.webContents.isCrashed.mockReturnValue(false)
+  const context = createContext()
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
+  try {
+    service.restore()
+    const setEnabled = defineInvoke(context, windowHistorySetEnabled)
+    press('adjust_sizes', 'half_height')
+    await setEnabled({ enabled: true })
+    press('adjust_sizes', 'full_screen')
+    await setEnabled({ enabled: false })
+
+    const { stdout } = await runCommand(['history', '--profile', profile], { nowMs: Date.now() })
+    expect(stdout.match(/tray apply-window-layout .*/g)).toEqual([expect.stringMatching(/^tray apply-window-layout succeeded after \d+ ms.*operation 1/)])
+  }
+  finally {
+    await service.shutdown()
+    await rm(profile, { recursive: true, force: true })
+  }
 })

@@ -34,6 +34,7 @@ import { Animator } from '../windows/shared/animator'
 import { AppIconVisibility } from '../windows/shared/app-icon'
 import { computeResizedBoundsAnchoredToDominantDisplay } from '../windows/shared/display'
 import { requestPlacement, requestSize } from '../windows/shared/placement'
+import { beginUiAction } from '../windows/shared/ui-action'
 import { toggleWindowShow } from '../windows/shared/window'
 import { isStageWindow, showUserFacingWindow } from '../windows/stage/identity'
 import { presenceMenuItems } from './presence-menu'
@@ -41,6 +42,8 @@ import { resolveAlignedWindowBounds, windowLayoutMenuItems } from './window-layo
 
 function applyWindowSize(window: BrowserWindow, width: number, height: number, x?: number, y?: number): void {
   if (isRendererUnavailable(window)) {
+    // Nothing is asked of the window, so no operation tells window history about it.
+    beginUiAction({ action: 'apply-window-layout', asked: { by: null }, read: () => false }).end('cancelled')
     return
   }
 
@@ -48,7 +51,7 @@ function applyWindowSize(window: BrowserWindow, width: number, height: number, x
 
   const currentBounds = readWindowRect(window)
   if (!currentBounds) {
-    requestSize(window, Math.round(width), Math.round(height), 'tray-layout')
+    requestSize(window, Math.round(width), Math.round(height), x === undefined || y === undefined ? 'tray-layout' : 'tray-layout-without-place')
     showWindow(window)
     return
   }
