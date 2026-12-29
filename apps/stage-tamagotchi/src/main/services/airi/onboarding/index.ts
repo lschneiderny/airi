@@ -8,6 +8,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { electronOpenOnboarding } from '../../../../shared/eventa'
 import { Animator } from '../../../windows/shared/animator'
 import { computeAdjacentPosition } from '../../../windows/shared/display'
+import { requestSize } from '../../../windows/shared/placement'
 import { isStageWindow } from '../../../windows/stage/identity'
 import { displayForWindow, displayMatching, readWindowRect } from '../../electron/coordinates'
 
@@ -33,11 +34,11 @@ export function createOnboardingService(params: {
     const onboardingBounds = readWindowRect(onboardingWindow)
     if (!savedBounds || !onboardingBounds) {
       const work = displayForWindow(onboardingWindow).workArea
-      params.mainWindow.setSize(Math.min(savedWidth, work.width), Math.min(savedHeight, work.height))
+      requestSize(params.mainWindow, Math.min(savedWidth, work.width), Math.min(savedHeight, work.height))
       cleanupOnClosed?.()
       cleanupOnClosed = params.onboardingWindowManager.onClosed(() => {
         if (!params.mainWindow.isDestroyed())
-          params.mainWindow.setSize(savedWidth, savedHeight)
+          requestSize(params.mainWindow, savedWidth, savedHeight)
         cleanupOnClosed = undefined
       })
       return

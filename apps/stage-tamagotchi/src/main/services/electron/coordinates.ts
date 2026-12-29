@@ -22,6 +22,16 @@ export type CoordinateWindow = Pick<BrowserWindow, 'getBounds'>
 
 export type LinuxCoordinateBridge = Pick<LinuxDesktopBridge, 'backend' | 'ready' | 'cursor' | 'cursorAt' | 'ownWindows' | 'outputs' | 'onCursor' | 'onOwnWindows' | 'onOutputs' | 'onState' | 'setCursorStreaming' | 'requestCursor' | 'setKeepAbove' | 'placeWindow'>
 
+/** Hears what the compositor answered. A request that a newer one replaced, or that has no window left, hears nothing. */
+export interface HostRequestListener {
+  /** The compositor accepted the request, which does not say that it did it. */
+  applied: () => void
+  failed: () => void
+}
+
+interface PlacementRequest { rect: Rectangle, listener?: HostRequestListener }
+interface KeepAboveRequest { on: boolean, listener?: HostRequestListener }
+
 type OwnWindowEntry = NonNullable<ReturnType<LinuxCoordinateBridge['ownWindows']>>[number]
 
 const log = useLogg('linux-desktop').useGlobalConfig()
@@ -59,21 +69,21 @@ class LinuxCoordinates {
   private readonly binder: OwnWindowBinder<BrowserWindow, OwnWindowEntry>
   private readonly disposers: Array<() => void> = []
   /** The last keep-above value each window asked for, applied again whenever the window (re)binds. */
-  private readonly keepAboveWanted = new WeakMap<object, boolean>()
+  private readonly keepAboveWanted = new WeakMap<object, KeepAboveRequest>()
   private readonly keepAbove = new KeepAboveVerifier({ report: verified => reportLinuxDesktop({ keepAboveVerified: verified }) })
-  private readonly keepAboveActuator = new LatestValueActuator<BrowserWindow, boolean>({
-    apply: (window, on) => this.applyKeepAbove(window, on),
+  private readonly keepAboveActuator = new LatestValueActuator<BrowserWindow, KeepAboveRequest>({
+    apply: (window, request) => this.applyKeepAbove(window, request),
     onError: error => log.withError(error).warn('linux-desktop: keep-above request failed'),
   })
 
-  private readonly placer = new LatestValueActuator<BrowserWindow, Rectangle>({
-    apply: (window, rect) => this.applyPlacement(window, rect),
+  private readonly placer = new LatestValueActuator<BrowserWindow, PlacementRequest>({
+    apply: (window, request) => this.applyPlacement(window, request),
     onError: error => log.withError(error).warn('linux-desktop: placement request failed'),
   })
 
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
   /** Placements asked for before the window proved its compositor identity; applied when it binds. */
-  private readonly deferredPlacements = new WeakMap<BrowserWindow, Rectangle>()
+  private readonly deferredPlacements = new WeakMap<BrowserWindow, PlacementRequest>()
   /** The rectangle a placement asked for; rectangle listeners wait for it, so an interim one is never persisted. */
   private readonly placementTargets = new WeakMap<BrowserWindow, { rect: Rectangle, timer: ReturnType<typeof setTimeout> }>()
   /** Set by a revocation: the next show or focus proves every visible window again, not just that one. */
@@ -134,25 +144,26 @@ class LinuxCoordinates {
     })
   }
 
-  requestKeepAbove(window: object, on: boolean) {
-    this.keepAboveWanted.set(window, on)
+  requestKeepAbove(window: object, request: KeepAboveRequest) {
+    this.keepAboveWanted.set(window, request)
     if (this.kwinTarget(window))
-      this.keepAboveActuator.submit(window as BrowserWindow, on)
+      this.keepAboveActuator.submit(window as BrowserWindow, request)
   }
 
-  placeOwnWindow(window: object, rect: Rectangle): boolean {
+  placeOwnWindow(window: object, request: PlacementRequest): boolean {
     if (!windowOriginTrusted() || !this.kwinRoute(window))
       return false
     const target = window as BrowserWindow
+    const { rect } = request
     if (!this.binder.entryFor(target)) {
       // Electron applies the size now; KWin moves the window once it proves its identity.
-      this.deferredPlacements.set(target, rect)
+      this.deferredPlacements.set(target, request)
       this.expectPlacement(target, rect)
       return false
     }
     this.deferredPlacements.delete(target)
     this.expectPlacement(target, rect)
-    this.placer.submit(target, rect)
+    this.placer.submit(target, request)
     return true
   }
 
@@ -205,14 +216,14 @@ class LinuxCoordinates {
   /** Runs once a window binds: actuator requests made before its identity was proved apply now. */
   private afterBind(window: BrowserWindow) {
     this.reapplyKeepAbove(window)
-    const rect = this.deferredPlacements.get(window)
-    if (rect && this.kwinTarget(window)) {
+    const request = this.deferredPlacements.get(window)
+    if (request && this.kwinTarget(window)) {
       this.deferredPlacements.delete(window)
-      this.placer.submit(window, rect)
+      this.placer.submit(window, request)
     }
   }
 
-  private async applyKeepAbove(window: BrowserWindow, on: boolean) {
+  private async applyKeepAbove(window: BrowserWindow, { on, listener }: KeepAboveRequest) {
     // The binding may have ended while this request waited behind another one.
     const id = this.kwinTarget(window)
     if (!id)
@@ -223,28 +234,37 @@ class LinuxCoordinates {
     }
     catch (error) {
       this.keepAbove.failed(id, on)
+      listener?.failed()
       throw error
     }
     this.keepAbove.applied(id, on, this.bridge.ownWindows())
+    listener?.applied()
   }
 
-  private async applyPlacement(window: BrowserWindow, rect: Rectangle) {
+  private async applyPlacement(window: BrowserWindow, { rect, listener }: PlacementRequest) {
     const id = this.kwinTarget(window)
     if (!id)
       return
-    if (sizedBeforePlacement.has(window)) {
-      const { width, height } = window.getBounds()
-      // Not `setSize`: it never goes below the minimum size, which for a non-resizable window is its current size.
-      if (width !== rect.width || height !== rect.height)
-        window.setBounds({ width: rect.width, height: rect.height })
+    try {
+      if (sizedBeforePlacement.has(window)) {
+        const { width, height } = window.getBounds()
+        // Not `setSize`: it never goes below the minimum size, which for a non-resizable window is its current size.
+        if (width !== rect.width || height !== rect.height)
+          window.setBounds({ width: rect.width, height: rect.height })
+      }
+      await this.bridge.placeWindow(id, rect)
     }
-    await this.bridge.placeWindow(id, rect)
+    catch (error) {
+      listener?.failed()
+      throw error
+    }
+    listener?.applied()
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
-    const on = this.keepAboveWanted.get(window)
-    if (on !== undefined)
-      this.requestKeepAbove(window, on)
+    const request = this.keepAboveWanted.get(window)
+    if (request)
+      this.requestKeepAbove(window, request)
   }
 
   private track(window: BrowserWindow) {
@@ -401,18 +421,24 @@ export function recordPointerSample(window: CoordinateWindow, sample: PointerSam
 /**
  * Asks the compositor to keep a window above others. Only kwin on native
  * Wayland acts on it, on the window's proved compositor id; the request is
- * remembered and applied again whenever the window binds.
+ * remembered and applied again whenever the window binds, so `listener` can
+ * hear of it more than once. Everywhere else Electron's own request was all
+ * there is, and `listener` hears at once that it was applied.
  */
-export function requestKeepAbove(window: object, on: boolean) {
-  linux?.requestKeepAbove(window, on)
+export function requestKeepAbove(window: object, on: boolean, listener?: HostRequestListener) {
+  linux?.requestKeepAbove(window, { on, listener })
+  if (!placesThroughKWin(window))
+    listener?.applied()
 }
 
 /**
  * Places a bound AIRI window through KWin when kwin on native Wayland owns a
  * live origin. Returns `false` when the caller must place it through Electron.
+ * `listener` hears what KWin answers, also when the placement had to wait for
+ * the window to prove its identity.
  */
-export function placeOwnWindow(window: object, rect: Rectangle): boolean {
-  return linux?.placeOwnWindow(window, rect) ?? false
+export function placeOwnWindow(window: object, rect: Rectangle, listener?: HostRequestListener): boolean {
+  return linux?.placeOwnWindow(window, { rect, listener }) ?? false
 }
 
 /**

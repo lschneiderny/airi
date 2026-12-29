@@ -1,0 +1,69 @@
+import type { Point, Rectangle, Size } from 'electron'
+
+type PositionTarget = { property: 'position' } & Point
+type SizeTarget = { property: 'size' } & Size
+type BoundsTarget = { property: 'bounds' } & Rectangle
+
+/** What AIRI wants of one of its windows, in the words of window history. */
+export type WindowOperationRequest = {
+  /** Milliseconds that the host has to show the result. Default: 1000. */
+  deadlineMs?: number
+} & (
+  | { action: 'place' | 'floating-chat-move', target: PositionTarget | BoundsTarget, /** It completes the drag under way. */ gesture?: boolean }
+  | { action: 'resize', target: SizeTarget | BoundsTarget }
+  | { action: 'tray-layout', target: PositionTarget | SizeTarget | BoundsTarget }
+  | { action: 'pin', target: { property: 'always-on-top', enabled: boolean } }
+  /** Only the owner knows which bounds the mode has. `null` while no trusted rectangle tells. */
+  | { action: 'fullscreen', target: { property: 'fullscreen', enabled: boolean }, read: () => boolean | null }
+  /** `display` and `read` are Electron's display ids, which no record holds. `null` while the window is on none for sure. */
+  | { action: 'display-hand-off', target: { property: 'display', display: number }, read: () => number | null }
+)
+
+/**
+ * What the owner of an operation learns about it. Nothing here makes it a success: only a trusted reading does. Every
+ * call after the end of the operation does nothing, so a late answer cannot change a newer one.
+ */
+export interface WindowOperation {
+  /** The host took the last request. A reading from before it can be older than the request, so it confirms nothing. */
+  applied: () => void
+  /** The host refused the request. */
+  failed: () => void
+  /** The owner gave it up, or something else now decides about the same property. */
+  end: (outcome: 'cancelled' | 'superseded') => void
+  /** Gives the host this many milliseconds from now on. */
+  extend: (deadlineMs: number) => void
+}
+
+/** Answers `undefined` for a window that it does not observe. A `step` belongs to a gesture that can go on. */
+type Observer = (window: object, request: WindowOperationRequest, step: boolean) => WindowOperation | undefined
+
+const unobserved: WindowOperation = { applied() {}, failed() {}, end() {}, extend() {} }
+
+let observer: Observer | undefined
+
+/**
+ * Tells window history what AIRI wants of `window`. It changes nothing about the window, so ask the host next and pass
+ * on what it answers. A newer operation on the same property supersedes this one. Without a recording, it does nothing.
+ *
+ * Call it where the intent is known and once for each intent, never for each frame or each step of a gesture.
+ */
+export function beginWindowOperation(window: object, request: WindowOperationRequest): WindowOperation {
+  return observer?.(window, request, false) ?? unobserved
+}
+
+/**
+ * The same for one step of a resize by hand, which no event ends. Only the last step becomes an operation, once no other
+ * one came for 250 ms, so history holds no path.
+ */
+export function stepWindowOperation(window: object, request: Extract<WindowOperationRequest, { action: 'resize' }>): WindowOperation {
+  return observer?.(window, request, true) ?? unobserved
+}
+
+/** Returns the function that stops it. There is one observer at a time. */
+export function observeWindowOperations(next: Observer): () => void {
+  observer = next
+  return () => {
+    if (observer === next)
+      observer = undefined
+  }
+}

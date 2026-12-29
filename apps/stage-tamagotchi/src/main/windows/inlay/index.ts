@@ -12,7 +12,7 @@ import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
 import { readPrimaryDisplay } from '../../services/electron/coordinates'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPlacement } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { INLAY_WINDOW_HEIGHT, inlayWindowBounds } from './bounds'
 import { setupInlayWindowInvokes } from './rpc/index.electron'
@@ -63,7 +63,7 @@ export function setupInlayWindowReusable(params: {
 
     const place = () => {
       if (!window.isDestroyed())
-        placeWindow(window, inlayWindowBounds(readPrimaryDisplay().workArea))
+        requestPlacement(window, inlayWindowBounds(readPrimaryDisplay().workArea))
     }
     place()
     // A resolution change, a moved Dock, or another primary display moves the work area under the fixed window.

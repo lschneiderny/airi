@@ -5,7 +5,7 @@ import type { DisplayArea } from '../../../shared/utils/electron/display'
 import { findDominantDisplayArea } from '../../../shared/utils/electron/display'
 import { showWindow } from '../../libs/electron/focus'
 import { displayForWindow, displayMatching, readRendererWindowBounds, readWindowRect } from '../../services/electron/coordinates'
-import { placeWindow } from './placement'
+import { requestPlacement } from './placement'
 
 export function currentDisplayBounds(window: BrowserWindow) {
   const nearbyDisplay = displayForWindow(window)
@@ -67,7 +67,7 @@ export function centerWindowOnDisplay(window: Pick<BrowserWindow, 'getBounds' | 
   const displayWorkArea = displayMatching(windowBounds).workArea
   const centeredBounds = computeCenteredWindowBounds({ displayWorkArea, windowBounds })
 
-  placeWindow(window, centeredBounds)
+  requestPlacement(window, centeredBounds)
   showWindow(window)
 
   return centeredBounds
