@@ -4,10 +4,10 @@ import type { WindowHistoryNoticeAction } from './notice'
 import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryGet, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryGet, windowHistoryMark, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
 
 /** Everything the section can do. `clear` deletes the history, so only a confirmed press may run it. */
-type WindowHistoryAction = WindowHistoryNoticeAction | 'clear'
+type WindowHistoryAction = WindowHistoryNoticeAction | 'clear' | 'mark'
 
 /**
  * The state of window history from main, and the actions on it. Every window shows the same state.
@@ -21,6 +21,7 @@ export function useWindowHistory() {
   const setEnabled = useElectronEventaInvoke(windowHistorySetEnabled)
   const clear = useElectronEventaInvoke(windowHistoryClear)
   const retry = useElectronEventaInvoke(windowHistoryRetry)
+  const mark = useElectronEventaInvoke(windowHistoryMark)
 
   /** `undefined` until main answers. */
   const state = shallowRef<WindowHistoryState>()
@@ -55,6 +56,7 @@ export function useWindowHistory() {
     'save-off': () => send(() => setEnabled({ enabled: false })),
     'clear': () => send(() => clear()),
     'retry': () => send(() => retry()),
+    'mark': () => send(() => mark()),
     'reload': load,
   }
 

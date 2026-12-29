@@ -8,7 +8,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { storedDataDeleteActivity } from '../../../../shared/eventa/stored-data'
 import { MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
@@ -84,6 +84,8 @@ function startApp() {
     setEnabled: defineInvoke(context, windowHistorySetEnabled),
     clear: defineInvoke(context, windowHistoryClear),
     erase: defineInvoke(context, windowHistoryErase),
+    mark: defineInvoke(context, windowHistoryMark),
+    markers: defineInvoke(context, windowHistoryMarkers),
   }
 }
 
@@ -138,7 +140,7 @@ describe('window history choice', () => {
   it('records nothing before the user turns it on, then goes on after a restart until it is turned off', async () => {
     settings.focus()
     await restartApp()
-    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null })
+    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 })
     expect(await readdir(profile)).toEqual([])
 
     await running.setEnabled({ enabled: true })
@@ -160,7 +162,7 @@ describe('window history choice', () => {
     await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ enabled: true }))
     await enabling
     await running.setEnabled({ enabled: false })
-    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null }))
+    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 }))
   })
 
   // ROOT CAUSE:
@@ -317,7 +319,55 @@ describe('window history choice', () => {
 
     await rm(file, { recursive: true })
     await running.setEnabled({ enabled: true })
-    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false, marker: null })
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false, marker: null, markersRevision: 0 })
+  })
+})
+
+describe('window markers', () => {
+  it('saves and lists a marker without a change of the choice, on and off and after a restart', async () => {
+    expect(await running.markers()).toEqual({ markers: [], total: 0 })
+    await running.mark()
+    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saved', marker: { source: 'developers', state: 'saved' } })
+    expect(await readdir(profile)).toEqual(['window-history'])
+
+    await restartApp()
+    await running.setEnabled({ enabled: true })
+    await running.service.markers.mark('tray')
+    expect(await recordedTypes()).toEqual(['header', 'marker', 'header', 'baseline', 'marker'])
+    const { marker } = await running.get()
+    const { markers, total } = (await running.markers())!
+    expect(total).toBe(2)
+    expect(markers.map(({ source }) => source)).toEqual(['tray', 'developers'])
+    expect(markers[0]).toEqual({ id: expect.stringMatching(/^[0-9a-f]{16}-3$/), at: marker!.at, source: 'tray' })
+    // The command finds a marker by the ID that the list shows.
+    expect((await runCommand(['history', '--profile', profile, '--marker', markers[1]!.id], { nowMs: Date.now() })).stdout).toContain('marked problem from developers')
+  })
+
+  it.each(['clear', 'erase'] as const)('forgets the markers after a %s, and tells the windows to read them again', async (control) => {
+    await running.mark()
+    const { markersRevision } = await running.get()
+    await running[control]()
+    expect(await running.get()).toMatchObject({ marker: null })
+    expect((await running.get()).markersRevision).toBeGreaterThan(markersRevision)
+    expect(await running.markers()).toEqual({ markers: [], total: 0 })
+    expect(await readdir(history)).toEqual([])
+  })
+
+  it('says that a marker failed and that the markers cannot be read, without a path', async () => {
+    await writeFile(history, '')
+    await running.mark()
+    expect(await running.get()).toMatchObject({ state: 'off', failure: null, marker: { state: 'failed' } })
+    await rm(history)
+    await mkdir(history, { mode: 0o000 })
+    expect(await running.markers()).toBeNull()
+    await chmod(history, 0o700)
+    expect(JSON.stringify(published)).not.toContain(profile)
+  })
+
+  it('lists no marker that has expired while AIRI was closed', async () => {
+    await mkdir(history, { mode: 0o700 })
+    await writeSegment(history, 1, MARKER_SEGMENT_LINES.map(line => line.replace('"segment":2', '"segment":1').replaceAll('2026-12-20', '2020-12-20')))
+    expect(await running.markers()).toEqual({ markers: [], total: 0 })
   })
 })
 

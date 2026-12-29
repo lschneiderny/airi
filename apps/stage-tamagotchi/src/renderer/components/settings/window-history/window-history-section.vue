@@ -7,6 +7,8 @@ import { intlFormat } from 'date-fns'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import WindowMarkers from './window-markers.vue'
+
 import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 import { useWindowHistory } from './use-window-history'
 
@@ -85,6 +87,7 @@ const noticeActions: Record<WindowHistoryNoticeAction, { labelKey: string }> = {
       >
         {{ t('tamagotchi.settings.devtools.pages.window-history.lost', state.lost) }}
       </p>
+      <WindowMarkers :state="state" @mark="run('mark')" />
       <Bar
         text="tamagotchi.settings.devtools.pages.window-history.clear.title"
         :description="switchedOn

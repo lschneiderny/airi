@@ -14,8 +14,9 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
+import { listWindowMarkers } from './markers'
 import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
@@ -52,6 +53,7 @@ export class WindowHistoryService {
   #controls = { asked: 0, underWay: 0 }
   /** The newest marker of this app start that no clear has deleted. */
   #marker: WindowHistoryState['marker'] = null
+  #markersRevision = 0
   #announcing: NodeJS.Immediate | undefined
 
   constructor(private readonly options: WindowHistoryServiceOptions) {
@@ -73,7 +75,7 @@ export class WindowHistoryService {
       choice = this.#saving ? 'saving-on' : 'saving-off'
     else if (!status.enabled && this.#saved !== false)
       choice = 'still-on'
-    return { ...status, choice, startNotSaved: this.#startNotSaved, marker: this.#marker }
+    return { ...status, choice, startNotSaved: this.#startNotSaved, marker: this.#marker, markersRevision: this.#markersRevision }
   }
 
   /** Never rejects. The state says what failed. */
@@ -87,6 +89,7 @@ export class WindowHistoryService {
   async clear(): Promise<void> {
     this.#marker = null
     await this.#control(this.#recorder.clear().catch(() => {}))
+    this.#reviseMarkers()
   }
 
   retry(): void {
@@ -103,6 +106,8 @@ export class WindowHistoryService {
     this.#marker = marker
     this.#announce()
     const saved = await stored
+    if (saved)
+      this.#reviseMarkers()
     // A newer marker or a clear has taken its place.
     if (this.#marker === marker) {
       this.#marker = { ...marker, state: saved ? 'saved' : 'failed' }
@@ -120,6 +125,7 @@ export class WindowHistoryService {
       this.#recorder.purge().then(() => true, () => false),
       this.#save(false),
     ]))
+    this.#reviseMarkers()
     return { historyDeleted, offSaved }
   }
 
@@ -167,6 +173,11 @@ export class WindowHistoryService {
     finally {
       this.#controls.underWay -= 1
     }
+  }
+
+  #reviseMarkers(): void {
+    this.#markersRevision += 1
+    this.#announce()
   }
 
   async #turnOn(call: number): Promise<void> {
@@ -244,10 +255,11 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
     log.warn('A window did not get the state of window history')
   }
   const broadcast = createWindowBroadcast(reportUnsent)
+  const directory = join(app.getPath('userData'), 'window-history')
   const service = new WindowHistoryService({
     config: options.config,
     createRecorder: onStatus => new WindowHistoryRecorder({
-      directory: join(app.getPath('userData'), 'window-history'),
+      directory,
       session,
       windows,
       onStatus,
@@ -265,6 +277,10 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
   defineInvokeHandler(options.context, windowHistoryGet, () => service.state())
   defineInvokeHandler(options.context, windowHistorySetEnabled, ({ enabled }) => service.setEnabled(enabled === true))
   defineInvokeHandler(options.context, windowHistoryClear, () => service.clear())
+  defineInvokeHandler(options.context, windowHistoryMark, async () => {
+    await service.mark('developers')
+  })
+  defineInvokeHandler(options.context, windowHistoryMarkers, () => listWindowMarkers(directory))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
   defineInvokeHandler(options.context, windowHistoryErase, () => service.erase())
 
