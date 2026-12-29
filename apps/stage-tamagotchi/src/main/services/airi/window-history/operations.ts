@@ -374,7 +374,8 @@ export class WindowOperations {
     clearTimeout(tracked.timer)
     this.#current.delete(channelOf(tracked.request))
     // A request whose time was up had its chance to show, unless KWin got it late. Its age tells.
-    if (outcome === 'superseded' || outcome === 'cancelled')
+    // What KWin got can still show after a refusal too: its script can move the window before KWin fails to unload it.
+    if (outcome === 'superseded' || outcome === 'cancelled' || (outcome === 'failed' && tracked.sent))
       this.#keepUnshown(tracked)
     else if (outcome === 'succeeded' || outcome === 'failed')
       this.#unshown = this.#unshown.filter(asked => asked !== tracked)

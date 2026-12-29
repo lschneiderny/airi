@@ -139,6 +139,49 @@ describe('a placement', () => {
   })
 
   it.each([
+    { and: 'KWin never shows it', shows: [], outcome: 'unverifiable', durationMs: 1000 },
+    { and: 'KWin still goes there', shows: [away], outcome: 'timed-out', durationMs: 1000 },
+    { and: 'KWin shows it on the way back', shows: [away, home], outcome: 'succeeded', durationMs: 30 },
+  ])('can still show after KWin refused it, so the way back ends as $outcome when $and', async ({ shows, outcome, durationMs }) => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const answer = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(answer.promise)
+
+    requestPlacement(window, away)
+    await vi.advanceTimersByTimeAsync(980)
+    // The script of a placement can move the window, and then KWin can fail to unload it.
+    answer.reject(new Error(KWIN_CANARY))
+    await settled()
+    expect(ends()).toEqual([{ ended: 1, action: 'place', outcome: 'failed', observed: bounds(home), durationMs: 980 }])
+    await vi.advanceTimersByTimeAsync(40)
+    requestPlacement(window, home)
+    await vi.advanceTimersByTimeAsync(30)
+    for (const rect of shows)
+      kwin.change(id, rect)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'place', outcome, observed: bounds(shows.at(-1) ?? home), durationMs }])
+  })
+
+  it('does not wait for a place that KWin showed before it refused it', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const answer = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(answer.promise)
+
+    requestPlacement(window, away)
+    await settled()
+    kwin.change(id, away)
+    answer.reject(new Error(KWIN_CANARY))
+    await settled()
+    requestSize(window, 720, 520)
+    kwin.change(id, { width: 720, height: 520 })
+
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'failed' }, { ended: 2, outcome: 'succeeded', durationMs: 0 }])
+  })
+
+  it.each([
     { late: 'answer', outcome: 'unverifiable', observed: away },
     { late: 'refusal', outcome: 'timed-out', observed: home },
     { late: 'place', outcome: 'unverifiable', observed: away },
