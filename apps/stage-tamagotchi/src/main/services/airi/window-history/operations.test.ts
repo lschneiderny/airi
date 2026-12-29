@@ -389,6 +389,50 @@ describe('a display hand-off', () => {
     expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1500 }])
   })
 
+  it.each([
+    { stands: 'one DIP short of it', place: { ...second, height: second.height - 1 }, output: second, confirmed: false },
+    { stands: 'one DIP beside it', place: { ...second, x: second.x + 1 }, output: second, confirmed: false },
+    { stands: 'one DIP short of what KWin shows, though it has the size that Electron reports', place: second, output: { ...second, width: second.width + 1 }, confirmed: false },
+    { stands: 'one DIP over it', place: { ...second, width: second.width + 1 }, output: second, confirmed: true },
+  ])('needs the whole display where the work area is unknown: the stage stands $stands', async ({ place, output, confirmed }) => {
+    const { kwin, id, stage } = await openStage()
+    kwin.rearrange([first, output])
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    await settled()
+    kwin.change(id, place)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    // The stage itself goes on with a placement that rounding can explain.
+    await expect(moved).resolves.toBe(true)
+    expect(ends()).toMatchObject([confirmed ? { outcome: 'succeeded', observed: onDisplay(2) } : { outcome: 'unverifiable', observed: 'unavailable' }])
+  })
+
+  it('names no display when a smaller one mirrors a part of the one that the stage covers', async () => {
+    const { kwin, id, stage } = await openStage(second)
+    kwin.rearrange([first, { ...second, x: first.x, y: first.y }])
+
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY))
+    await settled()
+    kwin.change(id, first)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await expect(moved).resolves.toBe(true)
+    expect(ends()).toMatchObject([{ outcome: 'unverifiable', observed: 'unavailable' }])
+  })
+
+  it('takes a known work area with the tolerance of the stage', async () => {
+    useHost('linux-x11')
+    const window = open('stage', first)
+    const stage = bindStage(window)
+    const place = window.setBounds.getMockImplementation()!
+    window.setBounds.mockImplementation(bounds => place({ ...bounds, height: bounds.height! - 1 }))
+
+    await expect(stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))).resolves.toBe(true)
+
+    expect(ends()).toMatchObject([{ outcome: 'succeeded', observed: onDisplay(2) }])
+  })
+
   it('names no display while the displays do not match the outputs, also when the place of the window is known', async () => {
     const { window, stage } = await openStage(second)
     // Electron already lists a display that KWin has not reported, and no event came yet.
