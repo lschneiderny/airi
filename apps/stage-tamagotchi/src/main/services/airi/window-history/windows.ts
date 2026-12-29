@@ -3,6 +3,7 @@ import type { BrowserWindow, Rectangle, RenderProcessGoneDetails } from 'electro
 import type { ElectronGodotStageState } from '../../../../shared/eventa'
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
 import type { GodotStageManager } from '../godot-stage'
+import type { WindowGeometry } from './movement'
 import type { WindowHistorySession } from './session'
 
 import { app, BrowserWindow as ElectronBrowserWindow } from 'electron'
@@ -10,14 +11,15 @@ import { isEqual } from 'es-toolkit'
 
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
-import { onCoordinatesChange, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
+import { onCoordinatesChange, placesThroughKWin, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
+import { WindowMovement } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'displays-changed' | 'external-stage-changed'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -38,6 +40,7 @@ interface EventState {
 
 interface TrackedWindow {
   state: EventState
+  movement: WindowMovement
   /** Compares the facts that no event of the window reports on every host. */
   compare: () => void
   untrack: () => void
@@ -143,6 +146,15 @@ export class WindowObservations {
     this.#followExternalStage(this.#externalStageState())
   }
 
+  /**
+   * Reports each movement under way as cancelled. Call it before a `stop` whose history should hold them, and before a
+   * clear, so that no later record holds a place from before it.
+   */
+  cutMovements(): void {
+    for (const { movement } of this.#tracked.values())
+      movement.cut()
+  }
+
   /** Removes every listener. `observe` is not called again. */
   stop(): void {
     this.#observe = undefined
@@ -213,10 +225,19 @@ export class WindowObservations {
       this.#observe?.({ type: 'window-loaded', ...this.#session.now(), window: windowIdentityOf(window), outcome })
     }
 
+    const movement = new WindowMovement({
+      read: () => geometryOf(window),
+      elapsedMs: () => this.#session.now().elapsedMs,
+      reportsLate: () => placesThroughKWin(window),
+      report: (summary) => {
+        this.#observe?.({ type: 'geometry-changed', ...this.#session.now(), window: windowIdentityOf(window), ...summary })
+      },
+    })
     let alwaysOnTop = readAlwaysOnTop(window)
     const compare = (): void => {
       if (window.isDestroyed())
         return
+      movement.update()
       const next = readAlwaysOnTop(window)
       if (next === alwaysOnTop)
         return
@@ -237,6 +258,13 @@ export class WindowObservations {
       'enter-full-screen': () => change('fullscreen-entered'),
       'leave-full-screen': () => change('fullscreen-left'),
       'always-on-top-changed': compare,
+      'move': () => movement.update(),
+      'resize': () => movement.update(),
+      // macOS and Windows announce each step by the user's hand. Only the end of a resize has its own event on both:
+      // on macOS, `moved` is another name for `move`.
+      'will-move': () => movement.begin('drag'),
+      'will-resize': () => movement.begin('resize'),
+      'resized': () => movement.end(),
       'unresponsive': () => {
         state.responsive = false
         change('unresponsive')
@@ -302,12 +330,15 @@ export class WindowObservations {
       offWindow()
       offContents()
       this.#tracked.delete(window)
+      movement.cut()
       change('closed')
     })
     this.#tracked.set(window, {
       state,
+      movement,
       compare,
       untrack: () => {
+        movement.dispose()
         offClosed()
         offWindow()
         offContents()
@@ -337,7 +368,6 @@ export class WindowObservations {
   }
 
   #stateOf(window: BrowserWindow, { load, responsive }: EventState): WindowState {
-    const { size, position } = readWindowGeometry(window)
     return {
       ...windowIdentityOf(window),
       visible: window.isVisible(),
@@ -348,12 +378,16 @@ export class WindowObservations {
       alwaysOnTop: readAlwaysOnTop(window) ?? 'unavailable',
       responsive,
       load,
-      size,
-      position: position ?? 'unavailable',
+      ...geometryOf(window),
       destination: 'unavailable',
       dialogs: 'unavailable',
     }
   }
+}
+
+function geometryOf(window: BrowserWindow): WindowGeometry {
+  const { size, position } = readWindowGeometry(window)
+  return { size, position: position ?? 'unavailable' }
 }
 
 /** Only the four numbers, because Electron can add fields to its objects. */
