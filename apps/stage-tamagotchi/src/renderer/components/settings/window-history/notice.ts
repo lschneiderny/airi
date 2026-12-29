@@ -2,8 +2,11 @@ import type { AlertTone } from '@proj-airi/ui'
 
 import type { WindowHistoryLoss, WindowHistoryState } from '../../../../shared/eventa'
 
-/** What a button of a notice does. `save-off` and `stop` both turn recording off, and differ in what the user reads. */
-export type WindowHistoryNoticeAction = 'start' | 'stop' | 'save-off' | 'clear' | 'retry' | 'reload'
+/**
+ * What a button of a notice does. `save-off` and `stop` both turn recording off, and differ in what the user reads.
+ * Clearing is not one of them, because a notice button asks for no confirmation.
+ */
+export type WindowHistoryNoticeAction = 'start' | 'stop' | 'save-off' | 'retry' | 'reload'
 
 export interface WindowHistoryNotice {
   tone: Extract<AlertTone, 'warning' | 'danger'>
@@ -37,7 +40,7 @@ function withChoice(notice: WindowHistoryNotice, { choice, startNotSaved }: Wind
   const actions = [...notice.actions]
   if (startNotSaved) {
     body.push(NOT_SAVED)
-    // "Try again" can stand for one action only. The switch starts the recording as well.
+    // A recorder that failed to start already offers this.
     if (!actions.length)
       actions.push('start')
   }
@@ -100,7 +103,7 @@ export function windowHistoryNotice(state: WindowHistoryState | undefined, unrea
       tone: 'danger',
       titleKey: 'tamagotchi.settings.devtools.pages.window-history.notice.clear-failed.title',
       body: [{ textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.clear-failed.description' }],
-      actions: ['clear'],
+      actions: [],
     }, state)
   }
   const off = enabled ? null : offNotice(state)
