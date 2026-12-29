@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mapDisplaysToOutputs } from './outputs'
+import { mapDisplaysToOutputs, mapDisplaysWithoutTies } from './outputs'
 
 function display(id: number, x: number, y: number, width: number, height: number, scaleFactor = 1, inset = 0) {
   return {
@@ -61,5 +61,26 @@ describe('mapDisplaysToOutputs', () => {
     ['a scale difference', [display(1, 0, 0, 1920, 1080, 1)], [{ name: 'DP-1', x: 0, y: 0, width: 1920, height: 1080, scale: 2 }]],
   ] as const)('returns null for %s, so no display mixes Electron and bridge origins', (_name, displays, outputs) => {
     expect(mapDisplaysToOutputs(displays, outputs)).toBeNull()
+  })
+})
+
+describe('mapDisplaysWithoutTies', () => {
+  const left = { name: 'left', x: 0, y: 300, width: 1920, height: 1080, scale: 1 }
+  const right = { name: 'right', x: 1920, y: 0, width: 1920, height: 1080, scale: 1 }
+
+  it('maps displays that differ in size or in scale', () => {
+    const displays = [display(1, 0, 0, 1920, 1080), display(2, 1920, 0, 1920, 1080, 1.5), display(3, 3840, 0, 1280, 720)]
+    const outputs = [{ ...right, x: 1280, width: 1280, height: 720 }, { ...right, x: 2560, scale: 1.5 }, left]
+    expect(mapDisplaysWithoutTies(displays, outputs)?.map(({ id, bounds }) => [id, bounds.x, bounds.y])).toEqual([[1, 0, 300], [2, 2560, 0], [3, 1280, 0]])
+  })
+
+  it.each([
+    ['two displays of the same mode', display(2, 1920, 0, 1920, 1080), right],
+    ['sizes that only rounding tells apart', display(2, 1920, 0, 1921, 1080), { ...right, width: 1921 }],
+    ['scales that only rounding tells apart', display(2, 1920, 0, 1920, 1080, 1.009), { ...right, scale: 1.009 }],
+  ])('returns null for %s, which the placement mapper pairs by position', (_name, second, output) => {
+    const displays = [display(1, 0, 0, 1920, 1080), second]
+    expect(mapDisplaysWithoutTies(displays, [left, output])).toBeNull()
+    expect(mapDisplaysToOutputs(displays, [left, output])).toHaveLength(2)
   })
 })
