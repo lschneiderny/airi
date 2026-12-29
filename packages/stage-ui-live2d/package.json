@@ -29,6 +29,7 @@
     "./composables/live2d/lipsync-handoff": "./src/composables/live2d/lipsync-handoff.ts",
     "./composables/live2d/natural-motion/*": "./src/composables/live2d/natural-motion/*.ts",
     "./composables/live2d/natural-motion-adapter": "./src/composables/live2d/natural-motion-adapter.ts",
+    "./composables/live2d/natural-settings": "./src/composables/live2d/natural-settings.ts",
     "./composables/live2d/touch-debug": "./src/composables/live2d/touch-debug.ts",
     "./composables/live2d/touch-regions": "./src/composables/live2d/touch-regions.ts",
     "./constants/emotions": "./src/constants/emotions.ts",
