@@ -346,7 +346,7 @@ describe('window history whose files are replaced while it records', () => {
     else if (operation === 'stop')
       await expect(storage.stop('disabled', observation())).rejects.toMatchObject(refused)
     else if (operation === 'clear')
-      await expect(storage.clear(null)).rejects.toMatchObject(refused)
+      await expect(storage.clear()).rejects.toMatchObject(refused)
     await storage.dispose()
 
     expect([await stateOf(copy), await stateOf(history)]).toEqual(before)
@@ -393,7 +393,7 @@ describe('window history whose files are replaced while it records', () => {
     expect(headersOf(afterFolder)).toEqual([[3, 'storage-recovered']])
     expect(afterFolder.entries.map(({ record }) => record.type)).toEqual(types)
     await rename(history, join(profile, 'moved-again'))
-    await storage.clear(null)
+    await storage.clear()
 
     expect(await stateOf(copy)).toEqual(before)
     expect((await readdir(profile)).sort()).toEqual(['copy', 'moved', 'moved-again'])
@@ -743,7 +743,8 @@ describe('window history clear', () => {
     await writeFile(join(history, 'notes.txt'), 'kept')
     nowMs = Date.parse('2026-12-21T10:00:01.000Z')
 
-    await storage.clear(observation('2026-12-21T10:00:01.000Z'))
+    await storage.clear()
+    await storage.start('history-cleared', observation('2026-12-21T10:00:01.000Z'))
     await storage.append(BLURRED, observation('2026-12-21T10:00:02.000Z'))
 
     const result = await readBack()
@@ -751,7 +752,7 @@ describe('window history clear', () => {
     expect(result.entries.map(({ record }) => record.seq)).toEqual([6, 7, 8])
     expect((await readdir(history)).sort()).toEqual([`${FIXTURE_SESSION}-000003.active.jsonl`, 'notes.txt'])
 
-    await storage.clear(null)
+    await storage.clear()
     expect(await readdir(history)).toEqual(['notes.txt'])
     await expect(storage.append(BLURRED, observation())).rejects.toThrow('not recording')
     await storage.start('recording-enabled', observation('2026-12-21T10:00:03.000Z'))
@@ -767,7 +768,7 @@ describe('window history clear', () => {
     await storage.start('app-start', observation())
     await storage.append(BLURRED, observation('2026-12-21T10:00:00.000Z'))
 
-    await expect(storage.clear(observation('2026-12-21T10:00:01.000Z'))).rejects.toMatchObject({ reason: 'write-failed' })
+    await expect(storage.clear()).rejects.toMatchObject({ reason: 'write-failed' })
 
     expect(await readdir(history)).toEqual([`${FIXTURE_SESSION}-000001.jsonl`])
     await expect(storage.append(BLURRED, observation())).rejects.toThrow('not recording')
