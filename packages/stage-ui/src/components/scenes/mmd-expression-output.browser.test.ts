@@ -1,3 +1,4 @@
+import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { ResolvedMMDModel } from '@proj-airi/stage-ui-mmd/utils/mmd-loader'
 import type { ComponentInternalInstance } from 'vue'
 
@@ -10,12 +11,12 @@ import { useMMD, useMMDExpressionStore, useMMDPerformanceSettings } from '@proj-
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-vue'
-import { defineComponent, getCurrentInstance, h, nextTick, ref, watch } from 'vue'
+import { defineComponent, getCurrentInstance, h, nextTick, reactive, ref, watch } from 'vue'
 
 import { loadMMDModelFromSource } from '../../../../stage-ui-mmd/src/utils/mmd-loader'
 
-/** PMX 2.0: one skinned triangle, one bone, one material and one vertex morph. No external assets. */
-function modelBlob(morphName: string) {
+/** PMX 2.0: one skinned triangle, a chain of `bones`, one material and one vertex morph. No external assets. */
+function modelBlob(morphName: string, bones = ['root']) {
   const buffer = new ArrayBuffer(1024)
   const view = new DataView(buffer)
   let offset = 0
@@ -60,15 +61,17 @@ function modelBlob(morphName: string) {
   ;[255, 255, 0, 1, 0].forEach(byte) // No maps; shared toon 0.
   text('')
   int(3)
-  int(1) // Bone.
-  text('root')
-  text('')
-  floats(0, 0, 0)
-  byte(255)
-  int(0)
-  byte(0)
-  byte(0)
-  floats(0, 1, 0)
+  int(bones.length)
+  bones.forEach((bone, index) => {
+    text(bone)
+    text('')
+    floats(0, index, 0)
+    byte(index === 0 ? 255 : index - 1)
+    int(0)
+    byte(0)
+    byte(0)
+    floats(0, 1, 0)
+  })
   int(1) // Vertex morph.
   text(morphName)
   text('')
@@ -83,18 +86,26 @@ function modelBlob(morphName: string) {
   return new Blob([buffer.slice(0, offset)], { type: 'application/octet-stream' })
 }
 
-/** VMD 2: one root-bone translation, no camera, light, shadow, or IK tracks. */
-function motionBlob() {
+/** Bone names in the Shift-JIS bytes of a VMD. */
+const vmdBones = {
+  root: [0x72, 0x6F, 0x6F, 0x74],
+  センター: [0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B],
+  左腕: [0x8D, 0xB6, 0x98, 0x72],
+}
+
+/** VMD 2: one second in which one bone moves and turns, no camera, light, shadow, or IK tracks. */
+function motionBlob(bone: keyof typeof vmdBones = 'root') {
   const bytes = new Uint8Array(30 + 20 + 4 + 111 * 2 + 4 * 5)
   const view = new DataView(bytes.buffer)
   bytes.set(new TextEncoder().encode('Vocaloid Motion Data 0002'))
   view.setUint32(50, 2, true)
   for (let frame = 0; frame < 2; frame++) {
     const offset = 54 + 111 * frame
-    bytes.set(new TextEncoder().encode('root'), offset)
+    bytes.set(vmdBones[bone], offset)
     view.setUint32(offset + 15, frame * 30, true)
     view.setFloat32(offset + 23, frame * 0.1, true)
-    view.setFloat32(offset + 43, 1, true)
+    view.setFloat32(offset + 39, frame * 0.6, true)
+    view.setFloat32(offset + 43, 1 - frame * 0.2, true)
   }
   return new Blob([bytes], { type: 'application/octet-stream' })
 }
@@ -116,12 +127,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-function renderLifecycleScene(pinia: ReturnType<typeof createPinia>) {
+function renderLifecycleScene(pinia: ReturnType<typeof createPinia>, props: { modelId?: string, performance?: PerformanceState } = {}) {
   let host: ComponentInternalInstance | null = null
   const rendered = render(defineComponent({
     setup() {
       host = getCurrentInstance()
-      return () => h(MMDScene, { style: 'width:640px;height:480px' })
+      return () => h(MMDScene, { style: 'width:640px;height:480px', ...props })
     },
   }), { global: { plugins: [pinia] } })
   // Observe the real scene and lifecycle, without adding a production debug expose.
@@ -132,9 +143,12 @@ function renderLifecycleScene(pinia: ReturnType<typeof createPinia>) {
       scene: { children: { type: string, children: object[] }[] }
       animation: import('@proj-airi/stage-ui-mmd/composables/mmd').MMDAnimationManager
       morphRuntime: ReturnType<typeof import('../../../../stage-ui-mmd/src/composables/mmd/morph-runtime').createMMDMorphRuntime>
+      stance: MMDStanceDirector
+      libraryActsReady: boolean
+      libraryActs: { acts: import('../../../../stage-ui-mmd/src/composables/mmd/library').MMDLibraryBody }
     }
   }).setupState
-  const exposed = () => host!.subTree.component!.exposed as Pick<InstanceType<typeof MMDScene>, 'setClassicEmotion' | 'action'>
+  const exposed = () => host!.subTree.component!.exposed as Pick<InstanceType<typeof MMDScene>, 'setClassicEmotion' | 'setEmotion' | 'action' | 'actionPort'>
   return { rendered, state, exposed }
 }
 
@@ -204,6 +218,145 @@ it('plays classic mapped actions through upstream playback and never advances th
     disposePinia(pinia)
     URL.revokeObjectURL(url)
     URL.revokeObjectURL(motionUrl)
+  }
+})
+
+/**
+ * A mounted Natural scene with a full-body clip (`lift`), an upper gesture (`point`) and a standing base (`stand`), all
+ * imported through the store. `step` runs one frame and returns the director's phase in it and the playback calls made
+ * since the previous frame. While `performance.mode` is `talking`, the director holds an accepted full-body clip in
+ * `settling`.
+ */
+async function mountNaturalClips() {
+  const modelKey = 'natural-clips-test'
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useMMD()
+  store.physicsEnabled = false
+  setActiveDisplayModelForSettings('mmd', modelKey)
+  const settings = useMMDPerformanceSettings()
+  await settings.setMotionDriver(modelKey, 'natural')
+  for (const [name, bone] of [['lift', 'センター'], ['point', '左腕'], ['stand', 'センター']] as const)
+    await store.addMotion(new File([motionBlob(bone)], `${name}.vmd`))
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.set(++frameId, callback)
+    return frameId
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => frames.delete(id))
+  const url = URL.createObjectURL(modelBlob('natural-clips', ['センター', '下半身', '上半身', '左腕']))
+  const performance = ref<PerformanceState>({ mode: 'talking', attention: 'camera', away: false })
+  const { rendered, state, exposed } = renderLifecycleScene(pinia, reactive({ modelId: modelKey, performance }))
+  await state().loadModel(url)
+  await settings.setCuration(modelKey, 'lift', { label: 'lift', aiMayUse: true })
+  await settings.setCuration(modelKey, 'point', { label: 'point', aiMayUse: true })
+
+  const animation = state().animation
+  let calls: unknown[][] = []
+  for (const method of ['playAction', 'playLayer', 'stopLayer'] as const) {
+    const original = animation[method] as (...args: unknown[]) => unknown
+    vi.spyOn(animation, method).mockImplementation((...args: unknown[]) => {
+      calls.push([method, ...args])
+      return original(...args) as never
+    })
+  }
+  let frameAtMs = window.performance.now()
+  function step() {
+    const pending = [...frames.values()]
+    frames.clear()
+    expect(pending.length).toBeGreaterThan(0)
+    frameAtMs += 16
+    for (const frame of pending)
+      frame(frameAtMs)
+    const made = calls
+    calls = []
+    return { phase: state().stance.intent?.action?.phase ?? null, calls: made }
+  }
+  /** Steps until the director has no performance, for at most ten seconds of frames. */
+  function finish() {
+    const steps = [step()]
+    while (steps.at(-1)!.phase !== null && steps.length < 625)
+      steps.push(step())
+    return steps
+  }
+  async function setMode(mode: PerformanceState['mode']) {
+    performance.value = { ...performance.value, mode }
+    await nextTick()
+  }
+  async function unmount() {
+    rendered.unmount()
+    await store.clearMotions()
+    disposePinia(pinia)
+    URL.revokeObjectURL(url)
+  }
+  step()
+  return { store, settings, state, exposed, animation, modelKey, step, finish, setMode, unmount }
+}
+
+type NaturalClips = Awaited<ReturnType<typeof mountNaturalClips>>
+
+it.each<[string, (scene: NaturalClips) => void]>([
+  ['the action tool', ({ exposed }) => void exposed().actionPort.perform('lift')],
+  ['the settings window', ({ store }) => store.requestPerform('lift', { source: 'settings' })],
+  ['an emotion mapping', ({ store, exposed }) => {
+    store.emotionActionMap = { ...store.emotionActionMap, happy: 'lift' }
+    exposed().setEmotion({ id: 'episode', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
+  }],
+])('starts a full-body clip from %s once, when the director lets it play', async (_, request) => {
+  const scene = await mountNaturalClips()
+  try {
+    request(scene)
+    await nextTick()
+    const settling = Array.from({ length: 10 }, () => scene.step())
+    expect(settling).toEqual(Array.from({ length: 10 }, () => ({ phase: 'settling', calls: [] })))
+    const seq = scene.state().stance.intent!.action!.seq
+
+    await scene.setMode('idle')
+    const played = scene.finish()
+    const start = played.findIndex(({ phase }) => phase === 'playing')
+    expect(played.slice(0, start).every(({ phase, calls }) => phase === 'settling' && calls.length === 0)).toBe(true)
+    expect(played[start].calls).toEqual([['playLayer', 'lift', expect.objectContaining({ seq, layer: 'full', loop: false })]])
+    expect(played.slice(start + 1).flatMap(({ calls }) => calls)).toEqual([['stopLayer', seq]])
+    expect(played.at(-1)).toEqual({ phase: null, calls: [['stopLayer', seq]] })
+  }
+  finally {
+    await scene.unmount()
+  }
+})
+
+it('plays an upper gesture at once, a library act through the library, and a stance as the base', async () => {
+  const scene = await mountNaturalClips()
+  const { exposed, animation, state } = scene
+  try {
+    const base = vi.spyOn(animation, 'setBaseMotion')
+    await scene.settings.setStanceSlot(scene.modelKey, 'idle', 'stand')
+    expect(scene.step()).toEqual({ phase: null, calls: [] })
+    expect(base.mock.calls).toEqual([['stand']])
+    expect(animation.snapshot().idle).toBe('stand')
+
+    // She still talks, which holds a full-body clip but not a gesture.
+    expect(exposed().action('point')).toBe(true)
+    const gesture = scene.step()
+    const seq = state().stance.intent!.action!.seq
+    expect(gesture).toEqual({ phase: 'playing', calls: [['playLayer', 'point', expect.objectContaining({ seq, layer: 'upper', loop: false })]] })
+    expect(scene.finish().flatMap(({ calls }) => calls)).toEqual([['stopLayer', seq]])
+
+    await new Promise<void>((resolve) => {
+      watch(() => state().libraryActsReady, ready => ready && resolve(), { immediate: true })
+    })
+    const play = vi.spyOn(state().libraryActs.acts, 'play')
+    void exposed().actionPort.perform('bow')
+    expect(scene.step()).toEqual({ phase: 'settling', calls: [] })
+    expect(play).not.toHaveBeenCalled()
+    await scene.setMode('idle')
+    expect(scene.finish().flatMap(({ calls }) => calls)).toEqual([])
+    expect(play.mock.calls).toEqual([[seq + 1, { kind: 'bow' }]])
+    expect(base).toHaveBeenCalledTimes(1)
+    expect(animation.snapshot().idle).toBe('stand')
+  }
+  finally {
+    await scene.unmount()
   }
 })
 
