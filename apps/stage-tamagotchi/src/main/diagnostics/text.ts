@@ -50,7 +50,7 @@ function windowText(window: WindowState): string {
     flag(window.alwaysOnTop, 'always on top'),
     window.responsive === true ? undefined : window.responsive === false ? 'unresponsive' : 'responsive unavailable',
     window.destination === 'unavailable' ? undefined : `showing ${window.destination}`,
-    ...(window.dialogs === 'unavailable' ? [] : window.dialogs.map(dialog => `dialog ${dialog}`)),
+    ...(window.dialogs === 'unavailable' ? ['dialogs unavailable'] : window.dialogs.map(dialog => `dialog ${dialog}`)),
   ]
   return `${named(window)}: ${facts.filter(fact => fact !== undefined).join(', ')}`
 }
@@ -83,7 +83,8 @@ function describe(record: WindowHistoryRecord): string[] {
     case 'window-crashed': return [`${named(record.window)} renderer ended (${record.reason})`]
     case 'geometry-changed': {
       const operation = record.operation === null ? '' : ` (operation ${record.operation})`
-      return [`${named(record.window)} ${record.cause} ${record.outcome} after ${record.durationMs} ms, from ${geometryText(record.from)} to ${geometryText(record.to)}${operation}`]
+      const end = record.endedBy === 'signal' ? 'end signaled' : 'end inferred from a quiet period'
+      return [`${named(record.window)} ${record.cause} ${record.outcome} after ${record.durationMs} ms, from ${geometryText(record.from)} to ${geometryText(record.to)}, ${end}${operation}`]
     }
     case 'displays-changed': return ['displays changed', ...displayLines(record.displays)]
     case 'external-stage-changed': return [`external stage ${record.state}`]
