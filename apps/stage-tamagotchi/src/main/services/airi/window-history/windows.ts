@@ -1,0 +1,318 @@
+import type { BrowserWindow, RenderProcessGoneDetails } from 'electron'
+
+import type { ElectronGodotStageState } from '../../../../shared/eventa'
+import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
+import type { GodotStageManager } from '../godot-stage'
+import type { WindowHistorySession } from './session'
+
+import { app, BrowserWindow as ElectronBrowserWindow } from 'electron'
+
+import { onWindowClosed } from '../../../libs/electron/on-window-closed'
+import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
+import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
+
+type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
+type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
+
+/** A record without its sequence number, which the writer assigns. */
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'external-stage-changed'>, 'seq'>
+
+/** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
+export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
+
+export type ExternalStageSource = Pick<GodotStageManager, 'getStatus' | 'subscribe'>
+
+type WindowState = RecordOf<'window-created'>['window']
+type WindowChange = RecordOf<'window-changed'>['change']
+type CrashReason = RecordOf<'window-crashed'>['reason']
+type ExternalStageState = WindowSnapshot['externalStage']
+
+/** What only events tell, because Electron has no way to ask for it later. */
+interface EventState {
+  load: WindowState['load']
+  responsive: WindowState['responsive']
+}
+
+/** The network error of a load that something stopped, such as the next navigation. */
+const ERR_ABORTED = -3
+
+const CRASH_REASONS: Record<RenderProcessGoneDetails['reason'], CrashReason> = {
+  'clean-exit': 'clean-exit',
+  'abnormal-exit': 'abnormal-exit',
+  'killed': 'killed',
+  'crashed': 'crashed',
+  'oom': 'oom',
+  'launch-failed': 'launch-failed',
+  'integrity-failure': 'integrity-failure',
+  'memory-eviction': 'memory-eviction',
+}
+
+const EXTERNAL_STAGE_STATES: Record<ElectronGodotStageState, ExternalStageState> = {
+  stopped: 'stopped',
+  starting: 'starting',
+  running: 'running',
+  stopping: 'stopping',
+  error: 'failed',
+}
+
+/** Which window facts this host vouches for. The others read `unavailable`, and their events are left out. */
+function observableFacts(): { alwaysOnTop: boolean, minimized: boolean } {
+  const { host, signals } = getCurrentHostCapabilities()
+  return {
+    alwaysOnTop: signals.alwaysOnTop.kind === 'live',
+    // The Wayland window protocol lets an app ask to be minimized, but never tells it whether it is.
+    minimized: host !== 'linux-wayland',
+  }
+}
+
+/** The state of a window that was open before anyone listened. */
+function readEventState(window: BrowserWindow): EventState {
+  const { webContents } = window
+  if (webContents.isDestroyed())
+    return { load: 'unavailable', responsive: 'unavailable' }
+  if (webContents.isCrashed())
+    return { load: 'crashed', responsive: 'unavailable' }
+  return { load: webContents.isLoadingMainFrame() ? 'loading' : 'unavailable', responsive: 'unavailable' }
+}
+
+/**
+ * Observes AIRI's own windows for window history, in the closed vocabulary of format 1.
+ *
+ * Between `start` and `stop` it reports each change as it happens. Otherwise it listens to nothing, but `snapshot`
+ * still works. It never reads a title, a URL, an Electron id, or an event argument that can hold text. Sizes, positions
+ * and displays are `unavailable`, because Electron's own bounds are not a trusted source on every host.
+ */
+export class WindowObservations {
+  readonly #session: WindowHistorySession
+  readonly #stoppers: (() => void)[] = []
+  readonly #tracked = new Map<BrowserWindow, { state: EventState, untrack: () => void }>()
+  /**
+   * Windows whose constructor still runs. Electron announces a window before the constructor returns, so before its
+   * role is registered. Such a window is in no snapshot, and `window-created` holds its state from after the constructor.
+   */
+  readonly #arriving = new Map<BrowserWindow, NodeJS.Immediate>()
+  #observe: ((observation: WindowObservation) => void) | undefined
+  #externalStage: ExternalStageSource | undefined
+  #unsubscribeExternalStage: (() => void) | undefined
+
+  constructor(session: WindowHistorySession) {
+    this.#session = session
+  }
+
+  /**
+   * Calls `observe` for every change from now on, in the event that caused it, so `observe` must not block or throw.
+   * Windows that are open already are not announced: take a `snapshot` next, in the same task. A second start replaces
+   * the first.
+   */
+  start(observe: (observation: WindowObservation) => void): void {
+    this.stop()
+    this.#observe = observe
+
+    const onCreated = (_event: unknown, window: BrowserWindow): void => {
+      this.#arriving.set(window, setImmediate(() => this.#arrive(window)))
+    }
+    app.on('browser-window-created', onCreated)
+    this.#stoppers.push(
+      () => app.off('browser-window-created', onCreated),
+      onWindowRoleRegistered((registered) => {
+        for (const window of this.#arriving.keys()) {
+          if (window === registered)
+            this.#arrive(window)
+        }
+      }),
+    )
+    for (const window of this.#openWindows())
+      this.#track(window, readEventState(window))
+    this.#followExternalStage(this.#externalStageState())
+  }
+
+  /** Removes every listener. `observe` is not called again. */
+  stop(): void {
+    this.#observe = undefined
+    this.#unsubscribeExternalStage?.()
+    this.#unsubscribeExternalStage = undefined
+    for (const stop of this.#stoppers.splice(0))
+      stop()
+    for (const timer of this.#arriving.values())
+      clearImmediate(timer)
+    this.#arriving.clear()
+    for (const { untrack } of this.#tracked.values())
+      untrack()
+    this.#tracked.clear()
+  }
+
+  /** Connects the owner of the Godot stage, which starts later than a recording can. Until then its state is `unavailable`. */
+  attachExternalStage(stage: ExternalStageSource): void {
+    const before = this.#externalStageState()
+    this.#unsubscribeExternalStage?.()
+    this.#externalStage = stage
+    if (this.#observe)
+      this.#followExternalStage(before)
+  }
+
+  /** The state of every open window now, also while nothing is recorded. */
+  snapshot(): WindowSnapshot {
+    return {
+      ...this.#session.now(),
+      windows: this.#openWindows()
+        .map(window => this.#stateOf(window, this.#tracked.get(window)?.state ?? readEventState(window)))
+        .sort((a, b) => a.id - b.id),
+      displays: 'unavailable',
+      externalStage: this.#externalStageState(),
+    }
+  }
+
+  #openWindows(): BrowserWindow[] {
+    return ElectronBrowserWindow.getAllWindows().filter(window => !window.isDestroyed() && !this.#arriving.has(window))
+  }
+
+  #arrive(window: BrowserWindow): void {
+    clearImmediate(this.#arriving.get(window))
+    this.#arriving.delete(window)
+    if (window.isDestroyed())
+      return
+    const state: EventState = { ...readEventState(window), responsive: true }
+    this.#track(window, state)
+    this.#observe?.({ type: 'window-created', ...this.#session.now(), window: this.#stateOf(window, state) })
+  }
+
+  #track(window: BrowserWindow, state: EventState): void {
+    const { webContents } = window
+    const change = (change: WindowChange): void => {
+      this.#observe?.({ type: 'window-changed', ...this.#session.now(), window: windowIdentityOf(window), change })
+    }
+    const loaded = (outcome: RecordOf<'window-loaded'>['outcome']): void => {
+      this.#observe?.({ type: 'window-loaded', ...this.#session.now(), window: windowIdentityOf(window), outcome })
+    }
+
+    const windowListeners = {
+      'show': () => change('shown'),
+      'hide': () => change('hidden'),
+      'focus': () => change('focused'),
+      'blur': () => change('blurred'),
+      'minimize': () => observableFacts().minimized && change('minimized'),
+      'restore': () => observableFacts().minimized && change('restored'),
+      'maximize': () => change('maximized'),
+      'unmaximize': () => change('unmaximized'),
+      'enter-full-screen': () => change('fullscreen-entered'),
+      'leave-full-screen': () => change('fullscreen-left'),
+      'always-on-top-changed': (_event: unknown, enabled: boolean) => {
+        if (observableFacts().alwaysOnTop)
+          change(enabled ? 'always-on-top-enabled' : 'always-on-top-disabled')
+      },
+      'unresponsive': () => {
+        state.responsive = false
+        change('unresponsive')
+      },
+      'responsive': () => {
+        state.responsive = true
+        change('responsive')
+      },
+    }
+
+    const failLoad = (errorCode: number, isMainFrame: boolean): void => {
+      if (!isMainFrame)
+        return
+      if (errorCode !== ERR_ABORTED) {
+        state.load = 'failed'
+        loaded('failed')
+        return
+      }
+      // The stopped load can have made way for the next one, or have left the previous page in place.
+      state.load = webContents.isLoadingMainFrame() ? 'loading' : 'unavailable'
+      loaded('cancelled')
+    }
+    const contentsListeners = {
+      'did-start-navigation': ({ isMainFrame, isSameDocument }: { isMainFrame: boolean, isSameDocument: boolean }) => {
+        if (!isMainFrame || isSameDocument)
+          return
+        state.load = 'loading'
+        change('load-started')
+      },
+      'did-finish-load': () => {
+        // After a failure, this is Chromium's own error page.
+        if (state.load === 'failed')
+          return
+        state.load = 'loaded'
+        loaded('succeeded')
+      },
+      'did-fail-load': (_event: unknown, errorCode: number, _description: string, _url: string, isMainFrame: boolean) => failLoad(errorCode, isMainFrame),
+      // Electron reports a navigation that was stopped before its page arrived only here, and any other failure in both.
+      'did-fail-provisional-load': (_event: unknown, errorCode: number, _description: string, _url: string, isMainFrame: boolean) => {
+        if (errorCode === ERR_ABORTED)
+          failLoad(errorCode, isMainFrame)
+      },
+      'render-process-gone': (_event: unknown, { reason }: RenderProcessGoneDetails) => {
+        state.load = 'crashed'
+        state.responsive = 'unavailable'
+        this.#observe?.({
+          type: 'window-crashed',
+          ...this.#session.now(),
+          window: windowIdentityOf(window),
+          reason: Object.hasOwn(CRASH_REASONS, reason) ? CRASH_REASONS[reason] : 'other',
+        })
+      },
+    }
+
+    const offWindow = listen(window, windowListeners)
+    const offContents = listen(webContents, contentsListeners)
+    const offClosed = onWindowClosed(window, () => {
+      offWindow()
+      offContents()
+      this.#tracked.delete(window)
+      change('closed')
+    })
+    this.#tracked.set(window, {
+      state,
+      untrack: () => {
+        offClosed()
+        offWindow()
+        offContents()
+      },
+    })
+  }
+
+  #externalStageState(): ExternalStageState {
+    return this.#externalStage ? EXTERNAL_STAGE_STATES[this.#externalStage.getStatus().state] : 'unavailable'
+  }
+
+  /** `last` is the state that the history already holds. The stage repeats a state when only its other fields change. */
+  #followExternalStage(last: ExternalStageState): void {
+    this.#unsubscribeExternalStage = this.#externalStage?.subscribe(() => {
+      const state = this.#externalStageState()
+      if (state === last || state === 'unavailable')
+        return
+      last = state
+      this.#observe?.({ type: 'external-stage-changed', ...this.#session.now(), state })
+    })
+  }
+
+  #stateOf(window: BrowserWindow, { load, responsive }: EventState): WindowState {
+    const observable = observableFacts()
+    return {
+      ...windowIdentityOf(window),
+      visible: window.isVisible(),
+      focused: window.isFocused(),
+      minimized: observable.minimized ? window.isMinimized() : 'unavailable',
+      maximized: window.isMaximized(),
+      fullscreen: window.isFullScreen(),
+      alwaysOnTop: observable.alwaysOnTop ? window.isAlwaysOnTop() : 'unavailable',
+      responsive,
+      load,
+      size: 'unavailable',
+      position: 'unavailable',
+      destination: 'unavailable',
+      dialogs: 'unavailable',
+    }
+  }
+}
+
+function listen(emitter: NodeJS.EventEmitter, listeners: Record<string, (...args: never[]) => void>): () => void {
+  const entries = Object.entries(listeners) as [string, (...args: unknown[]) => void][]
+  for (const [event, listener] of entries)
+    emitter.on(event, listener)
+  return () => {
+    for (const [event, listener] of entries)
+      emitter.off(event, listener)
+  }
+}

@@ -49,6 +49,8 @@ export class FakeBrowserWindow extends EventEmitter {
   bounds: Rectangle
   visible: boolean
   minimized = false
+  maximized = false
+  fullscreen = false
   focused = false
   alwaysOnTop: boolean
   destroyed = false
@@ -60,6 +62,7 @@ export class FakeBrowserWindow extends EventEmitter {
     openDevTools: vi.fn(),
     isDestroyed: vi.fn(() => this.destroyed),
     isCrashed: vi.fn(() => false),
+    isLoadingMainFrame: vi.fn(() => false),
   })
 
   constructor(options: BrowserWindowConstructorOptions = {}) {
@@ -81,6 +84,8 @@ export class FakeBrowserWindow extends EventEmitter {
 
   isVisible = vi.fn(() => this.visible && !this.minimized)
   isMinimized = vi.fn(() => this.minimized)
+  isMaximized = vi.fn(() => this.maximized)
+  isFullScreen = vi.fn(() => this.fullscreen)
   isFocused = vi.fn(() => this.focused)
   isAlwaysOnTop = vi.fn(() => this.alwaysOnTop)
   isDestroyed = vi.fn(() => this.destroyed)
