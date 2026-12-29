@@ -109,7 +109,7 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 
 - A segment holds no window titles, URLs, input, monitor names, or facts about other apps. A move is stored as its start and end, without the path. Its times can still show when AIRI was in use. The [window history format](../../docs/ai/context/window-history-format.md) lists every field.
 - The files are in `window-history` under the Electron user data directory. AIRI keeps at most 14 days and 256 MiB, and removes the oldest segments first. It cannot remove copies that were made elsewhere.
-- Turning recording off takes effect at once and keeps the saved history. When that choice cannot be saved, the section warns that recording can start again with the next app start.
+- Turning recording off takes effect at once and keeps the saved history. The section shows that it is saving the choice until the choice is on disk. When it cannot be saved, the section warns that recording can start again with the next app start.
 - **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so.
 - **Delete all data** in Settings > Data turns recording off and deletes the history, also when another part of that deletion fails.
 - The section shows failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.

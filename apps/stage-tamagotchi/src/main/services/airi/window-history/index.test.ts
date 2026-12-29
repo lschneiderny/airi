@@ -159,13 +159,27 @@ describe('window history choice', () => {
     expect(await running.get()).toMatchObject({ enabled: false })
   })
 
+  it('stops at once and says in every window that the choice is not saved yet', async () => {
+    await running.setEnabled({ enabled: true })
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    const stopping = running.setEnabled({ enabled: false })
+    await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ state: 'off', enabled: false, choice: 'saving-off' }))
+    expect(await savedChoice()).toEqual({ enabled: true })
+
+    saves.resolve()
+    await stopping
+    expect(await savedChoice()).toEqual({ enabled: false })
+    await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ state: 'off', choice: 'saved' }))
+  })
+
   it('lets a stop win over a start whose choice is still being saved', async () => {
     const saves = Promise.withResolvers<void>()
     heldSaves = saves.promise
     const enabling = running.setEnabled({ enabled: true })
     await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'recording' }))
     const stopping = running.setEnabled({ enabled: false })
-    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saved' }))
+    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saving-off' }))
     saves.resolve()
     await Promise.all([enabling, stopping])
 
