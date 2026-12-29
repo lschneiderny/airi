@@ -80,6 +80,8 @@ interface ChatMove {
   attaches: boolean
   /** The place of the last step of an attached chat, which tells a slide from a jump to another edge. */
   last?: { contact: ChatContact, hand: Point }
+  /** Where an attached chat comes to rest if the hand lets go now. */
+  rest?: Point
 }
 
 /** The transparent chat window of the `floating` chat mode. */
@@ -235,22 +237,23 @@ export function setupFloatingChatWindow(params: {
 
   /**
    * Tells window history that the chat goes to its place now. Call it before the first step. A chat that is there has
-   * nowhere to go, unless a `released` one was brought there by hand. `glideMs` is the way there.
+   * nowhere to go, unless a hand brought it there and `released` it. `glideMs` is the way there.
    */
-  function headForPlace(target: BrowserWindow, glideMs: number, released = false) {
+  function headForPlace(target: BrowserWindow, glideMs: number, released?: Pick<ChatMove, 'rest'>) {
     const current = readWindowRect(target)
-    if (covered || !current)
+    if (covered || (!current && !released))
       return
-    const bounds = meantBounds()
-    const { x, y, width, height } = current
-    if (!released && isEqual({ x, y, width, height }, bounds))
+    // While nobody vouches for places, the anchor has none either, and only the drag knows where the chat was to go.
+    const rest = current ? undefined : released?.rest
+    const bounds = rest ? { x: wholePixels(rest.x), y: wholePixels(rest.y), ...size } : meantBounds()
+    if (!released && current && isEqual({ x: current.x, y: current.y, width: current.width, height: current.height }, bounds))
       return
     destination = {
       bounds,
       operation: beginWindowOperation(target, {
         action: 'floating-chat-move',
         target: { property: 'bounds', ...bounds },
-        gesture: released,
+        gesture: released !== undefined,
         deadlineMs: glideMs + millisecondsInSecond,
       }),
     }
@@ -369,8 +372,8 @@ export function setupFloatingChatWindow(params: {
     if (target.isDestroyed() || covered)
       return
     const { x, y, ...pull } = place()
-    // The anchor or the size changed on the way, so the chat goes elsewhere.
-    if (destination && !isEqual(destination.bounds, { x: wholePixels(x), y: wholePixels(y), ...size })) {
+    // The anchor or the size changed on the way, so the chat goes elsewhere. Without a trusted origin it goes nowhere.
+    if (destination && readWindowRect(target) && !isEqual(destination.bounds, { x: wholePixels(x), y: wholePixels(y), ...size })) {
       destination.operation.end('superseded')
       destination = undefined
     }
@@ -682,6 +685,7 @@ export function setupFloatingChatWindow(params: {
     move ??= { hand: pointer, offset: { x: 0, y: 0 }, attaches: true }
     const hand = { x: pointer.x + move.offset.x, y: pointer.y + move.offset.y }
     move.hand = hand
+    move.rest = undefined
     const anchored = attachableMain()
 
     if (params.getPlacement() === 'attached' && anchored) {
@@ -704,6 +708,7 @@ export function setupFloatingChatWindow(params: {
         return
       }
       attachedOffset = { x: contact.x - mainBounds.x, y: contact.y - mainBounds.y }
+      move.rest = { x: contact.x, y: contact.y }
       // A hand that crosses the middle of the main window goes to another edge. The chat moves there visibly.
       const { last } = move
       const jumped = last !== undefined
@@ -725,6 +730,7 @@ export function setupFloatingChatWindow(params: {
       move.offset = { x: placed.x - pointer.x, y: placed.y - pointer.y }
       move.hand = { x: placed.x, y: placed.y }
       attachedOffset = { x: near.contact.x - near.mainBounds.x, y: near.contact.y - near.mainBounds.y }
+      move.rest = { x: near.contact.x, y: near.contact.y }
       changePlacement(target, 'attached')
       glideFrom(target, before, 110)
       return
@@ -737,10 +743,11 @@ export function setupFloatingChatWindow(params: {
     if (!move)
       return
     const before = boundsOf(target)
+    const released = move
     move = undefined
     offset = undefined
     // Before the drag ends, so that its movement names the operation.
-    headForPlace(target, chatReleaseGlide, true)
+    headForPlace(target, chatReleaseGlide, released)
     endWindowMovement(target)
     if (glideAnimation || params.getPlacement() === 'attached')
       glideFrom(target, before, chatReleaseGlide)
