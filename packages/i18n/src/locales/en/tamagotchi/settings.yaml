@@ -1494,7 +1494,7 @@ devtools:
           title: Recording did not start
           write-failed: AIRI could not write to its history folder.
           storage-limit: AIRI could not remove old history, so it saves nothing new.
-          not-saved: AIRI could not save this setting, so it turned recording off again.
+          not-saved: AIRI could not save this setting, so recording stays off.
         still-on:
           title: Recording is off, but the saved setting may still be on
           description: Recording can start again the next time AIRI starts.

@@ -37,7 +37,7 @@ export interface WindowHistoryState extends WindowHistoryStatus {
    *
    * - `saving-on`, `saving-off`: the newest choice is not on disk yet. If AIRI ends now, the next start can do the
    *   opposite.
-   * - `start-not-saved`: recording was turned off again, because the choice to record could not be saved.
+   * - `start-not-saved`: recording did not start, because the choice to record could not be saved.
    * - `still-on`: recording is off, but the saved choice is on or cannot be read, so it can start again with the app.
    */
   choice: 'saved' | 'saving-on' | 'saving-off' | 'start-not-saved' | 'still-on'

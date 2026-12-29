@@ -35,6 +35,8 @@ let running: Awaited<ReturnType<typeof startApp>>
 
 /** Holds each save of the choice until it is resolved. */
 let heldSaves: Promise<void> | undefined
+/** Runs once, after the next save that worked. */
+let afterSave: (() => Promise<void>) | undefined
 
 /** One start of the app on the test profile, with the invokes that a settings window sends. */
 function startApp() {
@@ -45,6 +47,9 @@ function startApp() {
     store: async (value) => {
       await heldSaves
       await file.store(value)
+      const next = afterSave
+      afterSave = undefined
+      await next?.()
     },
   }
   const service = setupWindowHistory({ context, config, stageMode: 'window' })
@@ -72,6 +77,12 @@ const acceptSettings = () => chmod(profile, 0o700)
 
 const savedChoice = async (): Promise<unknown> => JSON.parse(await readFile(join(profile, 'window-history-options.json'), 'utf8'))
 
+/** Every file of the history with its content. */
+async function storedHistory(): Promise<[string, string][]> {
+  const files = (await readdir(history)).toSorted()
+  return Promise.all(files.map(async (file): Promise<[string, string]> => [file, await readFile(join(history, file), 'utf8')]))
+}
+
 async function recordedTypes(): Promise<string[]> {
   const { stdout } = await runCommand(['history', '--profile', profile, '--json'], { nowMs: Date.now() })
   const { entries }: { entries: { record: { type: string } }[] } = JSON.parse(stdout)
@@ -84,6 +95,7 @@ beforeEach(async () => {
   vi.mocked(app.getPath).mockReturnValue(profile)
   published.length = 0
   heldSaves = undefined
+  afterSave = undefined
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
   running = startApp()
@@ -126,21 +138,69 @@ describe('window history choice', () => {
     await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' }))
   })
 
-  it('turns recording off again when it cannot start, or when the choice cannot be saved', async () => {
+  // ROOT CAUSE:
+  // Recording started before the choice was saved, and a failed save only stopped it. What it had stored by then stayed.
+  it('stores nothing for a start whose choice cannot be saved, not even while it is being saved', async () => {
+    await running.setEnabled({ enabled: true })
+    await running.setEnabled({ enabled: false })
+    const before = await storedHistory()
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    await refuseSettings()
+
+    const enabling = running.setEnabled({ enabled: true })
+    settings.focus()
+    await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ state: 'off', enabled: false, choice: 'saving-on' }))
+    settings.hide()
+    expect(await storedHistory()).toEqual(before)
+    saves.resolve()
+    await enabling
+
+    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: null, choice: 'start-not-saved' })
+    await acceptSettings()
+    await restartApp()
+    settings.show()
+    expect(await running.get()).toMatchObject({ state: 'off', choice: 'saved' })
+    expect(await storedHistory()).toEqual(before)
+  })
+
+  it('takes the saved choice back when recording cannot start, and warns when that fails too', async () => {
     await writeFile(history, '')
     await running.setEnabled({ enabled: true })
     expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: { during: 'start', reason: 'write-failed', retrying: false }, choice: 'saved' })
-    await rm(history)
+    expect(await savedChoice()).toEqual({ enabled: false })
 
-    await mkdir(history, { mode: 0o700 })
-    await refuseSettings()
+    afterSave = refuseSettings
     await running.setEnabled({ enabled: true })
-    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: null, choice: 'start-not-saved' })
-    await acceptSettings()
-    const before = await recordedTypes()
-    await restartApp()
-    settings.focus()
-    expect(await recordedTypes()).toEqual(before)
+    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: { during: 'start' }, choice: 'still-on' })
+    expect(await savedChoice()).toEqual({ enabled: true })
+  })
+
+  it('goes by the last of several quick changes', async () => {
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    const changes = [true, false, true, false].map(enabled => running.setEnabled({ enabled }))
+    saves.resolve()
+    await Promise.all(changes)
+    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saved' })
+    // A start that was taken back before its turn does not reach the file either.
+    expect(await readdir(profile)).toEqual([])
+
+    await Promise.all([true, false, true].map(enabled => running.setEnabled({ enabled })))
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved' })
+    expect(await savedChoice()).toEqual({ enabled: true })
+  })
+
+  it('starts nothing after the end of the app, and keeps the choice for the next start', async () => {
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    const enabling = running.setEnabled({ enabled: true })
+    const ending = running.service.shutdown()
+    saves.resolve()
+    await Promise.all([enabling, ending])
+
+    expect(await readdir(profile)).toEqual(['window-history-options.json'])
+    expect(await savedChoice()).toEqual({ enabled: true })
   })
 
   it('stops at once although the choice cannot be saved, warns, and lets the user save it later', async () => {
@@ -177,7 +237,7 @@ describe('window history choice', () => {
     const saves = Promise.withResolvers<void>()
     heldSaves = saves.promise
     const enabling = running.setEnabled({ enabled: true })
-    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'recording' }))
+    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', choice: 'saving-on' }))
     const stopping = running.setEnabled({ enabled: false })
     await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', enabled: false, choice: 'saving-off' }))
     saves.resolve()
@@ -254,7 +314,7 @@ describe('erasing window history', () => {
     const saves = Promise.withResolvers<void>()
     heldSaves = saves.promise
     const enabling = running.setEnabled({ enabled: true })
-    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'recording' }))
+    await vi.waitFor(async () => expect(await running.get()).toMatchObject({ state: 'off', choice: 'saving-on' }))
     const erasing = running.erase()
     await vi.waitFor(async () => expect(await running.get()).toMatchObject({ enabled: false }))
     settings.focus()
