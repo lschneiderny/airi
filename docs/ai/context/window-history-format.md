@@ -2,7 +2,7 @@
 
 Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content. The [desktop README](../../../apps/stage-tamagotchi/README.md#window-history-command) describes the command that reads it.
 
-The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. No app code writes these files yet. The recorder must use the same encoder.
+The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. `WindowHistoryStorage` in `apps/stage-tamagotchi/src/main/services/airi/window-history/storage.ts` writes the segments. The app does not start it yet.
 
 ## Versions
 
@@ -24,7 +24,10 @@ The app keeps segments in the `window-history` folder of its profile:
 
 - `<session>` is 16 random lowercase hexadecimal characters, new for each app session.
 - `<segment>` has six digits. It counts from 1 in each session and never restarts, also after a clear. A missing number means that a segment was cleared, expired, or not copied.
-- A recorder never appends after an incomplete line. It starts a new segment.
+- A recorder never appends after an incomplete line. It starts a new segment with `storage-recovered`. A segment whose first write fails is removed.
+- When the app starts, it renames the `.active.jsonl` files of earlier sessions to `.interrupted.jsonl` and keeps their content.
+- A segment ends before an append would take it past 4 MiB, on a new UTC day, and when the running bundle changes.
+- Only the user can read the folder and its files. The recorder refuses a folder that is a link.
 - Each segment is UTF-8 JSON Lines. A line has at most 1 MiB.
 
 ```text
