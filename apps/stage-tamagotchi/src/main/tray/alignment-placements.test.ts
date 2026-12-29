@@ -174,7 +174,10 @@ afterAll(async () => {
   vi.useRealTimers()
 })
 
-it('lets history confirm the fullscreen mode that begins within a second of an alignment', async () => {
+it.each([
+  { replies: 'get faster than a frame', laterMs: 1 },
+  { replies: 'stay slower than a frame', laterMs: 5 },
+])('lets history confirm the fullscreen mode that begins within a second of an alignment when the replies $replies', async ({ laterMs }) => {
   show({ ...center, x: 1470, y: 0 })
   await wait(100)
   history.start()
@@ -182,12 +185,15 @@ it('lets history confirm the fullscreen mode that begins within a second of an a
   answerMs = 5
   align('center')
   await wait(691)
+  kwin.placeWindow.mockClear()
   align('center')
   await wait(250)
-  answerMs = 1
+  answerMs = laterMs
   await wait(752)
+  const askedAgain = placements()
   await enterFullscreen()
 
+  expect(askedAgain).toEqual([center])
   expect(history.ends()).toMatchObject([
     { action: 'tray-layout', outcome: 'succeeded' },
     { action: 'tray-layout', outcome: 'succeeded' },
@@ -223,7 +229,7 @@ it.each([
   { when: 'KWin refused it', event: () => {}, refused: true, asked: [center, center], outcome: 'failed' },
   { when: 'something moved the window', event: () => show({ x: 700 }), asked: [center, center], outcome: 'succeeded' },
   { when: 'the size changed', event: () => window.setSize(500, 640), asked: [center, { ...center, width: 500, height: 640 }], outcome: 'succeeded' },
-  { when: 'the window got a new KWin window', event: () => {
+  { when: 'the window was hidden and shown', event: () => {
     window.hide()
     window.show()
   }, asked: [center, center], outcome: 'succeeded' },

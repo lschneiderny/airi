@@ -8,6 +8,7 @@ import type { PointerSample } from '../linux-desktop/geometry/verification'
 import { useLogg } from '@guiiai/logg'
 import { acceptCursorReading, acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow as ElectronBrowserWindow, screen } from 'electron'
+import { isEqual } from 'es-toolkit'
 
 import { findDominantDisplayArea } from '../../../shared/utils/electron/display'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
@@ -50,6 +51,8 @@ const displayEvents = ['display-added', 'display-removed', 'display-metrics-chan
 const placementSettleMs = 1000
 /** Windows that {@link setSizeBeforePlacement} registered. */
 const sizedBeforePlacement = new WeakSet<object>()
+/** Listeners that {@link skipConfirmedPlacements} registered. */
+const skipsConfirmed = new WeakSet<HostRequestListener>()
 let linux: LinuxCoordinates | undefined
 
 function notifyCoordinates() {
@@ -213,15 +216,6 @@ class LinuxCoordinates {
     return this.placer.busy(window as BrowserWindow)
   }
 
-  holdsPlacement(window: CoordinateWindow, listener: HostRequestListener): boolean {
-    const accepted = this.acceptedPlacements.get(window)
-    if (accepted?.listener !== listener || this.placementUnanswered(window))
-      return false
-    const { width, height } = window.getBounds()
-    const rect = readCurrentWindowRect(window)
-    return accepted.rect.width === width && accepted.rect.height === height && rect !== null && isSamePixel(rect, accepted.rect)
-  }
-
   recordPointerSample(window: CoordinateWindow, sample: PointerSample) {
     if (!this.binds())
       return
@@ -306,12 +300,22 @@ class LinuxCoordinates {
       listener?.applied()
   }
 
+  /** Whether KWin accepted this request already and still shows the window at its whole rectangle. */
+  private isConfirmed(window: BrowserWindow, { rect, listener }: PlacementRequest): boolean {
+    const accepted = this.acceptedPlacements.get(window)
+    if (!listener || !skipsConfirmed.has(listener) || accepted?.listener !== listener || !isEqual(accepted.rect, rect))
+      return false
+    const shown = readCurrentWindowRect(window)
+    return shown !== null && isSamePixel(shown, rect)
+  }
+
   private async applyPlacement(window: BrowserWindow, request: PlacementRequest) {
     const { rect, listener } = request
-    this.acceptedPlacements.delete(window)
     const id = this.kwinTarget(window)
-    if (!id)
+    // Asked here and not when the request came, because it can have waited for the answer that confirms it.
+    if (!id || this.isConfirmed(window, request))
       return
+    this.acceptedPlacements.delete(window)
     for (const onSent of sentPlacementListeners)
       onSent(window, rect, listener)
     try {
@@ -554,12 +558,13 @@ export function placementUnanswered(window: object): boolean {
 }
 
 /**
- * Whether KWin accepted the placement that was asked for with `listener`, still shows the window at that whole rectangle,
- * and has nothing else to answer. Asking for the same place again then changes nothing. It is `false` as soon as anything
- * moves the window or changes its size, and always for a window that Electron places.
+ * For an owner that asks for the same place on every frame, each time with `listener`. KWin does not get a request that
+ * it accepted already while it still shows the window at that whole rectangle, because it would show nothing for it. It
+ * gets the request again after a refusal, a move, a new size, or a new compositor window. Register a listener that
+ * belongs to one intent only. It changes nothing for a window that Electron places.
  */
-export function holdsPlacement(window: CoordinateWindow, listener: HostRequestListener): boolean {
-  return linux?.holdsPlacement(window, listener) ?? false
+export function skipConfirmedPlacements(listener: HostRequestListener) {
+  skipsConfirmed.add(listener)
 }
 
 /**
