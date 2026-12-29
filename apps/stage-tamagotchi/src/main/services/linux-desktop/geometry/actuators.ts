@@ -83,7 +83,13 @@ export class LatestValueActuator<K, V> {
   private readonly pending = new Map<K, V>()
   private readonly running = new Set<K>()
 
-  constructor(private readonly options: { apply: (key: K, value: V) => Promise<void>, onError: (error: unknown) => void }) {}
+  /** `onIdle` runs once every value of a key was applied, refused or replaced. */
+  constructor(private readonly options: { apply: (key: K, value: V) => Promise<void>, onError: (error: unknown) => void, onIdle?: (key: K) => void }) {}
+
+  /** Whether a value still runs or waits. */
+  busy(key: K): boolean {
+    return this.running.has(key)
+  }
 
   submit(key: K, value: V) {
     this.pending.set(key, value)
@@ -112,5 +118,6 @@ export class LatestValueActuator<K, V> {
     finally {
       this.running.delete(key)
     }
+    this.options.onIdle?.(key)
   }
 }
