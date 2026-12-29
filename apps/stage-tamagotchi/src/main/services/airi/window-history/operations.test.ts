@@ -272,6 +272,45 @@ describe('a placement', () => {
   })
 })
 
+describe('a placement of a window that is hidden while KWin still lists it', () => {
+  it.each([
+    { answered: 'accepted before the hide', before: true, refused: false },
+    { answered: 'accepted after the next show', before: false, refused: false },
+    { answered: 'refused after the next show', before: false, refused: true },
+  ])('is unverifiable when KWin only $answered it for the old window, though the new one is there', async ({ before, refused }) => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const answer = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(answer.promise)
+    const answerOld = async () => {
+      if (refused)
+        answer.reject(new Error(KWIN_CANARY))
+      else
+        answer.resolve()
+      await settled()
+    }
+
+    requestPlacement(window, away)
+    if (before)
+      await answerOld()
+    window.hide()
+    kwin.unmap(window)
+    if (before)
+      kwin.change(id, away)
+    expect(history.observations.snapshot()).toMatchObject({ windows: [{ position: 'unavailable', size: { width: 640, height: 480 } }] })
+    window.show()
+    kwin.adopt(window, away)
+    await settled()
+    if (!before)
+      await answerOld()
+    expect(ends()).toEqual([])
+    expect(history.observations.snapshot()).toMatchObject({ windows: [{ position: { x: 900, y: 300 }, size: { width: 700, height: 500 } }] })
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ends()).toEqual([{ ended: 1, action: 'place', outcome: 'unverifiable', observed: bounds(away), durationMs: 1000 }])
+  })
+})
+
 describe('a size alone', () => {
   const size = (width: number, height: number) => ({ property: 'size', width, height })
 
@@ -720,6 +759,34 @@ describe('a display hand-off', () => {
     await expect(stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))).resolves.toBe(true)
     expect(kwin.placeWindow).toHaveBeenCalledTimes(2)
     expect(ends().slice(2)).toMatchObject([{ ended: 3, outcome: 'succeeded', observed: onDisplay(2) }])
+  })
+
+  it.each([
+    { hides: 'on the way there', target: 2, hidesFirst: false, asks: 1 },
+    { hides: 'where it is already', target: 1, hidesFirst: true, asks: 0 },
+  ])('is not confirmed by the KWin window of a stage that hides $hides, while the stage goes on', async ({ target, hidesFirst, asks }) => {
+    const { kwin, window, id, stage } = await openStage()
+    const hide = () => {
+      window.hide()
+      kwin.unmap(window)
+    }
+
+    if (hidesFirst)
+      hide()
+    const moved = stage.moveToDisplay(String(DISPLAY_ID_CANARY + target - 1))
+    await settled()
+    if (!hidesFirst)
+      hide()
+    kwin.change(id, target === 2 ? second : first)
+    await expect(moved).resolves.toBe(true)
+    expect(kwin.placeWindow).toHaveBeenCalledTimes(asks)
+    expect(ends()).toEqual([])
+
+    // The next show makes a new window, and nobody asked KWin to place that one.
+    window.show()
+    kwin.adopt(window, target === 2 ? second : first)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(ends()).toEqual([{ ended: 1, action: 'display-hand-off', outcome: 'unverifiable', observed: onDisplay(target), durationMs: 1500 }])
   })
 
   it('does not take the work area that Electron claims on Wayland for a display, though the stage does', async () => {
