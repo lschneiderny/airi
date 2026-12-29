@@ -48,16 +48,18 @@ function offNotice({ failure, choice, unreported }: WindowHistoryState): WindowH
       actions: stillOn ? ['save-off'] : [],
     }
   }
-  if (failure?.during === 'start' || choice === 'start-not-saved') {
+  if (failure?.during === 'start' || failure?.during === 'restart' || choice === 'start-not-saved') {
     let reason = { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.not-saved' }
-    if (failure?.during === 'start') {
+    if (failure?.during === 'start' || failure?.during === 'restart') {
       reason = failure.reason === 'storage-limit'
         ? { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.storage-limit' }
         : { textKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.write-failed' }
     }
     return {
       tone: 'danger',
-      titleKey: 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.title',
+      titleKey: failure?.during === 'restart'
+        ? 'tamagotchi.settings.devtools.pages.window-history.notice.restart-failed.title'
+        : 'tamagotchi.settings.devtools.pages.window-history.notice.start-failed.title',
       body: stillOn ? [reason, STILL_ON] : [reason],
       actions: stillOn ? ['start', 'save-off'] : ['start'],
     }

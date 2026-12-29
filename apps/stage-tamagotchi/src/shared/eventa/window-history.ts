@@ -18,7 +18,8 @@ export interface WindowHistoryStatus {
   enabled: boolean
   /** The latest failure, until something is stored again. */
   failure: {
-    during: 'start' | 'write' | 'stop' | 'clear' | 'retention'
+    /** `restart`: a clear deleted the history, and then the recording could not go on. */
+    during: 'start' | 'write' | 'stop' | 'clear' | 'restart' | 'retention'
     /** The reasons of a `gap`, so a lost observation can be reported as is. */
     reason: Exclude<Gap['reason'], 'queue-full'>
     /** The recorder tries again by itself. Otherwise the user has to repeat the action. */
