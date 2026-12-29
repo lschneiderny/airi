@@ -1,0 +1,461 @@
+import type { WindowHistoryFs } from './directory'
+import type { WindowHistoryStatus } from './recorder'
+
+import { mkdir, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import * as nodeFs from 'node:fs/promises'
+
+import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { BrowserWindow } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
+import { runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
+import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { registerWindowRole } from '../../../windows/shared/identity'
+import { WindowHistoryRecorder } from './recorder'
+import { WindowHistorySession } from './session'
+import { WindowObservations } from './windows'
+
+const bundle = vi.hoisted(() => ({ version: '2026.12.0', releaseId: 7 }))
+
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
+vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11') }))
+vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: bundle }))
+
+let profile: string
+let history: string
+let settings: FakeBrowserWindow
+let recorder: WindowHistoryRecorder
+let statuses: WindowHistoryStatus[]
+let disk: ReturnType<typeof controlledDisk>
+
+/** The real file system. A test can hold or fail what the recorder appends. */
+function controlledDisk() {
+  let appends = 0
+  let held: PromiseWithResolvers<void> | null = null
+  const waiting: { count: number, reached: () => void }[] = []
+  const state = {
+    full: false,
+    undeletable: false,
+    release(): void {
+      held?.resolve()
+      held = null
+    },
+    /** Makes every append wait, as a stalled disk does, until the returned function runs. */
+    hold(): () => void {
+      held ??= Promise.withResolvers<void>()
+      return state.release
+    },
+    /** Resolves when the recorder has begun `count` more appends. */
+    nextAppend: (count = 1) => new Promise<void>(reached => waiting.push({ count: appends + count, reached })),
+  }
+  const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
+    const handle = await nodeFs.open(...args)
+    const append = handle.appendFile.bind(handle)
+    handle.appendFile = async (data, options) => {
+      appends += 1
+      for (const { reached } of waiting.filter(({ count }) => count === appends))
+        reached()
+      await held?.promise
+      if (state.full)
+        throw Object.assign(new Error(`ENOSPC: canary ${profile}`), { code: 'ENOSPC' })
+      await append(data, options)
+    }
+    return handle
+  }
+  const rm: typeof nodeFs.rm = async (...args) => {
+    if (state.undeletable)
+      throw new Error('EPERM: canary')
+    await nodeFs.rm(...args)
+  }
+  const fs: WindowHistoryFs = { ...nodeFs, open, rm }
+  return Object.assign(state, { fs })
+}
+
+const statusChecks = new Set<(status: WindowHistoryStatus) => void>()
+
+/** Resolves with the next reported status that `matches`. */
+function reported(matches: (status: WindowHistoryStatus) => boolean): Promise<WindowHistoryStatus> {
+  return new Promise((resolve) => {
+    const check = (status: WindowHistoryStatus): void => {
+      if (!matches(status))
+        return
+      statusChecks.delete(check)
+      resolve(status)
+    }
+    statusChecks.add(check)
+  })
+}
+
+function createRecorder(): WindowHistoryRecorder {
+  const session = new WindowHistorySession({ stageMode: 'window' })
+  return new WindowHistoryRecorder({
+    directory: history,
+    session,
+    windows: new WindowObservations(session),
+    onStatus: (status) => {
+      statuses.push(status)
+      for (const check of [...statusChecks])
+        check(status)
+    },
+    fs: disk.fs,
+  })
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date('2026-12-28T09:00:00.000Z'), toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
+  profile = await temporaryDirectory()
+  history = join(profile, 'window-history')
+  bundle.releaseId = 7
+  statuses = []
+  statusChecks.clear()
+  disk = controlledDisk()
+  settings = new FakeBrowserWindow()
+  registerWindowRole(settings, 'settings')
+  recorder = createRecorder()
+  await recorder.open()
+})
+
+afterEach(async () => {
+  disk.release()
+  await recorder.shutdown()
+  for (const window of BrowserWindow.getAllWindows())
+    window.close()
+  vi.useRealTimers()
+  await rm(profile, { recursive: true, force: true })
+})
+
+/** Moves the clocks, so that each observation has its own time. */
+function tick(ms = 1): void {
+  vi.advanceTimersByTime(ms)
+}
+
+/** Reads the profile with the shipped command, as an investigator does. */
+async function readBack() {
+  const { code, stdout } = await runCommand(['history', '--profile', profile, '--json'], { nowMs: Date.now() })
+  const result: {
+    entries: { segment: number, record: Record<string, unknown> & { type: string } }[]
+    notices: unknown[]
+    errors: unknown[]
+  } = JSON.parse(stdout)
+  return { code, ...result, records: result.entries.map(({ record }) => record), types: result.entries.map(({ record }) => record.type) }
+}
+
+async function writeSegmentOfAnotherSession(): Promise<void> {
+  await mkdir(history, { mode: 0o700, recursive: true })
+  await writeSegment(history, 1, MARKER_SEGMENT_LINES, { session: 'cccccccccccccccc' })
+}
+
+describe('window history recorder', () => {
+  it('records the open windows and their changes with the time and the build of the observation', async () => {
+    const release = disk.hold()
+    const starting = recorder.start('recording-enabled')
+    tick()
+    settings.focus()
+    bundle.releaseId = 8
+    tick()
+    settings.hide()
+    tick(500)
+    release()
+    await starting
+    await recorder.stop()
+    settings.show()
+
+    const { code, notices, errors, records, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'header', 'baseline', 'window-changed', 'recording-stopped'])
+    expect(records[1]).toMatchObject({ at: '2026-12-28T09:00:00.000Z', windows: [{ role: 'settings', visible: true, focused: false }] })
+    expect(records[2]).toMatchObject({ at: '2026-12-28T09:00:00.001Z', change: 'focused' })
+    expect(records[3]).toMatchObject({ startedBy: 'build-changed', build: { releaseId: 8 } })
+    expect(records[4]).toMatchObject({ at: '2026-12-28T09:00:00.002Z', windows: [{ visible: false, focused: true }] })
+    expect(records[6]).toMatchObject({ at: '2026-12-28T09:00:00.502Z', reason: 'disabled' })
+  })
+  it('stays off until it is started, and settles a second start and stop', async () => {
+    settings.focus()
+    await recorder.stop()
+    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    await expect(readdir(history)).rejects.toThrow('ENOENT')
+
+    await Promise.all([recorder.start('app-start'), recorder.start('recording-enabled')])
+    expect(recorder.status().state).toBe('recording')
+    await Promise.all([recorder.stop(), recorder.stop()])
+    expect((await readBack()).types).toEqual(['header', 'baseline', 'recording-stopped'])
+  })
+})
+
+describe('window history under load', () => {
+  it('holds 1,024 records while storage stalls, reports the loss at once and writes its exact count and range', async () => {
+    const release = disk.hold()
+    const starting = recorder.start('app-start')
+    // The start waits too, so 1,023 of these fit.
+    for (let count = 0; count < 1023; count += 1) {
+      tick()
+      settings.emit('focus')
+    }
+    expect(recorder.status()).toMatchObject({ unreported: [], lost: 0 })
+    const statusesBefore = statuses.length
+
+    tick()
+    settings.emit('blur')
+    const first = { at: '2026-12-28T09:00:01.024Z', elapsedMs: expect.any(Number) }
+    expect(statuses.at(-1)).toEqual({ state: 'starting', failure: null, unreported: [{ reason: 'queue-full', dropped: 1, from: first, to: first }], lost: 1 })
+    for (let count = 0; count < 476; count += 1) {
+      tick()
+      settings.emit('blur')
+    }
+    expect(recorder.status().lost).toBe(477)
+    // A control surface in another window gets one message now and one per second, not one per record.
+    expect(statuses.length - statusesBefore).toBe(1)
+    tick(1000)
+    expect(statuses.at(-1)?.lost).toBe(477)
+
+    release()
+    await starting
+    await reported(status => status.unreported.length === 0)
+    tick()
+    settings.emit('blur')
+    await recorder.stop()
+
+    const { code, notices, errors, records, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types.filter(type => type === 'window-changed')).toHaveLength(1024)
+    expect(types.slice(-4)).toEqual(['window-changed', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records.at(-3)).toMatchObject({ reason: 'queue-full', dropped: 477, from: first, to: { at: '2026-12-28T09:00:01.500Z' } })
+    // The numbers of the lost records stay unused: header, baseline, 1,024 changes, 477 lost, the gap and the end.
+    expect(records.at(-1)?.seq).toBe(1505)
+    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 477 })
+  })
+
+  it('holds at most 1 MiB with the window states, also when it is stopped then', async () => {
+    for (let count = 0; count < 39; count += 1)
+      registerWindowRole(new FakeBrowserWindow(), 'widget')
+    const release = disk.hold()
+    void recorder.start('app-start')
+    for (let count = 0; count < 500; count += 1)
+      settings.emit('focus')
+    const stopping = recorder.stop()
+    const { lost } = recorder.status()
+    release()
+    await stopping
+
+    const { records, types } = await readBack()
+    const written = types.filter(type => type === 'window-changed').length
+    const snapshotBytes = JSON.stringify(records[1]).length
+    expect(written + lost).toBe(500)
+    expect(records.at(-2)).toMatchObject({ type: 'gap', reason: 'queue-full', dropped: lost })
+    // The start, the gap and the end hold a state too.
+    expect((written + 3) * snapshotBytes).toBeLessThanOrEqual(1024 * 1024)
+    expect((written + 8) * snapshotBytes).toBeGreaterThan(1024 * 1024 * 0.9)
+  })
+
+  it('counts a failed write once, keeps what waits behind it and recovers although the gap fails too', async () => {
+    await recorder.start('recording-enabled')
+    disk.full = true
+    tick()
+    settings.focus()
+    const failed = await reported(status => status.failure !== null)
+    tick()
+    settings.hide()
+    tick()
+    settings.show()
+    const lost = { at: '2026-12-28T09:00:00.001Z', elapsedMs: expect.any(Number) }
+    const failing = { state: 'recording', failure: { during: 'write', reason: 'write-failed', retrying: true }, unreported: [{ reason: 'write-failed', dropped: 1, from: lost, to: lost }], lost: 1 }
+    expect(failed).toEqual(failing)
+    expect(JSON.stringify(statuses)).not.toContain('canary')
+
+    // The next try runs by itself, and the user can ask for one.
+    const automatic = disk.nextAppend()
+    tick(5000)
+    await automatic
+    const again = reported(status => status.failure !== null)
+    recorder.retry()
+    expect(await again).toEqual(failing)
+
+    disk.full = false
+    recorder.retry()
+    expect(await reported(status => status.failure === null)).toEqual({ state: 'recording', failure: null, unreported: [], lost: 1 })
+    await recorder.stop()
+
+    const { code, notices, errors, records, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'window-changed', 'window-changed', 'recording-stopped'])
+    expect(records[2]).toMatchObject({ startedBy: 'storage-recovered', at: '2026-12-28T09:00:00.001Z' })
+    expect(records[4]).toMatchObject({ reason: 'write-failed', dropped: 1, seq: 6 })
+    expect(records[5]).toMatchObject({ change: 'hidden', at: '2026-12-28T09:00:00.002Z' })
+  })
+
+  it('stops while the disk is full, keeps the exact loss and reports it in the next recording', async () => {
+    await recorder.start('recording-enabled')
+    disk.full = true
+    for (let count = 0; count < 3; count += 1) {
+      tick()
+      settings.emit('focus')
+    }
+    await recorder.stop()
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { reason: 'write-failed', retrying: false }, unreported: [{ reason: 'write-failed', dropped: 3 }], lost: 3 })
+
+    disk.full = false
+    await recorder.start('recording-enabled')
+    settings.emit('focus')
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records[4]).toMatchObject({ dropped: 3, from: { at: '2026-12-28T09:00:00.001Z' }, to: { at: '2026-12-28T09:00:00.003Z' } })
+    expect(recorder.status()).toMatchObject({ failure: null, unreported: [] })
+  })
+})
+
+describe('window history controls', () => {
+  it('rolls back an enable that fails, but keeps trying after an app start', async () => {
+    disk.full = true
+    await expect(recorder.start('recording-enabled')).rejects.toMatchObject({ reason: 'write-failed' })
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'start', reason: 'write-failed', retrying: false } })
+    expect(settings.listenerCount('focus')).toBe(0)
+
+    await recorder.start('app-start')
+    expect(recorder.status()).toMatchObject({ state: 'starting', failure: { during: 'start', retrying: true } })
+    tick()
+    settings.focus()
+    disk.full = false
+    recorder.retry()
+    await reported(status => status.failure === null)
+    await recorder.stop()
+
+    const { records, types } = await readBack()
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ startedBy: 'app-start', at: '2026-12-28T09:00:00.000Z' })
+  })
+
+  it('keeps nothing from before a clear, also not a write that was under way', async () => {
+    await writeSegmentOfAnotherSession()
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.focus()
+    await writing
+    settings.hide()
+    tick(10)
+    const cleared = Promise.all([recorder.clear(), recorder.clear()])
+    expect(recorder.status()).toEqual({ state: 'clearing', failure: null, unreported: [], lost: 0 })
+    tick()
+    settings.show()
+    release()
+    await cleared
+    expect(recorder.status().state).toBe('recording')
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped'])
+    expect(records[0]).toMatchObject({ startedBy: 'history-cleared', at: '2026-12-28T09:00:00.010Z' })
+    expect(records[2]).toMatchObject({ change: 'shown' })
+
+    // Stopped history stays until it is cleared, and a clear does not start a recording.
+    await recorder.clear()
+    expect(await readdir(history)).toEqual([])
+    expect(recorder.status().state).toBe('off')
+  })
+
+  it('purges for good while a write, a stop and a new start wait', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.focus()
+    await writing
+    const stopping = recorder.stop()
+    const starting = recorder.start('recording-enabled')
+    const purged = recorder.purge()
+    settings.show()
+    release()
+    await Promise.all([stopping, starting, purged])
+
+    expect(await readdir(history)).toEqual([])
+    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    expect(settings.listenerCount('focus')).toBe(0)
+  })
+
+  it('turns off and says so when the history cannot be deleted', async () => {
+    await recorder.start('recording-enabled')
+    disk.undeletable = true
+    const cleared = recorder.clear()
+    settings.focus()
+
+    await expect(cleared).rejects.toMatchObject({ reason: 'write-failed' })
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'clear', reason: 'write-failed', retrying: false }, lost: 1 })
+    disk.undeletable = false
+    await recorder.purge()
+    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    expect(await readdir(history)).toEqual([])
+  })
+
+  it('starts again after a stop that still waits, and leaves out a start that was taken back', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    settings.focus()
+    const waiting: Promise<void>[] = []
+    for (let count = 0; count < 3; count += 1)
+      waiting.push(recorder.stop(), recorder.start('recording-enabled'))
+    expect(recorder.status().state).toBe('starting')
+    settings.hide()
+    release()
+    await Promise.all(waiting)
+    settings.show()
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped', 'header', 'baseline', 'window-changed', 'recording-stopped'])
+    expect(records[5]).toMatchObject({ windows: [{ visible: false }] })
+  })
+
+  it('writes what waits at quit, but gives a stalled disk one second and then writes nothing more', async () => {
+    await recorder.start('app-start')
+    settings.focus()
+    await recorder.shutdown()
+    expect((await readBack()).records.at(-1)).toMatchObject({ type: 'recording-stopped', reason: 'app-quit' })
+
+    // The command orders sessions by their time.
+    tick()
+    recorder = createRecorder()
+    await recorder.open()
+    await recorder.start('app-start')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.focus()
+    await writing
+    settings.hide()
+    let ended = false
+    const shutdown = recorder.shutdown().then(() => {
+      ended = true
+    })
+    tick(999)
+    await new Promise(setImmediate)
+    expect(ended).toBe(false)
+    tick(1)
+    await shutdown
+
+    release()
+    // The storage lets go of its file last, which gives the segment its final name.
+    await vi.waitFor(async () => expect((await readdir(history)).some(name => name.endsWith('.interrupted.jsonl'))).toBe(true))
+    expect((await readBack()).types.slice(-3)).toEqual(['header', 'baseline', 'window-changed'])
+  })
+
+  it('reports that old history could not be deleted while recording is off, until it is', async () => {
+    await writeSegmentOfAnotherSession()
+    disk.undeletable = true
+    recorder = createRecorder()
+    vi.setSystemTime('2027-01-28T09:00:00.000Z')
+    await recorder.open()
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'retention', reason: 'storage-limit', retrying: true } })
+
+    disk.undeletable = false
+    const recovered = reported(status => status.failure === null)
+    tick(60 * 60 * 1000)
+    await recovered
+    expect(await readdir(history)).toEqual([])
+  })
+})
