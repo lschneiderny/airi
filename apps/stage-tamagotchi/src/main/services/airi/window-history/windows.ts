@@ -68,7 +68,7 @@ function observableFacts(): { alwaysOnTop: boolean, minimized: boolean } {
   }
 }
 
-/** The state of a window that was open before anyone listened. */
+/** The state of a window before its first event. */
 function readEventState(window: BrowserWindow): EventState {
   const { webContents } = window
   if (webContents.isDestroyed())
@@ -174,7 +174,7 @@ export class WindowObservations {
     this.#arriving.delete(window)
     if (window.isDestroyed())
       return
-    const state: EventState = { ...readEventState(window), responsive: true }
+    const state = readEventState(window)
     this.#track(window, state)
     this.#observe?.({ type: 'window-created', ...this.#session.now(), window: this.#stateOf(window, state) })
   }
