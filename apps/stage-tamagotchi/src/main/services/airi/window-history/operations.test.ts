@@ -434,6 +434,31 @@ describe('a pin', () => {
     })
   })
 
+  it('waits for the answer of KWin when it was asked for while the connection to KWin was down', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    const other = kwin.open('chat', home)
+    await settled()
+    history.start()
+    const [own, outputs] = [kwin.ownWindows()!, kwin.outputs()!]
+    kwin.fail()
+    const answer = Promise.withResolvers<void>()
+    kwin.setKeepAbove.mockImplementation(async target => target === id ? answer.promise : undefined)
+
+    // KWin shows no pin, which is what this asks for.
+    requestPin(window, false, () => window.setAlwaysOnTop(false))
+    kwin.recover(own, outputs)
+    requestPin(other.window, true, () => {})
+    await settled()
+    kwin.change(other.id, { keepAbove: true })
+    expect(history.observations.snapshot()).toMatchObject({ windows: [{ alwaysOnTop: false }, { alwaysOnTop: true }] })
+    expect(ends()).toMatchObject([{ ended: 2, outcome: 'succeeded' }])
+
+    await vi.advanceTimersByTimeAsync(30)
+    answer.resolve()
+    await settled()
+    expect(ends().slice(1)).toEqual([{ ended: 1, action: 'pin', outcome: 'succeeded', observed: pinned(false), durationMs: 30 }])
+  })
+
   it('takes Electron\'s word on macOS, and nobody\'s on Wayland without KWin', async () => {
     useHost('macos')
     const window = open('caption')
