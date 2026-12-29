@@ -36,3 +36,7 @@ menu:
       devtools: DevTools
       troubleshoot_beatsync: Troubleshoot BeatSync...
       quit: Quit
+window_marker:
+  mark: Mark window problem
+  saved: Window marker saved. You can find it in Settings > System > Developers.
+  failed: AIRI could not save the window marker. Try again, or see Settings > System > Developers.

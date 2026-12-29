@@ -138,7 +138,7 @@ describe('window history choice', () => {
   it('records nothing before the user turns it on, then goes on after a restart until it is turned off', async () => {
     settings.focus()
     await restartApp()
-    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false })
+    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null })
     expect(await readdir(profile)).toEqual([])
 
     await running.setEnabled({ enabled: true })
@@ -160,7 +160,7 @@ describe('window history choice', () => {
     await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ enabled: true }))
     await enabling
     await running.setEnabled({ enabled: false })
-    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false }))
+    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null }))
   })
 
   // ROOT CAUSE:
@@ -317,7 +317,7 @@ describe('window history choice', () => {
 
     await rm(file, { recursive: true })
     await running.setEnabled({ enabled: true })
-    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false })
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false, marker: null })
   })
 })
 
@@ -368,6 +368,25 @@ describe('window history at an update that restarts AIRI', () => {
     expect(await savedChoice()).toEqual({ enabled: true })
     await restartApp()
     expect(await running.get()).toMatchObject({ enabled: true, choice: 'saved' })
+  })
+
+  it('stores a marker that comes while the update waits', async () => {
+    await running.setEnabled({ enabled: true })
+    const { service, exits } = readyUpdate()
+
+    const applying = service.quitAndInstall()
+    const marked = running.service.markers.mark('tray')
+    await applying
+
+    expect(exits).toHaveLength(1)
+    expect(exits[0]?.records).toMatchObject([
+      { type: 'header' },
+      { type: 'baseline' },
+      { type: 'recording-stopped', reason: 'app-quit' },
+      { type: 'header', startedBy: 'marker' },
+      { type: 'marker' },
+    ])
+    expect(await marked).toBe(true)
   })
 
   it.each(['fails', 'changes during the wait'] as const)('goes on recording when the update %s, and can apply it later', async (reason) => {

@@ -722,6 +722,27 @@ describe('window history limits', () => {
     expect((await readBack(['--session', FIXTURE_SESSION])).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4])
   })
 
+  it('makes room for a marker while recording is off, and gives it up as the oldest segment', async () => {
+    await seed(1, '2026-12-18T12:00:00.000Z', { bytes: 100 * MIB })
+    await seed(2, '2026-12-19T12:00:00.000Z', { bytes: 156 * MIB })
+    const storage = await openStorage()
+    await storage.mark('developers', observation())
+    expect(await segmentsLeft()).toEqual([2])
+    expect(await readdir(history)).toContain(`${FIXTURE_SESSION}-000001.jsonl`)
+
+    await seed(3, '2026-12-20T11:00:00.000Z', { bytes: 100 * MIB })
+    await seed(4, '2026-12-20T12:00:00.000Z', { bytes: 156 * MIB })
+    await storage.mark('tray', observation('2026-12-20T13:00:00.000Z'))
+    expect(await segmentsLeft()).toEqual([4])
+    expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([2])
+  })
+
+  it('leaves no marker that it reported as failed when the segment cannot be completed', async () => {
+    const storage = await openStorage({ fs: { ...nodeFs, rename: () => Promise.reject(new Error('EIO: canary')) } })
+    await expect(storage.mark('tray', observation())).rejects.toMatchObject({ reason: 'write-failed' })
+    expect(await readdir(history)).toEqual([])
+  })
+
   it('gives up its own older segment before newer ones after the clock moved back', async () => {
     const storage = await openStorage()
     await storage.start('app-start', observation())

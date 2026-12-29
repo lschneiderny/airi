@@ -3,6 +3,7 @@ import type { InvocableEventContext } from '@moeru/eventa'
 import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowHistoryStatus } from '../../../../shared/eventa'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
 import type { RestartPreparation } from '../../electron/auto-updater'
+import type { WindowMarkerSource } from './storage'
 import type { ExternalStageSource } from './windows'
 
 import { join } from 'node:path'
@@ -49,6 +50,8 @@ export class WindowHistoryService {
   #startNotSaved = false
   /** The calls that turn recording on or off or delete the history: all of them, and the ones that have not ended. */
   #controls = { asked: 0, underWay: 0 }
+  /** The newest marker of this app start that no clear has deleted. */
+  #marker: WindowHistoryState['marker'] = null
   #announcing: NodeJS.Immediate | undefined
 
   constructor(private readonly options: WindowHistoryServiceOptions) {
@@ -70,7 +73,7 @@ export class WindowHistoryService {
       choice = this.#saving ? 'saving-on' : 'saving-off'
     else if (!status.enabled && this.#saved !== false)
       choice = 'still-on'
-    return { ...status, choice, startNotSaved: this.#startNotSaved }
+    return { ...status, choice, startNotSaved: this.#startNotSaved, marker: this.#marker }
   }
 
   /** Never rejects. The state says what failed. */
@@ -82,6 +85,7 @@ export class WindowHistoryService {
 
   /** Deletes the history and keeps the choice. Never rejects. After a failure, recording is off. */
   async clear(): Promise<void> {
+    this.#marker = null
     await this.#control(this.#recorder.clear().catch(() => {}))
   }
 
@@ -89,10 +93,29 @@ export class WindowHistoryService {
     this.#recorder.retry()
   }
 
+  /**
+   * Saves the state of the windows as they are in this call, also while recording is off, and changes no choice. Never
+   * rejects: the answer and the state say whether the marker is stored.
+   */
+  async mark(source: WindowMarkerSource): Promise<boolean> {
+    const { at, stored } = this.#recorder.mark(source)
+    const marker = { at, source, state: 'saving' } as const
+    this.#marker = marker
+    this.#announce()
+    const saved = await stored
+    // A newer marker or a clear has taken its place.
+    if (this.#marker === marker) {
+      this.#marker = { ...marker, state: saved ? 'saved' : 'failed' }
+      this.#announce()
+    }
+    return saved
+  }
+
   /** Stops, saves that recording is off, and deletes the history. Each step runs although another one fails. Never rejects. */
   async erase(): Promise<WindowHistoryErased> {
     this.#newest += 1
     this.#startNotSaved = false
+    this.#marker = null
     const [historyDeleted, offSaved] = await this.#control(Promise.all([
       this.#recorder.purge().then(() => true, () => false),
       this.#save(false),
@@ -249,6 +272,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
     restore: () => service.restore(),
     suspend: () => service.suspend(),
     shutdown: () => service.shutdown(),
+    /** Marks a window problem from main, so that it works without any renderer. */
+    markers: { mark: (source: WindowMarkerSource) => service.mark(source) },
     /** Follows the Godot stage, whose windows AIRI does not own. */
     attachExternalStage: (stage: ExternalStageSource) => windows.attachExternalStage(stage),
   }

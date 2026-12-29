@@ -92,6 +92,8 @@ Every other version is `unavailable`, because a version made by hand can hold a 
 
 `baseline` and `marker` hold the state of every window. A marker also has the `source` `tray` or `developers`.
 
+A marker holds the windows as they were when the user marked a problem, not when it was written. The menu of the tray can have taken the focus by then. While AIRI records, the marker is one record in the open segment, and a [lost](#lost-records) one counts in the `gap`. While recording is off, it is a segment of its own, and AIRI tries to write it once. A marker that fails then leaves no segment and no `gap`, and AIRI tells the user.
+
 - `windows` lists each window with its `id`, `role`, the flags `visible`, `focused`, `minimized`, `maximized`, `fullscreen`, `alwaysOnTop`, and `responsive`, then `load` (`loading`, `loaded`, `failed`, `crashed`), `size`, `position`, `destination`, and the open `dialogs`.
 - `displays` lists each verified display with its `id`, `bounds`, `workArea`, and `scale`. The bounds give the arrangement. The `id` is a number of this session and never names the monitor.
 - `externalStage` is the state of the Godot stage: `stopped`, `starting`, `running`, `stopping`, `failed`. Its windows are not recorded.
