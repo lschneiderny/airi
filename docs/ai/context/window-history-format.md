@@ -172,7 +172,7 @@ Both compare the window only with what the host vouches for at that moment, as `
 
 `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 
-A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
+A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. If the host stops vouching for the position during a drag, the `target` is where the last step before that was to bring the chat. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
 
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 
