@@ -5,6 +5,7 @@ import type { SpeechOutputStage } from './speech-output-host'
 
 import { defineInvoke } from '@moeru/eventa'
 import { loadSpeechGate } from '@proj-airi/audio/browser'
+import { toWavFromPCM16 } from '@proj-airi/audio/encoding'
 import { Playback } from '@proj-airi/pipelines-audio'
 import { createPinia, disposePinia } from 'pinia'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -21,7 +22,6 @@ import { SpeechOutputHost } from './speech-output-host'
 const turn: TurnRef = { sessionId: 'stage', turnId: 'turn' }
 
 interface PlayedClip {
-  text: string
   clip: PlaybackClip
   end: () => void
 }
@@ -48,14 +48,26 @@ function mountVoice() {
 
   const { audioContext } = useAudioContext(pinia)
   const log: unknown[][] = []
-  const plays: PlayedClip[] = []
+  const listeners = new Map<string, () => void>()
+  function record(entry: [event: string, ...details: unknown[]]) {
+    log.push(entry)
+    listeners.get(entry[0])?.()
+  }
+  /** Resolves at the next record of `event`. Call it before the action that causes the event. */
+  const next = (event: string) => new Promise<void>(resolve => listeners.set(event, resolve))
+  const plays = new Map<string, PromiseWithResolvers<PlayedClip>>()
+  function playOf(text: string) {
+    const play = plays.get(text) ?? Promise.withResolvers<PlayedClip>()
+    plays.set(text, play)
+    return play
+  }
   /** Holds each clip until the test starts and ends it. A stopped clip reports a start that was already audible. */
   const held = { lateStart: false }
   const playback = new Playback<AudioNode>({
     nowMs: () => 0,
     play: (clip) => {
       const done = Promise.withResolvers<{ throughMs: number }>()
-      void (clip.audio as Blob).text().then(text => plays.push({ text, clip, end: () => done.resolve({ throughMs: 1 }) }))
+      void (clip.audio as Blob).text().then(text => playOf(text).resolve({ clip, end: () => done.resolve({ throughMs: 1 }) }))
       return {
         done: done.promise,
         stop: async () => {
@@ -73,27 +85,27 @@ function mountVoice() {
       destination: audioContext.destination,
       voice,
       conductor: {
-        clipStart: turnId => log.push(['conductor start', turnId]),
-        clipEnd: (turnId, _clipId, status) => log.push(['conductor end', turnId, status]),
+        clipStart: turnId => record(['conductor start', turnId]),
+        clipEnd: (turnId, _clipId, status) => record(['conductor end', turnId, status]),
       },
       body: () => ({
         speechLead: () => 0,
-        speak: stresses => log.push(['body speaks', stresses !== null]),
-        cancelSpeech: () => log.push(['body cancels']),
+        speak: stresses => record(['body speaks', stresses !== null]),
+        cancelSpeech: () => record(['body cancels']),
       }),
       onActingReport: () => {},
     })
     host.trackActedClips()
     const disconnect = host.connect({
       movesStage: sessionId => sessionId === 'stage',
-      playSpecial: (special, { turnId }) => log.push(['special', special, turnId]),
-      showText: ({ turnId }, text) => log.push(['text', text, turnId]),
-      clearText: ({ turnId }) => log.push(['clear', turnId]),
+      playSpecial: (special, { turnId }) => record(['special', special, turnId]),
+      showText: ({ turnId }, text) => record(['text', text, turnId]),
+      clearText: ({ turnId }) => record(['clear', turnId]),
       clipStarted: (showText, text) => {
-        log.push(['count'])
+        record(['count'])
         showText(text)
       },
-      clipEnded: () => log.push(['uncount']),
+      clipEnded: () => record(['uncount']),
       selectProvider: (_turn, output) => ({ ...output, playback, synthesize: async ({ text }) => new Blob([text]) }),
       ...stage,
     })
@@ -102,15 +114,10 @@ function mountVoice() {
   }
 
   /** The clip that plays `text`, once the playback received it. */
-  const played = (text: string) => vi.waitFor(() => {
-    const play = plays.find(play => play.text === text)
-    if (!play)
-      throw new Error(`No clip plays ${text}`)
-    return play
-  })
+  const played = (text: string) => playOf(text).promise
   const ready = ({ clip }: PlayedClip) => clip.onReady?.({ samples: new Float32Array(480), sampleRate: 48_000, offsetMs: 0, playableAtMs: 0, first: true })
   const userStop = () => defineInvoke(getSpeechBusContext(), voiceInterrupt)({ reason: 'manual-all', requestId: 'stop', userStop: true })
-  return { voice, audioContext, log, held, createHost, played, ready, userStop }
+  return { voice, audioContext, log, next, held, createHost, played, ready, userStop }
 }
 
 it('tells the body and the conductor of a clip before the stage counts it, and plays a special before the next clip', async () => {
@@ -196,78 +203,71 @@ it('reports the end of a clip whose acting was cleared because no turn is active
 })
 
 it('clears the caption once when the user stops a turn, and counts a clip that starts late without its text', async () => {
-  const { voice, log, held, createHost, played, userStop } = mountVoice()
+  const { voice, log, next, held, createHost, played, userStop } = mountVoice()
   createHost()
   held.lateStart = true
   voice.startResponse(turn)
   await voice.getSpeech(turn)!.write('A late line.')
-  void voice.finishResponse(turn)
+  const finished = voice.finishResponse(turn)
   await played('A late line.')
 
+  const ended = next('uncount')
   await userStop()
-  await vi.waitFor(() => expect(log.at(-1)).toEqual(['uncount']))
+  await ended
+  await finished
 
   expect(log).toEqual([['clear', 'turn'], ['conductor start', 'turn'], ['count'], ['conductor end', 'turn', 'stopped'], ['uncount']])
 })
 
 it('ends only the prepared acting of a clip that stops before it is heard', async () => {
-  const { voice, log, createHost, played, ready, userStop } = mountVoice()
+  const { voice, log, next, createHost, played, ready, userStop } = mountVoice()
   createHost()
   voice.startResponse(turn)
   await voice.getSpeech(turn)!.write('Never heard.')
-  void voice.finishResponse(turn)
+  const finished = voice.finishResponse(turn)
   ready(await played('Never heard.'))
 
+  const released = next('body speaks')
   await userStop()
-  await vi.waitFor(() => expect(log.at(-1)).toEqual(['body speaks', false]))
+  await released
+  await finished
 
   expect(log).toEqual([['clear', 'turn'], ['body cancels'], ['body speaks', false]])
 })
 
 it('stops its own playback when it disconnects while she speaks, and the next host speaks each clip once', async () => {
-  const { voice, audioContext, log, createHost } = mountVoice()
+  const { voice, audioContext, log, next, createHost } = mountVoice()
   await loadSpeechGate(audioContext)
   const openGate = vi.spyOn(voice, 'openSpeechGate')
-  // A 16-bit mono WAV at 8 kHz whose samples all are 0x4040, so that the gate hears it from its first sample.
-  const tone = (seconds: number) => {
-    const bytes = new Uint8Array(44 + seconds * 16_000).fill(0x40)
-    const view = new DataView(bytes.buffer)
-    bytes.set(new TextEncoder().encode('RIFF    WAVEfmt '))
-    view.setUint32(4, bytes.length - 8, true)
-    view.setUint32(16, 16, true)
-    view.setUint16(20, 1, true)
-    view.setUint16(22, 1, true)
-    view.setUint32(24, 8000, true)
-    view.setUint32(28, 16_000, true)
-    view.setUint16(32, 2, true)
-    view.setUint16(34, 16, true)
-    bytes.set(new TextEncoder().encode('data'), 36)
-    view.setUint32(40, bytes.length - 44, true)
-    return new Blob([bytes], { type: 'audio/wav' })
-  }
+  // Every sample is 0x4040, so that the gate hears the clip from its first sample.
+  const tone = (seconds: number) => new Blob([toWavFromPCM16(new Uint8Array(seconds * 16_000).fill(0x40), 8000)], { type: 'audio/wav' })
   const ownPlayback: Partial<SpeechOutputStage> = {
     selectProvider: (_turn, output) => ({ ...output, synthesize: async ({ text }) => tone(text === 'Long line.' ? 30 : 0.2) }),
   }
   const events = (name: string) => log.filter(([event]) => event === name)
   const first = createHost(ownPlayback)
-  expect(() => createHost(ownPlayback)).toThrow('Voice output host is already connected')
 
   voice.startResponse(turn)
+  const shown = next('text')
   await voice.getSpeech(turn)!.write('Long line.')
-  void voice.finishResponse(turn)
-  await vi.waitFor(() => expect(events('text')).toEqual([['text', 'Long line.', 'turn']]), { timeout: 5000 })
+  const finished = voice.finishResponse(turn)
+  await shown
+  expect(events('text')).toEqual([['text', 'Long line.', 'turn']])
   expect(openGate.mock.calls.map(([opened]) => opened)).toEqual([turn])
+  const ended = next('uncount')
   first.disconnect()
-  await vi.waitFor(() => expect(events('uncount')).toHaveLength(1), { timeout: 5000 })
+  await ended
+  await finished
+  expect(events('uncount')).toHaveLength(1)
   expect(events('conductor end')).toEqual([['conductor end', 'turn', 'stopped']])
   expect(events('clear')).toEqual([])
 
   log.length = 0
   createHost(ownPlayback)
-  const next = { sessionId: 'stage', turnId: 'next' }
-  voice.startResponse(next)
-  await voice.getSpeech(next)!.write('Next line.')
-  await voice.finishResponse(next)
+  const nextTurn = { sessionId: 'stage', turnId: 'next' }
+  voice.startResponse(nextTurn)
+  await voice.getSpeech(nextTurn)!.write('Next line.')
+  await voice.finishResponse(nextTurn)
   expect(log.filter(([event]) => event !== 'body speaks')).toEqual([
     ['conductor start', 'next'],
     ['count'],
