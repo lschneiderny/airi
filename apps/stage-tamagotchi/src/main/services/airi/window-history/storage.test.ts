@@ -307,6 +307,16 @@ describe('window history whose files are replaced while it records', () => {
   }
   const replacements = Object.keys(REPLACEMENTS) as (keyof typeof REPLACEMENTS)[]
 
+  const MOMENTS = ['before an append', 'while an append makes room'] as const
+
+  /** Changes files now, or while the next append deletes an old segment. */
+  async function changeFiles(moment: typeof MOMENTS[number], change: () => Promise<void>): Promise<void> {
+    if (moment === 'before an append')
+      await change()
+    else
+      duringDelete = change
+  }
+
   beforeEach(async () => {
     copy = join(profile, 'copy')
     await mkdir(history, { mode: 0o700 })
@@ -342,10 +352,14 @@ describe('window history whose files are replaced while it records', () => {
     expect([await stateOf(copy), await stateOf(history)]).toEqual(before)
   })
 
-  it.each(replacements)('records on in the managed folder, but never behind a link, after %s', async (replacement) => {
-    await REPLACEMENTS[replacement]()
-    const before = await stateOf(copy)
+  it.each(replacements.flatMap(replacement => MOMENTS.map(moment => [replacement, moment] as const)))('records on in the managed folder, but never behind a link, after %s %s', async (replacement, moment) => {
+    let before: unknown[] = []
+    await changeFiles(moment, async () => {
+      await REPLACEMENTS[replacement]()
+      before = [await stateOf(copy), await stateOf(history)]
+    })
     await expect(storage.append(BLURRED, observation())).rejects.toMatchObject({ reason: 'write-failed' })
+    expect([await stateOf(copy), await stateOf(history)]).toEqual(before)
 
     const next = storage.append(BLURRED, observation())
     if (replacement === 'a link to the moved folder') {
@@ -355,20 +369,29 @@ describe('window history whose files are replaced while it records', () => {
       await next
       expect(headersOf(await readBack())).toEqual([[1, 'app-start'], [2, 'storage-recovered']])
     }
-    expect(await stateOf(copy)).toEqual(before)
+    expect(await stateOf(copy)).toEqual(before[0])
   })
 
-  it('loses nothing when its open segment or the whole folder is moved away', async () => {
+  it.each(MOMENTS)('loses nothing when its open segment or the whole folder is moved away %s', async (moment) => {
     const active = `${FIXTURE_SESSION}-000001.active.jsonl`
+    const types = ['header', 'baseline', 'window-changed']
     await mkdir(copy)
-    await rename(join(history, active), join(copy, active))
-    const before = await stateOf(copy)
+    let before: unknown
+    await changeFiles(moment, async () => {
+      await rename(join(history, active), join(copy, active))
+      before = await stateOf(copy)
+    })
     await storage.append(BLURRED, observation())
-    expect(headersOf(await readBack())).toEqual([[2, 'storage-recovered']])
+    const afterFile = await readBack()
+    expect(headersOf(afterFile)).toEqual([[2, 'storage-recovered']])
+    expect(afterFile.entries.map(({ record }) => record.type)).toEqual(types)
 
-    await rename(history, join(profile, 'moved'))
+    await writeSegment(history, 2, [headerLine(2, { session: OLD, at: '2026-12-06T10:00:00.001Z' }), BASELINE_LINE], { session: OLD })
+    await changeFiles(moment, () => rename(history, join(profile, 'moved')))
     await storage.append(BLURRED, observation())
-    expect(headersOf(await readBack())).toEqual([[3, 'storage-recovered']])
+    const afterFolder = await readBack()
+    expect(headersOf(afterFolder)).toEqual([[3, 'storage-recovered']])
+    expect(afterFolder.entries.map(({ record }) => record.type)).toEqual(types)
     await rename(history, join(profile, 'moved-again'))
     await storage.clear(null)
 
@@ -376,15 +399,11 @@ describe('window history whose files are replaced while it records', () => {
     expect((await readdir(profile)).sort()).toEqual(['copy', 'moved', 'moved-again'])
   })
 
-  it.each(['before an append', 'while an append makes room'] as const)('never adds to an open segment whose length changed in place %s', async (moment) => {
+  it.each(MOMENTS)('never adds to an open segment whose length changed in place %s', async (moment) => {
     const active = join(history, `${FIXTURE_SESSION}-000001.active.jsonl`)
     // An earlier copy, cut off within its last line, that is written over the same file.
     const restored = `${HEADER_LINE}\n${BASELINE_LINE}\n${HISTORY_LINES[2]!.slice(0, 40)}`
-    const restore = (): Promise<void> => writeFile(active, restored)
-    if (moment === 'before an append')
-      await restore()
-    else
-      duringDelete = restore
+    await changeFiles(moment, () => writeFile(active, restored))
 
     await storage.append(BLURRED, observation())
 

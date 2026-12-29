@@ -214,8 +214,9 @@ export class WindowHistoryStorage {
     const reason = rotationReason(active, observation, bytes, this.#now())
       // After the clock moved back, the open segment can be the oldest one. Then it has to go before the others.
       ?? (await this.#makeRoom(bytes, segment => isOlder(segment, active)) ? null : 'size-limit')
-      // The file can change while room is made. The new segment then starts by recovering this one.
-      ?? (await hasOwnLength(active) ? null : 'storage-recovered')
+      // The folder or the file can change while room is made. The new segment then starts by looking at them again, which
+      // recovers this one or refuses the record.
+      ?? (await this.#isIntact(active) ? null : 'storage-recovered')
       // The clock can jump during all of the above. Nothing may wait between this check and the write.
       ?? rotationReason(active, observation, bytes, this.#now())
     if (reason)
@@ -427,9 +428,9 @@ export class WindowHistoryStorage {
   }
 
   async #delete(segment: StoredSegment): Promise<void> {
-    const path = await unlessMissing(this.#pathOf(segment))
-    if (path)
-      await this.#fs.rm(path, { force: true })
+    const found = await unlessMissing(this.#locate(segment))
+    if (found)
+      await this.#fs.rm(found.path, { force: true })
     this.#stored = this.#stored.filter(stored => stored !== segment)
   }
 
@@ -438,7 +439,7 @@ export class WindowHistoryStorage {
     // A copy that was put back can have both names. Renaming would replace one of them.
     if (this.#stored.some(stored => isEqual(stored.file, file)))
       throw new WindowHistoryStorageFailure('write-failed')
-    await this.#fs.rename(await this.#pathOf(segment), join(this.options.directory, segmentFileName(file)))
+    await this.#fs.rename((await this.#locate(segment)).path, join(this.options.directory, segmentFileName(file)))
     segment.file = file
   }
 
@@ -449,13 +450,25 @@ export class WindowHistoryStorage {
       throw new WindowHistoryStorageFailure('write-failed')
   }
 
-  /** The path of a segment, for the operation that follows at once. Rejects when it leads to another file by now. */
-  async #pathOf(segment: StoredSegment): Promise<string> {
+  /**
+   * The path of a segment and its length there, for the operation that follows at once. Rejects when the path leads to
+   * another file by now.
+   */
+  async #locate(segment: StoredSegment): Promise<{ path: string, bytes: number }> {
     await this.#checkFolder()
     const path = join(this.options.directory, segmentFileName(segment.file))
-    if (!isSameFile(await this.#fs.lstat(path, { bigint: true }), segment))
+    const found = await this.#fs.lstat(path, { bigint: true })
+    if (!isSameFile(found, segment))
       throw new WindowHistoryStorageFailure('write-failed')
-    return path
+    return { path, bytes: Number(found.size) }
+  }
+
+  /**
+   * Whether the path of the open segment still leads to its file, with the length that the recorder gave it. The open
+   * handle cannot tell, because it follows a file that was moved or deleted.
+   */
+  #isIntact(active: ActiveSegment): Promise<boolean> {
+    return this.#locate(active).then(({ bytes }) => bytes === active.bytes, () => false)
   }
 }
 
@@ -466,11 +479,6 @@ function storedSegmentOf({ file, startedAt, bytes, changedNs, dev, ino }: Active
 /** The order in which segments go. The numbers decide between segments of one session that start together. */
 function isOlder(a: StoredSegment, b: StoredSegment): boolean {
   return a.startedAt < b.startedAt || (a.startedAt === b.startedAt && a.file.segment <= b.file.segment)
-}
-
-/** Whether the open file still has the length that the recorder gave it. */
-async function hasOwnLength({ handle, bytes }: ActiveSegment): Promise<boolean> {
-  return (await orFail('write-failed', () => handle.stat())).size === bytes
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
