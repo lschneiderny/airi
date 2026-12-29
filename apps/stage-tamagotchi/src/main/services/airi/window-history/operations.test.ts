@@ -1,3 +1,8 @@
+import type { WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
+
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow, screen } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,9 +12,10 @@ import { registerWindowRole } from '../../../windows/shared/identity'
 import { requestPin } from '../../../windows/shared/pin'
 import { placeWindow, requestPlacement, requestSize } from '../../../windows/shared/placement'
 import { resizeWindowByDelta } from '../../../windows/shared/window'
+import { beginWindowOperation } from '../../../windows/shared/window-operation'
 import { defaultStageConfig } from '../../../windows/stage/config'
 import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
-import { attachLinuxCoordinates, onCompositorWindowRect, readDisplays, readPrimaryDisplay, readWindowRect } from '../../electron/coordinates'
+import { acceptCurrentPlace, attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, readDisplays, readPrimaryDisplay, readWindowRect, requestKeepAbove } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { DISPLAY_ID_CANARY, electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
 import { afterBusy, RecordedHistory } from './recorded-history.test-helper'
@@ -719,6 +725,55 @@ describe('a pin', () => {
 
     expect(() => requestPin(window, true, refuse)).toThrow(KWIN_CANARY)
     expect(operations().at(-1)).toMatchObject({ outcome: 'failed', observed: pinned(false) })
+  })
+})
+
+describe('an operation of a recording that stopped', () => {
+  const place: WindowOperationRequest = { action: 'place', target: { property: 'bounds', ...away } }
+  const pin: WindowOperationRequest = { action: 'pin', target: { property: 'always-on-top', enabled: true } }
+
+  /** Runs in a frame of its own, so that nothing in the test keeps the request or its operation. */
+  function begin(window: FakeBrowserWindow, request: WindowOperationRequest, ask: (operation: WindowOperation) => void) {
+    const held = { ...request }
+    ask(beginWindowOperation(window, held))
+    return new WeakRef(held)
+  }
+
+  async function collectGarbage() {
+    // A weak reference keeps its object until the end of the task that made or read it.
+    await new Promise(resolve => setImmediate(resolve))
+    setFlagsFromString('--expose-gc')
+    runInNewContext('gc')()
+  }
+
+  it.each<{ holder: string, request: WindowOperationRequest, hidden?: boolean, ask: (window: FakeBrowserWindow, operation: WindowOperation) => void }>([
+    { holder: 'the last placement', request: place, ask: (window, operation) => placeOwnWindow(window, away, operation) },
+    { holder: 'the place that it is at already', request: place, ask: acceptCurrentPlace },
+    { holder: 'the last pin', request: pin, ask: (window, operation) => requestKeepAbove(window, true, operation) },
+    { holder: 'a placement that waits for the next show', request: place, hidden: true, ask: (window, operation) => placeOwnWindow(window, away, operation) },
+  ])('is not kept in memory by $holder of a window that stays open', async ({ request, hidden, ask }) => {
+    const { kwin, window } = await openInKwin('main')
+    if (hidden) {
+      kwin.push([])
+      window.hide()
+    }
+    vi.useRealTimers()
+    history.start()
+
+    const early = begin(window, request, operation => ask(window, operation))
+    await collectGarbage()
+    expect(early.deref()).toBeDefined()
+    history.observations.stop()
+    await collectGarbage()
+    expect(early.deref()).toBeUndefined()
+
+    history.start()
+    const late = begin(window, request, (operation) => {
+      history.observations.stop()
+      ask(window, operation)
+    })
+    await collectGarbage()
+    expect(late.deref()).toBeUndefined()
   })
 })
 
