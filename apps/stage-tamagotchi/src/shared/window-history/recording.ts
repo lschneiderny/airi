@@ -91,7 +91,13 @@ const observedBoolean = union([boolean(), unavailable])
 
 const windowReference = strictObject({ id: positiveInteger, role: picklist(WINDOW_ROLES) })
 
-const windowState = strictObject({
+/** The local review of a screenshot. A recording holds only its lifecycle, not what the user does in it. */
+const PREVIEW_ROLE = 'capture-preview' satisfies WindowRole
+
+/** A window that UI records and operations can name. */
+const usableWindowReference = pipe(windowReference, check(({ role }) => role !== PREVIEW_ROLE))
+
+const windowState = pipe(strictObject({
   id: positiveInteger,
   role: picklist(WINDOW_ROLES),
   visible: observedBoolean,
@@ -106,7 +112,7 @@ const windowState = strictObject({
   position: union([position, unavailable]),
   destination: picklist([...DESTINATIONS, 'unavailable']),
   dialogs: union([pipe(array(picklist(DIALOGS)), maxLength(DIALOGS.length)), unavailable]),
-})
+}), check(({ role, destination, dialogs }) => role !== PREVIEW_ROLE || (destination === 'unavailable' && dialogs === 'unavailable')))
 
 const display = strictObject({
   id: positiveInteger,
@@ -236,14 +242,14 @@ const bodyRecords = variant('type', [
   strictObject({ type: literal('displays-changed'), ...envelope, displays }),
   strictObject({ type: literal('external-stage-changed'), ...envelope, state: picklist(EXTERNAL_STAGE_STATES) }),
 
-  strictObject({ type: literal('operation-requested'), ...envelope, operation: positiveInteger, action: operationAction, window: windowReference, target: operationValue }),
+  strictObject({ type: literal('operation-requested'), ...envelope, operation: positiveInteger, action: operationAction, window: usableWindowReference, target: operationValue }),
   pipe(
     strictObject({
       type: literal('operation-finished'),
       ...envelope,
       operation: positiveInteger,
       action: operationAction,
-      window: windowReference,
+      window: usableWindowReference,
       outcome,
       durationMs: milliseconds,
       observed: union([operationValue, unavailable]),
@@ -251,13 +257,13 @@ const bodyRecords = variant('type', [
     check(record => record.outcome !== 'succeeded' || record.observed !== 'unavailable'),
   ),
 
-  strictObject({ type: literal('navigation'), ...envelope, window: windowReference, destination: picklist(DESTINATIONS), outcome }),
-  strictObject({ type: literal('dialog'), ...envelope, window: windowReference, dialog: picklist(DIALOGS), change: picklist(['opened', 'closed']) }),
+  strictObject({ type: literal('navigation'), ...envelope, window: usableWindowReference, destination: picklist(DESTINATIONS), outcome }),
+  strictObject({ type: literal('dialog'), ...envelope, window: usableWindowReference, dialog: picklist(DIALOGS), change: picklist(['opened', 'closed']) }),
   strictObject({
     type: literal('action'),
     ...envelope,
     /** `null` when the tray, not a window, asked for it. */
-    window: nullable(windowReference),
+    window: nullable(usableWindowReference),
     action: picklist(['open-settings', 'show-floating-chat', 'apply-window-layout']),
     outcome,
     durationMs: milliseconds,
