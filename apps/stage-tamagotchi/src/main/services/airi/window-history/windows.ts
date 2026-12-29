@@ -281,7 +281,9 @@ export class WindowObservations {
       const next = readAlwaysOnTop(window)
       if (next !== alwaysOnTop) {
         alwaysOnTop = next
-        if (next !== null)
+        if (next === null)
+          change('always-on-top-unavailable')
+        else
           change(next ? 'always-on-top-enabled' : 'always-on-top-disabled')
       }
       operations.update()

@@ -43,7 +43,8 @@ describe('airi-diagnostics history', () => {
 
   it('prints a readable line for each record', async () => {
     const signaled = JSON.stringify({ ...JSON.parse(HISTORY_LINES[6]!), seq: 17, at: '2026-12-20T10:00:12.000Z', endedBy: 'signal' })
-    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES, signaled])
+    const pinLost = JSON.stringify({ ...JSON.parse(HISTORY_LINES[2]!), seq: 18, at: '2026-12-20T10:00:13.000Z', change: 'always-on-top-unavailable' })
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES, signaled, pinLost])
 
     const result = await runCommand(['history', '--recording', directory])
 
@@ -53,6 +54,7 @@ describe('airi-diagnostics history', () => {
     expect(lines).toContain('  settings #2: visible, not focused, size 960x720, position unavailable, loaded, always on top unavailable, showing developers, dialog bug-report')
     expect(lines).toContain('  display #2: 1920x1080 at -1920,0, work area unavailable, scale unavailable')
     expect(lines).toContain('2026-12-20T10:00:03.000Z  floating-chat #3 blurred')
+    expect(lines).toContain('2026-12-20T10:00:13.000Z  floating-chat #3 always-on-top-unavailable')
     expect(lines).toContain('2026-12-20T10:00:06.000Z  main #1 display-hand-off timed-out after 1000 ms, observed unavailable (operation 1)')
     expect(lines).toContain('2026-12-20T10:00:07.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80, end inferred from a quiet period')
     expect(lines).toContain('2026-12-20T10:00:12.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80, end signaled')
