@@ -12,6 +12,7 @@ import icon from '../../../../resources/icon.png?asset'
 
 import { noticeWindowEventa } from '../../../shared/eventa'
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
+import { registerWindowRole } from '../shared/identity'
 import { createReferencedWindowManager } from '../shared/referenced-window'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared/window'
 
@@ -36,6 +37,7 @@ export function setupNoticeWindowManager(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'notice')
 
     protectPrivilegedWindowNavigation(window)
 

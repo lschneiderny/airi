@@ -26,6 +26,7 @@ import { ignoreWindowClosedDuringCreation } from '../../libs/electron/window-clo
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation, toggleWindowShow } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { setupWindowStageInvokes } from '../stage'
 import { setupSettingsWindowInvokes } from './rpc/index.electron'
 
@@ -73,6 +74,7 @@ export function setupSettingsWindowReusableFunc(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'settings')
 
     if (params.onWindowCreated) {
       params.onWindowCreated(window)

@@ -35,6 +35,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
 import { defaultAttachedOffset, followingOffset, keepChatOnDisplay, wholePixels } from './floating-placement'
@@ -765,6 +766,7 @@ export function setupFloatingChatWindow(params: {
       },
       ...transparentWindowConfig(),
     })
+    registerWindowRole(target, 'floating-chat')
     setSizeBeforePlacement(target)
 
     // The saved position may be on a display that is gone or smaller now.

@@ -10,6 +10,7 @@ import { showWindow } from '../../libs/electron/focus'
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { setupAboutWindowElectronInvokes } from './rpc/index.electron'
 
 export function setupAboutWindowReusable(params: {
@@ -33,6 +34,7 @@ export function setupAboutWindowReusable(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'about')
 
     window.on('ready-to-show', () => showWindow(window))
     protectPrivilegedWindowNavigation(window)
