@@ -96,6 +96,9 @@ export class WindowOperations {
         tracked.applied = true
         this.#check(tracked)
       },
+      withdrawn: () => {
+        tracked.applied = false
+      },
       failed: () => {
         tracked.refusal.heard = true
         const current = this.#current.get(channel)
