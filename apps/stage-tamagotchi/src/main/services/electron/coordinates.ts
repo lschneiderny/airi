@@ -558,6 +558,11 @@ export function setSizeBeforePlacement(window: object) {
   sizedBeforePlacement.add(window)
 }
 
+/** Whether Electron sets the size of each KWin placement of `window` first, so that size can show before the placement. */
+export function setsSizeBeforePlacement(window: object): boolean {
+  return sizedBeforePlacement.has(window)
+}
+
 /**
  * Calls `listener` when the compositor reports a new rectangle for the bound
  * window, including its first after binding. Electron emits no `move` there,

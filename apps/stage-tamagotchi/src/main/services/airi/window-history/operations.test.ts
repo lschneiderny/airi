@@ -15,7 +15,7 @@ import { resizeWindowByDelta } from '../../../windows/shared/window'
 import { beginWindowOperation } from '../../../windows/shared/window-operation'
 import { defaultStageConfig } from '../../../windows/stage/config'
 import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
-import { acceptCurrentPlace, attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, readDisplays, readPrimaryDisplay, readWindowRect, requestKeepAbove } from '../../electron/coordinates'
+import { acceptCurrentPlace, attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, readDisplays, readPrimaryDisplay, readWindowRect, requestKeepAbove, setSizeBeforePlacement } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { DISPLAY_ID_CANARY, electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
 import { afterBusy, RecordedHistory } from './recorded-history.test-helper'
@@ -322,6 +322,31 @@ describe('a placement', () => {
     await vi.advanceTimersByTimeAsync(30)
     kwin.change(id, home)
     expect(ends().slice(2)).toMatchObject([{ ended: 3, outcome: 'succeeded', observed: bounds(home), durationMs: 30 }])
+  })
+
+  it.each([
+    { from: 'where the window is', first: [], back: home },
+    { from: 'where the window is, for its position alone', first: [], back: { x: home.x, y: home.y } },
+    { from: 'where KWin shows it on the way', first: [{ ...home, x: 300 }], back: { ...home, x: 300 } },
+  ])('waits for KWin when an earlier one changes the size and leaves from $from, though the size that Electron sets for it completes the target', async ({ first, back }) => {
+    const { kwin, window, id } = await openInKwin('floating-chat')
+    setSizeBeforePlacement(window)
+    history.start()
+    const { width, height } = away
+    const target = 'width' in back ? { ...back, width, height } : back
+
+    for (const place of [...first, away, target]) {
+      requestPlacement(window, place)
+      await settled()
+    }
+    kwin.change(id, { width, height })
+    kwin.change(id, { x: back.x })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(ends()).toHaveLength(first.length + 1)
+    kwin.change(id, away)
+    kwin.change(id, { x: back.x, y: back.y })
+
+    expect(ends().slice(first.length)).toMatchObject([{ outcome: 'superseded' }, { outcome: 'succeeded', observed: target, durationMs: 10 }])
   })
 
   it('takes a size alone from KWin, also when the window asks Electron for it', async () => {
