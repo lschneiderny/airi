@@ -1,3 +1,4 @@
+import type { WindowHistoryLoss, WindowHistoryStatus } from '../../../../shared/eventa'
 import type { WindowHistoryFs } from './directory'
 import type { StorageFailureReason } from './failure'
 import type { WindowHistoryInstant, WindowHistorySession } from './session'
@@ -9,30 +10,6 @@ import { sumBy } from 'es-toolkit'
 
 import { WindowHistoryStorageFailure } from './failure'
 import { WindowHistoryStorage } from './storage'
-
-type GapEvent = Extract<WindowHistoryEvent, { type: 'gap' }>
-
-/** Observations that are not in the history: how many, the first and the last one, and why. */
-export type WindowHistoryLoss = Omit<GapEvent, 'type'>
-
-export interface WindowHistoryStatus {
-  /**
-   * - `starting`: the first records are not stored yet. It stays so while the disk refuses them after an app start.
-   * - `stopping`: nothing is observed any more, and what was observed is still being stored.
-   */
-  state: 'off' | 'starting' | 'recording' | 'stopping' | 'clearing'
-  /** The latest failure, until something is stored again. */
-  failure: {
-    during: 'start' | 'write' | 'stop' | 'clear' | 'retention'
-    reason: StorageFailureReason
-    /** The recorder tries again by itself. Otherwise the user has to repeat the action. */
-    retrying: boolean
-  } | null
-  /** What no `gap` record reports yet, at most one entry for each reason. */
-  unreported: WindowHistoryLoss[]
-  /** Every lost observation since the app started or the history was cleared, also the ones that a `gap` reports. */
-  lost: number
-}
 
 export interface WindowHistoryRecorderOptions {
   /** The `window-history` folder of the profile. */
@@ -146,6 +123,7 @@ export class WindowHistoryRecorder {
   status(): WindowHistoryStatus {
     return {
       state: this.#state(),
+      enabled: this.#observing || this.#lastControl()?.type === 'start',
       failure: this.#failure && { ...this.#failure, retrying: this.#failure.during === 'retention' || this.#queue.length > 0 },
       unreported: this.#queue.reduce(
         (losses, item) => item.type === 'record' && item.event.type === 'gap' ? withLoss(losses, item.event) : losses,

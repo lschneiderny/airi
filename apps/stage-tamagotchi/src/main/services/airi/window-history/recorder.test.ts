@@ -1,5 +1,5 @@
+import type { WindowHistoryStatus } from '../../../../shared/eventa'
 import type { WindowHistoryFs } from './directory'
-import type { WindowHistoryStatus } from './recorder'
 
 import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -175,7 +175,7 @@ describe('window history recorder', () => {
   it('stays off until it is started, and settles a second start and stop', async () => {
     settings.focus()
     await recorder.stop()
-    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    expect(recorder.status()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0 })
     await expect(readdir(history)).rejects.toThrow('ENOENT')
 
     await Promise.all([recorder.start('app-start'), recorder.start('recording-enabled')])
@@ -200,7 +200,7 @@ describe('window history under load', () => {
     tick()
     settings.emit('blur')
     const first = { at: '2026-12-28T09:00:01.024Z', elapsedMs: expect.any(Number) }
-    expect(statuses.at(-1)).toEqual({ state: 'starting', failure: null, unreported: [{ reason: 'queue-full', dropped: 1, from: first, to: first }], lost: 1 })
+    expect(statuses.at(-1)).toEqual({ state: 'starting', enabled: true, failure: null, unreported: [{ reason: 'queue-full', dropped: 1, from: first, to: first }], lost: 1 })
     for (let count = 0; count < 476; count += 1) {
       tick()
       settings.emit('blur')
@@ -225,7 +225,7 @@ describe('window history under load', () => {
     expect(records.at(-3)).toMatchObject({ reason: 'queue-full', dropped: 477, from: first, to: { at: '2026-12-28T09:00:01.500Z' } })
     // The numbers of the lost records stay unused: header, baseline, 1,024 changes, 477 lost, the gap and the end.
     expect(records.at(-1)?.seq).toBe(1505)
-    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 477 })
+    expect(recorder.status()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 477 })
   })
 
   it('holds at most 1 MiB with the window states, also when it is stopped then', async () => {
@@ -261,7 +261,7 @@ describe('window history under load', () => {
     tick()
     settings.show()
     const lost = { at: '2026-12-28T09:00:00.001Z', elapsedMs: expect.any(Number) }
-    const failing = { state: 'recording', failure: { during: 'write', reason: 'write-failed', retrying: true }, unreported: [{ reason: 'write-failed', dropped: 1, from: lost, to: lost }], lost: 1 }
+    const failing = { state: 'recording', enabled: true, failure: { during: 'write', reason: 'write-failed', retrying: true }, unreported: [{ reason: 'write-failed', dropped: 1, from: lost, to: lost }], lost: 1 }
     expect(failed).toEqual(failing)
     expect(JSON.stringify(statuses)).not.toContain('canary')
 
@@ -275,7 +275,7 @@ describe('window history under load', () => {
 
     disk.full = false
     recorder.retry()
-    expect(await reported(status => status.failure === null)).toEqual({ state: 'recording', failure: null, unreported: [], lost: 1 })
+    expect(await reported(status => status.failure === null)).toEqual({ state: 'recording', enabled: true, failure: null, unreported: [], lost: 1 })
     await recorder.stop()
 
     const { code, notices, errors, records, types } = await readBack()
@@ -317,7 +317,7 @@ describe('window history controls', () => {
     expect(settings.listenerCount('focus')).toBe(0)
 
     await recorder.start('app-start')
-    expect(recorder.status()).toMatchObject({ state: 'starting', failure: { during: 'start', retrying: true } })
+    expect(recorder.status()).toMatchObject({ state: 'starting', enabled: true, failure: { during: 'start', retrying: true } })
     tick()
     settings.focus()
     disk.full = false
@@ -340,7 +340,7 @@ describe('window history controls', () => {
     settings.hide()
     tick(10)
     const cleared = Promise.all([recorder.clear(), recorder.clear()])
-    expect(recorder.status()).toEqual({ state: 'clearing', failure: null, unreported: [], lost: 0 })
+    expect(recorder.status()).toEqual({ state: 'clearing', enabled: true, failure: null, unreported: [], lost: 0 })
     tick()
     settings.show()
     release()
@@ -374,7 +374,7 @@ describe('window history controls', () => {
     await Promise.all([stopping, starting, purged])
 
     expect(await readdir(history)).toEqual([])
-    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    expect(recorder.status()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0 })
     expect(settings.listenerCount('focus')).toBe(0)
   })
 
@@ -388,7 +388,7 @@ describe('window history controls', () => {
     expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'clear', reason: 'write-failed', retrying: false }, lost: 1 })
     disk.undeletable = false
     await recorder.purge()
-    expect(recorder.status()).toEqual({ state: 'off', failure: null, unreported: [], lost: 0 })
+    expect(recorder.status()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0 })
     expect(await readdir(history)).toEqual([])
   })
 
