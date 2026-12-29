@@ -2,7 +2,7 @@
 
 Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content. The [desktop README](../../../apps/stage-tamagotchi/README.md#window-history-command) describes the command that reads it.
 
-The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. `WindowHistoryStorage` in `apps/stage-tamagotchi/src/main/services/airi/window-history/storage.ts` writes the segments, and `WindowHistoryRecorder` in `recorder.ts` beside it feeds them. `WindowHistoryService` in `index.ts` starts it before the first window when the user turned recording on. The choice is in `window-history-options.json` in the profile, and a missing or invalid file means off.
+The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. `WindowHistoryStorage` in `apps/stage-tamagotchi/src/main/services/airi/window-history/storage.ts` writes the segments, and `WindowHistoryRecorder` in `recorder.ts` beside it feeds them. `WindowHistoryService` in `index.ts` starts it before the first window when the user turned recording on. The choice is in `window-history-options.json` in the profile, and a missing or invalid file means off. An invalid file stays until the next choice replaces it.
 
 ## Versions
 
