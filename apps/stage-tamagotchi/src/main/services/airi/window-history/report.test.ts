@@ -3,7 +3,7 @@ import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@mo
 import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
 import { Buffer } from 'node:buffer'
-import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 
@@ -876,6 +876,28 @@ describe('private files of a window report', () => {
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(sources, 'approved.log') })
     expect(await running.saveWithFiles(id)).toEqual({ status: 'source', files: [] })
     expect(await readFile(join(sources, 'approved.log'))).toEqual(LOG)
+  })
+
+  it('never puts the report in the place of a file that the user added and then moved', async () => {
+    const approved = await approve('approved.log', LOG)
+    const { id: rejected } = await review('rejected.log', LOG)
+    await running.decideFile(rejected, false)
+    const removed = await approve('removed.log', LOG)
+    await running.decideFile(removed, false)
+    expect(await choose('refused.png', LOG)).toEqual({ status: 'unsupported' })
+    // An editor can put a new file in the place of the reviewed one. The copy comes from that file then.
+    await writeFile(join(sources, 'new.log'), LOG)
+    await rename(join(sources, 'approved.log'), join(sources, 'first.log'))
+    await rename(join(sources, 'new.log'), join(sources, 'approved.log'))
+    expect((await running.saveWithFiles(id, [approved])).files).toEqual([{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }])
+
+    for (const name of ['first.log', 'approved.log', 'rejected.log', 'removed.log', 'refused.png']) {
+      const place = join(target, `${name}.json`)
+      await rename(join(sources, name), place)
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: place })
+      expect(await running.saveWithFiles(id), name).toEqual({ status: 'source', files: [] })
+      expect(await readFile(place)).toEqual(LOG)
+    }
   })
 
   it('keeps the files that are there, also behind a link', async () => {
