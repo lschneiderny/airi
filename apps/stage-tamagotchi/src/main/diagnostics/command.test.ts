@@ -218,6 +218,25 @@ describe('airi-diagnostics while AIRI writes', () => {
     expect(output.notices).toEqual([{ code: 'removed-segment', session: FIXTURE_SESSION, segment: 3 }])
   })
 
+  it('reads on after a clear that leaves a gap behind the listed segments', async () => {
+    const later = 'aaaaaaaaaaaaaaaa'
+    const at = '2026-12-20T11:00:00.000Z'
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...manyChanges(3)])
+    await writeSegment(directory, 1, [headerLine(1, { session: later, at }), BASELINE_LINE.replace('2026-12-20T10:00:00.000Z', at)], { session: later })
+    const { stdout, text } = duringRead(async () => {
+      const cleared = await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE], { state: 'active' })
+      await rm(cleared)
+      await writeSegment(directory, 3, [headerLine(3, { startedBy: 'history-cleared' }), BASELINE_LINE], { state: 'active' })
+    })
+
+    const { code } = await runCommand(['history', '--recording', directory, '--json'], { stdout })
+
+    const output = JSON.parse(text())
+    expect(code).toBe(0)
+    expect(output.entries.filter(({ record }: { record: { type: string } }) => record.type === 'header').map(({ session, segment }: { session: string, segment: number }) => [session, segment])).toEqual([[FIXTURE_SESSION, 1], [FIXTURE_SESSION, 3], [later, 1]])
+    expect(output.notices).toEqual([{ code: 'missing-segments', session: FIXTURE_SESSION, first: 2, last: 2 }])
+  })
+
   it('orders sessions by their start, reads a doubled segment once and keeps going after an unreadable one', async () => {
     const later = 'aaaaaaaaaaaaaaaa'
     const earlier = 'ffffffffffffffff'
