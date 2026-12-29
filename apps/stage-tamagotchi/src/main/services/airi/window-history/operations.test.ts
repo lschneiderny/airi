@@ -568,6 +568,33 @@ describe('a resize by hand', () => {
     ])
   })
 
+  it.each([
+    { answers: 'refuses', answer: (first: PromiseWithResolvers<void>) => first.reject(new Error(KWIN_CANARY)), outcome: 'failed', durationMs: 350 },
+    { answers: 'takes', answer: (first: PromiseWithResolvers<void>) => first.resolve(), outcome: 'succeeded', durationMs: 350 },
+    { answers: 'never answers', answer: () => {}, outcome: 'unverifiable', durationMs: 1000 },
+  ])('ends as $outcome when KWin $answers a step from before the position was lost, also when a later size already shows', async ({ answer, outcome, durationMs }) => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const first = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(first.promise)
+
+    step(window, 11)
+    // This one waits behind the first, and the next one replaces it, so KWin never answers it.
+    step(window, 15)
+    step(window, 18)
+    // An output that no display matches. Without a position, Electron sets the size alone.
+    kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+    step(window, 22)
+    kwin.change(id, { width: 662 })
+    await vi.advanceTimersByTimeAsync(600)
+    // The lost position ended the first part of the resize, and the rest of it is still the same gesture.
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+    answer(first)
+    await vi.advanceTimersByTimeAsync(650)
+
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome, observed: { property: 'size', width: 662, height: 480 }, durationMs }])
+  })
+
   it('is over after 250 ms without a step, also when a busy process hears the next step before its timer runs', async () => {
     const { kwin, window, id } = await openInKwin('chat')
     history.start()

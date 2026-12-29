@@ -8,7 +8,7 @@ import { millisecondsInSecond } from 'date-fns/constants'
 import { is } from 'valibot'
 
 import { operationValue } from '../../../../shared/window-history/recording'
-import { readAlwaysOnTop, readConfirmedSize, readWindowRect } from '../../electron/coordinates'
+import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readWindowRect } from '../../electron/coordinates'
 import { MOVEMENT_QUIET_MS } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
@@ -34,17 +34,24 @@ interface WindowOperationsOptions {
 /** Operations on different properties of a window do not supersede each other. Every action but the pin sets its place. */
 type Channel = 'place' | 'pin'
 
+interface Gesture {
+  /** The host can refuse a step after the next one replaced it, and that refuses the whole gesture. */
+  refused: boolean
+  /** When no other step can join it, on the clock of `elapsedMs`. */
+  overAtMs: number
+}
+
 interface Tracked {
   readonly request: WindowOperationRequest
   readonly target: OperationValue
   /** `null` while more steps of its gesture can come. Nothing is recorded until then. */
   opened: { number: number, atMs: number } | null
   applied: boolean
-  /** Shared by the steps of one gesture, because the host can refuse a step after the next one replaced it. */
-  readonly refusal: { heard: boolean }
+  /** Shared by the steps of one gesture. Any other operation has its own. */
+  readonly gesture: Gesture
   timer: NodeJS.Timeout | undefined
-  /** When `timer` is due, on the clock of `elapsedMs`. A busy main process runs it later than this. */
-  dueAtMs: number
+  /** On the clock of `elapsedMs`. A busy main process runs `timer` later than this. */
+  expiresAtMs: number
 }
 
 interface Reading {
@@ -62,6 +69,8 @@ const DEFAULT_DEADLINE_MS = millisecondsInSecond
  */
 export class WindowOperations {
   readonly #current = new Map<Channel, Tracked>()
+  /** The resize by hand that the next step can go on with. A lost position records its first part before it is over. */
+  #resize: Gesture | undefined
   /** Only for the end of the mode. No request and no record holds it, so it goes away with the observation. */
   #beforeFullscreen: PlaceBeforeFullscreen | null = null
 
@@ -76,20 +85,26 @@ export class WindowOperations {
     const channel = channelOf(request)
     const previous = this.#current.get(channel)
     // A step replaces the step before it, and only the last one of a gesture is an operation.
-    const replaced = previous && step && !this.#gestureOver(previous) ? previous : undefined
-    if (replaced)
-      clearTimeout(replaced.timer)
+    if (previous && step && !this.#gestureOver(previous))
+      clearTimeout(previous.timer)
     else if (previous)
       this.#end(previous, 'superseded')
     if (request.action === 'fullscreen' && request.target.enabled)
       this.#beforeFullscreen = request.readPlace()
 
-    const tracked: Tracked = { request, target, opened: null, applied: false, refusal: replaced?.refusal ?? { heard: false }, timer: undefined, dueAtMs: Infinity }
+    const nowMs = this.options.elapsedMs()
+    const gesture = step && this.#resize && nowMs < this.#resize.overAtMs ? this.#resize : { refused: false, overAtMs: 0 }
+    const tracked: Tracked = { request, target, opened: null, applied: false, gesture, timer: undefined, expiresAtMs: Infinity }
     this.#current.set(channel, tracked)
-    if (step)
-      this.#schedule(tracked, MOVEMENT_QUIET_MS, () => this.#open(tracked))
-    else
+    if (channel === 'place')
+      this.#resize = step ? gesture : undefined
+    if (step) {
+      gesture.overAtMs = nowMs + MOVEMENT_QUIET_MS
+      tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
+    }
+    else {
       this.#open(tracked)
+    }
 
     return {
       applied: () => {
@@ -100,9 +115,9 @@ export class WindowOperations {
         tracked.applied = false
       },
       failed: () => {
-        tracked.refusal.heard = true
+        tracked.gesture.refused = true
         const current = this.#current.get(channel)
-        if (current?.refusal === tracked.refusal && !this.#expireIfLate(current))
+        if (current?.gesture === tracked.gesture && !this.#expireIfLate(current))
           this.#finish(current, 'failed')
       },
       end: outcome => this.#end(tracked, outcome),
@@ -136,6 +151,7 @@ export class WindowOperations {
   cut(): void {
     for (const tracked of this.#current.values())
       this.#end(tracked, 'cancelled')
+    this.#resize = undefined
     this.#beforeFullscreen = null
   }
 
@@ -143,6 +159,7 @@ export class WindowOperations {
     for (const { timer } of this.#current.values())
       clearTimeout(timer)
     this.#current.clear()
+    this.#resize = undefined
     this.#beforeFullscreen = null
   }
 
@@ -164,29 +181,25 @@ export class WindowOperations {
 
   #open(tracked: Tracked): number {
     const number = this.#request(tracked)
-    if (tracked.refusal.heard)
+    if (tracked.gesture.refused)
       this.#finish(tracked, 'failed')
     else
       this.#check(tracked)
     return number
   }
 
-  #schedule(tracked: Tracked, delayMs: number, run: () => void): void {
-    clearTimeout(tracked.timer)
-    tracked.dueAtMs = this.options.elapsedMs() + delayMs
-    tracked.timer = setTimeout(run, delayMs)
-  }
-
   #expireIn(tracked: Tracked, deadlineMs: number): void {
-    this.#schedule(tracked, deadlineMs, () => {
+    clearTimeout(tracked.timer)
+    tracked.expiresAtMs = this.options.elapsedMs() + deadlineMs
+    tracked.timer = setTimeout(() => {
       this.#check(tracked)
       this.#expire(tracked)
-    })
+    }, deadlineMs)
   }
 
   /** Whether no other step can join the gesture of `tracked`, also when its quiet time passed before its timer ran. */
   #gestureOver(tracked: Tracked): boolean {
-    return tracked.opened !== null || this.options.elapsedMs() >= tracked.dueAtMs
+    return tracked.opened !== null || this.options.elapsedMs() >= tracked.gesture.overAtMs
   }
 
   #expire(tracked: Tracked): void {
@@ -197,7 +210,7 @@ export class WindowOperations {
 
   /** Returns whether the time was up already, for whatever a busy main process handles before the timer. */
   #expireIfLate(tracked: Tracked): boolean {
-    if (!tracked.opened || this.options.elapsedMs() <= tracked.dueAtMs)
+    if (this.options.elapsedMs() <= tracked.expiresAtMs)
       return false
     this.#expire(tracked)
     return true
@@ -205,6 +218,9 @@ export class WindowOperations {
 
   #check(tracked: Tracked): void {
     if (!tracked.opened || !this.#isCurrent(tracked) || this.#expireIfLate(tracked) || !tracked.applied)
+      return
+    // The host can still refuse an earlier step of the gesture, also after Electron took the last one.
+    if (tracked.request.action === 'resize' && placementUnanswered(this.options.window))
       return
     const { observed, trusted } = this.#read(tracked)
     if (trusted && matches(tracked.target, observed))
@@ -223,7 +239,7 @@ export class WindowOperations {
     else if (!tracked.opened)
       this.#request(tracked)
     if (!this.#expireIfLate(tracked))
-      this.#finish(tracked, tracked.refusal.heard ? 'failed' : outcome)
+      this.#finish(tracked, tracked.gesture.refused ? 'failed' : outcome)
   }
 
   #finish(tracked: Tracked, outcome: Finished['outcome']): void {
