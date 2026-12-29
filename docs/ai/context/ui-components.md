@@ -134,7 +134,7 @@ Centered desktop modal built on Reka UI and `AnimatedContent`. It owns the backd
 | `overlayDim` | `boolean?` | `true` | Dims the backdrop |
 | `overlayBlur` | `boolean?` | `true` | Blurs the backdrop |
 | `instantOpen` | `boolean?` | `false` | Disables open/close animations |
-| `lazyPortal` | `boolean?` | `false` | Mounts portal content only while open |
+| `lazyPortal` | `boolean?` | `false` | Mounts content on open and unmounts it after its exit animation. Every dialog does this, also without the option |
 | `contentClass` | `string \| string[]?` | — | Extra classes for the content surface |
 | `contentTestId` | `string?` | — | `data-testid` for the content surface |
 
