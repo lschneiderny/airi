@@ -4,7 +4,7 @@ import type { InferOutput } from 'valibot'
 import type { StageHostMode } from '../eventa'
 
 import { UTCDate } from '@date-fns/utc'
-import { addDays, isValid, parseISO } from 'date-fns'
+import { addDays, format, isValid, parse, parseISO } from 'date-fns'
 import { isEqual } from 'es-toolkit'
 import { array, boolean, check, finite, integer, literal, maxLength, maxValue, minValue, nullable, number, picklist, pipe, regex, safeParse, strictObject, string, union, variant } from 'valibot'
 
@@ -139,14 +139,32 @@ const operationAction = picklist(['place', 'display-hand-off', 'floating-chat-mo
 const envelope = { seq: positiveInteger, at: timestamp, elapsedMs: milliseconds }
 const instant = strictObject({ at: timestamp, elapsedMs: milliseconds })
 
+/** `<year>.<month>.0-nightly.<yyyyMMdd>.<commit>`, as `updateVersion` in `scripts/dev-tools/publish-update-plan.ts` writes it. */
+const NIGHTLY_VERSION = /^(\d{4}\.\d{1,2})\.0-nightly\.(\d{8})\.([0-9a-f]{9,40})$/
+
+/** A release, or a numbered prerelease of a known channel. A name or a hexadecimal word in a hand-made version can hold a branch. */
+const NUMBERED_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|nightly|dev)\.\d{1,8})?$/
+
+/** Whether `version` holds nothing that the build cannot vouch for: a nightly has to name its own commit. */
+function isConfirmedVersion(version: string, commit: string): boolean {
+  const nightly = NIGHTLY_VERSION.exec(version)
+  if (!nightly)
+    return true
+  const [, month, day, suffix] = nightly
+  const date = parse(day!, 'yyyyMMdd', new Date(0))
+  return isValid(date) && format(date, 'yyyy.M') === month && suffix === (/^.{8,}?[a-f]/.exec(commit)?.[0] ?? commit)
+}
+
 /** The code that runs. The collector checks each value here, because an unusual build can have one that no field accepts. */
-export const windowHistoryBuildSchema = strictObject({
-  /** The channel names and digits only, because a hand-made prerelease name can hold a branch. */
-  version: union([pipe(string(), regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|nightly|dev)(?:\.[0-9a-f]{1,40}){0,3})?$/)), unavailable]),
-  releaseId: union([positiveInteger, unavailable]),
-  commit: union([pipe(string(), regex(/^[0-9a-f]{40}$/)), unavailable]),
-  electron: union([pipe(string(), regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|nightly)\.\d{1,8})?$/)), unavailable]),
-})
+export const windowHistoryBuildSchema = pipe(
+  strictObject({
+    version: union([pipe(string(), regex(NUMBERED_VERSION)), pipe(string(), regex(NIGHTLY_VERSION)), unavailable]),
+    releaseId: union([positiveInteger, unavailable]),
+    commit: union([pipe(string(), regex(/^[0-9a-f]{40}$/)), unavailable]),
+    electron: union([pipe(string(), regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|nightly)\.\d{1,8})?$/)), unavailable]),
+  }),
+  check(({ version, commit }) => isConfirmedVersion(version, commit)),
+)
 
 const header = strictObject({
   format: literal(WINDOW_HISTORY_FORMAT),
