@@ -68,7 +68,7 @@ export class StageDirector {
   syncTurns(turnIds: readonly string[]) {
     const { look, conductor } = this.host
     const lookTurnId = look.value?.turnId
-    if (lookTurnId === undefined || !turnIds.includes(lookTurnId))
+    if (look.value && (lookTurnId === undefined || !turnIds.includes(lookTurnId)))
       look.value = null
     conductor.syncActiveTurns(turnIds)
   }
