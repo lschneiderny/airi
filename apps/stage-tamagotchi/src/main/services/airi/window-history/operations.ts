@@ -8,7 +8,7 @@ import { millisecondsInSecond } from 'date-fns/constants'
 import { is } from 'valibot'
 
 import { operationValue } from '../../../../shared/window-history/recording'
-import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readWindowRect } from '../../electron/coordinates'
+import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readCurrentWindowRect } from '../../electron/coordinates'
 import { MOVEMENT_QUIET_MS } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
@@ -298,7 +298,7 @@ export class WindowOperations {
         const size = readConfirmedSize(window)
         if (!size)
           return { observed: 'unavailable', trusted: false }
-        const rect = readWindowRect(window)
+        const rect = readCurrentWindowRect(window)
         if (property === 'size' || !rect)
           return { observed: { property: 'size', ...size }, trusted: property === 'size' }
         const { x, y } = rect

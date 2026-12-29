@@ -48,7 +48,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createConfig } from '../../libs/electron/persistence'
 import { createWindowContext } from '../../libs/electron/window-context'
-import { electronOwnsWindowPlaces, readVerifiedDisplays, readWindowRect } from '../../services/electron/coordinates'
+import { electronOwnsWindowPlaces, readCurrentWindowRect, readVerifiedDisplays, readWindowRect } from '../../services/electron/coordinates'
 import { setupSettingsPageInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared'
 import { centerWindowOnDisplay, computeCenteredWindowBounds } from '../shared/display'
@@ -341,7 +341,7 @@ export async function setupMainWindow(params: {
 
   /** `null` if nobody vouches for both the window and the displays. */
   function readVerifiedPlace(): PlaceBeforeFullscreen | null {
-    const position = readWindowRect(window)
+    const position = readCurrentWindowRect(window)
     const displays = readVerifiedDisplays()?.map(({ bounds }) => bounds)
     return position && displays ? { position: { x: position.x, y: position.y }, displays } : null
   }
@@ -375,7 +375,7 @@ export async function setupMainWindow(params: {
       readPlace: readVerifiedPlace,
       read: (before) => {
         // The last frame of a glide decides, and reading the displays for each one costs the glide.
-        const rect = fullscreenGlide ? null : readWindowRect(window)
+        const rect = fullscreenGlide ? null : readCurrentWindowRect(window)
         if (!rect)
           return null
         if (!home)

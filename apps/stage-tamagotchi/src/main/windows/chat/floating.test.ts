@@ -3,12 +3,13 @@ import type { Rectangle } from 'electron'
 import type { ChatAnchor } from './anchor'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { electronChatFloatingContentHidden, electronChatFloatingMoveEnd, electronChatFloatingMoveTo, electronChatFloatingResizeBy } from '../../../shared/eventa'
-import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import { electronHost, FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import { electronDisplays, FakeKwin } from '../../services/airi/window-history/fake-kwin.test-helper'
 import { RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
-import { onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
+import { attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { onWindowMovement } from '../shared/window-movement'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
@@ -553,6 +554,45 @@ describe('floating chat resized by a held handle', () => {
         { ended: 1, outcome: 'unverifiable', observed: 'unavailable' },
       ])
       expect(window.getBounds()).toEqual(held)
+    })
+
+    it.each([
+      { hides: false, outcome: 'succeeded' },
+      { hides: true, outcome: 'unverifiable' },
+    ])('is $outcome for a chat that KWin shows in place already, when it hides before the hand lets go: $hides', async ({ hides, outcome }) => {
+      const { window } = await openChat()
+      const place = { ...start, y: 700 }
+      const { displays } = electronHost()
+      const before = displays.splice(0, Infinity, ...electronDisplays as never[])
+      onTestFinished(() => void displays.splice(0, Infinity, ...before))
+      const kwin = new FakeKwin()
+      // KWin knows nothing of the main windows here.
+      for (const other of FakeBrowserWindow.getAllWindows().filter(open => open !== window as never))
+        other.hide()
+      kwin.adopt(window as never, place)
+      const detach = attachLinuxCoordinates(kwin)
+      onTestFinished(detach)
+      await vi.advanceTimersByTimeAsync(0)
+      // The bridge reports its facts for the real host, so the simulated one comes after them.
+      const { signals } = capabilitiesForHost('windows')
+      Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'), { signals })
+      expect(readWindowRect(window)).toEqual(place)
+      history.start()
+
+      mocks.handlers.get(electronChatFloatingMoveTo)!({ x: place.x, y: place.y })
+      if (hides) {
+        window.hide()
+        kwin.unmap(window as never)
+      }
+      mocks.handlers.get(electronChatFloatingMoveEnd)!()
+      if (hides) {
+        window.show()
+        kwin.adopt(window as never, place)
+      }
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(kwin.placeWindow).not.toHaveBeenCalled()
+      expect(history.ends().filter(({ action }) => action !== 'pin')).toMatchObject([{ action: 'floating-chat-move', outcome, observed: { property: 'bounds', ...place } }])
     })
 
     it('holds one resize for the steps of a held edge, once no other one comes', async () => {

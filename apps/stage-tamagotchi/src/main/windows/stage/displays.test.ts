@@ -40,6 +40,7 @@ class FakeWindow extends EventEmitter {
     this.emit('move')
   })
 
+  getBounds = () => ({ ...this.bounds })
   isDestroyed = () => false
 }
 
