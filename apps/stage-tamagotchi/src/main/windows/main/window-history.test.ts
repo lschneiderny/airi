@@ -1,20 +1,29 @@
 import type { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { screen } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { electronFullscreenExit, electronMainWindowEnterFullscreen, electronMainWindowSetFullscreenBounds } from '../../../shared/eventa'
-import { FakeBrowserWindow as FakeWindow } from '../../libs/electron/testing/electron-host'
+import { electronHost, FakeBrowserWindow as FakeWindow } from '../../libs/electron/testing/electron-host'
+import { electronDisplays, FakeKwin } from '../../services/airi/window-history/fake-kwin.test-helper'
 import { RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
-import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
+import { attachLinuxCoordinates, readWindowRect } from '../../services/electron/coordinates'
+import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../services/electron/host-capabilities'
 import { setupMainWindow } from './index'
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<unknown, (payload?: unknown) => unknown>(),
+  drawGlide: () => {},
   finishGlide: () => {},
 }))
 
 vi.mock('electron', async () => (await import('../../libs/electron/testing/electron-host')).createElectronHost())
+// The Linux bridge reports only on Linux, and these tests simulate it on every runner.
+vi.mock('node:process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:process')>()
+  return { ...actual, default: { ...actual, platform: 'linux' } }
+})
 vi.mock('animejs', () => ({
   utils: { round: () => (value: number) => value },
   cubicBezier: () => 'curve',
@@ -23,6 +32,10 @@ vi.mock('animejs', () => ({
     options.onBegin?.()
     state.x += 7
     options.onRender()
+    mocks.drawGlide = () => {
+      state.x += 7
+      options.onRender()
+    }
     const finish = () => {
       Object.assign(state, { x: options.x, y: options.y })
       options.onRender()
@@ -76,6 +89,8 @@ describe('the fullscreen mode in window history', () => {
 
   beforeEach(async () => {
     vi.useFakeTimers()
+    vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
+    vi.stubEnv('XDG_SESSION_TYPE', 'wayland')
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
     window = await setupMainWindow({
       controlsMenuWindow: { prepare: async () => {} },
@@ -89,6 +104,7 @@ describe('the fullscreen mode in window history', () => {
   afterEach(() => {
     window.close()
     history.observations.stop()
+    vi.unstubAllEnvs()
     vi.useRealTimers()
   })
 
@@ -99,6 +115,9 @@ describe('the fullscreen mode in window history', () => {
     vi.advanceTimersByTime(600)
     const glided = setBounds({ bounds: workArea, duration: 350 })
     expect(history.ends()).toEqual([])
+    vi.mocked(screen.getAllDisplays).mockClear()
+    mocks.drawGlide()
+    expect(screen.getAllDisplays).not.toHaveBeenCalled()
     vi.advanceTimersByTime(350)
     mocks.finishGlide()
     await glided
@@ -131,5 +150,96 @@ describe('the fullscreen mode in window history', () => {
       { ended: 1, outcome: 'superseded' },
       { ended: 2, outcome: 'succeeded', observed: mode(false) },
     ])
+  })
+
+  it('compares with the work area that the display has now', () => {
+    enter()
+    const [display] = electronHost().displays
+    const moved = { x: 0, y: 0, width: 1920, height: 1040 }
+    electronHost().displays.splice(0, 1, { ...display!, workArea: moved })
+    onTestFinished(() => void electronHost().displays.splice(0, 1, display!))
+    setBounds({ bounds: workArea })
+    expect(history.ends()).toEqual([])
+    setBounds({ bounds: moved })
+
+    expect(history.ends()).toMatchObject([{ ended: 1, outcome: 'succeeded', observed: mode(true) }])
+  })
+
+  it('is unverifiable while nobody vouches for the displays, also when the place of the window is known', () => {
+    const { signals } = getCurrentHostCapabilities()
+    Object.assign(getCurrentHostCapabilities(), { signals: { ...signals, displayOrigins: capabilitiesForHost('linux-wayland').signals.displayOrigins } })
+    enter()
+    setBounds({ bounds: workArea })
+    vi.advanceTimersByTime(1000)
+
+    expect(history.ends()).toEqual([{ ended: 1, action: 'fullscreen', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1000 }])
+  })
+
+  describe('where KWin places the window', () => {
+    /** Where KWin shows the window. Electron believes it is at `home`. */
+    const place = { x: 300, y: 700, width: home.width, height: home.height }
+    const output = { x: 0, y: 500, width: 1920, height: 1080 }
+
+    let kwin: FakeKwin
+    let id: string
+    let detach: () => void
+
+    beforeEach(async () => {
+      electronHost().displays.splice(0, Infinity, ...electronDisplays as never[])
+      reportLinuxDesktop({ backend: 'kwin', bridge: 'ready', geometryVerified: false })
+      kwin = new FakeKwin()
+      window.show()
+      // KWin knows nothing of the inlay here.
+      for (const other of electronHost().windows.filter(open => open !== window))
+        other.hide()
+      id = kwin.adopt(window, place)
+      detach = attachLinuxCoordinates(kwin)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(readWindowRect(window)).toEqual(place)
+    })
+
+    afterEach(() => {
+      detach()
+    })
+
+    it('succeeds when the window covers a whole display, and again when it is back where KWin showed it', () => {
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      kwin.change(id, output)
+      exit()
+      kwin.change(id, place)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'succeeded', observed: mode(true) },
+        { ended: 2, outcome: 'succeeded', observed: mode(false) },
+      ])
+    })
+
+    it('does not take the work area and the home that Electron claims', () => {
+      enter()
+      setBounds({ bounds: workArea })
+      kwin.change(id, workArea)
+      vi.advanceTimersByTime(1000)
+      exit()
+      kwin.change(id, home)
+      vi.advanceTimersByTime(1000)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'unverifiable', observed: 'unavailable' },
+        { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
+      ])
+    })
+
+    it('does not know the old place again after the displays were rearranged', () => {
+      enter()
+      kwin.rearrange([{ ...output, y: 0 }, { x: 1920, y: 0, width: 1280, height: 720 }])
+      exit()
+      vi.advanceTimersByTime(1000)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'superseded' },
+        { ended: 2, outcome: 'unverifiable', observed: 'unavailable' },
+      ])
+    })
   })
 })
