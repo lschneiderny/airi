@@ -888,9 +888,9 @@ The register-neutral part of the system prompt that tells the model how to drive
 
 ### Stage director
 
-The module that decides which calls one ACT cue makes and in which order, how long the cue's `look` lasts, and which turns it reports to the conductor as still active. It writes the look, then sends a motion group, the cue gesture, an exposed action and a library act, and then hands the emotion and expression to its host. Each part goes to the [scene handle](#scene-handle) read at that moment, or to the [conductor](#conductor). `Stage.vue` checks the session, normalizes the cue, and queues the emotion and expression.
+The shared module that decides which calls one ACT cue makes and in which order, how long the cue's `look` lasts, and which turns it reports to the conductor as still active. It writes the look, then sends a motion group, the cue gesture, an exposed action and a library act, and then hands the emotion and expression to its host. Each part goes to the [scene handle](#scene-handle) read at that moment, or to the [conductor](#conductor). `Stage.vue` checks the session, normalizes the cue, and queues the emotion and expression. The headless Live2D runner (T2) passes only the emotion of a marker, without a turn, and plays it at once.
 
-**Code:** `packages/stage-ui/src/composables/performance/stage-director.ts` `StageDirector`, `StageDirectorHost`; used in `packages/stage-ui/src/components/scenes/Stage.vue`.
+**Code:** `packages/stage-ui/src/composables/performance/stage-director.ts` `StageDirector`, `StageDirectorHost`; used in `packages/stage-ui/src/components/scenes/Stage.vue` and `packages/qa-tools/src/t2/scenario-sink.ts` `runScenarioSink`.
 **Not to be confused with:** the [body director](#body-director), which decides where an MMD character goes and what her body does; and the [conductor](#conductor), which turns each call into a stimulus for the mind and dispatches the answer.
 **Avoid:** "director" alone, which means the body director.
 

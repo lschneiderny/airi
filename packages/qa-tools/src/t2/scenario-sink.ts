@@ -23,6 +23,7 @@ import { lipSyncHandoffHoldMs, lipSyncReleaseMs } from '@proj-airi/stage-ui-live
 import { LIVE2D_NATURAL_CAPABILITIES, Live2DNaturalMotionAdapter } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion-adapter'
 import { syllableFixture } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion/speech-fixture'
 import { eyeAnchorShare } from '@proj-airi/stage-ui-live2d/composables/live2d/touch-regions'
+import { StageDirector } from '@proj-airi/stage-ui/composables/performance/stage-director'
 import { StagePerformanceConductor } from '@proj-airi/stage-ui/composables/performance/use-stage-performance-conductor'
 import { createPinia, setActivePinia } from 'pinia'
 import { parse } from 'valibot'
@@ -244,6 +245,16 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       },
     })
 
+    const director = new StageDirector({
+      look: { value: null },
+      conductor,
+      // The stage queues a feeling; the sim step plays it at once.
+      feel: ({ emotion, source }) => {
+        if (emotion)
+          conductor.emotion(emotion.name, emotion.intensity, source)
+      },
+    })
+
     let performance: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
     const capabilities = scenario.settings?.host === undefined ? null : capabilitiesForHost(scenario.settings.host)
     let resolverMemory = initialResolverMemory
@@ -372,14 +383,14 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
               conductor.emotion(event.emotion, settings.intensity[event.band], event.source)
               break
             case 'act': {
-              // On the stage, the streaming control store (`useLlmStreamingControlStore`) runs this parser inside its
-              // async `dispatchWith`, and the signal handler in `Stage.vue` normalizes the payload and enqueues the
-              // emotion. The sim step is synchronous, so it calls the parser and normalizer directly.
+              // On the stage, `useLlmStreamingControlStore` runs this parser inside its async `dispatchWith`, and
+              // `Stage.vue` normalizes the payload for the same director. The sim step is synchronous, so it calls
+              // both directly. T2 plays only the emotion of a marker.
               const token = actParser.match(event.marker) ? actParser.parse(event.marker) : undefined
               const emotion = token ? normalizeActPayload(token.payload).emotion : undefined
               if (!emotion)
                 throw new Error(`[qa-tools] ACT marker has no recognized emotion: ${event.marker}`)
-              conductor.emotion(emotion.name, emotion.intensity, 'act')
+              director.act({ emotion })
               break
             }
             case 'mode':
