@@ -1,0 +1,70 @@
+import type { WindowHistoryState } from '../../../../shared/eventa'
+
+import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { effectScope, shallowRef } from 'vue'
+
+import { windowHistoryChanged, windowHistoryGet, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { useWindowHistory } from './use-window-history'
+
+const openContext = () => createContext()
+const main = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> })
+
+vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
+  ...await importOriginal<typeof import('@proj-airi/electron-vueuse')>(),
+  useElectronEventaContext: () => shallowRef(main.context),
+  useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
+}))
+
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' }
+const starting: WindowHistoryState = { ...off, state: 'starting', enabled: true }
+
+beforeEach(() => {
+  main.context = openContext()
+})
+
+/** The controls in one window. */
+function openControls() {
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  return scope.run(() => useWindowHistory())!
+}
+
+it('sends a stop while a start is still under way, and shows in every window what main reports', async () => {
+  const requests: boolean[] = []
+  defineInvokeHandler(main.context, windowHistoryGet, () => off)
+  defineInvokeHandler(main.context, windowHistorySetEnabled, async ({ enabled }) => {
+    requests.push(enabled)
+    main.context.emit(windowHistoryChanged, enabled ? starting : off)
+    // Main answers a start only when it is stored.
+    if (enabled)
+      await new Promise(() => {})
+  })
+  const developers = openControls()
+  const fullscreen = openControls()
+  await vi.waitFor(() => expect(fullscreen.state.value).toEqual(off))
+
+  void developers.run('start')
+  await vi.waitFor(() => expect(fullscreen.state.value).toEqual(starting))
+  await developers.run('stop')
+
+  expect(requests).toEqual([true, false])
+  expect(fullscreen.state.value).toEqual(off)
+})
+
+it('says that the state cannot be read, and recovers', async () => {
+  let fails = true
+  defineInvokeHandler(main.context, windowHistoryGet, () => {
+    if (fails)
+      throw new Error('not ready')
+    return starting
+  })
+  const controls = openControls()
+  await vi.waitFor(() => expect(controls.unreachable.value).toBe(true))
+  expect(controls.state.value).toBeUndefined()
+
+  fails = false
+  await controls.run('reload')
+  expect(controls.unreachable.value).toBe(false)
+  expect(controls.state.value).toEqual(starting)
+})
