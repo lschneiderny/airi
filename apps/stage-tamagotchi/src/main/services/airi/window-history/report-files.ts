@@ -5,7 +5,7 @@ import type { WindowReportFileCopy, WindowReportFileKind, WindowReportFileReview
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, rm } from 'node:fs/promises'
+import { open, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { dialog } from 'electron'
@@ -37,6 +37,8 @@ type SourceRead = { status: 'read', bytes: Buffer } | { status: 'too-large' | 'u
  */
 export class WindowReportFiles {
   readonly #files = new Map<string, ReportFile>()
+  /** Every file that the user chose, also a rejected, removed or saved one. Each is still the user's own. */
+  readonly #sources = new Set<string>()
   #choosing: Promise<WindowReportFileReview> | null = null
 
   /** `signal` aborts when the report is gone. */
@@ -64,6 +66,7 @@ export class WindowReportFiles {
         return { status: 'gone' }
       if (canceled || !path)
         return { status: 'cancelled' }
+      this.#sources.add(path)
       const source = await readSource(path)
       if (this.signal.aborted)
         return { status: 'gone' }
@@ -93,6 +96,18 @@ export class WindowReportFiles {
     if (file)
       file.approved = true
     return file !== undefined
+  }
+
+  /** Whether `path` is one of the files that the user chose, also through a link or under another name. */
+  async isSource(path: string): Promise<boolean> {
+    const file = await identityOf(path)
+    if (!file)
+      return false
+    for (const source of this.#sources) {
+      if (await identityOf(source) === file)
+        return true
+    }
+    return false
   }
 
   /** Writes a new file into `folder` for each approved one. A saved or changed file is dropped. Never rejects. */
@@ -163,6 +178,19 @@ async function writeNewFile(folder: string, { base, extension }: { base: string,
     return written ? name : null
   }
   return null
+}
+
+/** Which file a path leads to, or `null` when there is none. */
+async function identityOf(path: string): Promise<string | null> {
+  try {
+    const { dev, ino } = await stat(path, { bigint: true })
+    return `${dev}:${ino}`
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return null
+    throw error
+  }
 }
 
 /** Reads a whole regular file of at most {@link MAX_FILE_BYTES}, and notices a write in the meantime. Never rejects. */

@@ -3,7 +3,7 @@ import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@mo
 import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
 import { Buffer } from 'node:buffer'
-import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 
@@ -751,6 +751,32 @@ describe('private files of a window report', () => {
     await writeFile(join(sources, 'changed.log'), LOG)
     await writeFile(join(sources, 'missing.log'), LOG)
     expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: missing, status: 'saved', name: 'airi-window-report-log.txt' }] })
+  })
+
+  it('never puts the report in the place of a file that the user added, also under another name for it', async () => {
+    const approved = await approve('approved.log', LOG)
+    const { id: rejected } = await review('rejected.log', LOG)
+    await running.decideFile(rejected, false)
+    await symlink(sources, join(profile, 'same-folder'))
+    await link(join(sources, 'approved.log'), join(target, 'hard-link.json'))
+    await symlink(join(sources, 'approved.log'), join(target, 'link.json'))
+    for (const place of [join(sources, 'approved.log'), join(sources, 'rejected.log'), join(profile, 'same-folder', 'approved.log'), join(target, 'hard-link.json'), join(target, 'link.json')]) {
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: place })
+      expect(await running.saveWithFiles(id)).toEqual({ status: 'source', files: [] })
+      expect(await readFile(place)).toEqual(LOG)
+    }
+    expect((await readdir(target)).sort()).toEqual(['hard-link.json', 'link.json'])
+    expect((await readdir(sources)).sort()).toEqual(['approved.log', 'rejected.log'])
+
+    // The user confirmed in the dialog that another file can go. The approval is still there for this save.
+    await writeFile(join(target, 'report.json'), 'an older report')
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'saved', files: [{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }] })
+    expect(await readFile(join(target, 'report.json'), 'utf8')).toBe(json)
+
+    // The copy used up the approval, and the source is still the user's file.
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(sources, 'approved.log') })
+    expect(await running.saveWithFiles(id)).toEqual({ status: 'source', files: [] })
+    expect(await readFile(join(sources, 'approved.log'))).toEqual(LOG)
   })
 
   it('keeps the files that are there, also behind a link', async () => {

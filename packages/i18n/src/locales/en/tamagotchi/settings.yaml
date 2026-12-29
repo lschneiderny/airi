@@ -1520,6 +1520,7 @@ devtools:
           partial: The report is saved, but not every file. The list of private files says why.
           cancelled: Not saved. The report is still here.
           failed: AIRI could not save the report. Try again, or choose another folder.
+          source: Not saved, because this is a private file that you added. Choose another name for the report.
         refused:
           marker-gone: AIRI cannot find this marker. It was deleted, it is too old, or its file is damaged.
           too-large: This time has too many events for one report. Choose a shorter time.
