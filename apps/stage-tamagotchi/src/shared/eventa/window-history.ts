@@ -139,8 +139,11 @@ export type WindowReportFileCopy = { id: string } & (
 )
 
 export interface WindowReportSaved {
-  /** `gone`: main no longer holds the report, for example because the history was deleted. Preview it again. */
-  status: 'saved' | 'cancelled' | 'failed' | 'gone'
+  /**
+   * - `gone`: main no longer holds the report, for example because the history was deleted. Preview it again.
+   * - `source`: the user chose the place of a file that they added to this report. Main changed nothing there.
+   */
+  status: 'saved' | 'cancelled' | 'failed' | 'gone' | 'source'
   /** One for each approved file. Empty unless the report itself was saved. */
   files: WindowReportFileCopy[]
 }

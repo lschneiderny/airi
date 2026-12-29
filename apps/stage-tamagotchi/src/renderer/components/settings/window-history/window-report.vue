@@ -76,6 +76,7 @@ const results: Record<NonNullable<Extract<WindowReportView, { state: 'ready' }>[
   partial: { tone: 'warning', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.partial' },
   cancelled: { tone: 'info', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.cancelled' },
   failed: { tone: 'danger', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.failed' },
+  source: { tone: 'warning', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.source' },
 }
 const result = computed(() => {
   if (view.value.state !== 'ready' || !view.value.saved)

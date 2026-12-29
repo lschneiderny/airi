@@ -139,6 +139,9 @@ export class WindowReports {
       const report = this.#held(id, owner)
       if (!report)
         return { status: 'gone', files: [] }
+      // The user confirmed in the dialog that a file there can go, but a source would take the only original with it.
+      if (await report.files.isSource(filePath))
+        return { status: 'source', files: [] }
       await replaceFile(filePath, report.json)
       return { status: 'saved', files: await report.files.copyTo(dirname(filePath)) }
     }
