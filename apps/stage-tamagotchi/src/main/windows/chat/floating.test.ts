@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { electronChatFloatingContentHidden, electronChatFloatingMoveEnd, electronChatFloatingMoveTo, electronChatFloatingResizeBy } from '../../../shared/eventa'
 import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import { RecordedHistory } from '../../services/airi/window-history/recorded-history.test-helper'
 import { onCompositorWindowRect, placeOwnWindow, placesThroughKWin, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { onWindowMovement } from '../shared/window-movement'
@@ -45,6 +46,7 @@ vi.mock('@moeru/eventa', async importOriginal => ({
     mocks.handlers.set(definition, handler)
   },
 }))
+vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 vi.mock('../../libs/electron/window-context', () => ({ createWindowContext: () => ({ context: { emit: () => {} } }) }))
 vi.mock('../../libs/electron/location', () => ({
   baseUrl: () => 'http://localhost',
@@ -491,6 +493,82 @@ describe('floating chat resized by a held handle', () => {
     finishGlides()
     stop()
     expect(causes).toEqual(['drag', null, 'animation', null])
+  })
+
+  describe('in window history', () => {
+    let history: RecordedHistory
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      history = new RecordedHistory()
+    })
+
+    afterEach(() => {
+      history.observations.stop()
+      vi.useRealTimers()
+    })
+
+    /** What history says about the place of the chat. Its pin has its own operation. */
+    const moves = () => history.operations().filter(({ action }) => action !== 'pin')
+
+    it('holds one move for a drag, from where the hand lets go, and none of its steps', async () => {
+      await openChat({ x: start.x, y: start.y })
+      history.start()
+
+      for (const [x, y] of [[571, 171], [471, 161], [400, 130]]) {
+        mocks.handlers.get(electronChatFloatingMoveTo)!({ x, y })
+        vi.advanceTimersByTime(20)
+      }
+      expect(moves()).toEqual([])
+      mocks.handlers.get(electronChatFloatingMoveEnd)!()
+
+      const there = { property: 'bounds', x: 400, y: 130, ...chatSize }
+      expect(moves()).toEqual([
+        { asked: 1, action: 'floating-chat-move', target: there },
+        { moved: 1, outcome: 'succeeded', to: { x: 400, y: 130 } },
+        { ended: 1, action: 'floating-chat-move', outcome: 'succeeded', observed: there, durationMs: 0 },
+      ])
+      expect(JSON.stringify(history.records())).not.toMatch(/571|471|171|161/)
+    })
+
+    it('holds one resize for the steps of a held edge, once no other one comes', async () => {
+      const { resize } = await openChat({ x: start.x, y: start.y })
+      history.start()
+
+      for (const deltaX of [-11, -22, -17]) {
+        resize({ deltaX, deltaY: 0, direction: 'w', grip })
+        vi.advanceTimersByTime(240)
+      }
+      expect(moves()).toEqual([])
+      vi.advanceTimersByTime(10)
+
+      const there = { property: 'bounds', ...start, x: 550, width: 490 }
+      expect(moves()).toEqual([
+        { asked: 1, action: 'resize', target: there },
+        { ended: 1, action: 'resize', outcome: 'succeeded', observed: there, durationMs: 0 },
+        { moved: 1, outcome: 'succeeded', to: { x: 550, y: 200 } },
+      ])
+    })
+
+    it('ends a move as superseded when the anchor takes the chat elsewhere on the way', async () => {
+      const manual = createManualAnchor(homeAt(start.x + start.width))
+      const { window } = await openChat({}, manual.anchor)
+      const { x, y } = window.getBounds()
+      history.start()
+
+      // Pushed onto its anchor, the chat gives way, so it has a way back.
+      mocks.handlers.get(electronChatFloatingMoveTo)!({ x: x + 70, y })
+      mocks.handlers.get(electronChatFloatingMoveEnd)!()
+      expect(history.ends()).toEqual([])
+      manual.moveTo(homeAt(start.x + start.width - 100))
+      finishGlides()
+      expect(history.ends()).toMatchObject([{ action: 'floating-chat-move', outcome: 'superseded' }])
+
+      // The chat rests where the anchor took it, so nothing is left to ask for.
+      vi.advanceTimersByTime(1500)
+      expect(history.ends()).toHaveLength(1)
+      expect(window.getBounds().x).toBe(start.x - 100)
+    })
   })
 })
 
