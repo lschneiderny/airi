@@ -218,15 +218,19 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
     yield { kind: 'error', error: { code: 'malformed-record', session, segment, reason, count, firstLine } }
 }
 
-/** The start that the header of a segment gives, or `null` when it has no header that this command can read. */
+/** The start that the header of an open segment gives, or `null` when it has no header of format 1. */
+export async function readSegmentStart(handle: FileHandle): Promise<string | null> {
+  const { value: line } = await readLines(handle, MAX_RECORD_BYTES).next()
+  const record = line?.terminated ? parseWindowHistoryRecord(parseLine(line)) : null
+  return record?.type === 'header' ? record.at : null
+}
+
 async function segmentStart(directory: string, { session, segment }: SegmentFile): Promise<string | null> {
   const opened = await openSegment(directory, session, segment).catch(() => null)
   if (!opened)
     return null
   try {
-    const { value: line } = await readLines(opened.handle, MAX_RECORD_BYTES).next()
-    const record = line?.terminated ? parseWindowHistoryRecord(parseLine(line)) : null
-    return record?.type === 'header' ? record.at : null
+    return await readSegmentStart(opened.handle)
   }
   catch {
     // The read that follows reports the segment.

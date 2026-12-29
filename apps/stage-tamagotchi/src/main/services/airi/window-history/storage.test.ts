@@ -1,14 +1,15 @@
 import type { WindowHistoryFs } from './directory'
 import type { WindowHistoryEvent, WindowHistoryObservation, WindowHistorySnapshot, WindowHistoryStorageOptions } from './storage'
 
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { Buffer } from 'node:buffer'
+import { mkdir, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import * as nodeFs from 'node:fs/promises'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE, HISTORY_LINES } from '../../../../shared/window-history/recording.fixtures'
+import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { headerLine, runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { WindowHistoryStorage } from './storage'
 
@@ -20,11 +21,16 @@ let profile: string
 let history: string
 let nowMs: number
 const opened: WindowHistoryStorage[] = []
+const failures: unknown[] = []
+/** The timer of the storage. It runs when a test moves the time past it, so a wait calls `passTime` until it is set. */
+let timer: { callback: () => void, dueMs: number } | null
 
 beforeEach(async () => {
   profile = await temporaryDirectory()
   history = join(profile, 'window-history')
   nowMs = Date.parse(START)
+  timer = null
+  failures.length = 0
 })
 
 afterEach(async () => {
@@ -46,12 +52,36 @@ function eventOf(line: string): WindowHistoryEvent {
 
 const BLURRED = eventOf(HISTORY_LINES[2]!)
 
-async function openStorage(options: Partial<WindowHistoryStorageOptions> = {}): Promise<WindowHistoryStorage> {
-  const storage = new WindowHistoryStorage({
+function passTime(at: string): void {
+  nowMs = Date.parse(at)
+  while (timer && timer.dueMs <= nowMs) {
+    const { callback } = timer
+    timer = null
+    callback()
+  }
+}
+
+function optionsOf(changes: Partial<WindowHistoryStorageOptions> = {}): WindowHistoryStorageOptions {
+  return {
     directory: history,
     session: { id: FIXTURE_SESSION, os, displayBackend, stageMode },
-    ...options,
-  })
+    observe: () => observation(new Date(nowMs).toISOString()),
+    onRetentionFailure: failure => failures.push(failure),
+    now: () => nowMs,
+    setTimer: (callback, ms) => {
+      const scheduled = { callback, dueMs: nowMs + ms }
+      timer = scheduled
+      return () => {
+        if (timer === scheduled)
+          timer = null
+      }
+    },
+    ...changes,
+  }
+}
+
+async function openStorage(options: Partial<WindowHistoryStorageOptions> = {}): Promise<WindowHistoryStorage> {
+  const storage = new WindowHistoryStorage(optionsOf(options))
   opened.push(storage)
   await storage.open()
   return storage
@@ -110,6 +140,19 @@ describe('window history storage', () => {
     expect((await stat(history)).mode & 0o777).toBe(0o700)
     expect((await stat(join(history, `${FIXTURE_SESSION}-000001.jsonl`))).mode & 0o777).toBe(0o600)
   })
+  it('stores the marker, preview and UI records that later releases produce', async () => {
+    const storage = await openStorage()
+    await storage.start('recording-enabled', observation())
+    for (const line of LATER_LINES) {
+      const { at, elapsedMs } = JSON.parse(line)
+      await storage.append(eventOf(line), observation(at, { elapsedMs }))
+    }
+
+    const result = await readBack()
+    expect(result).toMatchObject({ code: 0, notices: [], errors: [] })
+    expect(result.entries.map(({ record }) => record)).toEqual([HEADER_LINE, BASELINE_LINE, ...LATER_LINES].map(line => JSON.parse(line)))
+  })
+
   it('starts a segment that explains itself on a new UTC day, an earlier clock and another build', async () => {
     const storage = await openStorage()
     await storage.start('app-start', observation('2026-12-20T23:59:59.999Z'))
@@ -191,6 +234,7 @@ describe('window history storage', () => {
     expect((await stat(history)).mode & 0o777).toBe(0o700)
     expect((await readdir(history)).sort()).toEqual([`${FIXTURE_SESSION}-000001.active.jsonl`, `${crashed}-000001.interrupted.jsonl`, `${crashed}-000002.jsonl`])
     expect(await readBack(['--session', FIXTURE_SESSION])).toMatchObject({ code: 0, notices: [], errors: [] })
+    await expect(openStorage()).rejects.toThrow('already has a window history')
   })
 
   it('refuses a folder that leads somewhere else and leaves the other files there alone', async () => {
@@ -199,7 +243,7 @@ describe('window history storage', () => {
     await writeFile(join(elsewhere, 'notes.jsonl'), 'canary')
     await symlink(elsewhere, history)
 
-    const storage = new WindowHistoryStorage({ directory: history, session: { id: FIXTURE_SESSION, os, displayBackend, stageMode } })
+    const storage = new WindowHistoryStorage(optionsOf())
     opened.push(storage)
 
     await expect(storage.open()).rejects.toMatchObject({ reason: 'write-failed' })
@@ -220,5 +264,198 @@ describe('window history storage', () => {
     const result = await readBack()
     expect(result).toMatchObject({ code: 0, notices: [], errors: [] })
     expect(result.entries.map(({ record }) => record.type)).toEqual(['header', 'baseline', 'window-changed'])
+  })
+})
+
+describe('window history limits', () => {
+  const MIB = 1024 * 1024
+  const OLD = 'bbbbbbbbbbbbbbbb'
+
+  /** A finished segment of an earlier session, made `bytes` long without using the space. */
+  async function seed(segment: number, at: string, { bytes, lines = [BASELINE_LINE.replace('2026-12-20T10:00:00.000Z', at)], startedBy }: { bytes?: number, lines?: string[], startedBy?: string } = {}): Promise<string> {
+    const path = await writeSegment(history, segment, [headerLine(segment, { session: OLD, at, ...(startedBy && { startedBy }) }), ...lines], { session: OLD })
+    if (bytes !== undefined)
+      await truncate(path, bytes)
+    return path
+  }
+
+  const segmentsLeft = async (session = OLD): Promise<number[]> => (await readdir(history)).filter(name => name.startsWith(session)).map(name => Number(name.slice(17, 23))).sort()
+
+  /** The real file system, on which nothing can be deleted while `broken` is set. */
+  function undeletableFs(): { fs: WindowHistoryFs, state: { broken: boolean } } {
+    const state = { broken: true }
+    const rm: typeof nodeFs.rm = async (...args) => {
+      if (state.broken)
+        throw Object.assign(new Error('EPERM: canary'), { code: 'EPERM' })
+      await nodeFs.rm(...args)
+    }
+    return { fs: { ...nodeFs, rm }, state }
+  }
+
+  beforeEach(() => mkdir(history, { mode: 0o700 }))
+
+  it('deletes whole segments when their oldest record is 14 days old, at app start and while recording is off', async () => {
+    await seed(1, '2026-12-06T09:59:59.999Z')
+    await seed(2, '2026-12-06T10:00:00.000Z', { startedBy: 'marker', lines: [MARKER_SEGMENT_LINES[1]!.replace('2026-12-20T10:00:00.000Z', '2026-12-06T10:00:00.000Z')] })
+    await seed(3, '2026-12-06T10:00:00.001Z', { startedBy: 'marker', lines: [MARKER_SEGMENT_LINES[1]!.replace('2026-12-20T10:00:00.000Z', '2026-12-06T10:00:00.001Z')] })
+    // The last record is recent, but the first one is what counts.
+    await seed(4, '2026-12-06T12:00:00.000Z', { lines: [BASELINE_LINE] })
+
+    await openStorage()
+    expect(await segmentsLeft()).toEqual([3, 4])
+    expect((await readBack()).entries.map(({ segment }) => segment)).toEqual([3, 3, 4, 4])
+
+    await vi.waitFor(async () => {
+      passTime('2026-12-20T11:59:59.999Z')
+      expect(await segmentsLeft()).toEqual([4])
+    })
+    await vi.waitFor(async () => {
+      passTime('2026-12-20T12:00:00.000Z')
+      expect(await segmentsLeft()).toEqual([])
+    })
+    expect(failures).toEqual([])
+  })
+
+  it('ages a segment without a readable header by its file', async () => {
+    const paths = await Promise.all([
+      writeSegment(history, 1, ['{"format":"airi-window-history","version":2,"payload":{}}'], { session: OLD }),
+      writeSegment(history, 2, [], { session: OLD, tail: HEADER_LINE.slice(0, 30), state: 'interrupted' }),
+      writeSegment(history, 3, ['{"format":"airi-window-history","version":2,"payload":{}}'], { session: OLD }),
+    ])
+    await utimes(paths[0]!, new Date(START), new Date('2026-12-06T10:00:00.000Z'))
+    await utimes(paths[1]!, new Date(START), new Date('2026-12-06T10:00:00.000Z'))
+    await utimes(paths[2]!, new Date(START), new Date('2026-12-06T10:00:00.001Z'))
+
+    await openStorage()
+
+    expect(await segmentsLeft()).toEqual([3])
+  })
+
+  it('deletes expired segments before an append when the clock jumps ahead of the timer', async () => {
+    await seed(1, '2026-12-07T10:00:00.000Z')
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    nowMs = Date.parse('2026-12-21T10:00:00.000Z')
+
+    await storage.append(BLURRED, observation('2026-12-20T10:00:00.000Z'))
+
+    expect(await segmentsLeft()).toEqual([])
+    expect(await readBack()).toMatchObject({ code: 0, errors: [], notices: [] })
+  })
+
+  it('replaces an open segment that expires while no window changes', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+
+    await vi.waitFor(async () => {
+      passTime('2027-01-03T10:00:00.000Z')
+      expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([2])
+    })
+    await storage.append(BLURRED, observation('2027-01-03T10:00:01.000Z'))
+
+    const result = await readBack()
+    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'missing-segments', first: 1, last: 1 }] })
+    expect(headersOf(result)).toEqual([[2, 'new-day']])
+    expect(result.entries.map(({ record }) => [record.seq, record.at])).toEqual([[3, '2027-01-03T10:00:00.000Z'], [4, '2027-01-03T10:00:00.000Z'], [5, '2027-01-03T10:00:01.000Z']])
+  })
+
+  it('makes room before a write would pass 256 MiB, counts the open segment and deletes the oldest first', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    const activeBytes = (await stat(join(history, `${FIXTURE_SESSION}-000001.active.jsonl`))).size
+    const eventBytes = Buffer.byteLength(HISTORY_LINES[2]!) + 1
+    await storage.dispose()
+    await rm(join(history, `${FIXTURE_SESSION}-000001.interrupted.jsonl`))
+    // The names are in another order than the times. Together with the open segment and one record they fill the limit.
+    await seed(1, '2026-12-19T12:00:00.000Z', { bytes: 100 * MIB })
+    await seed(2, '2026-12-18T12:00:00.000Z', { bytes: 100 * MIB })
+    await seed(3, '2026-12-19T18:00:00.000Z', { bytes: 56 * MIB - activeBytes - eventBytes })
+    await writeFile(join(history, 'notes.txt'), 'kept')
+    await writeFile(join(profile, `${OLD}-000009.jsonl`), 'kept')
+
+    const second = await openStorage()
+    await second.start('app-start', observation())
+    await second.append(BLURRED, observation())
+    expect(await segmentsLeft()).toEqual([1, 2, 3])
+    await second.append(BLURRED, observation())
+
+    expect(await segmentsLeft()).toEqual([1, 3])
+    expect(await readFile(join(history, 'notes.txt'), 'utf8')).toBe('kept')
+    expect(await readFile(join(profile, `${OLD}-000009.jsonl`), 'utf8')).toBe('kept')
+    expect((await readBack(['--session', FIXTURE_SESSION])).entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4])
+  })
+
+  it('writes nothing while a limit cannot be enforced, and goes on when it can', async () => {
+    const { fs, state } = undeletableFs()
+    await seed(1, '2026-12-06T10:00:00.001Z')
+    const storage = await openStorage({ fs })
+    await storage.start('app-start', observation())
+    await storage.append(BLURRED, observation())
+    const active = join(history, `${FIXTURE_SESSION}-000001.active.jsonl`)
+    const { size } = await stat(active)
+
+    nowMs += 1
+    await expect(storage.append(BLURRED, observation())).rejects.toMatchObject({ reason: 'storage-limit' })
+    await expect(storage.append(BLURRED, observation('2026-12-21T10:00:00.000Z'))).rejects.toMatchObject({ reason: 'storage-limit' })
+    expect((await stat(join(history, `${FIXTURE_SESSION}-000001.jsonl`))).size).toBe(size)
+    await vi.waitFor(() => {
+      passTime('2026-12-20T11:00:00.001Z')
+      expect(failures).toMatchObject([{ reason: 'storage-limit' }])
+    })
+
+    state.broken = false
+    await storage.append(BLURRED, observation())
+    expect(await segmentsLeft()).toEqual([])
+    expect(headersOf(await readBack())).toEqual([[1, 'app-start'], [2, 'storage-recovered']])
+  })
+
+  it('refuses to start when the room for a segment cannot be made', async () => {
+    const { fs } = undeletableFs()
+    await seed(1, '2026-12-19T12:00:00.000Z', { bytes: 256 * MIB })
+    const storage = await openStorage({ fs })
+
+    await expect(storage.start('recording-enabled', observation())).rejects.toMatchObject({ reason: 'storage-limit' })
+    await expect(storage.append(BLURRED, observation())).rejects.toThrow('not recording')
+    expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([])
+  })
+})
+
+describe('window history clear', () => {
+  it('deletes every segment and continues the numbers in a fresh one while recording', async () => {
+    const storage = await openStorage()
+    await storage.start('app-start', observation())
+    await storage.append(BLURRED, observation('2026-12-21T10:00:00.000Z'))
+    await writeSegment(history, 1, MARKER_SEGMENT_LINES, { session: 'cccccccccccccccc' })
+    await writeFile(join(history, 'notes.txt'), 'kept')
+    nowMs = Date.parse('2026-12-21T10:00:01.000Z')
+
+    await storage.clear(observation('2026-12-21T10:00:01.000Z'))
+    await storage.append(BLURRED, observation('2026-12-21T10:00:02.000Z'))
+
+    const result = await readBack()
+    expect(headersOf(result)).toEqual([[3, 'history-cleared']])
+    expect(result.entries.map(({ record }) => record.seq)).toEqual([6, 7, 8])
+    expect((await readdir(history)).sort()).toEqual([`${FIXTURE_SESSION}-000003.active.jsonl`, 'notes.txt'])
+
+    await storage.clear(null)
+    expect(await readdir(history)).toEqual(['notes.txt'])
+    await expect(storage.append(BLURRED, observation())).rejects.toThrow('not recording')
+    await storage.start('recording-enabled', observation('2026-12-21T10:00:03.000Z'))
+    expect(headersOf(await readBack())).toEqual([[4, 'recording-enabled']])
+  })
+
+  it('deletes what it can, reports the rest and does not record over it', async () => {
+    const storage = await openStorage({ fs: { ...nodeFs, rm: async (path, options) => {
+      if (String(path).includes('-000001'))
+        throw new Error('EPERM: canary')
+      await nodeFs.rm(path, options)
+    } } })
+    await storage.start('app-start', observation())
+    await storage.append(BLURRED, observation('2026-12-21T10:00:00.000Z'))
+
+    await expect(storage.clear(observation('2026-12-21T10:00:01.000Z'))).rejects.toMatchObject({ reason: 'write-failed' })
+
+    expect(await readdir(history)).toEqual([`${FIXTURE_SESSION}-000001.jsonl`])
+    await expect(storage.append(BLURRED, observation())).rejects.toThrow('not recording')
   })
 })

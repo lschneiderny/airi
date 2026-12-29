@@ -41,7 +41,14 @@ segment 1                     segment 2                     marker, recording of
 
 A segment starts with its header. A `baseline` follows, so each file explains windows that never move. When `startedBy` is `marker`, one `marker` record follows instead, its snapshot is the baseline, and nothing comes after it.
 
-Local segments expire as a whole when their header is 14 days old. The header therefore holds the oldest time of its segment. If the system clock moves behind that time, the recorder starts a new segment with `clock-changed`. Readers never apply this limit to a copy.
+The recorder keeps at most 14 days and 256 MiB of segments, counting the open one. It deletes whole segments only:
+
+- A segment expires when its header is 14 days old, also while recording is off. The recorder checks this at app start, before each write, and when the next segment is due. Without a readable header of this format, the age of the file counts.
+- If a write would pass 256 MiB, the segments with the oldest headers go first.
+- If a segment that has to go cannot be deleted, nothing is written. The lost records are reported with the reason `storage-limit`.
+- Files with other names, and copies outside the folder, are never counted or deleted.
+
+The header holds the oldest time of its segment. If the system clock moves behind that time, the recorder starts a new segment with `clock-changed`. Readers never apply the age limit to a copy.
 
 ## Every record
 
