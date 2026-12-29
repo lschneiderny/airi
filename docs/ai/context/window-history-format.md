@@ -190,16 +190,39 @@ A reader checks each record alone. It does not compare the end of an operation w
 
 ## UI records
 
-Later releases write these. Every reader of format 1 accepts them already.
+Main writes these from fixed codes that a page of AIRI or main itself sends. It takes the window and the time from the message, and drops a report that is not exact, not new, or not from the main frame of a window with a known role. No record holds a route, its parameters, or a text.
 
 | Type | Fields |
 | --- | --- |
 | `navigation` | `window`, `destination`, `outcome` |
-| `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
-| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation` |
+| `dialog` | `window`, `dialog`, `change` (`opened`, `closed`). No release writes it yet. |
+| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes it yet. |
 
 - Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
 - Dialogs: `bug-report`, `unsaved-changes`, `delete-confirmation`
+
+### Navigation
+
+A `navigation` says that a window went to another page of the app, or tried to. Another parameter or query of the same page is none, and neither is another surface of the fullscreen mode, because it changes no route.
+
+| `destination` | Pages |
+| --- | --- |
+| `stage` | The main window and the desktop stage |
+| `chat` | The chat window and the floating chat |
+| `workspace` | The fullscreen window |
+| `settings` | Every settings page but the developer settings |
+| `developers` | The developer settings and the devtools pages that they open |
+| `editor`, `onboarding` | The page of that name |
+| `other` | Every other page, and an address that matches none |
+
+| `outcome` | Meaning |
+| --- | --- |
+| `succeeded` | The window shows the page. |
+| `cancelled` | The page before it did not let go, for example because of unsaved changes. |
+| `superseded` | A newer navigation took over. |
+| `failed` | The page could not be loaded. The record never holds the error. |
+
+In a snapshot, `destination` is the last page that the window reached. It is known for a window that was open before the recording began. It is `unavailable` until the page reports, and again after a crash, a failed load, or the start of another document.
 
 ## Limits of the evidence
 

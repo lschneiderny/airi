@@ -4,7 +4,7 @@ import { autoAnimatePlugin } from '@formkit/auto-animate/vue'
 import { errorMessageFrom } from '@moeru/std'
 import { PiniaColada } from '@pinia/colada'
 import { electron } from '@proj-airi/electron-eventa'
-import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { getElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { settingsSearchModules } from '@proj-airi/stage-pages/settings-search'
 import { backdropSurfaceHostKey } from '@proj-airi/stage-ui/composables/backdrop-surface'
 import { hostDataDeletionKey } from '@proj-airi/stage-ui/composables/host-data-deletion'
@@ -22,6 +22,7 @@ import App from './App.vue'
 
 import { electronAppGetLegacyArtistryConfig, electronWindowBackdropUpdate } from '../shared/eventa'
 import { installGoNetwork } from './bridges/opencode-go'
+import { installPageReports } from './bridges/window-history'
 import { openClientData } from './client-data'
 import { nestFullscreenSurfaces } from './components/fullscreen/surfaces'
 import { createMainProcessDataDeletion } from './composables/main-process-data-deletion'
@@ -91,6 +92,9 @@ const router = createRouter({
   // TODO: vite-plugin-vue-layouts is long deprecated, replace with another layout solution
   routes: windowRoutes(routes as RouteRecordRaw[]),
 })
+
+// Before the first navigation, so that window history knows the page of every window.
+installPageReports(getElectronEventaContext(), router)
 
 if (import.meta.hot) {
   handleHotUpdate(router, (updatedRoutes) => {

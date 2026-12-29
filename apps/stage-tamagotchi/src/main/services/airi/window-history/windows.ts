@@ -1,6 +1,7 @@
 import type { BrowserWindow, Rectangle, RenderProcessGoneDetails } from 'electron'
 
 import type { ElectronGodotStageState } from '../../../../shared/eventa'
+import type { PageReport } from '../../../../shared/window-history/page-report'
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
 import type { GodotStageManager } from '../godot-stage'
 import type { WindowGeometry } from './movement'
@@ -17,12 +18,13 @@ import { onCoordinatesChange, onPlacementSent, placesThroughKWin, readAlwaysOnTo
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
 import { WindowMovement } from './movement'
 import { WindowOperations } from './operations'
+import { WindowPages } from './pages'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'geometry-changed' | 'displays-changed' | 'external-stage-changed' | 'operation-requested' | 'operation-finished' | 'navigation'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -90,14 +92,15 @@ function readEventState(window: BrowserWindow): EventState {
 /**
  * Observes AIRI's own windows for window history, in the closed vocabulary of format 1.
  *
- * Between `start` and `stop` it reports each change as it happens. Otherwise it listens to nothing, but `snapshot`
- * still works. It never records a title, a URL, an Electron id, or an event argument that can hold text. Sizes,
+ * Between `start` and `stop` it reports each change as it happens. Otherwise it listens to nothing but the reports of
+ * the pages, of which it keeps only the latest codes for `snapshot`. It never records a title, a URL, an Electron id, or an event argument that can hold text. Sizes,
  * positions, displays and pins come only from the owner of the coordinates, which knows what the host can vouch for.
  */
 export class WindowObservations {
   readonly #session: WindowHistorySession
   readonly #stoppers: (() => void)[] = []
   readonly #tracked = new Map<BrowserWindow, TrackedWindow>()
+  readonly #pages = new WindowPages()
   /** Electron's display ids can identify a monitor, so records use numbers of this session. */
   readonly #displayNumbers = new Map<number, number>()
   /** The last operation number of the session. */
@@ -195,6 +198,13 @@ export class WindowObservations {
     this.#externalStage = stage
     if (this.#observe)
       this.#followExternalStage(before)
+  }
+
+  /** Takes a report that the page of `window` sent, also while nothing is recorded. */
+  receivePageReport(window: BrowserWindow, report: PageReport): void {
+    if (!this.#pages.receive(window, report))
+      return
+    this.#observe?.({ type: 'navigation', ...this.#session.now(), window: windowIdentityOf(window), destination: report.destination, outcome: report.outcome })
   }
 
   /** The state of every open window now, also while nothing is recorded. */
@@ -432,7 +442,7 @@ export class WindowObservations {
       responsive,
       load,
       ...geometryOf(window),
-      destination: 'unavailable',
+      destination: this.#pages.stateOf(window).destination,
       dialogs: 'unavailable',
     }
   }
