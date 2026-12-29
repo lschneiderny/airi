@@ -869,6 +869,27 @@ describe('a display hand-off', () => {
     expect(ends().slice(1)).toMatchObject([{ ended: 2, outcome: 'timed-out', observed: onDisplay(2) }])
   })
 
+  it('does not keep the acceptance of a KWin window that is gone, also when the answer to an older move came after it', async () => {
+    const { kwin, window, id, stage } = await openStage()
+    const older = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(older.promise)
+
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY + 1))
+    // KWin still shows the stage here, so this one asks for nothing.
+    void stage.moveToDisplay(String(DISPLAY_ID_CANARY))
+    older.resolve()
+    await settled()
+    kwin.change(id, second)
+    window.hide()
+    kwin.unmap(window)
+    window.show()
+    kwin.adopt(window, first)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    expect(kwin.placeWindow).toHaveBeenCalledOnce()
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'display-hand-off', outcome: 'unverifiable', observed: onDisplay(1), durationMs: 1500 }])
+  })
+
   it('does not take the work area that Electron claims on Wayland for a display, though the stage does', async () => {
     electronHost().displays.splice(0, Infinity, ...electronDisplays as never[])
     const { kwin, id, stage } = await openStage(second)
