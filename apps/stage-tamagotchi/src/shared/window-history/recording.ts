@@ -139,6 +139,15 @@ const operationAction = picklist(['place', 'display-hand-off', 'floating-chat-mo
 const envelope = { seq: positiveInteger, at: timestamp, elapsedMs: milliseconds }
 const instant = strictObject({ at: timestamp, elapsedMs: milliseconds })
 
+/** The code that runs. The collector checks each value here, because an unusual build can have one that no field accepts. */
+export const windowHistoryBuildSchema = strictObject({
+  /** The channel names and digits only, because a hand-made prerelease name can hold a branch. */
+  version: union([pipe(string(), regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|nightly|dev)(?:\.[0-9a-f]{1,40}){0,3})?$/)), unavailable]),
+  releaseId: union([positiveInteger, unavailable]),
+  commit: union([pipe(string(), regex(/^[0-9a-f]{40}$/)), unavailable]),
+  electron: union([pipe(string(), regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|nightly)\.\d{1,8})?$/)), unavailable]),
+})
+
 const header = strictObject({
   format: literal(WINDOW_HISTORY_FORMAT),
   version: literal(WINDOW_HISTORY_VERSION),
@@ -147,13 +156,7 @@ const header = strictObject({
   session: sessionIdSchema,
   segment: pipe(positiveInteger, maxValue(999_999)),
   startedBy: picklist(['app-start', 'recording-enabled', 'size-limit', 'new-day', 'clock-changed', 'build-changed', 'history-cleared', 'storage-recovered', 'marker']),
-  build: strictObject({
-    /** The channel names and digits only, because a hand-made prerelease name can hold a branch. */
-    version: union([pipe(string(), regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-(?:alpha|beta|rc|canary|nightly|dev)(?:\.[0-9a-f]{1,40}){0,3})?$/)), unavailable]),
-    releaseId: union([positiveInteger, unavailable]),
-    commit: union([pipe(string(), regex(/^[0-9a-f]{40}$/)), unavailable]),
-    electron: union([pipe(string(), regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|nightly)\.\d{1,8})?$/)), unavailable]),
-  }),
+  build: windowHistoryBuildSchema,
   os: picklist(['linux', 'macos', 'windows']),
   displayBackend: picklist([...DISPLAY_BACKENDS, 'unavailable']),
   stageMode: picklist(STAGE_MODES),
