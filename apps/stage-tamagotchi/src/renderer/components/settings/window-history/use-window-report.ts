@@ -1,4 +1,4 @@
-import type { WindowMarkerList, WindowReportPreview, WindowReportRequest, WindowReportSaved } from '../../../../shared/eventa'
+import type { WindowMarkerList, WindowReportFileCopy, WindowReportPreview, WindowReportRequest, WindowReportSaved } from '../../../../shared/eventa'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { onScopeDispose, shallowRef } from 'vue'
@@ -10,8 +10,8 @@ export type WindowReportSubject = { marker: WindowMarkerList['markers'][number] 
 export type WindowReportView
   = | { state: 'empty' }
     | { state: 'reading' }
-  /** `saved` is what the last save did. */
-    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved['status'], 'gone'> | null }
+  /** `saved` is what the last save did, and `copies` what it did with the private files. */
+    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved['status'], 'gone'> | null, copies: WindowReportFileCopy[] }
   /** `failed`: main did not answer. */
     | { state: 'refused', reason: Exclude<WindowReportPreview['status'], 'ready' | 'superseded'> | 'gone' | 'failed' }
 
@@ -35,7 +35,7 @@ export function useWindowReport() {
       return
     if (answer?.status === 'ready') {
       const { id, json, events, incomplete } = answer
-      view.value = { state: 'ready', id, json, events, incomplete, saving: false, saved: null }
+      view.value = { state: 'ready', id, json, events, incomplete, saving: false, saved: null, copies: [] }
       return
     }
     if (!answer)
@@ -48,12 +48,12 @@ export function useWindowReport() {
     const reviewed = view.value
     if (reviewed.state !== 'ready' || reviewed.saving)
       return
-    const saving = { ...reviewed, saving: true, saved: null }
+    const saving = { ...reviewed, saving: true, saved: null, copies: [] }
     view.value = saving
-    const { status: saved } = await requestSave({ id: reviewed.id }).catch(() => ({ status: 'failed' as const }))
+    const { status: saved, files: copies } = await requestSave({ id: reviewed.id }).catch(() => ({ status: 'failed' as const, files: [] }))
     if (view.value !== saving)
       return
-    view.value = saved === 'gone' ? { state: 'refused', reason: 'gone' } : { ...reviewed, saved }
+    view.value = saved === 'gone' ? { state: 'refused', reason: 'gone' } : { ...reviewed, saved, copies }
   }
 
   /** Drops the report, here and in main. */

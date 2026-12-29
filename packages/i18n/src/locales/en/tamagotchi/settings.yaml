@@ -1517,6 +1517,7 @@ devtools:
         save: Save as…
         result:
           saved: Report saved
+          partial: The report is saved, but not every file. The list of private files says why.
           cancelled: Not saved. The report is still here.
           failed: AIRI could not save the report. Try again, or choose another folder.
         refused:
@@ -1526,6 +1527,39 @@ devtools:
           future-range: Choose a start in the past.
           gone: The history or the report changed. Preview it again.
           failed: AIRI could not create the report. Preview it again.
+        files:
+          title: Private files
+          description: You can add PNG images, text logs and JSON Lines traces of up to 16 MB each. AIRI saves each one that you approve as a separate copy beside the report.
+          add: Add a file…
+          kind:
+            image: Image
+            log: Log
+            trace: Trace
+          review: Check everything that the file shows before you approve it. Hidden characters show as codes.
+          content: Content of the file
+          part: Part {part} of {total}
+          previous: Previous
+          next: Next
+          actual-size: Actual size
+          hidden: This image also holds data that the picture does not show.
+          hidden-content: Hidden data of the image
+          broken: AIRI cannot show this image, so you cannot approve it.
+          reject: Reject
+          approve: Approve
+          approved: Approved. AIRI saves a copy with the report.
+          remove: Remove
+          result:
+            saved: Saved as {name}
+            changed: Not saved, because the file changed after your review. Add it again to review it.
+            unreadable: Not saved, because AIRI could not read the file. The next save tries again.
+            failed: AIRI could not write the copy. The next save tries again.
+            gone: Not saved, because the report was dropped.
+          refused:
+            too-large: This file is too large. The limit is 16 MB, and 67 megapixels for an image.
+            unreadable: AIRI could not read this file.
+            changed: The file changed while AIRI read it. Choose it again.
+            unsupported: This is not a still PNG image, a text log in UTF-8 or a JSON Lines trace, or it is damaged.
+            failed: That did not work. Try again.
       clear:
         title: Clear window history
         description-recording: Deletes all saved window history and markers. Recording continues from a new start.

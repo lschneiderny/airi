@@ -110,7 +110,7 @@ export type WindowReportFileReview
     id: string
     kind: WindowReportFileKind
     /** The whole file. */
-    bytes: Uint8Array
+    bytes: Uint8Array<ArrayBuffer>
     /** What the file holds and the picture does not show, such as the metadata of a PNG. Compressed text is unpacked. */
     hidden: { type: string, text: string }[]
   }
