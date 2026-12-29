@@ -22,6 +22,20 @@ import { registerWindowRole } from '../../../windows/shared/identity'
 import { WindowHistoryRecorder } from './recorder'
 
 const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
+/** Runs when a save wrote the whole `content` of the report or of a copy, before that file has its name. */
+const disk = vi.hoisted(() => ({ written: undefined as ((content: unknown) => Promise<void>) | undefined }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const files = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...files,
+    link: vi.fn(files.link),
+    writeFile: async (...args: Parameters<typeof files.writeFile>) => {
+      await files.writeFile(...args)
+      if (typeof args[2] === 'object' && args[2]?.flag === 'wx')
+        await disk.written?.(args[1])
+    },
+  }
+})
 vi.mock('electron', async () => ({
   ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(),
   dialog: { showOpenDialog, showSaveDialog },
@@ -83,6 +97,7 @@ beforeEach(async () => {
   vi.mocked(app.getPath).mockReturnValue(profile)
   showSaveDialog.mockReset()
   showOpenDialog.mockReset()
+  disk.written = undefined
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
   running = startApp()
@@ -838,6 +853,72 @@ describe('private files of a window report', () => {
     expect(await running.decideFile(approved, true, window)).toBe(false)
     const next = ready(await running.preview(LATEST, window))
     expect(await defineInvoke(running.context, windowReportSave)({ id: next.id, files: [approved] }, messageFrom(window))).toEqual({ status: 'saved', files: [{ id: approved, status: 'gone' }] })
+    expect(await readdir(target)).toEqual(['report.json'])
+  })
+
+  /** Runs `change` once while a save writes a private file, after it wrote the report. */
+  function duringCopy(change: () => Promise<unknown>): void {
+    disk.written = async (content) => {
+      if (content === json)
+        return
+      disk.written = undefined
+      await change()
+    }
+  }
+
+  it.each<[string, (file: string) => Promise<unknown>]>([
+    ['the history is cleared', () => running.clear()],
+    ['the page discards the report', () => running.discard()],
+    ['the user removes the file', file => running.decideFile(file, false)],
+  ])('never shows a copy that is not whole, and leaves nothing of it when %s in the meantime', async (_, change) => {
+    const approved = await approve('approved.log', LOG)
+    let names: string[] = []
+    duringCopy(async () => {
+      names = await readdir(target)
+      await change(approved)
+    })
+    expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'saved', files: [{ id: approved, status: 'gone' }] })
+    expect(names.filter(name => !name.startsWith('.'))).toEqual(['report.json'])
+    expect(await readdir(target)).toEqual(['report.json'])
+  })
+
+  it('never touches a file that takes the name of a copy in the meantime', async () => {
+    const taken = join(target, 'airi-window-report-log.txt')
+    const first = await approve('first.log', LOG)
+    duringCopy(async () => {
+      await rm(taken, { force: true })
+      await writeFile(taken, 'of another program')
+      await running.decideFile(first, false)
+    })
+    expect((await running.saveWithFiles(id, [first])).files).toEqual([{ id: first, status: 'gone' }])
+    expect(await readFile(taken, 'utf8')).toBe('of another program')
+
+    await rm(taken)
+    const second = await approve('second.log', LOG)
+    duringCopy(() => writeFile(taken, 'of another program'))
+    expect((await running.saveWithFiles(id, [second])).files).toEqual([{ id: second, status: 'saved', name: 'airi-window-report-log-2.txt' }])
+    expect(await readFile(taken, 'utf8')).toBe('of another program')
+    expect(await readFile(join(target, 'airi-window-report-log-2.txt'))).toEqual(LOG)
+  })
+
+  it('leaves nothing of a copy on a drive without hard links, and tries again', async () => {
+    const approved = await approve('approved.log', LOG)
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }))
+    expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'saved', files: [{ id: approved, status: 'failed' }] })
+    expect(await readdir(target)).toEqual(['report.json'])
+    expect((await running.saveWithFiles(id, [approved])).files).toEqual([{ id: approved, status: 'saved', name: 'airi-window-report-log.txt' }])
+  })
+
+  it('leaves the old file in place when the report is dropped while AIRI writes it', async () => {
+    const place = join(target, 'report.json')
+    await writeFile(place, 'an older report')
+    const approved = await approve('approved.log', LOG)
+    disk.written = async () => {
+      disk.written = undefined
+      await running.discard()
+    }
+    expect(await running.saveWithFiles(id, [approved])).toEqual({ status: 'gone', files: [] })
+    expect(await readFile(place, 'utf8')).toBe('an older report')
     expect(await readdir(target)).toEqual(['report.json'])
   })
 

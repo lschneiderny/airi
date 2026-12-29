@@ -1553,7 +1553,7 @@ devtools:
             saved: Saved as {name}
             changed: Not saved, because the file changed after your review. Add it again to review it.
             unreadable: Not saved, because AIRI could not read the file. The next save tries again.
-            failed: AIRI could not write the copy. The next save tries again.
+            failed: AIRI could not write the copy. The next save tries again. If that fails too, choose a folder on another drive.
             gone: Not saved, because AIRI no longer holds this file. Add it again to save it.
           refused:
             too-large: This file is too large. The limit is 16 MB, and 67 megapixels for an image.
