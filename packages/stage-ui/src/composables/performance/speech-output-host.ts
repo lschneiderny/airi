@@ -48,11 +48,11 @@ export interface SpeechOutputHostOptions {
 
 /**
  * Plays the replies of one stage and times her acting to them. It owns the playback, the gate of each response, the
- * speech acting, and the clips that she acts to. The stage keeps the captions, the speaking state, the audio graph after
- * the playback, and every watcher.
+ * speech acting, the clips that she acts to, and which turns still have a caption reset to come. The stage keeps the
+ * captions, the speaking state, the audio graph after the playback, and every watcher.
  *
- * Create one per stage in its setup, call `trackActedClips` and then `connect` once, and call the function that
- * `connect` returns on unmount. A disconnected host cannot connect again.
+ * Create one per stage in its setup, call `trackActedClips` and then `connect` once, call `trackDeferredSurfaceResets`
+ * before the chat hooks, and call the function that `connect` returns on unmount. Each mount needs a new host.
  */
 export class SpeechOutputHost {
   private readonly browserPlayback: BrowserPlayback
@@ -60,6 +60,11 @@ export class SpeechOutputHost {
   private readonly speechActing: SpeechActing
   /** The playing clips that the body on stage acts to: those of a stage session. */
   private actedClips!: Set<string>
+  /**
+   * Unprompted turns of the active session whose speech surface is reset at their first literal.
+   * A declined turn emits no literal, so the previous caption stays.
+   */
+  private deferredSurfaceResets!: Set<string>
 
   constructor(private readonly options: SpeechOutputHostOptions) {
     this.browserPlayback = new BrowserPlayback(options.audioContext, { destination: options.destination })
@@ -77,6 +82,21 @@ export class SpeechOutputHost {
   /** Starts the record of acted clips. The stage calls it before it registers its turn and card watches. */
   trackActedClips() {
     this.actedClips = new Set()
+  }
+
+  /** Starts the record of deferred surface resets. The stage calls it before it registers its chat hooks. */
+  trackDeferredSurfaceResets() {
+    this.deferredSurfaceResets = new Set()
+  }
+
+  /** Leaves the caption as it is until the first literal of this turn. */
+  deferSurfaceReset(turnId: string) {
+    this.deferredSurfaceResets.add(turnId)
+  }
+
+  /** Forgets the deferred reset of a turn. Returns whether it had one, which the caller then performs if the turn speaks. */
+  endDeferredSurfaceReset(turnId: string): boolean {
+    return this.deferredSurfaceResets.delete(turnId)
   }
 
   /** Drops what the body prepared, because no turn is active. A clip that still ends reports its end. */
