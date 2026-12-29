@@ -178,7 +178,10 @@ describe('a placement', () => {
 
     requestPlacement(window, away)
     await settled()
-    await afterBusy(1001, () => interrupt(window))
+    await afterBusy(1001, async () => {
+      interrupt(window)
+      await settled()
+    })
 
     expect(ends()[0]).toEqual({ ended: 1, action: 'place', outcome: 'timed-out', observed: bounds(home), durationMs: 1001 })
   })
@@ -207,6 +210,27 @@ describe('a placement', () => {
     expect(ends().slice(1)).toEqual([
       { ended: 2, action: 'place', outcome: 'succeeded', observed: bounds(home), durationMs: 0 },
     ])
+  })
+
+  it('can still show after its time was up, when KWin got it only shortly before', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const first = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(first.promise)
+
+    requestPlacement(window, { ...away, width: 800 })
+    requestPlacement(window, away)
+    await vi.advanceTimersByTimeAsync(900)
+    first.resolve()
+    await vi.advanceTimersByTimeAsync(100)
+    requestPlacement(window, home)
+    await settled()
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }, { ended: 2, outcome: 'timed-out' }])
+
+    kwin.change(id, away)
+    await vi.advanceTimersByTimeAsync(30)
+    kwin.change(id, home)
+    expect(ends().slice(2)).toMatchObject([{ ended: 3, outcome: 'succeeded', observed: bounds(home), durationMs: 30 }])
   })
 
   it('takes a size alone from KWin, also when the window asks Electron for it', async () => {
@@ -395,6 +419,39 @@ describe('a size alone', () => {
 
     requestSize(window, 640, 480)
     expect(ends().slice(2)).toEqual([{ ended: 3, action: 'resize', outcome: 'succeeded', observed: size(640, 480), durationMs: 0 }])
+  })
+
+  it('waits while KWin has to answer a placement from before it, because another one can wait behind that', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const first = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(first.promise)
+
+    requestPlacement(window, away)
+    requestPlacement(window, { ...away, width: 800 })
+    // Electron takes this one at once, before KWin gets the second.
+    requestSize(window, 720, 520, 'tray-layout')
+    kwin.change(id, { width: 720, height: 520 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }, { ended: 2, outcome: 'superseded' }])
+    first.resolve()
+    await settled()
+    expect(kwin.placeWindow).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(ends().slice(2)).toEqual([{ ended: 3, action: 'tray-layout', outcome: 'unverifiable', observed: size(720, 520), durationMs: 1000 }])
+  })
+
+  it('is unverifiable after more requests than history remembers, and succeeds again once their time is up', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+
+    for (const width of [700, ...Array.from({ length: 40 }, (_, step) => 701 + step), 700])
+      requestSize(window, width, 500)
+    // This can be the first or the last of them.
+    kwin.change(id, { width: 700, height: 500 })
+    await vi.advanceTimersByTimeAsync(1000)
+    requestSize(window, 700, 500)
+    expect(ends().slice(-2)).toMatchObject([{ outcome: 'unverifiable', durationMs: 1000 }, { outcome: 'succeeded', durationMs: 0 }])
   })
 
   it('takes Electron\'s word where Electron knows its windows', () => {
@@ -672,9 +729,6 @@ describe('a resize by hand', () => {
     kwin.placeWindow.mockReturnValueOnce(first.promise)
 
     step(window, 11)
-    // This one waits behind the first, and the next one replaces it, so KWin never answers it.
-    step(window, 15)
-    step(window, 18)
     // An output that no display matches. Without a position, Electron sets the size alone.
     kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
     step(window, 22)
@@ -686,6 +740,34 @@ describe('a resize by hand', () => {
     await vi.advanceTimersByTimeAsync(650)
 
     expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome, observed: { property: 'size', width: 662, height: 480 }, durationMs }])
+  })
+
+  it.each([
+    { then: 'shows', width: 658, outcome: 'timed-out' },
+    { then: 'never shows', width: 662, outcome: 'unverifiable' },
+  ])('ends as $outcome when a step that waited for KWin goes there after the last size already showed, and KWin $then it', async ({ width, outcome }) => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const first = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(first.promise)
+
+    step(window, 11)
+    // This one waits behind the first, and the next one replaces it, so KWin never gets it.
+    step(window, 15)
+    step(window, 18)
+    // As above, Electron sets the last size, and KWin gets the step that waits only after it.
+    kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+    step(window, 22)
+    kwin.change(id, { width: 662 })
+    await vi.advanceTimersByTimeAsync(600)
+    first.resolve()
+    await settled()
+    expect(kwin.placeWindow.mock.calls).toMatchObject([[id, { width: 651 }], [id, { width: 658 }]])
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
+
+    kwin.change(id, { width })
+    await vi.advanceTimersByTimeAsync(650)
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome, observed: { property: 'size', width, height: 480 }, durationMs: 1000 }])
   })
 
   it('is over after 250 ms without a step, also when a busy process hears the next step before its timer runs', async () => {

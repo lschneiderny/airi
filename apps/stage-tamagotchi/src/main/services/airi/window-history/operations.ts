@@ -42,9 +42,17 @@ interface Gesture {
   overAtMs: number
 }
 
-interface Tracked {
+/** A size or a place that AIRI asked the host for. */
+interface Asked {
   readonly request: WindowOperationRequest
   readonly target: OperationValue
+  /** What its owner holds. Absent for a step that is no operation, such as a frame of an animation. */
+  operation?: WindowOperation
+  /** The last time at which the host can have got it, on the clock of `elapsedMs`. */
+  askedAtMs: number
+}
+
+interface Tracked extends Asked {
   /** `null` while more steps of its gesture can come. Nothing is recorded until then. */
   opened: { number: number, atMs: number } | null
   applied: boolean
@@ -63,6 +71,9 @@ interface Reading {
 
 const DEFAULT_DEADLINE_MS = millisecondsInSecond
 
+/** More than the host leaves unshown at a time, unless it does not show what AIRI asks for. */
+const MAX_UNSHOWN = 32
+
 /**
  * Follows what AIRI asks of one window until a trusted reading shows it, or until it is certain that none will.
  *
@@ -73,10 +84,13 @@ export class WindowOperations {
   /** The resize by hand that the next step can go on with. A lost position records its first part before it is over. */
   #resize: Gesture | undefined
   /**
-   * Requests that ended before the host showed them, oldest first. The host can still show them, so a reading that
-   * matches the current request can be from before them. Each counts for as long as a request has by default.
+   * What the host can still show, in the order in which it got it, with the current request. A reading that matches the
+   * current request can be from before any of the others. Each counts for as long as a request has by default. No record
+   * holds it.
    */
-  #unshown: { request: Tracked, endedAtMs: number }[] = []
+  #unshown: Asked[] = []
+  /** Until when the host can show something that `#unshown` had no room for, or 0. No reading tells what it shows then. */
+  #overflowEndsAtMs = 0
   /** The last size and place that the host vouched for, to notice a new one. */
   #shown: { size: Size | null, rect: Rectangle | null } = { size: null, rect: null }
   /** Only for the end of the mode. No request and no record holds it, so it goes away with the observation. */
@@ -107,12 +121,13 @@ export class WindowOperations {
       this.#beforeFullscreen = request.readPlace()
 
     const nowMs = this.options.elapsedMs()
-    this.#unshown = this.#unshown.filter(({ endedAtMs }) => nowMs - endedAtMs < DEFAULT_DEADLINE_MS)
     const gesture = step && this.#resize && nowMs < this.#resize.overAtMs ? this.#resize : { refused: false, overAtMs: 0 }
-    const tracked: Tracked = { request, target, opened: null, applied: false, gesture, timer: undefined, expiresAtMs: Infinity }
+    const tracked: Tracked = { request, target, askedAtMs: nowMs, opened: null, applied: false, gesture, timer: undefined, expiresAtMs: Infinity }
     this.#current.set(channel, tracked)
-    if (channel === 'place')
+    if (channel === 'place') {
       this.#resize = step ? gesture : undefined
+      this.#addUnshown(tracked)
+    }
     if (step) {
       gesture.overAtMs = nowMs + MOVEMENT_QUIET_MS
       tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
@@ -121,7 +136,7 @@ export class WindowOperations {
       this.#open(tracked)
     }
 
-    return {
+    const operation: WindowOperation = {
       applied: () => {
         tracked.applied = true
         this.#check(tracked)
@@ -141,6 +156,26 @@ export class WindowOperations {
           this.#expireIn(tracked, deadlineMs)
       },
     }
+    tracked.operation = operation
+    return operation
+  }
+
+  /**
+   * KWin gets a placement now, for `operation` or as a step that is none. It counts from here on: one that had to wait
+   * can come after a newer request, and then it can still move the window away from there.
+   */
+  sent(rect: Rectangle, operation?: object): void {
+    this.#followShown()
+    const current = this.#current.get('place')
+    if (operation)
+      this.#unshown = this.#unshown.filter(asked => asked.operation !== operation)
+    if (operation && current?.operation === operation) {
+      this.#addUnshown(current)
+      return
+    }
+    const { x, y, width, height } = rect
+    const target = { property: 'bounds' as const, x, y, width, height }
+    this.#addUnshown({ request: { action: 'place', target }, target, askedAtMs: this.options.elapsedMs() })
   }
 
   /** Compares every operation with the window. Call it whenever a reading can have changed. */
@@ -234,24 +269,45 @@ export class WindowOperations {
     const resized = isNew(size, this.#shown.size)
     const moved = isNew(rect, this.#shown.rect)
     this.#shown = { size: resized ? size : this.#shown.size ?? size, rect: moved ? rect : this.#shown.rect ?? rect }
-    if (!this.#unshown.length || (!resized && !moved))
+    if (!this.#unshown.length || this.#overflowEndsAtMs || (!resized && !moved))
       return
-    const current = this.#current.get('place')
-    const requests = [...this.#unshown.map(({ request }) => request), ...current ? [current] : []]
-    this.#unshown.splice(0, 1 + requests.findIndex((request) => {
-      const { observed, trusted } = this.#read(request)
-      return (request.target.property === 'size' ? resized : moved) && trusted && matches(request.target, observed)
+    this.#unshown.splice(0, 1 + this.#unshown.findIndex((asked) => {
+      const { observed, trusted } = this.#read(asked)
+      return (asked.target.property === 'size' ? resized : moved) && trusted && matches(asked.target, observed)
     }))
   }
 
-  #keepUnshown(request: Tracked): void {
-    if (movesWindow(request.request) && showsPlacesLate())
-      this.#unshown.push({ request, endedAtMs: this.options.elapsedMs() })
+  #addUnshown(asked: Asked): void {
+    if (!showsPlacesLate())
+      return
+    this.#forgetOld()
+    asked.askedAtMs = this.options.elapsedMs()
+    this.#unshown.push(asked)
+    if (this.#unshown.length > MAX_UNSHOWN)
+      this.#overflowEndsAtMs = this.#unshown.shift()!.askedAtMs + DEFAULT_DEADLINE_MS
   }
 
-  /** Whether an earlier request for something else can still show after the reading of now. */
+  /** The host can still show a request after its end, so its time starts again. What it got after it stays after it. */
+  #keepUnshown(tracked: Tracked): void {
+    if (!movesWindow(tracked.request))
+      return
+    if (this.#unshown.includes(tracked))
+      tracked.askedAtMs = this.options.elapsedMs()
+    else
+      this.#addUnshown(tracked)
+  }
+
+  #forgetOld(): void {
+    const nowMs = this.options.elapsedMs()
+    const current = this.#current.get('place')
+    this.#unshown = this.#unshown.filter(asked => asked === current || nowMs - asked.askedAtMs < DEFAULT_DEADLINE_MS)
+    if (nowMs >= this.#overflowEndsAtMs)
+      this.#overflowEndsAtMs = 0
+  }
+
+  /** Whether another request for something else can still show after the reading of now. */
   #isAmbiguous(tracked: Tracked): boolean {
-    return movesWindow(tracked.request) && this.#unshown.some(({ request }) => !isEqual(request.target, tracked.target))
+    return this.#overflowEndsAtMs > 0 || this.#unshown.some(asked => asked !== tracked && !isEqual(asked.target, tracked.target))
   }
 
   #expire(tracked: Tracked): void {
@@ -271,10 +327,9 @@ export class WindowOperations {
   #check(tracked: Tracked): void {
     if (!tracked.opened || !this.#isCurrent(tracked) || this.#expireIfLate(tracked) || !tracked.applied)
       return
-    if (this.#isAmbiguous(tracked))
-      return
-    // The host can still refuse an earlier step of the gesture, also after Electron took the last one.
-    if (tracked.request.action === 'resize' && placementUnanswered(this.options.window))
+    // KWin can still refuse an earlier step of a resize, also after Electron took the last one. And while it has to answer
+    // one placement, another can wait that it gets only then.
+    if (movesWindow(tracked.request) && (placementUnanswered(this.options.window) || this.#isAmbiguous(tracked)))
       return
     const { observed, trusted } = this.#read(tracked)
     if (trusted && matches(tracked.target, observed))
@@ -301,9 +356,11 @@ export class WindowOperations {
       return
     clearTimeout(tracked.timer)
     this.#current.delete(channelOf(tracked.request))
-    // A request whose time was up had its chance to show.
+    // A request whose time was up had its chance to show, unless KWin got it late. Its age tells.
     if (outcome === 'superseded' || outcome === 'cancelled')
       this.#keepUnshown(tracked)
+    else if (outcome === 'succeeded' || outcome === 'failed')
+      this.#unshown = this.#unshown.filter(asked => asked !== tracked)
     const { number, atMs } = tracked.opened
     this.options.report({
       type: 'operation-finished',
@@ -331,7 +388,7 @@ export class WindowOperations {
     }
   }
 
-  #read({ request }: Tracked): Reading {
+  #read({ request }: Asked): Reading {
     const { window } = this.options
     if (window.isDestroyed())
       return { observed: 'unavailable', trusted: false }
