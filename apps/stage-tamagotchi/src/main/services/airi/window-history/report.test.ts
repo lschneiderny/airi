@@ -18,6 +18,7 @@ import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { WindowHistoryRecorder } from './recorder'
 
 const showSaveDialog = vi.hoisted(() => vi.fn())
 vi.mock('electron', async () => ({
@@ -395,6 +396,70 @@ describe('window report', () => {
     ])
     const { report } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000 }))
     expect(report.sessions[0].events).toEqual([{ type: 'action', offsetMs: 598_999, elapsedMs: 4000, window: null, action: 'show-floating-chat', outcome: 'superseded', durationMs: 5000, operation: 4 }])
+  })
+
+  describe('when the system clock is set back', () => {
+    beforeEach(() => {
+      // Nothing moves the clock of the app session here, so all of it is one millisecond of `elapsedMs`.
+      vi.useFakeTimers({ toFake: ['Date', 'performance'], now: Date.parse(NOW) })
+    })
+
+    /** Runs `change` after the next preview has waited for the disk and before it reads. */
+    function beforeRead(change: () => Promise<unknown>): void {
+      const { settled } = WindowHistoryRecorder.prototype
+      vi.spyOn(WindowHistoryRecorder.prototype, 'settled').mockImplementationOnce(async function (this: WindowHistoryRecorder, ...args) {
+        const result = await settled.apply(this, args)
+        await change()
+        return result
+      })
+    }
+
+    const changesOf = (events: { type: string, change?: string }[]) => events.map(({ type, change }) => change ?? type)
+
+    it('has everything from before the preview and nothing from after it, also in the same millisecond', async () => {
+      await writeTwoSessions()
+      await running.setEnabled({ enabled: true })
+      settings.focus()
+      await running.mark()
+      settings.hide()
+      const [marker] = (await running.markers())!.markers
+      beforeRead(async () => {
+        vi.setSystemTime('2026-12-20T10:09:00.000Z')
+        settings.show()
+        // It is stored behind the change.
+        await running.mark()
+      })
+      const { report, incomplete } = ready(await running.preview({ marker: marker!.id, minutes: 15, utc: false }))
+      // The other sessions are older, although more time had passed in them.
+      expect(report.sessions.map(({ events }: { events: [] }) => changesOf(events))).toEqual([
+        ['header', 'baseline', 'hidden', 'recording-stopped'],
+        ['header', 'baseline', 'navigation', 'opened', 'action', 'window-created', 'marker'],
+        ['header', 'baseline', 'focused', 'hidden'],
+      ])
+      expect(incomplete).toBe(false)
+    })
+
+    it('has what led to a marker from before the change of the clock', async () => {
+      await running.setEnabled({ enabled: true })
+      vi.setSystemTime('2026-12-20T10:20:00.000Z')
+      settings.hide()
+      vi.setSystemTime('2026-12-20T10:20:02.000Z')
+      await running.mark()
+      const [marker] = (await running.markers())!.markers
+      vi.setSystemTime('2026-12-20T10:12:00.000Z')
+      const { report } = ready(await running.preview({ marker: marker!.id, minutes: 5, utc: false }))
+      expect(report.sessions[0].events).toMatchObject([{ change: 'hidden', offsetMs: -2000 }])
+      expect(report.range).toEqual({ fromMs: -300_000, toMs: 0 })
+    })
+
+    it('does not take a marker that was saved after the preview', async () => {
+      await running.setEnabled({ enabled: true })
+      await running.mark()
+      const [marker] = (await running.markers())!.markers
+      const [session, seq] = marker!.id.split('-')
+      beforeRead(() => running.mark())
+      expect(await running.preview({ marker: `${session}-${Number(seq) + 1}`, minutes: 5, utc: false })).toEqual({ status: 'marker-gone' })
+    })
   })
 
   it('counts only the changes that were lost before the preview, although one gap reports them with later ones', async () => {

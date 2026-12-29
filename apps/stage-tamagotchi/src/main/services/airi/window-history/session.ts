@@ -22,6 +22,8 @@ export class WindowHistorySession {
   readonly #stageMode: StageHostMode
   /** The release whose main process runs. `sha` belongs to this release only. */
   readonly #mainReleaseId = activeBundle.releaseId
+  /** The least `elapsedMs` of the next observation. */
+  #nextElapsedMs = 0
 
   constructor(options: { stageMode: StageHostMode }) {
     this.#stageMode = options.stageMode
@@ -29,7 +31,17 @@ export class WindowHistorySession {
 
   /** Read it when the fact is observed, not when it is written. */
   now(): WindowHistoryInstant {
-    return { at: new Date().toISOString(), elapsedMs: Math.floor(performance.now()) }
+    return { at: new Date().toISOString(), elapsedMs: Math.max(Math.floor(performance.now()), this.#nextElapsedMs) }
+  }
+
+  /**
+   * An instant that divides the session: `elapsedMs` of everything observed before this call is at most this one, and of
+   * everything after it is greater. An observation later in the same millisecond therefore counts as one millisecond on.
+   */
+  cutoff(): WindowHistoryInstant {
+    const instant = this.now()
+    this.#nextElapsedMs = instant.elapsedMs + 1
+    return instant
   }
 
   /**

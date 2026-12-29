@@ -23,7 +23,10 @@ interface ReportOptions {
   /** The `window-history` folder of the profile. */
   directory: string
   request: WindowReportRequest
-  /** The state when the user asked for the report. Nothing observed at its time or later is in the report. */
+  /**
+   * The state when the user asked for the report, from `current` of the recorder. Nothing observed later is in the
+   * report. In its session `elapsedMs` tells, because the system clock can be set back.
+   */
   current: ReportSnapshot
   /** Losses from before `current`. A `gap` from before it can report them too. */
   losses: readonly WindowHistoryLoss[]
@@ -60,6 +63,10 @@ function countOf(problem: HistoryError | HistoryNotice): number {
   return 'count' in problem ? problem.count : 1
 }
 
+function isLaterInSession({ header, marker }: ReportSnapshot, session: string | undefined, { elapsedMs }: WindowHistoryRecord): boolean {
+  return session === header.session && elapsedMs > marker.elapsedMs
+}
+
 async function findMarker({ directory, current, signal }: ReportOptions, id: string): Promise<ReportSnapshot | null> {
   const [session, seq] = id.split('-')
   let header: WindowHistoryHeader | undefined
@@ -70,7 +77,7 @@ async function findMarker({ directory, current, signal }: ReportOptions, id: str
       const { record } = event.entry
       if (record.type === 'header')
         header = record
-      else if (header && record.type === 'marker' && record.seq === Number(seq))
+      else if (header && record.type === 'marker' && record.seq === Number(seq) && !isLaterInSession(current, session, record))
         return { header, marker: record }
     }
   }
@@ -156,7 +163,8 @@ async function build(options: ReportOptions): Promise<WindowReport> {
     range = request
   }
   const { sinceMs } = range
-  const untilMs = Math.min(range.untilMs, cutoffMs)
+  // The clock can have been set back past the chosen marker.
+  const untilMs = Math.min(range.untilMs, Math.max(cutoffMs, originMs))
   if ('sinceMs' in request && sinceMs >= untilMs)
     return { status: 'future-range' }
 
@@ -185,7 +193,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   }
 
   try {
-    for await (const event of readWindowHistory(directory, { retentionAtMs: cutoffMs, range: { sinceMs, untilMs }, signal })) {
+    for await (const event of readWindowHistory(directory, { retentionAtMs: cutoffMs, range, signal })) {
       if (event.kind !== 'entry') {
         incomplete ||= event.kind === 'error'
         const problem = event.kind === 'error' ? event.error : event.notice
@@ -200,9 +208,10 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       const shown = record.type === 'header' ? start : record
       if (!shown || (record.type === 'baseline' && !start))
         continue
-      // A record that lasts is in the range when any part of it is, but it was observed at its end. A `gap` from the
-      // preview or later can also count later losses, so `losses` stands for it.
-      if (timeOf(record.at) >= cutoffMs || !inRange(record, { sinceMs, untilMs }) || (session === found?.header.session && record.seq === found.marker.seq))
+      // A record that lasts is in the range when any part of it is, but it was observed at its end. A `gap` from after the
+      // preview can also count later losses, so `losses` stands for it. Between sessions only the UTC time compares.
+      const isLater = isLaterInSession(current, session, record) || (session !== current.header.session && timeOf(record.at) >= cutoffMs)
+      if (isLater || !inRange(record, range) || (session === found?.header.session && record.seq === found.marker.seq))
         continue
       if (record.type === 'gap')
         gaps.push(record)
@@ -216,7 +225,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
-  const unrecorded = options.losses.filter(({ reason, from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < untilMs
+  const unrecorded = options.losses.filter(({ reason, from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < range.untilMs
     && !gaps.some(gap => gap.reason === reason && isEqual(gap.from, from)))
   if (options.waiting)
     problems.set('waiting-observations', options.waiting)

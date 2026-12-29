@@ -63,7 +63,7 @@ The header holds the oldest time of its segment. If the system clock moves behin
 | `type` | The record type. |
 | `seq` | A counter for the session. It rises within a segment and also counts records that were lost. A jump can be larger than the [loss](#lost-records). |
 | `at` | The UTC time as `2026-12-28T09:00:00.000Z`. For a record with `durationMs`, this is the end. |
-| `elapsedMs` | Whole milliseconds since the app session started, from a clock that never moves back. |
+| `elapsedMs` | Whole milliseconds since the app session started, from a clock that never moves back. A record from the same millisecond as the preview of a [report](#reports), but after it, has one millisecond more. |
 
 Every field is required, and a reader rejects a record with an unknown field or value. `"unavailable"` means that the host cannot vouch for a fact. It never means "no". Window, display, and operation numbers count from 1 and are valid only within their session.
 
@@ -300,13 +300,13 @@ A window report is one JSON object that a user saves from Settings > System > De
 | --- | --- |
 | `format`, `version` | `airi-window-report` and 1 |
 | `times` | `relative` or `utc` |
-| `range` | `fromMs` and `toMs`, the time that the report covers. The end is exclusive, and never later than the preview. |
+| `range` | `fromMs` and `toMs`, the time that the report covers. The end is exclusive, and never later than the preview, or than the chosen marker when the system clock was set back past it. |
 | `snapshot` | Every window, as in a [snapshot](#snapshots), with its session, time, and build. `taken` is `at-marker` for the chosen marker. For a chosen time it is `at-export`: the state at the preview, which can be long after the range. |
 | `sessions` | The app sessions with events in the range, each with its `build`, `os`, `displayBackend`, `stageMode`, and `events` |
-| `unrecorded` | Losses in the range from before the preview that no `gap` in `sessions` reports. A `gap` that the recorder wrote at the preview or later is not in `sessions`, because it can count later losses too. |
+| `unrecorded` | Losses in the range from before the preview that no `gap` in `sessions` reports. A `gap` that the recorder wrote after the preview is not in `sessions`, because it can count later losses too. |
 | `problems` | What limited the read, as a `code` and a `count` of lines or segments. The codes are the notices and errors of `airi-diagnostics`, and `waiting-observations` for changes that were not on disk yet. A missing, expired, or unreadable segment counts although it can lie outside the range. |
 
-An event is a record without `seq`, `session`, and `segment`. The events of a session are in order. `offsetMs` takes the place of `at`, also in `from` and `to` of a `gap`. It counts from the marker, or from the start of the chosen time, by the UTC times of the records, so it also holds between sessions. A change of the system clock shows in `offsetMs` and not in `elapsedMs`. An event with a duration is in the report when any part of it is in the range and it ended before the preview. The chosen marker is only in `snapshot`.
+An event is a record without `seq`, `session`, and `segment`. The events of a session are in order. `offsetMs` takes the place of `at`, also in `from` and `to` of a `gap`. It counts from the marker, or from the start of the chosen time, by the UTC times of the records, so it also holds between sessions. A change of the system clock shows in `offsetMs` and not in `elapsedMs`. An event with a duration is in the report when any part of it is in the chosen time and it ended before the preview. In the session of the preview, `elapsedMs` decides what came before it, so a change of the system clock neither adds a later event nor removes an earlier one. After such a change, an event from before the preview can have an `offsetMs` past the end of `range`. In other sessions, `at` decides. The chosen marker is only in `snapshot`.
 
 With `relative` times, a report leaves out what tells a date or a time of day:
 
