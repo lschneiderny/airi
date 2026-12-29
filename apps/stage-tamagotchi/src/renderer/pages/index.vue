@@ -403,11 +403,11 @@ async function collapseFromFullscreen() {
       stageLayout.value = homeStageLayout(plan)
       fullscreenArea.value = { width: 0, height: plan.home.height }
       await Promise.all([
-        setFullscreenWindowBounds({ bounds: { ...plan.workArea, x: plan.home.x, y: plan.home.y }, ...close }),
+        setFullscreenWindowBounds({ bounds: { ...plan.workArea, x: plan.home.x, y: plan.home.y }, ...close, closing: true }),
         fullscreenTransitionsEnded(),
       ])
 
-      await setFullscreenWindowBounds({ bounds: plan.home })
+      await setFullscreenWindowBounds({ bounds: plan.home, closing: true })
     }
     await exitFullscreenWindow({ reason: 'the user closed it' })
     clearFullscreenLayout()
