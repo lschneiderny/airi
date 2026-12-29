@@ -30,6 +30,7 @@ import { mapForBreakpoints, resolutionBreakpoints, widthFrom } from '../shared/d
 import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
+import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 
 const captionConfigSchema = object({
   isFollowing: boolean(),
@@ -207,6 +208,7 @@ export function setupCaptionWindowManager(params: {
       state.x = Number.isFinite(b.x) ? b.x : 0
       state.y = Number.isFinite(b.y) ? b.y : 0
       animation?.pause()
+      beginWindowMovement(win, 'animation')
       animation = animate(state, {
         x: toX,
         y: toY,
@@ -224,6 +226,7 @@ export function setupCaptionWindowManager(params: {
           lastProgrammaticMoveAt = Date.now()
           placeWindow(win, { x: toX, y: toY })
         },
+        onComplete: () => endWindowMovement(win),
       })
     }
 

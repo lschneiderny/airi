@@ -19,6 +19,7 @@ import { createAppService, createAppVersionService, createDesktopActivityService
 import { readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
 import { WindowBackdropService } from '../../services/electron/window-backdrop'
 import { placeWindow } from './placement'
+import { beginWindowMovement } from './window-movement'
 
 export function toggleWindowShow(window?: BrowserWindow | null): void {
   if (!window) {
@@ -209,6 +210,7 @@ export function resizeWindowByDelta(params: ResizeByDeltaOptions & { window: Bro
   const rect = readWindowRect(params.window)
   const { width, height } = params.window.getBounds()
   const bounds = resizeBoundsByDelta(rect ?? { x: 0, y: 0, width, height }, params)
+  beginWindowMovement(params.window, 'resize')
   if (rect)
     placeWindow(params.window, bounds)
   else

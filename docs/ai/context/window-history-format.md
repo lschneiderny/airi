@@ -118,7 +118,7 @@ A `geometry-changed` sums up one movement of a window. It holds the first and th
 | `signal` | The window closed, or recording stopped, during the movement. | `cancelled` |
 
 - `succeeded` says that the host confirmed where the window is. It does not say that AIRI, or anyone, wanted it there.
-- `cause` is `drag` or `resize` when Electron announces a gesture by hand, which it does on macOS and Windows. Everything else is `unattributed`, such as a move by the window manager.
+- `cause` is known when AIRI moves the window itself or starts the gesture, and when Electron announces a gesture by hand, which it does on macOS and Windows. Everything else is `unattributed`, such as a move by the window manager, or a drag that goes on after the hand rested for 250 ms on Linux.
 - `operation` is `null`.
 
 ## Operations and outcomes
