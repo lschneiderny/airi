@@ -67,6 +67,9 @@ describe('beforePack', () => {
     expect(code).toContain(`"disabled": ${disabled}`)
     expect(code).toContain(`"feedUrl": "${feedUrl}"`)
     expect(code.match(/"keyId": "\w+"/g)).toEqual([`"keyId": "${keyId}"`])
+    // The installer also gets the wrapper of the diagnostic command, with the same key.
+    const wrapper = await readFile(join(directory, 'out/diagnostics/index.mjs'), 'utf8')
+    expect(wrapper.match(/"?keyId"?: "\w{16}"/g)).toEqual([expect.stringContaining(`"${keyId}"`)])
   }, 60_000)
 
   it.each<{ name: string, settings: Record<string, string> }>([
@@ -76,6 +79,7 @@ describe('beforePack', () => {
     const project = await buildLauncher(`host-${name}`, { ...ownUpdates, ...settings, AIRI_UPDATE_FEED_URL: 'https://Release-Updates.airi.build./mirror' })
 
     await expect(beforePack(project)).rejects.toThrow('the feed host is upstream\'s')
+    await expect(readFile(join(project, 'out/diagnostics/index.mjs'))).rejects.toThrow('ENOENT')
   }, 60_000)
 
   it('refuses a project without a launcher', async () => {

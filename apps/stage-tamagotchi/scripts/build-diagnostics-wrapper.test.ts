@@ -10,6 +10,9 @@ import { promisify } from 'node:util'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import electronBuilderConfig from '../electron-builder.config'
+
+import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE } from '../src/shared/window-history/recording.fixtures'
 import { buildDiagnosticsWrapper } from './build-diagnostics-wrapper'
 
 interface KeyPair {
@@ -278,6 +281,91 @@ describe('the installer bundle', () => {
       stderr: '',
       ran: { marker: 'A', args: ['history', '--json'], profileDir: target.profile, profileSource: 'environment', selection: { fromInstaller: true, releaseId: 1000, version: '1.0.0-A', rejected: [], uncertain: false } },
     })
+  })
+})
+
+describe('the command of the app', () => {
+  const profileHistory = 'window-history'
+  const segment = `${FIXTURE_SESSION}-000001.jsonl`
+  let real: Release
+
+  beforeAll(async () => {
+    const bundle = join(projects.on, 'out/bundle')
+    const paths = (await readdir(join(bundle, 'main'), { recursive: true })).filter(path => path.endsWith('.mjs')).map(path => `main/${path}`)
+    const files = Object.fromEntries(await Promise.all(paths.map(async path => [path, await readFile(join(bundle, path), 'utf8')])))
+    real = await release('A', 1000, { files: { [chunk]: undefined, ...files } })
+  })
+
+  async function record(directory: string) {
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, segment), `${HEADER_LINE.replace('2026-12-20', '2020-12-20')}\n${BASELINE_LINE.replace('2026-12-20', '2020-12-20')}\n`)
+  }
+
+  it('reads the selected profile and a copied recording, and names the bundle that it belongs to', async () => {
+    const target = await install({ installed: real })
+    const copy = join(target.directory, 'copy')
+    await record(join(target.profile, profileHistory))
+    await record(copy)
+    const selection = { fromInstaller: true, releaseId: 1000, version: '1.0.0-A', rejected: [], uncertain: false }
+
+    const version = await target.run({ args: ['version', '--json'] })
+    expect(version).toMatchObject({ code: 0, stderr: '' })
+    expect(JSON.parse(version.stdout)).toMatchObject({ command: 'version', selection, build: { version: '1.0.0-A', releaseId: 1000 }, recordingVersions: [1] })
+
+    // The local segment is past its retention. A copy has none.
+    const local = JSON.parse((await target.run({ args: ['summary', '--json'] })).stdout)
+    expect(local).toMatchObject({ selection, source: { kind: 'profile', selection: 'environment' }, sessions: [], notices: [{ code: 'expired-segments' }] })
+    const copied = JSON.parse((await target.run({ args: ['summary', '--json', '--recording', copy] })).stdout)
+    expect(copied).toMatchObject({ selection, source: { kind: 'recording' }, sessions: [{ session: FIXTURE_SESSION }], errors: [] })
+
+    const refused = await target.run({ args: ['canary', '--json'] })
+    expect(refused).toMatchObject({ code: 2, stderr: '' })
+    expect(JSON.parse(refused.stdout)).toMatchObject({ command: null, selection, errors: [{ code: 'unknown-command' }] })
+  })
+
+  it('names a rejected update and an uncertain selection in its JSON', async () => {
+    const target = await install({ installed: real })
+    await target.download(B)
+    for (let launch = 0; launch < 3; launch++)
+      await target.start({ healthy: false })
+    const { stdout } = await target.run({ args: ['version', '--json'] })
+    expect(JSON.parse(stdout).selection).toMatchObject({ fromInstaller: true, rejected: [{ releaseId: 2000, reason: 'not-marked-healthy' }], uncertain: true })
+  })
+
+  it.each([
+    { name: 'the Linux app', executable: 'airi', resources: 'resources', options: electronBuilderConfig.linux },
+    { name: 'the macOS app', executable: 'MacOS/airi', resources: 'Resources', options: electronBuilderConfig.mac },
+  ])('starts from a link to the shell command of $name, whatever the shell sets for Node.js', async ({ executable, options, resources }) => {
+    const target = await install({ installed: real })
+    const packaged = join(target.directory, 'AIRI with spaces')
+    const tools = join(target.directory, 'tools')
+    const copy = join(target.directory, 'a  copy')
+    await record(copy)
+    await Promise.all([dirname(join(packaged, executable)), join(packaged, resources), tools].map(path => mkdir(path, { recursive: true })))
+    // The app must start as Node.js. Without the flag this would be its window.
+    await writeFile(join(packaged, executable), `#!/bin/sh\n[ "$ELECTRON_RUN_AS_NODE" = 1 ] || exit 90\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 })
+    await symlink(target.app, join(packaged, resources, 'app.asar'))
+    for (const { from, to } of options.extraResources)
+      await cp(resolve(import.meta.dirname, '..', from), join(packaged, resources, to))
+    await symlink(join('..', 'AIRI with spaces', resources, 'airi-diagnostics'), join(tools, 'linked'))
+    await symlink('linked', join(tools, 'airi-diagnostics'))
+
+    const coverage = join(target.directory, 'coverage')
+    const result = await promisify(execFile)(join(tools, 'airi-diagnostics'), ['summary', '--json', '--recording', copy], {
+      cwd: root,
+      env: { PATH: '', HOME: target.directory, APP_USER_DATA_PATH: target.profile, ELECTRON_NO_ASAR: '1', NODE_DEBUG: 'fs,module', NODE_OPTIONS: '--import=/nonexistent.mjs', NODE_V8_COVERAGE: coverage },
+      timeout: 20_000,
+    })
+    expect(result.stderr).toBe('')
+    expect(JSON.parse(result.stdout)).toMatchObject({ selection: { releaseId: 1000 }, sessions: [{ session: FIXTURE_SESSION }] })
+    await expect(readdir(coverage)).rejects.toThrow('ENOENT')
+
+    await expect(promisify(execFile)(join(tools, 'airi-diagnostics'), ['canary', '--profile', target.profile], { env: {} })).rejects.toMatchObject({ code: 2 })
+  })
+
+  it('does nothing when only its file is started', async () => {
+    const target = await install({ installed: real })
+    await expect(promisify(execFile)(process.execPath, [join(target.app, 'out/bundle', command), 'help'], { env: { PATH: '' } })).resolves.toEqual({ stdout: '', stderr: '' })
   })
 })
 
