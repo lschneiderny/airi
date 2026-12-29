@@ -496,6 +496,53 @@ describe('window history limits', () => {
     expect((await readBack()).entries).toEqual(kept.entries)
   })
 
+  it('stores no expired record when the clock jumps while it makes room or opens a file', async () => {
+    let jumpTo: string | null = null
+    const jump = (): void => {
+      if (jumpTo)
+        nowMs = Date.parse(jumpTo)
+      jumpTo = null
+    }
+    const open = async (...args: Parameters<typeof nodeFs.open>): Promise<nodeFs.FileHandle> => {
+      const handle = await nodeFs.open(...args)
+      if (args[1] === 'ax')
+        jump()
+      return handle
+    }
+    const rm: typeof nodeFs.rm = async (...args) => {
+      await nodeFs.rm(...args)
+      jump()
+    }
+    await seed(1, '2026-12-06T10:00:00.001Z')
+    const storage = await openStorage({ fs: { ...nodeFs, open, rm } })
+    await storage.start('app-start', observation())
+
+    // The old segment is due, so the append deletes it first. Meanwhile the open segment expires, but not the record.
+    nowMs += 1
+    jumpTo = '2027-01-03T10:00:00.000Z'
+    await storage.append(BLURRED, observation('2026-12-20T10:00:01.000Z'))
+    expect(headersOf(await readBack())).toEqual([[2, 'new-day']])
+
+    // Now the record expires as well.
+    const outdated = { reason: 'storage-limit', outdated: true }
+    const active = join(history, `${FIXTURE_SESSION}-000002.active.jsonl`)
+    const before = await readFile(active, 'utf8')
+    await seed(2, '2026-12-20T09:00:00.000Z')
+    jumpTo = '2027-01-03T10:00:02.000Z'
+    await expect(storage.append(BLURRED, observation('2026-12-20T10:00:02.000Z'))).rejects.toMatchObject(outdated)
+    expect(await readFile(active, 'utf8')).toBe(before)
+
+    // A new segment waits for more file operations. Its empty file goes too.
+    await storage.append(BLURRED, observation('2027-01-03T10:00:02.000Z'))
+    jumpTo = '2027-01-18T10:00:00.000Z'
+    await expect(storage.append(BLURRED, observation('2027-01-04T10:00:00.000Z'))).rejects.toMatchObject(outdated)
+    expect(await readdir(history)).toEqual([`${FIXTURE_SESSION}-000003.jsonl`])
+
+    await storage.append(BLURRED, observation('2027-01-18T10:00:00.000Z'))
+    expect(headersOf(await readBack())).toEqual([[4, 'storage-recovered']])
+    expect(await segmentsLeft(FIXTURE_SESSION)).toEqual([4])
+  })
+
   it('replaces an open segment that expires while no window changes', async () => {
     const storage = await openStorage()
     await storage.start('app-start', observation())
