@@ -117,6 +117,9 @@ Later releases write these. Every reader of format 1 accepts them already.
 - `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the end of a session can also be a crash.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
+- For a window that was open before the recording started, `responsive` and `load` can be `unavailable` until the next event. Electron reports both only as they change.
+- On native Wayland, `minimized` is `unavailable`, and so is `alwaysOnTop` until the host can vouch for it. The matching changes are left out.
+- `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts.
 
 ## Example
 
