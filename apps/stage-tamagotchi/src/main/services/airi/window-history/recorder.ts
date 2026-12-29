@@ -16,7 +16,7 @@ export interface WindowHistoryRecorderOptions {
   directory: string
   /** The host capabilities have to be known, because the recorder reads the facts of the session at once. */
   session: Pick<WindowHistorySession, 'now' | 'context'>
-  windows: Pick<WindowObservations, 'start' | 'stop' | 'snapshot'>
+  windows: Pick<WindowObservations, 'start' | 'stop' | 'snapshot' | 'cutMovements'>
   /**
    * Receives each change of the status, a first loss at once and a growing count once a second. It can run inside a
    * window event, so it must not block or throw.
@@ -169,6 +169,7 @@ export class WindowHistoryRecorder {
    * Rejects with a {@link WindowHistoryStorageFailure} when something could not be deleted. Recording is off then.
    */
   clear(): Promise<void> {
+    this.options.windows.cutMovements()
     return this.#clear(this.#observing ? this.#observation() : null)
   }
 
@@ -241,6 +242,7 @@ export class WindowHistoryRecorder {
       return this.#lastControl()?.done.promise.catch(() => {}) ?? Promise.resolve()
 
     // The windows are read first, because some of their state is known only while they are observed.
+    this.options.windows.cutMovements()
     const observation = this.#observation()
     this.#stopObserving()
     this.#makeRoomForStop(observation)

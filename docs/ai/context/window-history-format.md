@@ -106,6 +106,21 @@ Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-men
 
 Records after `window-created` name their window by `id` and `role`.
 
+### Movements
+
+A `geometry-changed` sums up one movement of a window. It holds the first and the last geometry and no step in between, so it never holds the path of a pointer.
+
+| `endedBy` | When | `outcome` |
+| --- | --- | --- |
+| `quiet` | Nothing moved for 250 ms. `durationMs` includes them. | `succeeded` with a trusted last `position`, otherwise `unverifiable` |
+| `signal` | The owner of the movement ended it, or a movement with another cause began. Where KWin places the windows, a signaled end also waits for 250 ms without a change, because KWin reports the last places later. | As for `quiet` |
+| `signal` | The host stopped vouching for the position. The record follows at once, and another one when the position is back. | `unverifiable` |
+| `signal` | The window closed, or recording stopped, during the movement. | `cancelled` |
+
+- `succeeded` says that the host confirmed where the window is. It does not say that AIRI, or anyone, wanted it there.
+- `cause` is `drag` or `resize` when Electron announces a gesture by hand, which it does on macOS and Windows. Everything else is `unattributed`, such as a move by the window manager.
+- `operation` is `null`.
+
 ## Operations and outcomes
 
 `operation-requested` and `operation-finished` share an `operation` number. The request has a `target`. The end has an `outcome`, `durationMs`, and what a trusted read `observed`. An operation has one end at most. A request without an end was still open when the segment or the session ended.
