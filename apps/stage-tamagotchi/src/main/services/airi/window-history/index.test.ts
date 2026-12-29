@@ -319,7 +319,8 @@ describe('erasing window history', () => {
     await vi.waitFor(async () => expect(await running.get()).toMatchObject({ enabled: false }))
     settings.focus()
     saves.resolve()
-    await Promise.all([enabling, erasing])
+    await enabling
+    expect(await erasing).toEqual({ historyDeleted: true, offSaved: true })
 
     expect(await readdir(history)).toEqual([])
     expect(await savedChoice()).toEqual({ enabled: false })
@@ -332,14 +333,14 @@ describe('erasing window history', () => {
   it('deletes the history although the choice cannot be saved, and the other way around', async () => {
     await running.setEnabled({ enabled: true })
     await refuseSettings()
-    await expect(running.erase()).rejects.toThrow('AIRI could not delete the setting that records it.')
+    expect(await running.erase()).toEqual({ historyDeleted: true, offSaved: false })
     expect(await readdir(history)).toEqual([])
     expect(await running.get()).toMatchObject({ enabled: false, choice: 'still-on' })
 
     await acceptSettings()
     await rm(history, { recursive: true })
     await writeFile(history, '')
-    await expect(running.erase()).rejects.toThrow('AIRI could not delete the window history.')
+    expect(await running.erase()).toEqual({ historyDeleted: false, offSaved: true })
     expect(await savedChoice()).toEqual({ enabled: false })
     expect(await running.get()).toMatchObject({ enabled: false, failure: { during: 'clear' }, choice: 'saved' })
   })

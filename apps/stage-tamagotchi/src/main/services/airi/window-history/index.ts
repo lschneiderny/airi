@@ -1,6 +1,6 @@
 import type { InvocableEventContext } from '@moeru/eventa'
 
-import type { StageHostMode, WindowHistoryState, WindowHistoryStatus } from '../../../../shared/eventa'
+import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowHistoryStatus } from '../../../../shared/eventa'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
 import type { ExternalStageSource } from './windows'
 
@@ -87,17 +87,15 @@ export class WindowHistoryService {
     this.#recorder.retry()
   }
 
-  /** Stops, saves that recording is off, and deletes the history. Each step runs although another one fails. */
-  async erase(): Promise<void> {
+  /** Stops, saves that recording is off, and deletes the history. Each step runs although another one fails. Never rejects. */
+  async erase(): Promise<WindowHistoryErased> {
     this.#newest += 1
     this.#startNotSaved = false
-    const [deleted, saved] = await Promise.all([
+    const [historyDeleted, offSaved] = await Promise.all([
       this.#recorder.purge().then(() => true, () => false),
       this.#save(false),
     ])
-    const left = [deleted ? [] : 'the window history', saved ? [] : 'the setting that records it'].flat()
-    if (left.length)
-      throw new Error(`AIRI could not delete ${left.join(' and ')}.`)
+    return { historyDeleted, offSaved }
   }
 
   async shutdown(): Promise<void> {
