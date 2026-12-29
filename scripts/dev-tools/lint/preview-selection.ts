@@ -239,7 +239,7 @@ export const previewSelection: Rule.RuleModule = {
       return !!variable && meaningOfVariable(variable)?.type === 'ref'
     }
 
-    /** Reports a selected value that an assignment to this pattern changes. */
+    /** Reports a selected value that an assignment to this pattern, or its deletion, changes. */
     function checkWrite(pattern: Node) {
       for (const target of targetsOf(pattern)) {
         const written = meaningOf(target)
@@ -275,6 +275,10 @@ export const previewSelection: Rule.RuleModule = {
           checkMerge(meaningOf(node.left), node.right)
       },
       UpdateExpression: node => checkWrite(node.argument),
+      UnaryExpression(node) {
+        if (node.operator === 'delete')
+          checkWrite(node.argument)
+      },
       ForOfStatement: node => checkWrite(node.left),
       CallExpression(node) {
         checkCommand(node, node.callee)
