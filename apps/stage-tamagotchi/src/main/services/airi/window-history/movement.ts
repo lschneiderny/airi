@@ -54,7 +54,9 @@ export class WindowMovement {
   /** Attributes what follows to `cause`, until the end of the movement. Each step of a gesture can repeat it. */
   begin(cause: Exclude<GeometryChange['cause'], 'unattributed'>): void {
     this.update()
-    if (this.#open && (this.#open.signaled || this.#open.cause !== cause))
+    // An operation that is over took its gesture with it, although the window can still move from it.
+    const completed = !!this.#open && this.#open.operation !== null && this.#open.operation !== this.#operation
+    if (this.#open && (completed || this.#open.signaled || this.#open.cause !== cause))
       this.#finish('signal')
     this.#open ??= this.#opened(cause)
     this.#waitForQuiet()
