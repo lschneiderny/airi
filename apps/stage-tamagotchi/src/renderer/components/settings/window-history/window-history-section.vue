@@ -26,8 +26,7 @@ const range = computed(() => {
 })
 
 const noticeActions: Record<WindowHistoryNoticeAction, { labelKey: string }> = {
-  'start': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.try-again' },
-  'clear': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.try-again' },
+  'start': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.start' },
   'reload': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.try-again' },
   'retry': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.try-now' },
   'stop': { labelKey: 'tamagotchi.settings.devtools.pages.window-history.action.stop' },
