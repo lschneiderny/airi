@@ -1,0 +1,319 @@
+import type { FileHandle } from 'node:fs/promises'
+
+import type { SegmentFile, SegmentState, WindowHistoryHeader, WindowHistoryRecord } from '../../shared/window-history/recording'
+import type { FileLine } from './lines'
+
+import { constants } from 'node:fs'
+import { open, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { isSegmentExpired, MAX_RECORD_BYTES, parseSegmentFileName, parseWindowHistoryRecord, segmentFileName, WINDOW_HISTORY_VERSION, windowHistoryVersionOf } from '../../shared/window-history/recording'
+import { DiagnosticsFailure } from './failure'
+import { readLines } from './lines'
+
+export interface HistoryEntry {
+  session: string
+  segment: number
+  record: WindowHistoryRecord
+}
+
+/** Something that limits the evidence although every file is sound. */
+export type HistoryNotice
+  = | { code: 'missing-segments', session: string, first: number, last: number }
+    | { code: 'incomplete-tail', session: string, segment: number }
+  /** Local segments that reached their age limit while no recorder ran to delete them. */
+    | { code: 'expired-segments', session: string, count: number }
+  /** Retention or a clear removed it after this command listed it. */
+    | { code: 'removed-segment', session: string, segment: number }
+
+export type MalformedReason
+  /** The first line is no header, so nothing says how to read the segment. */
+  = | 'invalid-header'
+  /** The header names another session or segment than the file. */
+    | 'identity-mismatch'
+    | 'missing-baseline'
+    | 'invalid-record'
+    | 'oversized-line'
+    | 'out-of-order'
+  /** A valid record in a place where the format has none. */
+    | 'unexpected-record'
+    | 'unterminated-line'
+
+/** Evidence that this command cannot read. No field holds content of the file. */
+export type HistoryError
+  = | { code: 'malformed-record', session: string, segment: number, reason: MalformedReason, count: number, firstLine: number }
+    | { code: 'unsupported-recording-version', session: string, segment: number, encountered: number, supported: number[] }
+    | { code: 'segment-unreadable', session: string, segment: number }
+
+export type HistoryEvent
+  = | { kind: 'entry', entry: HistoryEntry }
+    | { kind: 'notice', notice: HistoryNotice }
+    | { kind: 'error', error: HistoryError }
+
+export interface ReadOptions {
+  /** Reads only this session. Faults in others are not looked at. */
+  session?: string
+  /** Applies local retention at this time. `null` reads segments of any age, as in a copy. */
+  retentionAtMs: number | null
+}
+
+function codeOf(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+}
+
+/** Whether nothing readable has this name. A link counts as nothing, see {@link openSegment}. */
+function isMissing(error: unknown): boolean {
+  return ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(codeOf(error) ?? '')
+}
+
+/** The states in the order in which a doubled segment is preferred, as in an archive that kept an older active copy. */
+const STATE_PREFERENCE = ['completed', 'interrupted', 'active'] as const satisfies readonly SegmentState[]
+
+/** The segments in the folder by session, each segment once and in order. */
+async function listSegments(directory: string): Promise<Map<string, SegmentFile[]>> {
+  let files: SegmentFile[]
+  try {
+    const entries = await readdir(directory, { withFileTypes: true })
+    files = entries.filter(entry => entry.isFile()).map(entry => parseSegmentFileName(entry.name)).filter(file => file !== null)
+  }
+  catch (error) {
+    throw new DiagnosticsFailure(isMissing(error) ? 'recording-not-found' : 'recording-unreadable')
+  }
+  files.sort((a, b) => a.segment - b.segment || STATE_PREFERENCE.indexOf(a.state) - STATE_PREFERENCE.indexOf(b.state))
+  const sessions = new Map<string, SegmentFile[]>()
+  for (const file of files) {
+    const segments = sessions.get(file.session) ?? []
+    if (segments.at(-1)?.segment !== file.segment)
+      segments.push(file)
+    sessions.set(file.session, segments)
+  }
+  return sessions
+}
+
+/**
+ * Opens a segment under the name that it has now, or returns `null` when it is gone.
+ *
+ * The recorder renames an active segment when it closes it. The completed name comes last again, because the rename can
+ * fall between two attempts.
+ */
+async function openSegment(directory: string, session: string, segment: number): Promise<{ file: SegmentFile, handle: FileHandle } | null> {
+  for (const state of [...STATE_PREFERENCE, 'completed'] as const) {
+    const file: SegmentFile = { session, segment, state }
+    try {
+      // A link could lead out of the recording, and a pipe would block the open.
+      const handle = await open(join(directory, segmentFileName(file)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      return { file, handle }
+    }
+    catch (error) {
+      if (!isMissing(error))
+        throw error
+    }
+  }
+  return null
+}
+
+/** `undefined` when the line is not JSON. */
+function parseLine({ bytes }: FileLine): unknown {
+  if (!bytes)
+    return undefined
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** Checks the order of the records in one segment. */
+class SegmentOrder {
+  #sequence: number
+  #explained = false
+
+  constructor(private readonly header: WindowHistoryHeader) {
+    this.#sequence = header.seq
+  }
+
+  get explained(): boolean {
+    return this.#explained
+  }
+
+  /** The faults of the next record. `accepted` says whether it is still evidence. */
+  next(record: WindowHistoryRecord): { accepted: boolean, reasons: MalformedReason[] } {
+    const markerOnly = this.header.startedBy === 'marker'
+    if (record.type === 'header' || (this.#explained && (markerOnly || record.type === 'baseline')))
+      return { accepted: false, reasons: ['unexpected-record'] }
+    // The header holds the oldest time of its segment, which is what local retention goes by.
+    if (record.seq <= this.#sequence || record.at < this.header.at)
+      return { accepted: false, reasons: ['out-of-order'] }
+    const explains = record.type === (markerOnly ? 'marker' : 'baseline')
+    const reasons: MalformedReason[] = this.#explained || explains ? [] : ['missing-baseline']
+    this.#sequence = record.seq
+    this.#explained = true
+    return { accepted: true, reasons }
+  }
+}
+
+async function* readSegment(handle: FileHandle, { session, segment, state }: SegmentFile, retentionAtMs: number | null): AsyncGenerator<HistoryEvent | { kind: 'expired' }> {
+  const malformed = new Map<MalformedReason, { count: number, firstLine: number }>()
+  const report = (reason: MalformedReason, line: number): void => {
+    const known = malformed.get(reason)
+    malformed.set(reason, { count: (known?.count ?? 0) + 1, firstLine: known?.firstLine ?? line })
+  }
+
+  let order: SegmentOrder | undefined
+  let readable = true
+  let complete = false
+  let lastLine = 1
+  for await (const line of readLines(handle, MAX_RECORD_BYTES)) {
+    lastLine = line.number
+    complete = line.terminated
+    if (!line.terminated) {
+      if (state === 'completed')
+        report('unterminated-line', line.number)
+      break
+    }
+    const value = parseLine(line)
+    if (!order) {
+      const version = windowHistoryVersionOf(value)
+      if (version !== null && version !== WINDOW_HISTORY_VERSION) {
+        yield { kind: 'error', error: { code: 'unsupported-recording-version', session, segment, encountered: version, supported: [WINDOW_HISTORY_VERSION] } }
+        return
+      }
+      const record = parseWindowHistoryRecord(value)
+      const isHeader = record?.type === 'header'
+      if (!isHeader || record.session !== session || record.segment !== segment) {
+        report(isHeader ? 'identity-mismatch' : 'invalid-header', line.number)
+        readable = false
+        break
+      }
+      if (retentionAtMs !== null && isSegmentExpired(record.at, retentionAtMs)) {
+        yield { kind: 'expired' }
+        return
+      }
+      order = new SegmentOrder(record)
+      yield { kind: 'entry', entry: { session, segment, record } }
+      continue
+    }
+    const record = parseWindowHistoryRecord(value)
+    if (!record) {
+      report(line.bytes ? 'invalid-record' : 'oversized-line', line.number)
+      continue
+    }
+    const { accepted, reasons } = order.next(record)
+    for (const reason of reasons)
+      report(reason, line.number)
+    if (accepted)
+      yield { kind: 'entry', entry: { session, segment, record } }
+  }
+
+  if (state === 'completed' && readable) {
+    if (!order && !malformed.size)
+      report('invalid-header', lastLine)
+    else if (order && !order.explained)
+      report('missing-baseline', lastLine)
+  }
+  if (state !== 'completed' && !complete)
+    yield { kind: 'notice', notice: { code: 'incomplete-tail', session, segment } }
+  for (const [reason, { count, firstLine }] of malformed)
+    yield { kind: 'error', error: { code: 'malformed-record', session, segment, reason, count, firstLine } }
+}
+
+/** The start that the header of a segment gives, or `null` when it has no header that this command can read. */
+async function segmentStart(directory: string, { session, segment }: SegmentFile): Promise<string | null> {
+  const opened = await openSegment(directory, session, segment).catch(() => null)
+  if (!opened)
+    return null
+  try {
+    const { value: line } = await readLines(opened.handle, MAX_RECORD_BYTES).next()
+    const record = line?.terminated ? parseWindowHistoryRecord(parseLine(line)) : null
+    return record?.type === 'header' ? record.at : null
+  }
+  catch {
+    // The read that follows reports the segment.
+    return null
+  }
+  finally {
+    await opened.handle.close()
+  }
+}
+
+/** The sessions by their first known start. A session without a readable header comes last. */
+async function orderSessions(directory: string, sessions: Map<string, SegmentFile[]>): Promise<[string, SegmentFile[]][]> {
+  const started: { start: string | null, entry: [string, SegmentFile[]] }[] = []
+  for (const entry of sessions) {
+    let start: string | null = null
+    for (const file of entry[1]) {
+      start = await segmentStart(directory, file)
+      if (start !== null)
+        break
+    }
+    started.push({ start, entry })
+  }
+  const key = ({ start, entry }: typeof started[number]): string => `${start ?? '~'} ${entry[0]}`
+  return started.sort((a, b) => key(a) < key(b) ? -1 : 1).map(({ entry }) => entry)
+}
+
+/** Reads one session, also the segments that the recorder starts or renames in the meantime. */
+async function* readSession(directory: string, session: string, listed: SegmentFile[], retentionAtMs: number | null): AsyncGenerator<HistoryEvent> {
+  let expired = 0
+  const known = new Set(listed.map(file => file.segment))
+  const last = Math.max(...known)
+  for (let segment = 1; ; segment += 1) {
+    if (segment < last && !known.has(segment)) {
+      // A listing can miss a file that is renamed at that moment, so look again before calling a segment missing.
+      for (const file of (await listSegments(directory)).get(session) ?? [])
+        known.add(file.segment)
+      const next = Math.min(...[...known].filter(candidate => candidate >= segment))
+      if (next > segment)
+        yield { kind: 'notice', notice: { code: 'missing-segments', session, first: segment, last: next - 1 } }
+      segment = next
+    }
+    try {
+      const opened = await openSegment(directory, session, segment)
+      if (!opened) {
+        if (segment > last)
+          break
+        yield { kind: 'notice', notice: { code: 'removed-segment', session, segment } }
+        continue
+      }
+      try {
+        for await (const event of readSegment(opened.handle, opened.file, retentionAtMs)) {
+          if (event.kind === 'expired')
+            expired += 1
+          else
+            yield event
+        }
+      }
+      finally {
+        await opened.handle.close()
+      }
+    }
+    catch (error) {
+      if (codeOf(error) === undefined)
+        throw error
+      yield { kind: 'error', error: { code: 'segment-unreadable', session, segment } }
+    }
+  }
+  if (expired)
+    yield { kind: 'notice', notice: { code: 'expired-segments', session, count: expired } }
+}
+
+/**
+ * Reads the segments of a recording in order and yields only validated records. It opens every file for reading only.
+ *
+ * A fault never ends the read: the sound records around it are still evidence.
+ */
+export async function* readWindowHistory(directory: string, { session: chosen, retentionAtMs }: ReadOptions): AsyncGenerator<HistoryEvent> {
+  const sessions = await listSegments(directory)
+  if (!sessions.size)
+    throw new DiagnosticsFailure('recording-not-found')
+  if (chosen !== undefined) {
+    const files = sessions.get(chosen)
+    if (!files)
+      throw new DiagnosticsFailure('session-not-found')
+    yield* readSession(directory, chosen, files, retentionAtMs)
+    return
+  }
+  for (const [session, files] of await orderSessions(directory, sessions))
+    yield* readSession(directory, session, files, retentionAtMs)
+}
