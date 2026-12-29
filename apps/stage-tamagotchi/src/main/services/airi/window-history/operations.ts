@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron'
 
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
-import type { WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
+import type { PlaceBeforeFullscreen, WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
 import type { WindowMovement } from './movement'
 
 import { millisecondsInSecond } from 'date-fns/constants'
@@ -59,6 +59,8 @@ const DEFAULT_DEADLINE_MS = millisecondsInSecond
  */
 export class WindowOperations {
   readonly #current = new Map<Channel, Tracked>()
+  /** Only for the end of the mode. No request and no record holds it, so it goes away with the observation. */
+  #beforeFullscreen: PlaceBeforeFullscreen | null = null
 
   constructor(private readonly options: WindowOperationsOptions) {}
 
@@ -75,6 +77,8 @@ export class WindowOperations {
       clearTimeout(previous.timer)
     else if (previous)
       this.#end(previous, 'superseded')
+    if (request.action === 'fullscreen' && request.target.enabled)
+      this.#beforeFullscreen = request.readPlace()
 
     const tracked: Tracked = { request, target, opened: null, applied: false, failed: false, timer: undefined }
     this.#current.set(channel, tracked)
@@ -120,16 +124,18 @@ export class WindowOperations {
     return tracked && !tracked.opened ? this.#open(tracked) : null
   }
 
-  /** Reports every operation under way as cancelled. After it, no answer of the host is recorded. */
+  /** Reports every operation under way as cancelled. After it, no answer of the host and no earlier place is recorded. */
   cut(): void {
     for (const tracked of this.#current.values())
       this.#end(tracked, 'cancelled')
+    this.#beforeFullscreen = null
   }
 
   dispose(): void {
     for (const { timer } of this.#current.values())
       clearTimeout(timer)
     this.#current.clear()
+    this.#beforeFullscreen = null
   }
 
   #isCurrent(tracked: Tracked): boolean {
@@ -190,6 +196,8 @@ export class WindowOperations {
       durationMs: this.options.elapsedMs() - atMs,
       observed: this.#read(tracked).observed,
     })
+    if (tracked.request.action === 'fullscreen' && !tracked.request.target.enabled)
+      this.#beforeFullscreen = null
     if (movesWindow(tracked.request))
       this.options.movement.release(number, outcome === 'succeeded' && !completesGesture(tracked.request))
   }
@@ -215,7 +223,7 @@ export class WindowOperations {
         return enabled === null ? { observed: 'unavailable', trusted: false } : { observed: { property: 'always-on-top', enabled }, trusted: true }
       }
       case 'fullscreen': {
-        const enabled = request.read()
+        const enabled = request.read(this.#beforeFullscreen)
         return enabled === null ? { observed: 'unavailable', trusted: false } : { observed: { property: 'fullscreen', enabled }, trusted: true }
       }
       case 'display-hand-off': {
