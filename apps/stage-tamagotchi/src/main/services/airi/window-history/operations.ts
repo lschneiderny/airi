@@ -1,14 +1,15 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, Rectangle, Size } from 'electron'
 
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
 import type { PlaceBeforeFullscreen, WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
 import type { WindowMovement } from './movement'
 
 import { millisecondsInSecond } from 'date-fns/constants'
+import { isEqual } from 'es-toolkit'
 import { is } from 'valibot'
 
 import { operationValue } from '../../../../shared/window-history/recording'
-import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readCurrentWindowRect } from '../../electron/coordinates'
+import { placementUnanswered, readAlwaysOnTop, readConfirmedSize, readCurrentWindowRect, showsPlacesLate } from '../../electron/coordinates'
 import { MOVEMENT_QUIET_MS } from './movement'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
@@ -71,10 +72,19 @@ export class WindowOperations {
   readonly #current = new Map<Channel, Tracked>()
   /** The resize by hand that the next step can go on with. A lost position records its first part before it is over. */
   #resize: Gesture | undefined
+  /**
+   * Requests that ended before the host showed them, oldest first. The host can still show them, so a reading that
+   * matches the current request can be from before them. Each counts for as long as a request has by default.
+   */
+  #unshown: { request: Tracked, endedAtMs: number }[] = []
+  /** The last size and place that the host vouched for, to notice a new one. */
+  #shown: { size: Size | null, rect: Rectangle | null } = { size: null, rect: null }
   /** Only for the end of the mode. No request and no record holds it, so it goes away with the observation. */
   #beforeFullscreen: PlaceBeforeFullscreen | null = null
 
-  constructor(private readonly options: WindowOperationsOptions) {}
+  constructor(private readonly options: WindowOperationsOptions) {
+    this.#followShown()
+  }
 
   /** Returns `undefined` for a target that no record can hold, such as a number that a page made up. */
   begin(request: WindowOperationRequest, step: boolean): WindowOperation | undefined {
@@ -82,17 +92,22 @@ export class WindowOperations {
     if (!is(operationValue, target))
       return undefined
 
+    this.#followShown()
     const channel = channelOf(request)
     const previous = this.#current.get(channel)
     // A step replaces the step before it, and only the last one of a gesture is an operation.
-    if (previous && step && !this.#gestureOver(previous))
+    if (previous && step && !this.#gestureOver(previous)) {
       clearTimeout(previous.timer)
-    else if (previous)
+      this.#keepUnshown(previous)
+    }
+    else if (previous) {
       this.#end(previous, 'superseded')
+    }
     if (request.action === 'fullscreen' && request.target.enabled)
       this.#beforeFullscreen = request.readPlace()
 
     const nowMs = this.options.elapsedMs()
+    this.#unshown = this.#unshown.filter(({ endedAtMs }) => nowMs - endedAtMs < DEFAULT_DEADLINE_MS)
     const gesture = step && this.#resize && nowMs < this.#resize.overAtMs ? this.#resize : { refused: false, overAtMs: 0 }
     const tracked: Tracked = { request, target, opened: null, applied: false, gesture, timer: undefined, expiresAtMs: Infinity }
     this.#current.set(channel, tracked)
@@ -130,6 +145,7 @@ export class WindowOperations {
 
   /** Compares every operation with the window. Call it whenever a reading can have changed. */
   update(): void {
+    this.#followShown()
     for (const tracked of this.#current.values())
       this.#check(tracked)
   }
@@ -139,6 +155,9 @@ export class WindowOperations {
     const tracked = this.#current.get('place')
     if (tracked && (this.#gestureOver(tracked) || gesture === 'drag'))
       this.#end(tracked, 'superseded')
+    // The steps of a drag ask for places too, and the host shows them after everything from before.
+    if (gesture === 'drag')
+      this.#unshown = []
   }
 
   /** Records the operation of a gesture whose movement just ended, and returns its number. */
@@ -159,6 +178,7 @@ export class WindowOperations {
     for (const { timer } of this.#current.values())
       clearTimeout(timer)
     this.#current.clear()
+    this.#unshown = []
     this.#resize = undefined
     this.#beforeFullscreen = null
   }
@@ -202,6 +222,38 @@ export class WindowOperations {
     return tracked.opened !== null || this.options.elapsedMs() >= tracked.gesture.overAtMs
   }
 
+  /**
+   * Takes each new size or place for the work of the earliest request that it matches. Nothing from before that one can
+   * show any more, and what was asked for after it still can.
+   */
+  #followShown(): void {
+    const { window } = this.options
+    if (window.isDestroyed() || !showsPlacesLate())
+      return
+    const [size, rect] = [readConfirmedSize(window), readCurrentWindowRect(window)]
+    const resized = isNew(size, this.#shown.size)
+    const moved = isNew(rect, this.#shown.rect)
+    this.#shown = { size: resized ? size : this.#shown.size ?? size, rect: moved ? rect : this.#shown.rect ?? rect }
+    if (!this.#unshown.length || (!resized && !moved))
+      return
+    const current = this.#current.get('place')
+    const requests = [...this.#unshown.map(({ request }) => request), ...current ? [current] : []]
+    this.#unshown.splice(0, 1 + requests.findIndex((request) => {
+      const { observed, trusted } = this.#read(request)
+      return (request.target.property === 'size' ? resized : moved) && trusted && matches(request.target, observed)
+    }))
+  }
+
+  #keepUnshown(request: Tracked): void {
+    if (movesWindow(request.request) && showsPlacesLate())
+      this.#unshown.push({ request, endedAtMs: this.options.elapsedMs() })
+  }
+
+  /** Whether an earlier request for something else can still show after the reading of now. */
+  #isAmbiguous(tracked: Tracked): boolean {
+    return movesWindow(tracked.request) && this.#unshown.some(({ request }) => !isEqual(request.target, tracked.target))
+  }
+
   #expire(tracked: Tracked): void {
     const { observed, trusted } = this.#read(tracked)
     // A match without an answer can be a reading from before the request, and a late one says nothing about the deadline.
@@ -218,6 +270,8 @@ export class WindowOperations {
 
   #check(tracked: Tracked): void {
     if (!tracked.opened || !this.#isCurrent(tracked) || this.#expireIfLate(tracked) || !tracked.applied)
+      return
+    if (this.#isAmbiguous(tracked))
       return
     // The host can still refuse an earlier step of the gesture, also after Electron took the last one.
     if (tracked.request.action === 'resize' && placementUnanswered(this.options.window))
@@ -247,6 +301,9 @@ export class WindowOperations {
       return
     clearTimeout(tracked.timer)
     this.#current.delete(channelOf(tracked.request))
+    // A request whose time was up had its chance to show.
+    if (outcome === 'superseded' || outcome === 'cancelled')
+      this.#keepUnshown(tracked)
     const { number, atMs } = tracked.opened
     this.options.report({
       type: 'operation-finished',
@@ -322,12 +379,19 @@ function completesGesture(request: WindowOperationRequest): boolean {
 }
 
 /** Within the same pixel, because a scaled display can put a window between two. */
-function matches(target: OperationValue, observed: Finished['observed']): boolean {
-  if (observed === 'unavailable' || observed.property !== target.property)
-    return false
-  const read = new Map<string, unknown>(Object.entries(observed))
-  return Object.entries(target).every(([key, wanted]) => {
-    const value = read.get(key)
-    return typeof wanted === 'number' && typeof value === 'number' ? Math.abs(wanted - value) < 1 : wanted === value
+function hasValues(read: object, wanted: object): boolean {
+  const values = new Map<string, unknown>(Object.entries(read))
+  return Object.entries(wanted).every(([key, value]) => {
+    const other = values.get(key)
+    return typeof value === 'number' && typeof other === 'number' ? Math.abs(value - other) < 1 : value === other
   })
+}
+
+function matches(target: OperationValue, observed: Finished['observed']): boolean {
+  return observed !== 'unavailable' && hasValues(observed, target)
+}
+
+/** Whether the host shows something else than before. It does not say so while it vouches for nothing. */
+function isNew(shown: Size | Rectangle | null, last: Size | Rectangle | null): boolean {
+  return shown !== null && last !== null && !hasValues(shown, last)
 }
