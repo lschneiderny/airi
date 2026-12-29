@@ -1,3 +1,4 @@
+import type { ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { BrowserWindowConstructorOptions, Display, Point, ProcessMetric, Rectangle } from 'electron'
 
 import { EventEmitter } from 'node:events'
@@ -149,6 +150,12 @@ export class FakeBrowserWindow extends EventEmitter {
     if (resized)
       this.emit('resize')
   }
+}
+
+/** The Eventa options of an IPC message from `window`, sent by the frame of its page or by another `senderFrame`. */
+export function messageFrom(window: FakeBrowserWindow, senderFrame: unknown = window.webContents.mainFrame): ElectronMainEmitOptions {
+  const ipcMainEvent: unknown = { sender: window.webContents, senderFrame }
+  return { raw: { ipcMainEvent, event: null } } as ElectronMainEmitOptions
 }
 
 const defaultDisplay: Display = {

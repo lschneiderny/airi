@@ -16,7 +16,7 @@ import { installPageReports } from '../../../../renderer/bridges/window-history'
 import { windowHistoryMarkers, windowHistoryPageReport, windowHistorySetEnabled, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { runCommand, temporaryDirectory } from '../../../diagnostics/command.test-helper'
-import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 
 const showSaveDialog = vi.hoisted(() => vi.fn())
@@ -43,12 +43,7 @@ function startApp() {
   return { context, service, setEnabled: (enabled: boolean) => defineInvoke(context, windowHistorySetEnabled)({ enabled }) }
 }
 
-/** What Electron hands to main with a message of `window`. */
-function messageFrom(window: FakeBrowserWindow, senderFrame: unknown = window.webContents.mainFrame): ElectronMainEmitOptions {
-  const ipcMainEvent: unknown = { sender: window.webContents, senderFrame }
-  return { raw: { ipcMainEvent, event: null } } as ElectronMainEmitOptions
-}
-
+/** Hands a message of `window` to main. */
 function sendFrom(window: FakeBrowserWindow, body: unknown, senderFrame?: unknown): void {
   // The channel carries whatever a page sends, so the test passes over the type of the contract.
   void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, messageFrom(window, senderFrame))
