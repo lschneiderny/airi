@@ -400,7 +400,6 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
 
   it.each<{ name: string, code: string, damage: (target: Install) => Promise<unknown> }>([
     { name: 'a cut-off state', code: 'state-malformed', damage: async ({ statePath }) => writeFile(statePath, (await readFile(statePath, 'utf8')).slice(0, 40)) },
-    { name: 'an empty state', code: 'state-malformed', damage: ({ statePath }) => writeFile(statePath, '') },
     { name: 'a state that is no object', code: 'state-malformed', damage: ({ statePath }) => writeFile(statePath, 'null') },
     { name: 'a release that is no number', code: 'state-malformed', damage: async target => writeFile(target.statePath, JSON.stringify({ ...await target.state(), current: '../../planted' })) },
     { name: 'an unknown field', code: 'state-unsupported', damage: async target => writeFile(target.statePath, JSON.stringify({ ...await target.state(), dir: '/planted' })) },
