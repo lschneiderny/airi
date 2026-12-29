@@ -762,9 +762,12 @@ describe('a resize by hand', () => {
 
   it.each([
     { answers: 'refuses', answer: (first: PromiseWithResolvers<void>) => first.reject(new Error(KWIN_CANARY)), outcome: 'failed', durationMs: 350 },
-    { answers: 'takes', answer: (first: PromiseWithResolvers<void>) => first.resolve(), outcome: 'succeeded', durationMs: 350 },
+    { answers: 'takes', answer: (first: PromiseWithResolvers<void>) => first.resolve(), outcome: 'unverifiable', durationMs: 1000 },
+    { answers: 'takes and then shows', answer: (first: PromiseWithResolvers<void>) => first.resolve(), later: [651], outcome: 'timed-out', durationMs: 1000 },
+    { answers: 'takes and shows on the way to the last size', answer: (first: PromiseWithResolvers<void>) => first.resolve(), later: [651, 662], outcome: 'succeeded', durationMs: 350 },
+    { answers: 'shows and then takes', answer: (first: PromiseWithResolvers<void>) => first.resolve(), earlier: [651], outcome: 'succeeded', durationMs: 350 },
     { answers: 'never answers', answer: () => {}, outcome: 'unverifiable', durationMs: 1000 },
-  ])('ends as $outcome when KWin $answers a step from before the position was lost, also when a later size already shows', async ({ answer, outcome, durationMs }) => {
+  ])('ends as $outcome when KWin $answers a step from before the position was lost, also when a later size already shows', async ({ answer, earlier = [], later = [], outcome, durationMs }) => {
     const { kwin, window, id } = await openInKwin('chat')
     history.start()
     const first = Promise.withResolvers<void>()
@@ -774,14 +777,57 @@ describe('a resize by hand', () => {
     // An output that no display matches. Without a position, Electron sets the size alone.
     kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
     step(window, 22)
-    kwin.change(id, { width: 662 })
+    for (const width of [...earlier, 662])
+      kwin.change(id, { width })
     await vi.advanceTimersByTimeAsync(600)
     // The lost position ended the first part of the resize, and the rest of it is still the same gesture.
     expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }])
     answer(first)
+    await settled()
+    // KWin can answer a placement before the window has its size.
+    for (const width of later)
+      kwin.change(id, { width })
     await vi.advanceTimersByTimeAsync(650)
 
-    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome, observed: { property: 'size', width: 662, height: 480 }, durationMs }])
+    expect(ends().slice(1)).toEqual([{ ended: 2, action: 'resize', outcome, observed: { property: 'size', width: later.at(-1) ?? 662, height: 480 }, durationMs }])
+  })
+
+  it.each([
+    { and: 'goes on to another', deltas: [11, 11], outcome: 'unverifiable', durationMs: 1000 },
+    { and: 'stays there', deltas: [11], outcome: 'succeeded', durationMs: 350 },
+  ])('ends as $outcome when the resize repeats the size of a step that KWin has to answer, and $and', async ({ deltas, outcome, durationMs }) => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+    const first = Promise.withResolvers<void>()
+    kwin.placeWindow.mockReturnValueOnce(first.promise)
+
+    step(window, 11)
+    kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+    // Electron takes 651 again, so the 651 that KWin shows can come from either of them.
+    for (const delta of deltas) {
+      step(window, delta)
+      kwin.change(id, { width: window.getBounds().width })
+    }
+    await vi.advanceTimersByTimeAsync(600)
+    first.resolve()
+    await vi.advanceTimersByTimeAsync(650)
+
+    expect(ends().slice(1)).toMatchObject([{ ended: 2, outcome, observed: { width: 640 + 11 * deltas.length }, durationMs }])
+  })
+
+  it('succeeds once KWin shows the last size, when it showed the step from before the position was lost already', async () => {
+    const { kwin, window, id } = await openInKwin('chat')
+    history.start()
+
+    step(window, 11)
+    await settled()
+    kwin.change(id, { width: 651 })
+    kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+    step(window, 22)
+    await vi.advanceTimersByTimeAsync(300)
+    kwin.change(id, { width: 662 })
+
+    expect(ends()).toMatchObject([{ ended: 1, outcome: 'superseded' }, { ended: 2, outcome: 'succeeded', observed: { property: 'size', width: 662, height: 480 }, durationMs: 50 }])
   })
 
   it.each([
