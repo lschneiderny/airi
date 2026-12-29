@@ -6,7 +6,8 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { chmod, link, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { crc32, deflateSync } from 'node:zlib'
+import { Transform } from 'node:stream'
+import { crc32, createInflate, deflateSync } from 'node:zlib'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
@@ -41,6 +42,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         await disk.written?.(args[1])
     },
   }
+})
+vi.mock('node:zlib', async (importOriginal) => {
+  const zlib = await importOriginal<typeof import('node:zlib')>()
+  return { ...zlib, createInflate: vi.fn(zlib.createInflate) }
 })
 vi.mock('electron', async () => ({
   ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(),
@@ -726,7 +731,9 @@ describe('private files of a window report', () => {
 
   it('takes an image in many small parts, and refuses one in far more parts than an encoder writes', async () => {
     const empty = Buffer.alloc(0)
-    await review('parts.png', png({ extra: Array.from({ length: 4096 }, () => pngChunk('IDAT', empty)) }))
+    await review('empty-parts.png', png({ extra: Array.from({ length: 4096 }, () => pngChunk('IDAT', empty)) }))
+    const parts = [...GREY].flatMap(byte => [pngChunk('IDAT', Buffer.of(byte)), pngChunk('IDAT', empty)])
+    await review('parts.png', png({ pixels: parts }))
     expect(await choose('fragments.png', png({ extra: Array.from({ length: 20_000 }, () => pngChunk('teSt', empty)) }))).toEqual({ status: 'unsupported' })
   })
 
@@ -782,6 +789,34 @@ describe('private files of a window report', () => {
     ['pixels on both sides of another part', { pixels: [pngChunk('IDAT', GREY.subarray(0, 4)), pngText('tEXt', 'a\0b'), pngChunk('IDAT', GREY.subarray(4))] }],
   ])('refuses an image with %s, which the PNG format does not allow', async (_, parts) => {
     expect(await choose('image.png', png(parts))).toEqual({ status: 'unsupported' })
+  })
+
+  it.each<[string, Buffer[]]>([
+    ['bytes after the pixels', [Buffer.concat([GREY, Buffer.from('canary')])]],
+    ['bytes in a part after the pixels', [GREY, Buffer.from('canary')]],
+    ['bytes in a later part, after an empty one', [GREY.subarray(0, 4), GREY.subarray(4), Buffer.alloc(0), Buffer.from('can'), Buffer.from('ary')]],
+    ['a second picture after the first one', [GREY, GREY]],
+    ['pixels that end early', [GREY.subarray(0, -1)]],
+    ['pixels that are not packed', [Buffer.from('canary')]],
+    ['only an empty part for its pixels', [Buffer.alloc(0)]],
+  ])('refuses an image with %s', async (_, parts) => {
+    expect(await choose('image.png', png({ pixels: parts.map(part => pngChunk('IDAT', part)) }))).toEqual({ status: 'unsupported' })
+  })
+
+  it('takes as many bytes of pixels as the widest format needs, and refuses an image that unpacks to more', async () => {
+    // One byte for the filter of each row, and eight for a pixel with four channels of 16 bits.
+    const tall = (unpackedBytes: number) => png({ height: 1000, pixels: [pngChunk('IDAT', deflateSync(Buffer.alloc(unpackedBytes)))] })
+    await review('tall.png', tall(9000))
+    expect(await choose('longer.png', tall(9001))).toEqual({ status: 'unsupported' })
+    expect(await choose('bomb.png', tall(64 * 1024 * 1024))).toEqual({ status: 'unsupported' })
+  })
+
+  it('stops the check of an image when the report goes in the meantime', async () => {
+    // Takes the first part and never finishes it.
+    const stalled = new Transform({ transform: () => void running.discard() })
+    vi.mocked(createInflate).mockReturnValueOnce(stalled as ReturnType<typeof createInflate>)
+    expect(await choose('image.png', png())).toEqual({ status: 'gone' })
+    expect(stalled.destroyed).toBe(true)
   })
 
   it('refuses what is no readable regular file', async () => {
