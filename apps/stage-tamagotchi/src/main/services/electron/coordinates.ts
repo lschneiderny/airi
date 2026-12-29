@@ -81,6 +81,7 @@ class LinuxCoordinates {
   private readonly placer = new LatestValueActuator<BrowserWindow, PlacementRequest>({
     apply: (window, request) => this.applyPlacement(window, request),
     onError: error => log.withError(error).warn('linux-desktop: placement request failed'),
+    onIdle: notifyCoordinates,
   })
 
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
@@ -180,6 +181,10 @@ class LinuxCoordinates {
     this.expectPlacement(target, rect)
     this.placer.submit(target, request)
     return true
+  }
+
+  placementUnanswered(window: object): boolean {
+    return this.placer.busy(window as BrowserWindow)
   }
 
   recordPointerSample(window: CoordinateWindow, sample: PointerSample) {
@@ -480,6 +485,15 @@ export function requestKeepAbove(window: object, on: boolean, listener?: HostReq
  */
 export function placeOwnWindow(window: object, rect: Rectangle, listener?: HostRequestListener): boolean {
   return linux?.placeOwnWindow(window, { rect, listener }) ?? false
+}
+
+/**
+ * Whether the compositor still has to answer a placement of this window, so it can still refuse one. A placement that a
+ * newer one replaced, or that waits for the window to prove its identity, needs no answer. {@link onCoordinatesChange}
+ * tells when the last answer came.
+ */
+export function placementUnanswered(window: object): boolean {
+  return linux?.placementUnanswered(window) ?? false
 }
 
 /**
