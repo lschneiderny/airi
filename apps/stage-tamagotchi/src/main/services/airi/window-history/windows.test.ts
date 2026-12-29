@@ -245,6 +245,46 @@ it('records how each load of the page ended, and nothing about a frame inside it
   ])
 })
 
+it('stops reporting a cancelled load as loading once loading stops, unless another load replaced it', () => {
+  observations.start(observation => observed.push(observation))
+  const { webContents } = open('settings')
+  const load = () => decodedSnapshot().windows[0]?.load
+  const start = () => {
+    webContents.isLoadingMainFrame.mockReturnValue(true)
+    webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  }
+  const cancel = () => webContents.emit('did-fail-provisional-load', {}, -3, 'ERR_ABORTED', 'https://example.com/', true)
+  const stop = () => {
+    webContents.isLoadingMainFrame.mockReturnValue(false)
+    webContents.emit('did-stop-loading')
+  }
+
+  start()
+  cancel()
+  expect(load()).toBe('loading')
+  stop()
+  expect(load()).toBe('unavailable')
+
+  start()
+  start()
+  cancel()
+  webContents.emit('did-stop-loading')
+  expect(load()).toBe('loading')
+  webContents.emit('did-finish-load')
+  stop()
+  expect(load()).toBe('loaded')
+
+  start()
+  webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'https://example.com/', true)
+  stop()
+  expect(load()).toBe('failed')
+
+  start()
+  webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 })
+  stop()
+  expect(load()).toBe('crashed')
+})
+
 it('does not claim on native Wayland what the compositor keeps to itself, also when AIRI can keep a window above', () => {
   mocks.host = 'linux-wayland'
   mocks.desktop = kwinKeepsAbove
