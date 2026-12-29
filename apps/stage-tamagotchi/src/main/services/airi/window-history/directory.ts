@@ -1,7 +1,14 @@
 import type * as FsPromises from 'node:fs/promises'
 
+import type { SegmentFile } from '../../../../shared/window-history/recording'
+
 import process from 'node:process'
 
+import { constants } from 'node:fs'
+import { join } from 'node:path'
+
+import { parseSegmentFileName } from '../../../../shared/window-history/recording'
+import { readSegmentStart } from '../../../diagnostics/reader'
 import { hasErrorCode } from '../perf-recording/retention-fs'
 import { WindowHistoryStorageFailure } from './failure'
 
@@ -32,4 +39,50 @@ export async function securePrivateDirectory(fs: WindowHistoryFs, directory: str
       return false
     throw error
   }
+}
+
+export interface StoredSegment {
+  file: SegmentFile
+  /** The oldest time in the segment, which its age counts from. */
+  startedAt: string
+  bytes: number
+}
+
+/** The header of the segment, or `null` when nothing there can be read as format 1. */
+async function headerStart(fs: WindowHistoryFs, path: string): Promise<string | null> {
+  try {
+    const handle = await fs.open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      return await readSegmentStart(handle)
+    }
+    finally {
+      await handle.close()
+    }
+  }
+  catch {
+    return null
+  }
+}
+
+/** Every segment in the folder, of any session and format version. Other files are none of the recorder's business. */
+export async function listStoredSegments(fs: WindowHistoryFs, directory: string): Promise<StoredSegment[]> {
+  const segments: StoredSegment[] = []
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    const file = entry.isFile() ? parseSegmentFileName(entry.name) : null
+    if (!file)
+      continue
+    const path = join(directory, entry.name)
+    try {
+      const { size, mtimeMs, birthtimeMs } = await fs.lstat(path)
+      // A torn header or a later format hides the oldest record. The file is about as old as that record. Some file
+      // systems do not know when a file was created and report 0.
+      const fileStart = new Date(birthtimeMs > 0 ? Math.min(birthtimeMs, mtimeMs) : mtimeMs).toISOString()
+      segments.push({ file, bytes: size, startedAt: await headerStart(fs, path) ?? fileStart })
+    }
+    catch (error) {
+      if (!hasErrorCode(error, 'ENOENT'))
+        throw error
+    }
+  }
+  return segments
 }
