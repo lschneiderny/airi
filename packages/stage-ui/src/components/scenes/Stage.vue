@@ -1198,11 +1198,7 @@ function holdsVoice(context: { speaks?: boolean }) {
   return context.speaks ?? false
 }
 
-/**
- * Unprompted turns of the active session whose speech surface is reset at their first literal.
- * A declined turn emits no literal, so the previous caption stays.
- */
-const deferredSurfaceResets = new Set<string>()
+speechOutputHost.trackDeferredSurfaceResets()
 
 /** Whether a turn's trigger message is the touch that started a reaction turn. */
 function isTouchReaction(message: ChatStreamEventContext['message']) {
@@ -1220,7 +1216,7 @@ chatHookCleanups.push(onBeforeMessageComposed(async (_message, context) => {
   voice.startResponse(context, { notice: context.origin === 'unprompted' || (context.message.role === 'user' && Boolean(context.message.notice)) })
   if (context.sessionId === chatSession.activeSessionId) {
     if (context.origin === 'unprompted')
-      deferredSurfaceResets.add(context.turnId)
+      speechOutputHost.deferSurfaceReset(context.turnId)
     else
       resetAssistantSpeechSurface('new-message')
   }
@@ -1244,7 +1240,7 @@ chatHookCleanups.push(onBeforeSend(async (_message, context) => {
 }))
 
 chatHookCleanups.push(onTokenLiteral(async (literal, context) => {
-  if (deferredSurfaceResets.delete(context.turnId))
+  if (speechOutputHost.endDeferredSurfaceReset(context.turnId))
     resetAssistantSpeechSurface('unprompted-speech')
   if (holdsVoice(context) && !speechMuted.value)
     await voice.getSpeech(context)?.write(literal)
@@ -1266,11 +1262,11 @@ chatHookCleanups.push(onTokenSpecial(async (special, context) => {
 // A held turn that is cancelled or fails before it speaks never reaches its stream end.
 chatHookCleanups.push(getSpeechBusContext().on(voiceGenerationEnded, ({ body }) => {
   if (body)
-    deferredSurfaceResets.delete(body.turnId)
+    speechOutputHost.endDeferredSurfaceReset(body.turnId)
 }))
 
 chatHookCleanups.push(onStreamEnd(async (context) => {
-  deferredSurfaceResets.delete(context.turnId)
+  speechOutputHost.endDeferredSurfaceReset(context.turnId)
   void voice.finishResponse(context).catch(error => console.error('Speech response completion failed', error))
 }))
 

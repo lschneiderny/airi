@@ -272,7 +272,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   let host = null as ComponentInternalInstance | null
   // The runtime of the cards calls the listener of the stage for what a press on a card led to.
   let onAct!: MockInstance<ReturnType<typeof useCardRuntimeStore>['onAct']>
-  render(defineComponent({
+  const mount = () => render(defineComponent({
     setup() {
       host = getCurrentInstance()
       onAct = vi.spyOn(useCardRuntimeStore(), 'onAct')
@@ -281,6 +281,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   }), {
     global: { plugins: [pinia, createSyncedContextPlugin(), createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })] },
   })
+  const mounted = mount()
 
   await nextTick()
   const scene = findInstance(host?.subTree, live2d.Live2DScene)!
@@ -313,7 +314,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   }
   const { motionGroups } = recordMotionGroups()
 
-  return { params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, playCard: onAct.mock.calls[0][0], override: useNaturalPerformanceOverride() }
+  return { mount, unmount: () => mounted.unmount(), params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, playCard: onAct.mock.calls[0][0], override: useNaturalPerformanceOverride() }
 }
 
 /**
@@ -985,6 +986,88 @@ describe('stage emotion routing on Live2D', () => {
     const delivered = until(() => received.value, types => types.includes('sentinel'))
     sentinel.postMessage({ type: 'sentinel' })
     expect(await delivered).toEqual(['sentinel'])
+  })
+
+  it('keeps the caption through a declined unprompted turn, and resets it at the first literal of one that speaks', async () => {
+    await renderStage('universal')
+    const { sessionId } = await holdProviderRequests()
+    useSpeechOutputControlStore().speechMuted = true
+    const chat = useChatStore()
+    const captions = recordChannel('airi-caption-overlay')
+    const turn = (turnId: string) => ({ sessionId, turnId, origin: 'unprompted' as const, message: { role: 'user' as const, content: 'topic' }, contexts: {}, composedMessage: [], speaks: true })
+
+    await chat.emitBeforeMessageComposedHooks('topic', turn('declined'))
+    await chat.emitStreamEndHooks(turn('declined'))
+    expect(await captions.flush()).toEqual([])
+
+    await chat.emitBeforeMessageComposedHooks('topic', turn('speaks'))
+    expect(await captions.flush()).toEqual([])
+    await chat.emitTokenLiteralHooks('Hello', turn('speaks'))
+    await chat.emitTokenLiteralHooks(' there.', turn('speaks'))
+    await chat.emitStreamEndHooks(turn('speaks'))
+    expect(await captions.flush()).toEqual([{ type: 'caption-assistant', text: '' }])
+  })
+
+  it.each([true, false])('holds the cues after a DELAY and dispatches no MOOD cue, with speech muted: %s', async (muted) => {
+    const { gestures } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    useSpeechOutputControlStore().speechMuted = muted
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => null }))
+    const chat = useChatStore()
+    const dispatchWith = vi.spyOn(useLlmStreamingControlStore(), 'dispatchWith')
+    const context = { sessionId, turnId: 'paced', message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+    const times: number[] = []
+    onTestFinished(watch(gestures, () => times.push(performance.now()), { flush: 'sync' }))
+    const played = until(() => gestures.value.length, count => count === 2)
+
+    await chat.emitBeforeMessageComposedHooks('hello', context)
+    for (const special of ['<|ACT {"gesture":{"kind":"nod","count":1}}|>', '<|MOOD brighter: hello|>', '<|DELAY 0.2|>', '<|ACT {"gesture":{"kind":"shake","count":1}}|>'])
+      await chat.emitTokenSpecialHooks(special, context)
+    await chat.emitStreamEndHooks(context)
+    await played
+
+    expect(gestures.value).toEqual([['nod', 1], ['shake', 1]])
+    // A timer can fire up to a millisecond early on this clock.
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(199)
+    expect(dispatchWith.mock.calls.some(([special]) => special.includes('MOOD'))).toBe(false)
+  })
+
+  it('stops the voice of a stage that unmounts while she speaks, and speaks the next reply once after a remount', async () => {
+    const { mount, unmount } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    await loadSpeechGate(useAudioContext().audioContext)
+    const clip = (samples: number) => new Blob([pcmWav(48_000, samples, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)], { type: 'audio/wav' })
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async ({ text }) => clip(text === 'Long line.' ? 480_000 : 4800) }))
+    const clipStart = vi.spyOn(StagePerformanceConductor.prototype, 'clipStart')
+    const clipEnd = vi.spyOn(StagePerformanceConductor.prototype, 'clipEnd')
+    const captions = recordChannel('airi-caption-overlay')
+    const chat = useChatStore()
+    const voice = useVoiceStore()
+    const speaking = useSpeakingStore()
+    const say = async (turnId: string, text: string) => {
+      const context = { sessionId, turnId, message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+      const shown = until(() => captions.messages.value, all => all.some(message => message.text === text))
+      await chat.emitBeforeMessageComposedHooks('hello', context)
+      await chat.emitTokenLiteralHooks(text, context)
+      await chat.emitStreamEndHooks(context)
+      await shown
+    }
+
+    await say('left', 'Long line.')
+    const quiet = until(() => speaking.nowSpeaking, value => !value)
+    await unmount()
+    expect(voice.activeTurns).toEqual([])
+    await quiet
+    expect(clipEnd.mock.calls.map(([turnId, , status]) => [turnId, status])).toEqual([['left', 'stopped']])
+    await captions.flush()
+
+    await mount()
+    await nextTick()
+    await say('next', 'Next line.')
+    await until(() => voice.activeTurns, turns => turns.length === 0)
+    expect((await captions.flush()).map(message => message.text)).toEqual(['', 'Next line.'])
+    expect(clipStart.mock.calls.map(([turnId]) => turnId)).toEqual(['left', 'next'])
+    expect(clipEnd.mock.calls.map(([turnId, , status]) => [turnId, status])).toEqual([['left', 'stopped'], ['next', 'ended']])
   })
 
   // ROOT CAUSE:
