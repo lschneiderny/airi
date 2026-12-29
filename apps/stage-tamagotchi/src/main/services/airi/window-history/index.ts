@@ -29,9 +29,9 @@ interface WindowHistoryServiceOptions {
 /**
  * Joins the recorder with the user's saved choice.
  *
- * Turning off never waits: the recorder stops in the call, whatever else is under way or fails. Turning on takes effect
- * only when both the recorder and the saved choice accept it. The newest call wins, so an earlier one that ends late
- * changes neither.
+ * Turning off never waits: the recorder stops in the call, whatever else is under way or fails. Turning on saves
+ * the choice first, and nothing is observed before that worked. A start that then fails takes the choice back. The newest
+ * call wins, so an earlier one that ends late changes neither.
  */
 export class WindowHistoryService {
   readonly #recorder: WindowHistoryRecorder
@@ -106,31 +106,38 @@ export class WindowHistoryService {
   }
 
   async #turnOn(call: number): Promise<void> {
+    const saved = await this.#save(true)
+    if (call !== this.#newest)
+      return
+    if (!saved) {
+      this.#startNotSaved = true
+      return
+    }
     try {
+      // It also resolves, without a recording, when a later call or the end of the app took it back.
       await this.#recorder.start('recording-enabled')
     }
     catch {
-      return
+      if (call === this.#newest)
+        await this.#save(false)
     }
-    // The start also settles when a later call or the end of the app took it back.
-    if (call !== this.#newest || !this.#recorder.status().enabled)
-      return
-    const saved = await this.#save(true)
-    if (saved || call !== this.#newest)
-      return
-    this.#startNotSaved = true
-    await this.#recorder.stop()
   }
 
   async #turnOff(): Promise<void> {
     await Promise.all([this.#recorder.stop(), this.#save(false)])
   }
 
+  /** Returns whether the file holds the choice now. */
   async #save(enabled: boolean): Promise<boolean> {
+    const call = this.#newest
     this.#savesUnderWay += 1
     this.#saving = enabled
+    this.#announce()
     try {
       return await this.#saves.runExclusive(async () => {
+        // A later call took this start back. If saving "off" then failed, a written "on" would start the next recording.
+        if (enabled && call !== this.#newest)
+          return false
         if (this.#saved !== enabled) {
           await this.options.config.store({ enabled })
           this.#saved = enabled
