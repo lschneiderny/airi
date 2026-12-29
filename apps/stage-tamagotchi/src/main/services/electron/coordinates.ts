@@ -8,6 +8,7 @@ import type { PointerSample } from '../linux-desktop/geometry/verification'
 import { useLogg } from '@guiiai/logg'
 import { acceptCursorReading, acceptOrigin } from '@proj-airi/stage-shared/host-capabilities'
 import { app, BrowserWindow as ElectronBrowserWindow, screen } from 'electron'
+import { isEqual } from 'es-toolkit'
 
 import { findDominantDisplayArea } from '../../../shared/utils/electron/display'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
@@ -50,6 +51,8 @@ const displayEvents = ['display-added', 'display-removed', 'display-metrics-chan
 const placementSettleMs = 1000
 /** Windows that {@link setSizeBeforePlacement} registered. */
 const sizedBeforePlacement = new WeakSet<object>()
+/** Listeners that {@link skipConfirmedPlacements} registered. */
+const skipsConfirmed = new WeakSet<HostRequestListener>()
 let linux: LinuxCoordinates | undefined
 
 function notifyCoordinates() {
@@ -95,6 +98,8 @@ class LinuxCoordinates {
    * late answer to an earlier request must not decide who hears of its end.
    */
   private readonly placementListeners = new WeakMap<object, HostRequestListener>()
+  /** The last placement that each window got, while the compositor window that accepted it exists. */
+  private readonly acceptedPlacements = new WeakMap<object, PlacementRequest>()
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
   /** Placements asked for before the window proved its compositor identity; applied when it binds. */
   private readonly deferredPlacements = new WeakMap<BrowserWindow, PlacementRequest>()
@@ -110,6 +115,7 @@ class LinuxCoordinates {
       source: bridge,
       onUnbound: (window) => {
         this.keepAboveWanted.get(window)?.listener?.withdrawn?.()
+        this.acceptedPlacements.delete(window)
         this.placementListeners.get(window)?.withdrawn?.()
       },
     })
@@ -294,10 +300,22 @@ class LinuxCoordinates {
       listener?.applied()
   }
 
-  private async applyPlacement(window: BrowserWindow, { rect, listener }: PlacementRequest) {
+  /** Whether KWin accepted this request already and still shows the window at its whole rectangle. */
+  private isConfirmed(window: BrowserWindow, { rect, listener }: PlacementRequest): boolean {
+    const accepted = this.acceptedPlacements.get(window)
+    if (!listener || !skipsConfirmed.has(listener) || accepted?.listener !== listener || !isEqual(accepted.rect, rect))
+      return false
+    const shown = readCurrentWindowRect(window)
+    return shown !== null && isSamePixel(shown, rect)
+  }
+
+  private async applyPlacement(window: BrowserWindow, request: PlacementRequest) {
+    const { rect, listener } = request
     const id = this.kwinTarget(window)
-    if (!id)
+    // Asked here and not when the request came, because it can have waited for the answer that confirms it.
+    if (!id || this.isConfirmed(window, request))
       return
+    this.acceptedPlacements.delete(window)
     for (const onSent of sentPlacementListeners)
       onSent(window, rect, listener)
     try {
@@ -314,8 +332,10 @@ class LinuxCoordinates {
         listener?.failed()
       throw error
     }
-    if (this.currentTarget(window) === id)
-      listener?.applied()
+    if (this.currentTarget(window) !== id)
+      return
+    this.acceptedPlacements.set(window, request)
+    listener?.applied()
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
@@ -538,6 +558,16 @@ export function placementUnanswered(window: object): boolean {
 }
 
 /**
+ * For an owner that asks for the same place on every frame, each time with `listener`. KWin does not get a request that
+ * it accepted already while it still shows the window at that whole rectangle, because it would show nothing for it. It
+ * gets the request again after a refusal, a move, a new size, or a new compositor window. Register a listener that
+ * belongs to one intent only. It changes nothing for a window that Electron places.
+ */
+export function skipConfirmedPlacements(listener: HostRequestListener) {
+  skipsConfirmed.add(listener)
+}
+
+/**
  * Calls `listener` when KWin gets a placement of a window. One that waited for an earlier answer can come long after it
  * was asked for, and after a newer size that Electron took at once. It can run while that window is being placed, so the
  * listener must not block or throw.
@@ -656,6 +686,11 @@ export function readCursor(): Point | null {
  */
 export function onCompositorCursor(listener: (point: Point | null) => void): () => void {
   return linux?.bridge.onCursor(listener) ?? (() => {})
+}
+
+/** A scaled display can put a window between two pixels, and AIRI asks for whole ones. */
+function isSamePixel(shown: Rectangle, asked: Rectangle): boolean {
+  return (['x', 'y', 'width', 'height'] as const).every(key => Math.abs(shown[key] - asked[key]) < 1)
 }
 
 /** Global positions are usable only while the host reports a live window origin. */
