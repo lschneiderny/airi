@@ -174,6 +174,8 @@ Both compare the window only with what the host vouches for at that moment, as `
 
 A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. If the host stops vouching for the position during a drag, the `target` is where the last step before that was to bring the chat. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
 
+On native Wayland, a window has a new size only when the compositor shows it. Until then, Electron already reports the size that AIRI asked for, so that size never ends an operation as `succeeded` or `timed-out`, and `observed` never holds it. A `size` target needs a window that proved which compositor window it is, but no known `position` or `displays`. Without that proof, the operation ends as `unverifiable`.
+
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 
 A reader checks each record alone. It does not compare the end of an operation with its request, so `succeeded` with a value other than the `target` is still a valid record.
@@ -200,7 +202,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 - `responsive` is `unavailable` until the window stops responding or responds again, and `load` can be `unavailable` until the next load. Electron reports both only as they change.
 - `position`, `displays`, and `alwaysOnTop` hold only what the host can vouch for. macOS, X11, and XWayland report them. Native Wayland reports none of them by itself. There, `position` and `displays` need KWin, sway, or Hyprland and a window that proved which compositor window it is. `displays` also needs monitors that differ in size or scale: nothing else tells Electron's display from the compositor's, so with two alike monitors all of `displays` is `unavailable`.
 - On native Wayland, `alwaysOnTop` needs KWin: it is what KWin shows for that window, after KWin has confirmed a pin of AIRI in this session. When the state of a window becomes known, also again after a loss, an `always-on-top-enabled` or `always-on-top-disabled` says which one it is. When KWin stops showing the window, for example because it is hidden, or no longer confirms the pins of AIRI, one `always-on-top-unavailable` ends what the history said before.
-- `size` is known on every host. While `position` is `unavailable`, it is the size that Electron reports for its own window.
+- `size` is known on every host. While `position` is `unavailable`, it is the size that Electron reports for its own window. On native Wayland, that size can be ahead of the compositor. [Operations](#operations-and-outcomes) do not rely on it.
 - On native Wayland, `workArea` and `minimized` are `unavailable`, and `minimized` and `restored` are left out. The compositor tells no app what its panels cover or whether a window is minimized.
 - `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts, and so is the `version` of a nightly.
 

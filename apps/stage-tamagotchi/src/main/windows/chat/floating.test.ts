@@ -550,7 +550,7 @@ describe('floating chat resized by a held handle', () => {
 
       expect(moves().filter(fact => fact.moved === undefined)).toMatchObject([
         { asked: 1, action: 'floating-chat-move', target: { property: 'bounds', x: x + rests.x, y: y + rests.y, ...chatSize } },
-        { ended: 1, outcome: 'unverifiable', observed: { property: 'size', ...chatSize } },
+        { ended: 1, outcome: 'unverifiable', observed: 'unavailable' },
       ])
       expect(window.getBounds()).toEqual(held)
     })
