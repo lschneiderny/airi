@@ -4,6 +4,7 @@ import { BrowserWindow } from 'electron'
 import { baseUrl, getPreloadPath, getRendererRoot, load } from '../../libs/electron/location'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { excludeWindowFromTaskbar } from '../shared/app-icon'
+import { registerWindowRole } from '../shared/identity'
 import { protectPrivilegedWindowNavigation } from '../shared/window'
 
 /** Creates the hidden renderer that owns the Beat Sync capture and detector. */
@@ -16,6 +17,7 @@ export async function setupBeatSync() {
       sandbox: false,
     },
   })
+  registerWindowRole(window, 'beat-sync')
 
   excludeWindowFromTaskbar(window)
   protectPrivilegedWindowNavigation(window)

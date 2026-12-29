@@ -31,6 +31,7 @@ import { desktopOverlayPollHeartbeatMarker, desktopOverlayPollHeartbeatQueryPara
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { readPrimaryDisplay } from '../../services/electron/coordinates'
+import { registerWindowRole } from '../shared/identity'
 import { protectPrivilegedWindowNavigation } from '../shared/window'
 import { setupDesktopOverlayElectronInvokes } from './rpc/index.electron'
 import {
@@ -83,6 +84,7 @@ export async function setupDesktopOverlayWindow(params: {
     bounds: primaryDisplay.bounds,
     preloadPath,
   }))
+  registerWindowRole(overlayWindow, 'desktop-overlay')
   protectPrivilegedWindowNavigation(overlayWindow)
   applyDesktopOverlayInputIsolation(overlayWindow)
 

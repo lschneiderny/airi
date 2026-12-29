@@ -23,6 +23,7 @@ import { createConfig } from '../../libs/electron/persistence'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { readWindowRect } from '../../services/electron/coordinates'
 import { protectPrivilegedWindowNavigation } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { setupDashboardWindowElectronInvokes } from './rpc/index.electron'
 
 const appConfigSchema = object({
@@ -73,6 +74,7 @@ export async function setupDashboardWindow(params: {
       sandbox: false,
     },
   })
+  registerWindowRole(window, 'dashboard')
 
   if (params.onWindowCreated) {
     params.onWindowCreated(window)

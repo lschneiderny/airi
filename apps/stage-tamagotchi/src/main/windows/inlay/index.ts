@@ -11,6 +11,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
 import { readPrimaryDisplay } from '../../services/electron/coordinates'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { INLAY_WINDOW_HEIGHT, inlayWindowBounds } from './bounds'
@@ -49,6 +50,7 @@ export function setupInlayWindowReusable(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'inlay')
 
     if (isMacOS) {
       window.setWindowButtonVisibility(false)
