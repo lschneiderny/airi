@@ -6,6 +6,9 @@ import { onScopeDispose, ref, shallowRef } from 'vue'
 
 import { windowHistoryChanged, windowHistoryClear, windowHistoryGet, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
 
+/** Everything the section can do. `clear` deletes the history, so only a confirmed press may run it. */
+type WindowHistoryAction = WindowHistoryNoticeAction | 'clear'
+
 /**
  * The state of window history from main, and the actions on it. Every window shows the same state.
  *
@@ -46,7 +49,7 @@ export function useWindowHistory() {
     return send(() => followed.read(get))
   }
 
-  const actions: Record<WindowHistoryNoticeAction, () => Promise<void>> = {
+  const actions: Record<WindowHistoryAction, () => Promise<void>> = {
     'start': () => send(() => setEnabled({ enabled: true })),
     'stop': () => send(() => setEnabled({ enabled: false })),
     'save-off': () => send(() => setEnabled({ enabled: false })),
@@ -56,5 +59,5 @@ export function useWindowHistory() {
   }
 
   void load()
-  return { state, unreachable, run: (action: WindowHistoryNoticeAction) => actions[action]() }
+  return { state, unreachable, run: (action: WindowHistoryAction) => actions[action]() }
 }
