@@ -324,12 +324,16 @@ export class WindowHistoryRecorder {
     this.#losses = withLoss(this.#losses, loss)
   }
 
-  #loseRecord({ event, observation: { at, elapsedMs } }: QueuedRecord, reason: WindowHistoryLoss['reason']): void {
+  #loseRecord(item: QueuedRecord, reason: WindowHistoryLoss['reason']): void {
+    this.#losses = withLoss(this.#losses, this.#countLost(item, reason))
+  }
+
+  #countLost({ event, observation: { at, elapsedMs } }: QueuedRecord, reason: WindowHistoryLoss['reason']): WindowHistoryLoss {
     // What a `gap` reports is counted already.
     if (event.type === 'gap')
-      this.#losses = withLoss(this.#losses, event)
-    else
-      this.#lose({ reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } })
+      return event
+    this.#lost += 1
+    return { reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } }
   }
 
   /** Turns the losses into records, which the caller has to queue. */
@@ -417,6 +421,14 @@ export class WindowHistoryRecorder {
     const stop = this.#queue.find(queued => queued.type === 'stop')
     this.#failure = { during: item.type === 'record' ? 'write' : item.type, reason }
 
+    const { observation } = item
+    if (failure.outdated && observation && (item.type === 'record' || (item.type === 'start' && item.reason === 'app-start'))) {
+      const next = this.#queue.find(queued => queued !== item && (queued.type !== 'record' || queued.observation.at > observation.at))
+      // A stop from the same time cannot be stored either. It settles below, as it does when the disk is full.
+      if (!next || (next.observation && next.observation.at > observation.at))
+        return this.#skipOutdated(item, observation, next, reason)
+    }
+
     if (item.type === 'record') {
       if (item.event.type !== 'gap') {
         // The `gap` takes the place and the time of the record, so that the records behind it stay in order.
@@ -458,6 +470,30 @@ export class WindowHistoryRecorder {
     else
       item.done.resolve()
     return true
+  }
+
+  /**
+   * Gives up what waits from before `next`, because no retry can store an observation of that time. The `gap` moves to
+   * `next`, or to a new observation without one, and so does a start. Returns `false` to try that later.
+   */
+  #skipOutdated(item: QueuedRecord | QueuedStart, outdated: WindowHistoryObservation, next: Queued | undefined, reason: StorageFailureReason): boolean {
+    const observation = next?.observation ?? this.#observation()
+    const end = next ? this.#queue.indexOf(next) : this.#queue.length
+    let losses: WindowHistoryLoss[] = []
+    for (const lost of this.#queue.splice(0, end)) {
+      if (lost.type === 'record')
+        losses = withLoss(losses, this.#countLost(lost, reason))
+    }
+    this.#queue.unshift(...losses.map(loss => queuedRecord({ type: 'gap', ...loss }, observation)))
+    if (item.type === 'start') {
+      item.observation = observation
+      item.bytes = bytesOf(observation)
+      item.done.resolve()
+      this.#queue.unshift(item)
+    }
+    this.#notify()
+    // A new observation can be refused as well while the clock is behind, so it must not be tried in a tight loop.
+    return next !== undefined || observation.elapsedMs - outdated.elapsedMs >= RETRY_MS
   }
 
   /** Counts the records before `end` as lost, or all of them without one. */
