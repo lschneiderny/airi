@@ -78,7 +78,7 @@ export class WindowReports {
     this.#report = report
     const { signal } = report.reading
     try {
-      const { waiting, losses } = await this.options.recorder.settled(SETTLE_MAX_MS)
+      const { waiting, losses } = await this.options.recorder.settled(SETTLE_MAX_MS, signal)
       signal.throwIfAborted()
       const built = await buildWindowReport({ directory: this.options.directory, request, current, losses, waiting, signal })
       signal.throwIfAborted()

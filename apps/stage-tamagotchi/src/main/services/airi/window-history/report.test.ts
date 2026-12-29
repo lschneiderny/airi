@@ -315,6 +315,30 @@ describe('window report', () => {
     expect(await running.save(id, other)).toBe('cancelled')
   })
 
+  it.each<[string, () => unknown]>([
+    ['the page discards it', () => running.discard()],
+    ['the user asks for another one', () => void running.preview(LATEST)],
+  ])('stops waiting for the disk at once when %s', async (_, change) => {
+    await running.setEnabled({ enabled: true })
+    // Nothing moves these timers, so neither the limit of the wait nor another try of the write comes.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.parse(NOW) + 1000 })
+    await rm(history, { recursive: true })
+    await writeFile(history, '')
+    // Its write has failed after this, and the gap for it waits.
+    await running.mark()
+    const waiting = Promise.withResolvers<void>()
+    const { settled } = WindowHistoryRecorder.prototype
+    vi.spyOn(WindowHistoryRecorder.prototype, 'settled').mockImplementationOnce(function (this: WindowHistoryRecorder, ...args) {
+      waiting.resolve()
+      return settled.apply(this, args)
+    })
+    const asked = running.preview(LATEST)
+    await waiting.promise
+    change()
+    expect(await asked).toEqual({ status: 'superseded' })
+    vi.advanceTimersByTime(1000)
+  })
+
   it('refuses pages that do not show the report, and requests with anything else in them', async () => {
     const preview = defineInvoke(running.context, windowReportPreview)
     await expect(preview(LATEST, messageFrom(settings, {}))).rejects.toThrow()
