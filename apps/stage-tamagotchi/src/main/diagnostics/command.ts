@@ -4,6 +4,7 @@ import type { CommandInvocation } from '../../shared/diagnostics-command'
 import type { DiagnosticsArguments } from './arguments'
 import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
+import type { SessionSummary } from './summary'
 
 import { join, resolve } from 'node:path'
 
@@ -13,7 +14,7 @@ import { COMMANDS, helpText, OPTIONS, parseDiagnosticsArguments } from './argume
 import { DiagnosticsFailure } from './failure'
 import { EntrySelector } from './filter'
 import { Output, OutputFailure } from './output'
-import { errorText, EXIT_CODES, exitCodeFor, noticeText } from './problems'
+import { errorText, EXIT_CODES, exitCodeFor, noticeText, ProblemList } from './problems'
 import { readWindowHistory } from './reader'
 import { HistorySummary } from './summary'
 import { entryText, sessionText } from './text'
@@ -27,10 +28,29 @@ export interface DiagnosticsCommandOptions extends CommandInvocation {
   stderr: Writable
 }
 
-/** Reads the chosen history, prints or counts it, and returns what limits the result. */
-async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output): Promise<{ notices: HistoryNotice[], errors: CommandError[] }> {
-  const notices: HistoryNotice[] = []
-  const errors: CommandError[] = []
+/** What limits a result. It is printed after the result, because it is known only then. */
+interface Problems {
+  notices: ProblemList<HistoryNotice>
+  errors: ProblemList<CommandError>
+}
+
+const failureOf = (error: unknown): CommandError => ({ code: error instanceof DiagnosticsFailure ? error.code : 'internal-error' })
+
+/** The members that end each JSON document. */
+function problemMembers({ notices, errors }: Problems): string {
+  const omitted = { notices: Object.fromEntries(notices.omitted), errors: Object.fromEntries(errors.omitted) }
+  return `"notices":${JSON.stringify(notices.kept)},"errors":${JSON.stringify(errors.kept)},"omitted":${JSON.stringify(omitted)}`
+}
+
+async function writeProblems<Problem extends { code: string }>(stderr: Output, kind: string, problems: ProblemList<Problem>, text: (problem: Problem) => string): Promise<void> {
+  for (const problem of problems.kept)
+    await stderr.write(`${kind} ${problem.code}: ${text(problem)}\n`)
+  for (const [code, count] of problems.omitted)
+    await stderr.write(`${kind} ${code}: ${count} more ${count === 1 ? 'is' : 'are'} not listed.\n`)
+}
+
+/** Reads the chosen history, prints or counts it, and adds what limits the result to `problems`. */
+async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
   // The wrapper already resolved `--profile`, and this code comes from the bundle of that profile.
   const directory = parsed.recording === undefined ? join(options.profileDir, WINDOW_HISTORY_DIRECTORY) : resolve(options.cwd, parsed.recording)
   const selector = new EntrySelector(parsed.filter)
@@ -45,22 +65,26 @@ async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsA
     await stdout.write(json ? `${separator}${JSON.stringify(value)}` : text)
     separator = ',\n'
   }
+  const printSession = async (session: SessionSummary | undefined): Promise<void> => {
+    if (session)
+      await print(session, sessionText(session))
+  }
 
   try {
     for await (const event of readWindowHistory(directory, { session: parsed.session, retentionAtMs: parsed.recording === undefined ? options.nowMs : null })) {
       if (event.kind === 'notice') {
-        notices.push(event.notice)
+        problems.notices.add(event.notice)
         continue
       }
       if (event.kind === 'error') {
-        errors.push(event.error)
+        problems.errors.add(event.error)
         continue
       }
       for (const entry of selector.select(event.entry)) {
         if (command === 'history')
           await print(entry, entryText(entry))
         else
-          summary.add(entry)
+          await printSession(summary.add(entry))
       }
     }
   }
@@ -68,20 +92,17 @@ async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsA
     // The output that is already printed stays valid, so the failure joins the other errors at the end.
     if (error instanceof OutputFailure)
       throw error
-    errors.push({ code: error instanceof DiagnosticsFailure ? error.code : 'internal-error' })
+    problems.errors.add(failureOf(error))
   }
-  for (const session of summary.sessions)
-    await print(session, sessionText(session))
+  await printSession(summary.finish())
   if (json)
-    await stdout.write(`],"notices":${JSON.stringify(notices)},"errors":${JSON.stringify(errors)}}\n`)
-  return { notices, errors }
+    await stdout.write(`],${problemMembers(problems)}}\n`)
 }
 
 async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: Output): Promise<number> {
   const { selection } = options
   const json = wantsJson(options.args)
-  let notices: HistoryNotice[] = []
-  let errors: CommandError[] = []
+  const problems: Problems = { notices: new ProblemList(), errors: new ProblemList() }
   try {
     const parsed = parseDiagnosticsArguments(options.args)
     switch (parsed.command) {
@@ -98,26 +119,24 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
         break
       }
       default:
-        ({ notices, errors } = await printHistory(parsed.command, parsed, options, json, stdout))
+        await printHistory(parsed.command, parsed, options, json, stdout, problems)
     }
   }
   catch (error) {
     if (error instanceof OutputFailure)
       throw error
-    errors = [{ code: error instanceof DiagnosticsFailure ? error.code : 'internal-error' }]
+    problems.errors.add(failureOf(error))
     if (json)
-      await stdout.write(`${JSON.stringify({ command: null, selection, notices, errors })}\n`)
+      await stdout.write(`{"command":null,"selection":${JSON.stringify(selection)},${problemMembers(problems)}}\n`)
   }
 
   if (!json) {
-    for (const notice of notices)
-      await stderr.write(`notice ${notice.code}: ${noticeText(notice)}\n`)
-    for (const error of errors)
-      await stderr.write(`error ${error.code}: ${errorText(error)}\n`)
+    await writeProblems(stderr, 'notice', problems.notices, noticeText)
+    await writeProblems(stderr, 'error', problems.errors, errorText)
   }
   await stdout.flush()
   await stderr.flush()
-  return exitCodeFor(errors)
+  return exitCodeFor(problems.errors.kept)
 }
 
 /**

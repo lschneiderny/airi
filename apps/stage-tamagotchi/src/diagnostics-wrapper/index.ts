@@ -48,7 +48,7 @@ main().catch((error: unknown) => {
   const { code, message } = error instanceof Refusal ? error : new Refusal('command-failed')
   // A command that started may have printed a part of its own document.
   if (json && !started)
-    process.stdout.write(`${JSON.stringify({ command: null, selection: null, notices: [], errors: [{ code }] })}\n`)
+    process.stdout.write(`${JSON.stringify({ command: null, selection: null, notices: [], errors: [{ code }], omitted: { notices: {}, errors: {} } })}\n`)
   else
     process.stderr.write(`airi-diagnostics: ${code}: ${message}\n`)
   process.exitCode = 3

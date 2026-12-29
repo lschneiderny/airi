@@ -214,7 +214,7 @@ function refusal(code: string) {
 /** With `--json` a refusal is one document on standard output, in the shape of the command's own errors. */
 function expectJsonRefusal(result: { code: number, stdout: string, stderr: string }, code: string) {
   expect(result).toMatchObject({ code: 3, stderr: '' })
-  expect(JSON.parse(result.stdout)).toEqual({ command: null, selection: null, notices: [], errors: [{ code }] })
+  expect(JSON.parse(result.stdout)).toEqual({ command: null, selection: null, notices: [], errors: [{ code }], omitted: { notices: {}, errors: {} } })
 }
 
 describe('the installer bundle', () => {
