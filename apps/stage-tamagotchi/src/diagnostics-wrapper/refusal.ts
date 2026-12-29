@@ -7,7 +7,7 @@ const messages = {
   'import-refused': 'the diagnostic command needs code that the selected AIRI version does not list.',
   'installer-invalid': 'the installed AIRI files are damaged or belong to another build. Install AIRI again.',
   'path-unsafe': 'the selected AIRI version has a code file outside its own directory.',
-  'profile-invalid': '--profile needs a directory.',
+  'profile-invalid': '--profile needs a directory. Write --profile=<directory> for a name that starts with a dash.',
   'selection-unstable': 'an AIRI update changed the selection twice during this command. Try again.',
   'state-malformed': 'the update state of this profile is damaged.',
   'state-unreadable': 'the update state of this profile cannot be read.',

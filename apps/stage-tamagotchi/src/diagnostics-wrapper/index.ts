@@ -35,12 +35,18 @@ async function main() {
 
 /** Uses `--profile`, then the profile override of the app, then the profile of a packaged app. */
 function selectProfile(args: string[]): string {
-  const { profile } = parseArgs({ allowPositionals: true, args, options: { profile: { type: 'string' } }, strict: false }).values
-  if (profile !== undefined) {
-    if (typeof profile !== 'string' || !profile.trim())
+  const { tokens } = parseArgs({ allowPositionals: true, args, options: { profile: { type: 'string' } }, strict: false, tokens: true })
+  let profile: string | undefined
+  for (const token of tokens) {
+    if (token.kind !== 'option' || token.name !== 'profile')
+      continue
+    // `--profile --json` lacks its directory. The strict parser of the command refuses it too, but only after selection.
+    if (!token.value?.trim() || (!token.inlineValue && /^-./.test(token.value)))
       throw new Refusal('profile-invalid')
-    return resolve(profile)
+    profile = token.value
   }
+  if (profile !== undefined)
+    return resolve(profile)
 
   const override = env.APP_USER_DATA_PATH?.trim()
   if (override)
