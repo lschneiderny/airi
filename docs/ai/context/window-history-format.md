@@ -294,7 +294,7 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 
 ## Reports
 
-A window report is one JSON object that a user saves from Settings > System > Developers. `report.ts` beside the recorder builds it from records that a reader of format 1 accepted. It has its own `version`, 1, and is no segment, so `airi-diagnostics` does not read it.
+A window report is one JSON object that a user saves from Settings > System > Developers. `report.ts` beside the recorder builds it from records that a reader of format 1 accepted. It has its own `version`, 1, and is no segment, so `airi-diagnostics` does not read it. Private files that the user approves are separate copies in the same folder. The report holds nothing about them.
 
 | Field | Meaning |
 | --- | --- |

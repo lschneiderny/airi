@@ -7,6 +7,8 @@ import { addMinutes, format, intlFormat, isValid, parseISO, startOfMinute, subHo
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import WindowReportFiles from './window-report-files.vue'
+
 import { useWindowReport } from './use-window-report'
 
 const subject = defineModel<WindowReportSubject>()
@@ -19,6 +21,8 @@ const minutes = ref(5)
 const from = ref<string>()
 const to = ref<string>()
 const utc = ref(false)
+/** A private file still needs a decision. */
+const undecided = ref(false)
 
 const MINUTES = [1, 5, 30, 120]
 const FIELD_TIME = 'yyyy-MM-dd\'T\'HH:mm'
@@ -67,11 +71,17 @@ const refusals: Record<Extract<WindowReportView, { state: 'refused' }>['reason']
   'gone': { textKey: 'tamagotchi.settings.devtools.pages.window-history.report.refused.gone' },
   'failed': { textKey: 'tamagotchi.settings.devtools.pages.window-history.report.refused.failed' },
 }
-const results: Record<NonNullable<Extract<WindowReportView, { state: 'ready' }>['saved']>, { tone: 'success' | 'info' | 'danger', textKey: string }> = {
+const results: Record<NonNullable<Extract<WindowReportView, { state: 'ready' }>['saved']> | 'partial', { tone: 'success' | 'info' | 'warning' | 'danger', textKey: string }> = {
   saved: { tone: 'success', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.saved' },
+  partial: { tone: 'warning', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.partial' },
   cancelled: { tone: 'info', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.cancelled' },
   failed: { tone: 'danger', textKey: 'tamagotchi.settings.devtools.pages.window-history.report.result.failed' },
 }
+const result = computed(() => {
+  if (view.value.state !== 'ready' || !view.value.saved)
+    return null
+  return results[view.value.copies.some(({ status }) => status !== 'saved') ? 'partial' : view.value.saved]
+})
 </script>
 
 <template>
@@ -123,8 +133,15 @@ const results: Record<NonNullable<Extract<WindowReportView, { state: 'ready' }>[
           :class="['max-h-[40dvh] min-h-24 shrink-0 overflow-auto p-3', 'rounded-lg', 'select-text font-mono text-xs', 'bg-neutral-100 dark:bg-neutral-800']"
           v-text="view.json"
         />
-        <Alert v-if="view.saved" :tone="results[view.saved].tone" live="polite">
-          {{ t(results[view.saved].textKey) }}
+        <WindowReportFiles
+          :key="view.id"
+          v-model:undecided="undecided"
+          :report="view.id"
+          :saving="view.saving"
+          :copies="view.copies"
+        />
+        <Alert v-if="result" :tone="result.tone" live="polite">
+          {{ t(result.textKey) }}
         </Alert>
       </template>
     </div>
@@ -142,7 +159,7 @@ const results: Record<NonNullable<Extract<WindowReportView, { state: 'ready' }>[
       <Button
         color="primary"
         variant="primary"
-        :disabled="view.state !== 'ready'"
+        :disabled="view.state !== 'ready' || undecided"
         :loading="view.state === 'ready' && view.saving"
         @click="save"
       >

@@ -25,6 +25,8 @@ const invokeMocks = vi.hoisted(() => ({
   windowReportPreview: vi.fn(),
   windowReportSave: vi.fn(),
   windowReportDiscard: vi.fn(async () => undefined),
+  windowReportChooseFile: vi.fn(),
+  windowReportDecideFile: vi.fn(),
   other: vi.fn(async () => undefined),
   listeners: [] as Array<{ event: unknown, handler: (event: { body: unknown }) => void }>,
 }))
@@ -56,6 +58,10 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
       return invokeMocks.windowReportSave
     if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-discard-receive')
       return invokeMocks.windowReportDiscard
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-choose-file-receive')
+      return invokeMocks.windowReportChooseFile
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-decide-file-receive')
+      return invokeMocks.windowReportDecideFile
     return invokeMocks.other
   },
 }))
@@ -98,6 +104,8 @@ beforeEach(() => {
   invokeMocks.windowReportPreview.mockReset()
   invokeMocks.windowReportSave.mockReset()
   invokeMocks.windowReportDiscard.mockClear()
+  invokeMocks.windowReportChooseFile.mockReset()
+  invokeMocks.windowReportDecideFile.mockReset().mockResolvedValue(true)
   invokeMocks.listeners.length = 0
 })
 
@@ -298,5 +306,80 @@ describe('developer settings page: window report', () => {
     await report.getByRole('textbox', { name: text('from') }).fill('2999-01-01T00:00')
     await expect.element(report).toHaveTextContent(text('invalid-range'))
     await expect.element(preview).toBeDisabled()
+  })
+
+  /** A preview, with the dialog that adds private files to it. */
+  async function openFiles() {
+    invokeMocks.windowReportPreview.mockResolvedValue({ status: 'ready', id: 'report', json, events: 1, incomplete: false })
+    const report = await openReport(/^Report on the marker/)
+    await report.getByRole('button', { name: text('preview') }).click()
+    const button = (key: string) => report.getByRole('button', { name: text(key), exact: true })
+    return { report, button, content: report.getByRole('region', { name: text('files.content') }) }
+  }
+
+  it('shows a private file as text, and saves with it only after an approval', async () => {
+    const log = '<img src=x onerror=alert(1)>\nsecond \u202E line'
+    const { report, button, content } = await openFiles()
+    await expect.element(button('save')).toBeEnabled()
+
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'cancelled' })
+    await button('files.add').click()
+    await expect.element(button('save')).toBeEnabled()
+
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'review', id: 'first', kind: 'log', bytes: new TextEncoder().encode(log), hidden: [] })
+    await button('files.add').click()
+    await expect.element(content).toBeVisible()
+    expect(content.element().textContent).toBe('<img src=x onerror=alert(1)>\nsecond \\u{202E} line')
+    await expect.element(button('save')).toBeDisabled()
+    await button('files.reject').click()
+    await expect.element(content).not.toBeInTheDocument()
+    await expect.element(report).not.toHaveTextContent(text('files.approved'))
+    await expect.element(button('save')).toBeEnabled()
+
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'review', id: 'second', kind: 'trace', bytes: new TextEncoder().encode('{}\n'), hidden: [] })
+    await button('files.add').click()
+    await button('files.approve').click()
+    await expect.element(report).toHaveTextContent(text('files.approved'))
+    expect(invokeMocks.windowReportDecideFile.mock.calls).toEqual([[{ id: 'first', approved: false }], [{ id: 'second', approved: true }]])
+
+    invokeMocks.windowReportSave.mockResolvedValueOnce({ status: 'saved', files: [{ id: 'second', status: 'failed' }] })
+    await button('save').click()
+    await expect.element(report).toHaveTextContent(text('result.partial'))
+    await expect.element(report).toHaveTextContent(text('files.result.failed'))
+    invokeMocks.windowReportSave.mockResolvedValueOnce({ status: 'saved', files: [{ id: 'second', status: 'saved', name: 'airi-window-report-trace.jsonl' }] })
+    await button('save').click()
+    await expect.element(report).toHaveTextContent('Saved as airi-window-report-trace.jsonl')
+    await expect.element(report).toHaveTextContent(text('result.saved'))
+    await expect.element(button('files.remove')).not.toBeInTheDocument()
+
+    // The next preview starts without files.
+    await button('preview').click()
+    await expect.element(button('save')).toBeEnabled()
+    await expect.element(report).not.toHaveTextContent('airi-window-report-trace.jsonl')
+  })
+
+  it('lets the user approve an image only once it shows, with its hidden data', async () => {
+    const { report, button } = await openFiles()
+    const image = (id: string, bytes: Uint8Array, hidden: { type: string, text: string }[] = []) => ({ status: 'review', id, kind: 'image', bytes, hidden })
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce(image('broken', new Uint8Array(8)))
+    await button('files.add').click()
+    await expect.element(report).toHaveTextContent(text('files.broken'))
+    await expect.element(button('files.approve')).toBeDisabled()
+    await button('files.reject').click()
+
+    const canvas = new OffscreenCanvas(20, 10)
+    canvas.getContext('2d')!.fillRect(0, 0, 20, 10)
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce(image('good', bytes, [{ type: 'tEXt', text: 'Title\0Private window' }]))
+    await button('files.add').click()
+    await expect.element(button('files.approve')).toBeEnabled()
+    const picture = report.getByRole('img', { name: text('files.content') }).element()
+    expect(picture instanceof HTMLImageElement && [picture.naturalWidth, picture.naturalHeight]).toEqual([20, 10])
+    expect(report.getByRole('region', { name: text('files.hidden-content') }).element().textContent).toBe('tEXt\nTitle\\u{0}Private window')
+
+    invokeMocks.windowReportDecideFile.mockResolvedValueOnce(false)
+    await button('files.approve').click()
+    await expect.element(report).toHaveTextContent(text('refused.gone'))
+    await expect.element(report).not.toHaveTextContent(text('files.approved'))
   })
 })
