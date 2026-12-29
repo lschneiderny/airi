@@ -47,7 +47,7 @@ const openWindow = {
   maximized: false,
   fullscreen: false,
   alwaysOnTop: false,
-  responsive: true,
+  responsive: 'unavailable',
   load: 'unavailable',
   size: 'unavailable',
   position: 'unavailable',
@@ -152,8 +152,8 @@ it('listens to nothing while off, and still describes the open windows for a mar
   expect(chat.webContents.eventNames()).toEqual([])
   expect(decodedSnapshot()).toMatchObject({
     windows: [
-      { ...openWindow, id: expect.any(Number), role: 'floating-chat', focused: true, maximized: true, responsive: 'unavailable' },
-      { ...openWindow, id: expect.any(Number), role: 'unknown', visible: false, responsive: 'unavailable' },
+      { ...openWindow, id: expect.any(Number), role: 'floating-chat', focused: true, maximized: true },
+      { ...openWindow, id: expect.any(Number), role: 'unknown', visible: false },
     ],
     displays: 'unavailable',
     externalStage: 'unavailable',
