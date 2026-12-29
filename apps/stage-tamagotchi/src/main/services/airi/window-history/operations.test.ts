@@ -186,6 +186,48 @@ describe('a placement', () => {
     expect(ends()[0]).toEqual({ ended: 1, action: 'place', outcome: 'timed-out', observed: bounds(home), durationMs: 1001 })
   })
 
+  it('lasts exactly as long as its two records are apart, in the order of the records, while the clock runs on between reads', async () => {
+    const { kwin, window, id } = await openInKwin('main')
+    history.start()
+    const read = performance.now.bind(performance)
+    let spent = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+      vi.setSystemTime(Date.now() + 1)
+      return read() + (spent += 1)
+    })
+
+    try {
+      // This movement is under way, so the request ends it and its record comes first.
+      kwin.change(id, { ...home, x: 300 })
+      requestPlacement(window, away)
+      await vi.advanceTimersByTimeAsync(1100)
+      requestPlacement(window, home)
+      await settled()
+      kwin.change(id, home)
+    }
+    finally {
+      clock.mockRestore()
+    }
+
+    expect(operations()).toMatchObject([
+      { moved: null },
+      { asked: 1 },
+      { ended: 1, outcome: 'timed-out' },
+      { asked: 2 },
+      { ended: 2, outcome: 'succeeded' },
+      { moved: 2 },
+    ])
+    const records = history.records()
+    const elapsed = records.map(record => record.elapsedMs)
+    expect(elapsed).toEqual(elapsed.toSorted((a, b) => a - b))
+    const requests = records.filter(record => record.type === 'operation-requested')
+    const finishes = records.filter(record => record.type === 'operation-finished')
+    const durations = finishes.map(record => record.durationMs)
+    expect(finishes.map((record, index) => record.elapsedMs - requests[index].elapsedMs)).toEqual(durations)
+    expect(finishes.map((record, index) => Date.parse(record.at) - Date.parse(requests[index].at))).toEqual(durations)
+    expect(durations[0]).toBeGreaterThanOrEqual(1000)
+  })
+
   it('gives way to a newer one, whose outcome a late answer to the older one does not touch', async () => {
     const { kwin, window, id } = await openInKwin('main')
     history.start()
