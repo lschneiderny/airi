@@ -137,7 +137,9 @@ airi-diagnostics history --recording ./copied-history --session 0123456789abcdef
 - `--recording <folder>` reads copied segments of any age. It changes only which data is read.
 - `--since` is inclusive and `--until` is exclusive. An event with a duration counts when any part of it is in the range. The header of a segment comes along with its first matching event, because it names the build.
 - `--role` keeps events that concern no single window, such as gaps and display changes.
-- `--json` prints one JSON document with `entries` or `sessions`, `notices`, and `errors`. Without it, notices and errors go to stderr.
+- `--json` prints one JSON document with `entries` or `sessions`, `notices`, `errors`, and `omitted`. Without it, notices and errors go to stderr.
+- `history` prints every matching event. The command lists the first 1,024 notices or errors of each code, and counts the rest by code in `omitted` or in a last line for that code.
+- `summary` lists the first 1,024 runs, windows, and markers of a session. The `omitted` member of the session counts the other runs and markers, and the records of windows that are not listed. The numbers of segments, records, outcomes, and lost records are always complete.
 - Every JSON document has a `selection`: the release and version of the AIRI bundle that the command came from, `fromInstaller`, the updates that AIRI would not run in `rejected`, and `uncertain` when AIRI may still be running one of them. It describes the files on disk. Only the running app knows what it runs. `selection` is `null` when no bundle could be verified. The document then has `command: null`, exit code 3, and a code from `src/diagnostics-wrapper/refusal.ts` in `errors`.
 - The command opens files for reading only. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
 

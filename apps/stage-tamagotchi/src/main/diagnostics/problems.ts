@@ -69,5 +69,32 @@ function exitCodeOf(error: CommandError): number {
 
 /** With several errors the highest code wins, so an unsupported version is never hidden behind another fault. */
 export function exitCodeFor(errors: readonly CommandError[]): number {
-  return Math.max(EXIT_CODES.success, ...errors.map(exitCodeOf))
+  return errors.reduce((highest, error) => Math.max(highest, exitCodeOf(error)), EXIT_CODES.success)
+}
+
+/**
+ * How many details of one kind the command holds and lists, so that a damaged or very long recording cannot fill the
+ * memory. All windows of one snapshot fit.
+ */
+export const DETAIL_LIMIT = 1024
+
+/**
+ * Keeps the first problems of each code and counts the rest. Every code that occurs is kept, so the exit code stays
+ * right, and an unsupported version is still named after any number of other faults.
+ */
+export class ProblemList<Problem extends { code: string }> {
+  readonly kept: Problem[] = []
+  readonly #counts = new Map<string, number>()
+
+  add(problem: Problem): void {
+    const count = (this.#counts.get(problem.code) ?? 0) + 1
+    this.#counts.set(problem.code, count)
+    if (count <= DETAIL_LIMIT)
+      this.kept.push(problem)
+  }
+
+  /** The number of problems that are not kept, by code. */
+  get omitted(): [code: string, count: number][] {
+    return [...this.#counts].filter(([, count]) => count > DETAIL_LIMIT).map(([code, count]) => [code, count - DETAIL_LIMIT])
+  }
 }

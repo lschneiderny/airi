@@ -155,6 +155,27 @@ describe('airi-diagnostics on imperfect recordings', () => {
     expect(text.stderr).toBe(`error unsupported-recording-version: Segment 1 of session ${FIXTURE_SESSION} uses recording format 2. This command supports 1.\n`)
   })
 
+  it('bounds the listed problems, counts the rest and still names a version that comes last', async () => {
+    const faulty = Array.from({ length: 1026 }, (_, index) => 2 * (index + 1))
+    await Promise.all(faulty.map(segment => writeSegment(directory, segment, ['damaged'])))
+    await writeSegment(directory, 2054, ['{"format":"airi-window-history","version":2}'])
+
+    const json = await runCommand(['summary', '--recording', directory, '--json'])
+
+    const output = JSON.parse(json.stdout)
+    expect(json.code).toBe(5)
+    expect(output.notices).toHaveLength(1024)
+    expect(output.errors).toHaveLength(1025)
+    expect(output.errors.at(-1)).toEqual({ code: 'unsupported-recording-version', session: FIXTURE_SESSION, segment: 2054, encountered: 2, supported: [1] })
+    expect(output.omitted).toEqual({ notices: { 'missing-segments': 3 }, errors: { 'malformed-record': 2 } })
+
+    const text = await runCommand(['summary', '--recording', directory])
+    expect(text.code).toBe(5)
+    expect(text.stderr).toContain('notice missing-segments: 3 more are not listed.\n')
+    expect(text.stderr).toContain('error malformed-record: 2 more are not listed.\n')
+    expect(text.stderr).toContain('uses recording format 2. This command supports 1.\n')
+  })
+
   it('reports missing segments and accepts the incomplete last line of an open or interrupted segment', async () => {
     const tail = HISTORY_LINES[1]!.slice(0, 50)
     await writeSegment(directory, 3, [headerLine(3), BASELINE_LINE, HISTORY_LINES[0]!], { state: 'interrupted', tail })
@@ -448,6 +469,7 @@ describe('airi-diagnostics summary', () => {
       outcomes: { 'failed': 1, 'timed-out': 1, 'succeeded': 1 },
       lostRecords: 3,
       markers: [{ segment: 2, seq: 21, at: '2026-12-20T10:00:00.000Z', source: 'developers' }],
+      omitted: { runs: 0, windowRecords: 0, markers: 0 },
     }])
 
     const text = await runCommand(['summary', '--recording', directory])
@@ -457,6 +479,45 @@ describe('airi-diagnostics summary', () => {
     expect(text.stdout).toContain('  outcomes: failed 1, timed-out 1, succeeded 1\n')
     expect(text.stdout).toContain('  lost records: 3\n')
     expect(text.stdout).toContain('  marker 2026-12-20T10:00:00.000Z from developers (segment 2, record 21)\n')
+  })
+
+  it('bounds the details of a session, counts the rest and keeps the totals exact', async () => {
+    const other = 'ffffffffffffffff'
+    const emptyBaseline = JSON.stringify({ ...JSON.parse(BASELINE_LINE), windows: [] })
+    const changed = JSON.parse(HISTORY_LINES[2]!)
+    const marker = JSON.parse(LATER_LINES[4]!)
+    // Windows 1025 and 1026 are past the limit. The second one has two records.
+    const windowIds = [...Array.from({ length: 1026 }, (_, index) => index + 1), 1026, 1]
+    await writeSegment(directory, 1, [
+      HEADER_LINE,
+      emptyBaseline,
+      ...windowIds.map((id, index) => JSON.stringify({ ...changed, seq: 10 + index, window: { id, role: 'widget' } })),
+      ...Array.from({ length: 1025 }, (_, index) => JSON.stringify({ ...marker, seq: 2000 + index, windows: [] })),
+    ])
+    await Promise.all(Array.from({ length: 1026 }, (_, index) => index + 2).map((segment) => {
+      const header = { ...JSON.parse(headerLine(segment)), stageMode: segment % 2 ? 'window' : 'desktop' }
+      return writeSegment(directory, segment, [JSON.stringify(header), emptyBaseline])
+    }))
+    await writeSegment(directory, 1, [headerLine(1, { session: other }), BASELINE_LINE], { session: other })
+
+    const json = await runCommand(['summary', '--recording', directory, '--json'])
+
+    expect(json.code).toBe(0)
+    const [session, next] = JSON.parse(json.stdout).sessions
+    expect(session.omitted).toEqual({ runs: 3, windowRecords: 3, markers: 1 })
+    expect(session.segments).toBe(1027)
+    expect(session.runs).toHaveLength(1024)
+    expect(session.windows).toHaveLength(1024)
+    expect(session.windows[0]).toEqual({ id: 1, role: 'widget', records: 2, closed: false })
+    expect(session.markers).toHaveLength(1024)
+    expect(session.records).toEqual({ 'baseline': 1027, 'window-changed': 1028, 'marker': 1025 })
+    expect(next.session).toBe(other)
+    expect(next.windows.map(({ id }: { id: number }) => id)).toEqual([1, 2])
+
+    const text = await runCommand(['summary', '--recording', directory])
+    expect(text.stdout).toContain('  3 more runs are not listed\n')
+    expect(text.stdout).toContain('  3 more records concern windows that are not listed\n')
+    expect(text.stdout).toContain('  1 more marker is not listed\n')
   })
 })
 
