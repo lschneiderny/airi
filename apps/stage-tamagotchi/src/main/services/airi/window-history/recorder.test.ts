@@ -677,6 +677,69 @@ describe('window history under load', () => {
   })
 })
 
+describe('the wait for a window report', () => {
+  /** A recording with a marker whose write the disk holds, and a change behind it. */
+  async function stalled() {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    const marker = recorder.mark('tray')
+    await writing
+    tick()
+    settings.hide()
+    return { marker, release }
+  }
+
+  // ROOT CAUSE:
+  // Each wait wrapped the callback of every waiting record and never took its wrapper back. The chain held the records of
+  // every report before it, and grew until the call that ended it had no stack left.
+  it.each(['its time is over', 'nobody wants it any longer'] as const)('leaves nothing on the waiting records once %s', async (end) => {
+    const { marker, release } = await stalled()
+    const timers = vi.getTimerCount()
+    for (let count = 0; count < 20_000; count += 1) {
+      const wanted = new AbortController()
+      const settled = recorder.settled(1, wanted.signal)
+      if (end === 'its time is over')
+        tick()
+      else
+        wanted.abort()
+      expect(await settled).toEqual({ waiting: 2, losses: [] })
+    }
+    expect(vi.getTimerCount()).toBe(timers)
+
+    release()
+    expect(await marker.stored).toBe(true)
+    await recorder.stop()
+    expect((await readBack()).types).toEqual(['header', 'baseline', 'marker', 'window-changed', 'recording-stopped'])
+    expect(recorder.status()).toMatchObject({ failure: null, lost: 0 })
+  })
+
+  it('counts each loss for every report that waits, and tells the marker', async () => {
+    const { marker, release } = await stalled()
+    const { signal } = new AbortController()
+    const both = Promise.all([recorder.settled(1000, signal), recorder.settled(1000, signal)])
+    disk.failNext = 1
+    release()
+    expect(await marker.stored).toBe(false)
+    recorder.retry()
+    const lost = { waiting: 0, losses: [expect.objectContaining({ reason: 'write-failed', dropped: 1 })] }
+    expect(await both).toEqual([lost, lost])
+    expect(recorder.status().lost).toBe(1)
+  })
+
+  it('ends with the quit, which gives a stalled disk one second', async () => {
+    const { marker } = await stalled()
+    const timers = vi.getTimerCount()
+    const settled = recorder.settled(5000, new AbortController().signal)
+    const ended = recorder.shutdown()
+    tick(1000)
+    await ended
+    expect(await settled).toEqual({ waiting: 2, losses: [] })
+    expect(await marker.stored).toBe(false)
+    expect(vi.getTimerCount()).toBe(timers)
+  })
+})
+
 describe('window history controls', () => {
   it('keeps an unfinished move when it stops, and no place from before a clear', async () => {
     await recorder.start('recording-enabled')
