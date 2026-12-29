@@ -16,7 +16,7 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
   useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
 }))
 
-const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false }
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false, marker: null }
 const starting: WindowHistoryState = { ...off, state: 'starting', enabled: true }
 
 beforeEach(() => {

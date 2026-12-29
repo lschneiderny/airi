@@ -225,6 +225,145 @@ describe('window history recorder', () => {
   })
 })
 
+describe('window markers', () => {
+  it('adds one record to a recording, also when the marker needs a new segment', async () => {
+    await recorder.start('recording-enabled')
+    tick()
+    const { at, stored } = recorder.mark('tray')
+    settings.hide()
+    expect(await stored).toBe(true)
+    bundle.releaseId = 8
+    tick()
+    expect(await recorder.mark('developers').stored).toBe(true)
+    expect(recorder.status()).toMatchObject({ state: 'recording', enabled: true, failure: null, lost: 0 })
+    await recorder.stop()
+
+    const { code, notices, errors, records, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'marker', 'window-changed', 'header', 'baseline', 'marker', 'recording-stopped'])
+    expect(at).toBe('2026-12-28T09:00:00.001Z')
+    expect(records[2]).toMatchObject({ at, source: 'tray', windows: [{ role: 'settings', visible: true }] })
+    expect(records[4]).toMatchObject({ startedBy: 'build-changed' })
+    expect(records[6]).toMatchObject({ source: 'developers', windows: [{ visible: false }] })
+  })
+
+  it('says that a marker is lost, and counts it in the gap with the other losses', async () => {
+    await recorder.start('recording-enabled')
+    disk.failNext = 1
+    tick()
+    const failed = recorder.mark('tray')
+    tick()
+    const waiting = recorder.mark('developers')
+    expect(await failed.stored).toBe(false)
+    recorder.retry()
+    expect(await waiting.stored).toBe(true)
+
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.emit('focus')
+    await writing
+    // The failed marker is one loss already.
+    while (recorder.status().lost < 2)
+      settings.emit('focus')
+    const { lost } = recorder.status()
+    // The queue is full, so nothing has to be waited for.
+    expect(await recorder.mark('tray').stored).toBe(false)
+    expect(recorder.status().lost).toBe(lost + 1)
+    release()
+    await reported(status => status.unreported.length === 0)
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types.filter(type => type === 'marker')).toHaveLength(1)
+    expect(records.filter(({ type }) => type === 'gap')).toMatchObject([
+      { reason: 'write-failed', dropped: 1, from: { at: failed.at } },
+      { reason: 'queue-full', dropped: lost },
+    ])
+  })
+
+  it('keeps a marker apart from a recording that ends or has not begun', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.focus()
+    await writing
+    const stopping = recorder.stop()
+    tick()
+    const marker = recorder.mark('tray')
+    expect(recorder.status()).toMatchObject({ state: 'stopping', enabled: false })
+    tick()
+    const starting = recorder.start('recording-enabled')
+    const second = recorder.mark('tray')
+    expect(recorder.status()).toMatchObject({ state: 'starting', enabled: true })
+    release()
+    expect(await Promise.all([marker.stored, second.stored])).toEqual([true, true])
+    await Promise.all([stopping, starting])
+
+    const { code, notices, errors, types } = await readBack()
+    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect(types).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped', 'header', 'marker', 'header', 'marker', 'header', 'baseline'])
+  })
+
+  it.each(['clear', 'purge'] as const)('leaves nothing of a marker whose write races a %s, and keeps one from after it', async (control) => {
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    const markers = [recorder.mark('tray'), recorder.mark('developers')]
+    await writing
+    const deleted = recorder[control]()
+    tick()
+    const after = recorder.mark('tray')
+    release()
+    await deleted
+    expect(await Promise.all([...markers, after].map(({ stored }) => stored))).toEqual([false, false, true])
+    expect((await readBack()).records).toMatchObject([{ type: 'header', startedBy: 'marker', at: after.at }, { type: 'marker', at: after.at }])
+
+    await recorder[control]()
+    expect(await readdir(history)).toEqual([])
+    expect(recorder.status()).toMatchObject({ state: 'off', enabled: false, failure: null })
+  })
+
+  it('keeps a marker that waits behind a clear that fails, and the news about that clear', async () => {
+    await writeSegmentOfAnotherSession()
+    disk.undeletable = true
+    const clearing = recorder.clear()
+    const marker = recorder.mark('tray')
+    await expect(clearing).rejects.toMatchObject({ reason: 'write-failed' })
+    expect(await marker.stored).toBe(true)
+    expect(recorder.status()).toMatchObject({ state: 'off', failure: { during: 'clear', retrying: false } })
+  })
+
+  it('fails alone while the disk is full, without a loss that a later recording would report', async () => {
+    disk.full = true
+    expect(await recorder.mark('tray').stored).toBe(false)
+    expect(recorder.status()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0 })
+    expect(await readdir(history)).toEqual([])
+    disk.full = false
+    await recorder.start('recording-enabled')
+    expect((await readBack()).types).toEqual(['header', 'baseline'])
+  })
+
+  it('finishes a marker before the quit and takes none after it', async () => {
+    const release = disk.hold()
+    const marker = recorder.mark('tray')
+    const ending = recorder.shutdown()
+    const late = recorder.mark('tray')
+    release()
+    await ending
+    expect(await Promise.all([marker.stored, late.stored])).toEqual([true, false])
+    expect(await readdir(history)).toEqual([expect.stringMatching(/-000001\.jsonl$/)])
+  })
+
+  it('goes with its whole segment after 14 days, although nothing was recorded since', async () => {
+    await recorder.mark('tray').stored
+    vi.setSystemTime('2027-01-11T08:59:59.999Z')
+    await recorder.mark('tray').stored
+    expect(await readdir(history)).toHaveLength(2)
+    tick(60 * 60 * 1000)
+    await vi.waitFor(async () => expect(await readdir(history)).toEqual([expect.stringMatching(/-000002\.jsonl$/)]))
+  })
+})
+
 describe('window history under load', () => {
   it('holds 1,024 records while storage stalls, reports the loss at once and writes its exact count and range', async () => {
     const release = disk.hold()

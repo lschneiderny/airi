@@ -3,6 +3,7 @@ import type { WindowHistoryBodyRecord } from '../window-history/recording'
 import { defineEventa, defineInvokeEventa } from '@moeru/eventa'
 
 type Gap = Extract<WindowHistoryBodyRecord, { type: 'gap' }>
+type Marker = Extract<WindowHistoryBodyRecord, { type: 'marker' }>
 
 /** Observations that are not in the history: how many, the first and the last one, and why. */
 export type WindowHistoryLoss = Pick<Gap, 'reason' | 'dropped' | 'from' | 'to'>
@@ -46,6 +47,8 @@ export interface WindowHistoryState extends WindowHistoryStatus {
    * nothing about the file: `choice` can be `still-on` as well.
    */
   startNotSaved: boolean
+  /** The newest window marker since the app started or the history was cleared. It says nothing about earlier ones. */
+  marker: Pick<Marker, 'at' | 'source'> & { state: 'saving' | 'saved' | 'failed' } | null
 }
 
 export interface WindowHistoryErased {

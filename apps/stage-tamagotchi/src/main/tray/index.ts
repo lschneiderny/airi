@@ -5,6 +5,7 @@ import type { globalAppConfigSchema } from '../configs/global'
 import type { Config } from '../libs/electron/persistence'
 import type { I18n } from '../libs/i18n'
 import type { ServerChannel } from '../services/airi/channel-server'
+import type { setupWindowHistory } from '../services/airi/window-history'
 import type { setupBeatSync } from '../windows/beat-sync'
 import type { setupCaptionWindowManager } from '../windows/caption'
 import type { SettingsWindowManager } from '../windows/settings'
@@ -25,6 +26,7 @@ import { findDominantDisplayArea } from '../../shared/utils/electron/display'
 import { onAppBeforeQuit } from '../libs/bootkit/lifecycle'
 import { shouldOpenDevTools } from '../libs/electron/devtools'
 import { showWindow } from '../libs/electron/focus'
+import { showNotification } from '../libs/electron/notification'
 import { createAppContext } from '../libs/electron/window-context'
 import { displayMatching, readDisplays, readPrimaryDisplay, readWindowRect } from '../services/electron/coordinates'
 import { presenceHides } from '../services/electron/presence-hides'
@@ -77,6 +79,7 @@ interface SetupTrayParams {
   aboutWindow: () => Promise<BrowserWindow>
   inlayWindow: () => Promise<BrowserWindow>
   serverChannel: ServerChannel
+  windowMarkers: ReturnType<typeof setupWindowHistory>['markers']
   i18n: I18n
   appConfig: Config<typeof globalAppConfigSchema>
 }
@@ -99,29 +102,39 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
     applyWindowSize(params.mainWindow, width, height, x, y)
   }
 
+  /** The menu closes on the press and no window may be there, so the result comes as a notification. */
+  async function markWindowProblem() {
+    const saved = await params.windowMarkers.mark('tray')
+    showNotification({
+      title: 'AIRI',
+      body: params.i18n.t(saved ? 'tamagotchi.electron.tray.window_marker.saved' : 'tamagotchi.electron.tray.window_marker.failed'),
+      silent: true,
+    })
+  }
+
   const trayImage = nativeImage.createFromPath(isMacOS ? macOSTrayIcon : icon).resize({ width: 16 })
   trayImage.setTemplateImage(isMacOS)
 
   const appTray = new Tray(trayImage)
 
   const rebuildContextMenu = debounce((): void => {
-    if (isRendererUnavailable(params.mainWindow)) {
-      return
-    }
-
-    const mainWindowBounds = readWindowRect(params.mainWindow)
+    // Without the main window the rest of the menu still works, and the user needs it most then.
+    const hasMainWindow = !params.mainWindow.isDestroyed()
+    const mainWindowBounds = hasMainWindow ? readWindowRect(params.mainWindow) : null
     const currentDisplay = mainWindowBounds
       ? findDominantDisplayArea(mainWindowBounds, readDisplays()) ?? displayMatching(mainWindowBounds)
       : readPrimaryDisplay()
     const contextMenu = Menu.buildFromTemplate([
       { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.show'), click: () => showUserFacingWindow(params.mainWindow) },
-      ...windowLayoutMenuItems({
-        window: params.mainWindow,
-        workArea: currentDisplay.workArea,
-        t: key => params.i18n.t(key),
-        resize: applyMainWindowSize,
-        align: position => animateMainWindowTo(currentDisplay.workArea, position),
-      }),
+      ...hasMainWindow
+        ? windowLayoutMenuItems({
+            window: params.mainWindow,
+            workArea: currentDisplay.workArea,
+            t: key => params.i18n.t(key),
+            resize: applyMainWindowSize,
+            align: position => animateMainWindowTo(currentDisplay.workArea, position),
+          })
+        : [],
       { type: 'separator' },
       {
         type: 'submenu',
@@ -155,6 +168,8 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
           { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.reset_position'), click: async () => await params.captionWindow.resetToSide() },
         ]),
       },
+      { type: 'separator' },
+      { label: params.i18n.t('tamagotchi.electron.tray.window_marker.mark'), click: () => void markWindowProblem() },
       { type: 'separator' },
       ...shouldOpenDevTools()
         ? [

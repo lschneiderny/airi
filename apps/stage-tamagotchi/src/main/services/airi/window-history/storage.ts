@@ -42,6 +42,14 @@ export interface WindowHistoryObservation {
   snapshot: WindowHistorySnapshot
 }
 
+/** Which control asked for a marker. */
+export type WindowMarkerSource = Extract<WindowHistoryBodyRecord, { type: 'marker' }>['source']
+
+/** The marker of an observation. Its snapshot is the one of the observation. */
+export function markerEvent(source: WindowMarkerSource, { snapshot: { windows, displays, externalStage } }: WindowHistoryObservation): WindowHistoryEvent {
+  return { type: 'marker', source, windows, displays, externalStage }
+}
+
 /** One record to append, as it was observed. */
 export interface WindowHistoryEntry {
   event: WindowHistoryEvent
@@ -159,6 +167,26 @@ export class WindowHistoryStorage {
       }
       finally {
         this.#recording = this.#active !== null
+      }
+    })
+  }
+
+  /**
+   * Stores one marker while recording is off, in a segment of its own that is complete afterwards. Recording stays off.
+   * When it rejects, the marker is not in the history, unless its file could be neither completed nor deleted.
+   */
+  mark(source: WindowMarkerSource, observation: WindowHistoryObservation): Promise<void> {
+    return this.#mutex.runExclusive(async () => {
+      if (this.#recording)
+        throw new Error('While recording, a marker is a record like any other.')
+      await this.#begin('marker', observation, [markerEvent(source, observation)])
+      try {
+        await this.#complete()
+      }
+      catch (error) {
+        // The caller reports a failure, so the marker must not turn up later.
+        await this.#delete(this.#stored.at(-1)!).catch(() => {})
+        throw error
       }
     })
   }
@@ -327,7 +355,7 @@ export class WindowHistoryStorage {
     return stored
   }
 
-  /** Completes the current segment and writes a new one that starts with `events`. */
+  /** Completes the current segment and writes a new one that starts with `events`. For `marker`, they are the baseline. */
   async #begin(startedBy: StartReason, observation: WindowHistoryObservation, events: WindowHistoryEvent[]): Promise<void> {
     const { directory, session: { id, os, displayBackend, stageMode } } = this.options
     // Named one by one, because another field, such as a type, would change what the record is.
@@ -335,7 +363,7 @@ export class WindowHistoryStorage {
     const file: SegmentFile = { session: id, segment: this.#segment + 1, state: 'active' }
     const { text, bytes, seq } = encode([
       { format: WINDOW_HISTORY_FORMAT, version: WINDOW_HISTORY_VERSION, type: 'header', session: id, segment: file.segment, startedBy, build: observation.build, os, displayBackend, stageMode },
-      { type: 'baseline', windows, displays, externalStage },
+      ...startedBy === 'marker' ? [] : [{ type: 'baseline', windows, displays, externalStage } as const],
       ...events,
     ], observation, this.#seq)
 
