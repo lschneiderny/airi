@@ -243,6 +243,19 @@ A fork build sends no error reports to upstream. Error reports are off unless th
 
 Windows is planned, not checked: no Windows installer is built or tested (see [Platform support](../../README.md#platform-support)). The `build:win` script and the `win` and `nsis` sections of `electron-builder.config.ts` stay in place.
 
+### Diagnostic command wrapper
+
+`buildDiagnosticsWrapper` in `scripts/build-diagnostics-wrapper.ts` writes `out/diagnostics/index.mjs`, which starts the diagnostic command of the bundle that AIRI uses in a profile. No packaging command calls it yet, and no bundle holds a command yet. Call it after the app build. It takes the trusted keys and the other update settings from the built launcher, after the check of its feed host and keys.
+
+Only an installer replaces the wrapper. The command, `main/diagnostics.mjs`, ships in the bundle and can come with a bundle update. It exports `run`, as `src/shared/diagnostics-command.ts` describes, and may import only Node.js built-ins and `.mjs` files that its own bundle lists.
+
+- Start the wrapper with the AIRI executable and `ELECTRON_RUN_AS_NODE=1`. Clear `NODE_OPTIONS` first, because Node.js applies it before the wrapper runs.
+- The profile is the directory of `--profile <directory>`, else `APP_USER_DATA_PATH`, else the default profile of the packaged app. No other argument affects which command runs.
+- With updates off, the command comes from the installer, and the update state is not read. Otherwise the updater's own client chooses the bundle and checks its signature, without updates that wait for the next start. The wrapper writes nothing and opens no connection.
+- The wrapper compares every main-process file of the chosen bundle with its listed hash, then runs those same bytes. The installer's file list has no signature, so this check finds damage there, and does not stop someone who can write to the installation.
+- Standard error names each update that the updater would not run, with a fixed reason. It also says when AIRI may still be running such an update, during the last launch that an unconfirmed update gets.
+- A refusal exits with code 3 and prints `airi-diagnostics: <code>: <message>` to standard error. `src/diagnostics-wrapper/refusal.ts` lists the codes. Any other exit code comes from the command.
+
 ## Fullscreen workspace
 
 The fullscreen workspace is an experiment, and it is off by default. It shows settings and the chat beside the character, in a workspace that covers the work area.

@@ -1,0 +1,40 @@
+/** The file of the diagnostic command in a desktop bundle. The build must list it, and everything it imports, in `bundle.json`. */
+export const diagnosticsCommandPath = 'main/diagnostics.mjs'
+
+/** Why the updater would not run a downloaded bundle. */
+export type BundleRejection
+  = | 'altered'
+    | 'blocked'
+    | 'incompatible'
+    | 'not-marked-healthy'
+    | 'not-newer'
+    | 'unverified'
+    | 'withdrawn'
+
+/** The bundle that the installed wrapper chose and verified. */
+export interface CommandSelection {
+  fromInstaller: boolean
+  releaseId: number
+  version: string
+  /** Bundles that the updater would try before this one, and why it cannot run them. */
+  rejected: { releaseId: number, reason: BundleRejection }[]
+  /**
+   * Whether AIRI may be running another bundle. During the last launch that an unconfirmed update gets, the files on
+   * disk are the same as after that launch failed. Only the running app can tell.
+   */
+  uncertain: boolean
+}
+
+export interface CommandInvocation {
+  /** The arguments of the command, unchanged. They still hold `--profile`. */
+  args: string[]
+  /** The absolute path of the profile whose bundle was selected. */
+  profileDir: string
+  selection: CommandSelection
+}
+
+/**
+ * The `run` export of {@link diagnosticsCommandPath}, which returns the exit code. The installer holds the caller, so
+ * a bundle update can meet an older one: add only optional fields.
+ */
+export type RunCommand = (invocation: CommandInvocation) => number | Promise<number>

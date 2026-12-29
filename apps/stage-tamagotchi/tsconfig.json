@@ -54,6 +54,7 @@
   },
   "include": [
     "src/launcher/**/*.ts",
+    "src/diagnostics-wrapper/**/*.ts",
 
     "src/main/**/*.ts",
     "src/main/**/*.d.ts",
