@@ -57,7 +57,13 @@ function parseWithSchema<TSchema extends PersistedSchema>(
 export interface Config<TSchema extends PersistedSchema> {
   setup: () => ConfigDiagnostics<InferOutput<TSchema>>
   get: () => InferOutput<TSchema> | undefined
+  /** Changes the value at once and saves it a moment later. A failed save is only logged. */
   update: (newData: InferOutput<TSchema>) => void
+  /**
+   * Saves the value now and rejects when the file could not be replaced. The file and the value then stay as they were.
+   * The caller orders its calls, and does not mix them with `update`.
+   */
+  store: (newData: InferOutput<TSchema>) => Promise<void>
   getDiagnostics: () => ConfigDiagnostics<InferOutput<TSchema>> | undefined
 }
 
@@ -96,10 +102,16 @@ export function createConfig<TSchema extends PersistedSchema>(
     return diagnostics
   }
 
+  const replaceFile = async (value: InferOutput<TSchema>) => {
+    const path = configPath()
+    const tmpPath = `${path}.${randomUUID()}.tmp`
+    await writeFile(tmpPath, JSON.stringify(value))
+    await rename(tmpPath, path)
+  }
+
   const save = throttle(async () => {
     try {
-      const path = configPath()
-      await ensureConfigDirectory(path)
+      await ensureConfigDirectory(configPath())
       // The value is read here, after the wait. A save that overlaps this one
       // then writes the value of the newer update, not an older value it read
       // before the wait.
@@ -109,9 +121,7 @@ export function createConfig<TSchema extends PersistedSchema>(
       if (value === undefined)
         return
 
-      const tmpPath = `${path}.${randomUUID()}.tmp`
-      await writeFile(tmpPath, JSON.stringify(value))
-      await rename(tmpPath, path)
+      await replaceFile(value as InferOutput<TSchema>)
     }
     catch (error) {
       console.error('Failed to save config', error)
@@ -198,6 +208,12 @@ export function createConfig<TSchema extends PersistedSchema>(
     save()
   }
 
+  const store = async (newData: InferOutput<TSchema>) => {
+    await ensureConfigDirectory(configPath())
+    await replaceFile(newData)
+    persistenceMap.set(key(), newData)
+  }
+
   const get = () => persistenceMap.get(key()) as InferOutput<TSchema> | undefined
 
   const getDiagnostics = () => diagnosticsMap.get(key()) as ConfigDiagnostics<InferOutput<TSchema>> | undefined
@@ -206,6 +222,7 @@ export function createConfig<TSchema extends PersistedSchema>(
     setup,
     get,
     update,
+    store,
     getDiagnostics,
   }
 }

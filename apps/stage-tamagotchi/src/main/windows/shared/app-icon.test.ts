@@ -27,6 +27,7 @@ function createAppConfig(initial?: InferOutput<typeof globalAppConfigSchema>): C
     setup: () => ({ status: 'ok', path: '', value }),
     get: () => value,
     update: (next) => { value = next },
+    store: async (next) => { value = next },
     getDiagnostics: () => undefined,
   }
 }
