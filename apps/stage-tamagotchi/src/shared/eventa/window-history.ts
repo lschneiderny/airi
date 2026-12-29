@@ -44,6 +44,13 @@ export interface WindowHistoryState extends WindowHistoryStatus {
   choice: 'saved' | 'saving-on' | 'saving-off' | 'start-not-saved' | 'still-on'
 }
 
+export interface WindowHistoryErased {
+  /** No recorded history is left. */
+  historyDeleted: boolean
+  /** The saved choice is off, so recording does not start again with the app. */
+  offSaved: boolean
+}
+
 export const windowHistoryGet = defineInvokeEventa<WindowHistoryState>('eventa:invoke:electron:window-history:get')
 export const windowHistoryChanged = defineEventa<WindowHistoryState>('eventa:event:electron:window-history:changed')
 
@@ -53,5 +60,5 @@ export const windowHistorySetEnabled = defineInvokeEventa<void, { enabled: boole
 export const windowHistoryClear = defineInvokeEventa<void>('eventa:invoke:electron:window-history:clear')
 /** Tries a failed start or write again now. */
 export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')
-/** For "Delete all data": stops, saves that recording is off, and deletes the history. Rejects unless all of it worked. */
-export const windowHistoryErase = defineInvokeEventa<void>('eventa:invoke:electron:window-history:erase')
+/** For "Delete all data": stops, saves that recording is off, and deletes the history. The answer says what worked. */
+export const windowHistoryErase = defineInvokeEventa<WindowHistoryErased>('eventa:invoke:electron:window-history:erase')

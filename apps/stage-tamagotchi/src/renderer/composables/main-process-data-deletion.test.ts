@@ -1,5 +1,6 @@
 import type { ElectronServerChannelConfig } from '../../shared/eventa'
 
+import { HostDataLeftError } from '@proj-airi/stage-ui/composables/host-data-deletion'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
@@ -15,7 +16,7 @@ import { createMainProcessDataDeletion } from './main-process-data-deletion'
 const main = vi.hoisted(() => ({
   config: { authToken: 'old-token', hostname: '192.0.2.10', tlsConfig: null } as ElectronServerChannelConfig,
   /** Answers of main that a test replaces, by the invoke. */
-  answers: new Map<unknown, () => Promise<void>>(),
+  answers: new Map<unknown, () => Promise<unknown>>(),
 }))
 
 vi.mock('@proj-airi/electron-vueuse', () => ({
@@ -31,6 +32,8 @@ vi.mock('@proj-airi/electron-vueuse', () => ({
         return main.config
       }
     }
+    if (event === windowHistoryErase)
+      return async () => ({ historyDeleted: true, offSaved: true })
     return async () => {}
   },
 }))
@@ -72,7 +75,7 @@ it.each([
   ['provider key', goClearConfigurations],
   ['activity', storedDataDeleteActivity],
 ])('erases window history when the %s step fails', async (_, event) => {
-  const erase = vi.fn(async () => {})
+  const erase = vi.fn(async () => ({ historyDeleted: true, offSaved: true }))
   main.answers.set(windowHistoryErase, erase)
   main.answers.set(event, () => Promise.reject(new Error('unrelated')))
 
@@ -89,15 +92,20 @@ it('erases window history while another step never ends', async () => {
   await expect(erased.promise).resolves.toBeUndefined()
 })
 
-it('runs the other steps when window history could not be erased, and reports every failure', async () => {
-  const deleteActivity = vi.fn(async () => {
-    throw new Error('activity left')
-  })
+it.each([
+  ['the history', async () => ({ historyDeleted: false, offSaved: true }), ['window-history']],
+  ['the choice', async () => ({ historyDeleted: true, offSaved: false }), ['window-history-recording']],
+  // Main did not answer, so neither is known to be gone.
+  ['an unknown part', () => Promise.reject(new Error('no answer')), ['window-history', 'window-history-recording']],
+])('names %s of window history that is left, also when another step fails', async (_, erase, left) => {
+  main.answers.set(windowHistoryErase, erase)
+  const deleteActivity = vi.fn(async () => {})
   main.answers.set(storedDataDeleteActivity, deleteActivity)
-  main.answers.set(windowHistoryErase, () => Promise.reject(new Error('history left')))
+  const error: unknown = await createMainProcessDataDeletion().all().catch(error => error)
+  expect(error).toBeInstanceOf(HostDataLeftError)
+  expect(error).toMatchObject({ left, errors: [] })
 
-  await expect(createMainProcessDataDeletion().all()).rejects.toMatchObject({
-    errors: [{ message: 'history left' }, { message: 'activity left' }],
-  })
-  expect(deleteActivity).toHaveBeenCalledOnce()
+  deleteActivity.mockRejectedValue(new Error('activity left'))
+  await expect(createMainProcessDataDeletion().all()).rejects.toMatchObject({ left, errors: [{ message: 'activity left' }] })
+  expect(deleteActivity).toHaveBeenCalledTimes(2)
 })
