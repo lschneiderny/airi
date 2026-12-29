@@ -5,6 +5,7 @@ import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
 import { canvasFrame } from './cases/canvas-frame'
+import { mmdStageAssembly } from './cases/mmd-stage-assembly'
 import { previewSelection } from './cases/preview-selection'
 import { syncedPersistence } from './cases/synced-persistence'
 
@@ -38,6 +39,7 @@ const joined = writeFeatures('enabledFeatures.join(\',\')')
 // A rule with many cases keeps them in `cases/`, one file for each rule.
 const boundaries: Record<string, Boundary> = {
   ...canvasFrame,
+  ...mmdStageAssembly,
   ...previewSelection,
   ...syncedPersistence,
   'one combined Chromium feature write, in main/index.ts': {
@@ -406,6 +408,27 @@ describe('surfaces that preview a provider', () => {
   ])('leave the explicit selection to %s', async (path) => {
     expect(await reported(path, selects)).toEqual([])
     expect(await reported(path, binds)).toEqual([])
+  }, 60_000)
+})
+
+describe('the owners of the MMD stage composition', () => {
+  const [composes] = mmdStageAssembly['a host leaves the MMD stage composition to the assembly'].rejected
+  const [, pushes] = mmdStageAssembly['a host leaves the stages of its MMD body to the assembly'].rejected
+
+  it.each([
+    'packages/qa-tools/src/t2-3d/runner/run.ts',
+    'packages/qa-tools/src/t2-3d/contact/surface-mmd.ts',
+    'packages/lab-tools/src/t2-3d/trial/bodies.ts',
+    `${mmd}/travel-stage-host.ts`,
+    'packages/stage-ui/src/components/scenes/probe.ts',
+    `${app}/renderer/probe.ts`,
+  ])('do not include %s', async (path) => {
+    expect(await reported(path, pushes)).toContain('airi/mmd-stage-assembly')
+  }, 60_000)
+
+  it.each([`${mmd}/stage-assembly.ts`, `${mmd}/stage-composition.ts`, `${mmd}/body/fixture.ts`, `${mmd}/body/body.test.ts`])('include %s', async (path) => {
+    expect(await reported(path, composes)).toEqual([])
+    expect(await reported(path, pushes)).toEqual([])
   }, 60_000)
 })
 
