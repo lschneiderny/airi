@@ -2,7 +2,7 @@ import type { WindowHistoryLoss, WindowHistoryState } from '../../../../shared/e
 
 import { describe, expect, it } from 'vitest'
 
-import { windowHistoryLabel, windowHistoryNotice } from './notice'
+import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 
 const KEYS = 'tamagotchi.settings.devtools.pages.window-history.'
 const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' }
@@ -20,6 +20,19 @@ function read(state: WindowHistoryState | undefined, unreachable = false) {
     actions: notice.actions,
   }
 }
+
+describe('window history state', () => {
+  it('names a choice that is not saved yet, and keeps the switch where the user put it', () => {
+    const show = (state: WindowHistoryState) => [windowHistorySwitch(state), windowHistoryLabel(state).labelKey.replace(`${KEYS}state.`, '')]
+    expect(show(off)).toEqual([false, 'off'])
+    expect(show({ ...off, choice: 'saving-off' })).toEqual([false, 'off-saving'])
+    // Nothing records yet, and a second press has to take the start back.
+    expect(show({ ...off, choice: 'saving-on' })).toEqual([true, 'off-saving'])
+    expect(show({ ...off, state: 'stopping', choice: 'saving-off' })).toEqual([false, 'stopping'])
+    expect(show(recording)).toEqual([true, 'recording'])
+    expect(windowHistorySwitch(undefined)).toBe(false)
+  })
+})
 
 describe('window history notice', () => {
   it('stays away while nothing needs the user', () => {
