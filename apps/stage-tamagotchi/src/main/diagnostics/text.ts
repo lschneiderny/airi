@@ -110,15 +110,19 @@ const counts = (values: Partial<Record<string, number>>): string => Object.entri
 
 export function sessionText(summary: SessionSummary): string {
   const time = summary.firstAt === null ? 'no records' : `${summary.firstAt} to ${summary.lastAt}`
+  const { omitted } = summary
   const windows = summary.windows.map(window => `${named(window)} (${count(window.records, 'record')}${window.closed ? ', closed' : ''})`)
   return [
     `session ${summary.session}`,
     `  ${time}, ${count(summary.segments, 'segment')}`,
     ...summary.runs.map(run => `  ${runText(run)}`),
+    ...omitted.runs ? [`  ${omitted.runs} more ${omitted.runs === 1 ? 'run is' : 'runs are'} not listed`] : [],
     `  windows: ${windows.join(', ') || 'none'}`,
+    ...omitted.windowRecords ? [`  ${omitted.windowRecords} more ${omitted.windowRecords === 1 ? 'record concerns' : 'records concern'} windows that are not listed`] : [],
     `  records: ${counts(summary.records)}`,
     `  outcomes: ${counts(summary.outcomes)}`,
     `  lost records: ${summary.lostRecords}`,
     ...summary.markers.map(marker => `  marker ${marker.at} from ${marker.source} (segment ${marker.segment}, record ${marker.seq})`),
+    ...omitted.markers ? [`  ${omitted.markers} more ${omitted.markers === 1 ? 'marker is' : 'markers are'} not listed`] : [],
   ].map(line => `${line}\n`).join('')
 }
