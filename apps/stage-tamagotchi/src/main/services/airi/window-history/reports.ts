@@ -1,6 +1,6 @@
 import type { ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
-import type { WindowReportPreview, WindowReportRequest, WindowReportSaved } from '../../../../shared/eventa'
+import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest, WindowReportSaved } from '../../../../shared/eventa'
 import type { WindowRole } from '../../../../shared/window-history/recording'
 import type { WindowHistoryRecorder } from './recorder'
 import type { ReportSnapshot } from './report'
@@ -18,6 +18,7 @@ import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { requireMainFrameSender } from '../../../libs/electron/window-context'
 import { windowIdentityOf } from '../../../windows/shared/identity'
 import { buildWindowReport } from './report'
+import { WindowReportFiles } from './report-files'
 import { markerEvent } from './storage'
 
 /** The last millisecond whose ISO form has a year of four digits, as every time of the format. */
@@ -28,7 +29,8 @@ const requestSchema = union([
   strictObject({ marker: pipe(string(), regex(/^[0-9a-f]{16}-[1-9]\d{0,15}$/)), minutes: pipe(number(), integer(), minValue(1), maxValue(9999)), utc: boolean() }),
   strictObject({ sinceMs: instantMs, untilMs: instantMs, utc: boolean() }),
 ])
-const saveSchema = strictObject({ id: string() })
+const idSchema = strictObject({ id: string() })
+const decisionSchema = strictObject({ id: string(), approved: boolean() })
 
 /** The windows that can show Settings > Developers. */
 const REPORT_ROLES: ReadonlySet<WindowRole> = new Set(['settings', 'workspace'])
@@ -50,9 +52,9 @@ export function reportWindowOf(options?: Partial<ElectronMainEmitOptions>): Brow
 
 interface Report {
   owner: BrowserWindow
-  /** Ends the reading. The report itself is gone once `#report` holds another one. */
-  reading: AbortController
-  ready: { id: string, json: string } | null
+  /** Aborts when the report is gone, which ends its reading and its work on private files. */
+  lifetime: AbortController
+  ready: { id: string, json: string, files: WindowReportFiles } | null
   /** Stops following the page of the owner. */
   unfollow: () => void
 }
@@ -61,7 +63,8 @@ interface Report {
  * The one window report that the user reviews, from its request to its file.
  *
  * Main holds the exact text that it sent to the page, and a save names it by its ID, so the page can neither change the
- * content nor choose the file. It goes with its page, with the history, and with the next request.
+ * content nor choose the file. It goes with its page, with the history, and with the next request, and its private files
+ * go with it.
  */
 export class WindowReports {
   #report: Report | null = null
@@ -74,9 +77,9 @@ export class WindowReports {
     // Taken before anything waits, so that it is the state that the user saw.
     const current = this.#freeze()
     this.discard()
-    const report: Report = { owner, reading: new AbortController(), ready: null, unfollow: this.#followPage(owner) }
+    const report: Report = { owner, lifetime: new AbortController(), ready: null, unfollow: this.#followPage(owner) }
     this.#report = report
-    const { signal } = report.reading
+    const { signal } = report.lifetime
     try {
       const { waiting, losses } = await this.options.recorder.settled(SETTLE_MAX_MS, signal)
       signal.throwIfAborted()
@@ -87,7 +90,7 @@ export class WindowReports {
         return built
       }
       const id = randomUUID()
-      report.ready = { id, json: built.json }
+      report.ready = { id, json: built.json, files: new WindowReportFiles(owner, signal) }
       return { ...built, id }
     }
     catch (error) {
@@ -105,14 +108,14 @@ export class WindowReports {
       return
     this.#report = null
     report.unfollow()
-    report.reading.abort()
+    report.lifetime.abort()
   }
 
   /** A second press while the dialog is open gets the result of the first one. */
   save(input: { id: string }, owner: BrowserWindow): Promise<WindowReportSaved> {
-    const { id } = parse(saveSchema, input)
+    const { id } = parse(idSchema, input)
     if (!this.#held(id, owner))
-      return Promise.resolve('gone')
+      return Promise.resolve({ status: 'gone', files: [] })
     if (this.#saving?.id === id)
       return this.#saving.done
     const saving = { id, done: this.#save(id, owner).finally(() => {
@@ -131,22 +134,35 @@ export class WindowReports {
         properties: ['createDirectory', 'showOverwriteConfirmation'],
       })
       if (canceled || !filePath)
-        return 'cancelled'
+        return { status: 'cancelled', files: [] }
       // The history can have been deleted, or the page closed, while the dialog was open.
-      const json = this.#held(id, owner)
-      if (json === null)
-        return 'gone'
-      await replaceFile(filePath, json)
-      return 'saved'
+      const report = this.#held(id, owner)
+      if (!report)
+        return { status: 'gone', files: [] }
+      await replaceFile(filePath, report.json)
+      return { status: 'saved', files: await report.files.copyTo(dirname(filePath)) }
     }
     catch {
       // The error can name a path.
-      return 'failed'
+      return { status: 'failed', files: [] }
     }
   }
 
-  #held(id: string, owner: BrowserWindow): string | null {
-    return this.#report?.owner === owner && this.#report.ready?.id === id ? this.#report.ready.json : null
+  /** Lets the user choose a private file for the report. */
+  chooseFile(input: { id: string }, owner: BrowserWindow): Promise<WindowReportFileReview> {
+    const { id } = parse(idSchema, input)
+    return this.#held(id, owner)?.files.choose() ?? Promise.resolve({ status: 'gone' })
+  }
+
+  /** `input.id` is the one of the file. */
+  decideFile(input: { id: string, approved: boolean }, owner: BrowserWindow): boolean {
+    const { id, approved } = parse(decisionSchema, input)
+    const report = this.#report?.owner === owner ? this.#report.ready : null
+    return report?.files.decide(id, approved) ?? !approved
+  }
+
+  #held(id: string, owner: BrowserWindow): Report['ready'] {
+    return this.#report?.owner === owner && this.#report.ready?.id === id ? this.#report.ready : null
   }
 
   /** The current state in the shape of a marker, checked against the format as a saved one is. */

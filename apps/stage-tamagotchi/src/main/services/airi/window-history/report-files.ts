@@ -1,0 +1,206 @@
+import type { BrowserWindow } from 'electron'
+
+import type { WindowReportFileCopy, WindowReportFileKind, WindowReportFileReview } from '../../../../shared/eventa'
+
+import { Buffer } from 'node:buffer'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { dialog } from 'electron'
+
+import { inspectReportFile, MAX_FILE_BYTES } from './report-file-content'
+
+/** The names of the copies. They say nothing about the original file. */
+const COPY_NAMES: Record<WindowReportFileKind, { base: string, extension: string }> = {
+  image: { base: 'airi-window-report-image', extension: '.png' },
+  log: { base: 'airi-window-report-log', extension: '.txt' },
+  trace: { base: 'airi-window-report-trace', extension: '.jsonl' },
+}
+
+interface ReportFile {
+  kind: WindowReportFileKind
+  path: string
+  /** What the user reviews. A copy is written only from bytes with the same hash. */
+  sha256: string
+  approved: boolean
+}
+
+type SourceRead = { status: 'read', bytes: Buffer } | { status: 'too-large' | 'unreadable' | 'changed' | 'unsupported' }
+
+/**
+ * The private files that the user adds to one report.
+ *
+ * Main chooses each file with the native dialog and keeps its path and the hash of what it sent to the page. It keeps no
+ * content, so the page can neither name a file nor change one, and nothing stays in memory between a review and a save.
+ */
+export class WindowReportFiles {
+  readonly #files = new Map<string, ReportFile>()
+  #choosing: Promise<WindowReportFileReview> | null = null
+
+  /** `signal` aborts when the report is gone. */
+  constructor(private readonly owner: BrowserWindow, private readonly signal: AbortSignal) {}
+
+  /** A second press while the dialog is open gets the result of the first one. Never rejects. */
+  choose(): Promise<WindowReportFileReview> {
+    this.#choosing ??= this.#choose().finally(() => {
+      this.#choosing = null
+    })
+    return this.#choosing
+  }
+
+  async #choose(): Promise<WindowReportFileReview> {
+    for (const [id, { approved }] of this.#files) {
+      if (!approved)
+        this.#files.delete(id)
+    }
+    try {
+      const { canceled, filePaths: [path] } = await dialog.showOpenDialog(this.owner, {
+        filters: [{ name: 'PNG, log, JSON Lines', extensions: ['png', 'log', 'txt', 'jsonl'] }],
+        properties: ['openFile', 'dontAddToRecent'],
+      })
+      if (this.signal.aborted)
+        return { status: 'gone' }
+      if (canceled || !path)
+        return { status: 'cancelled' }
+      const source = await readSource(path)
+      if (this.signal.aborted)
+        return { status: 'gone' }
+      if (source.status !== 'read')
+        return source
+      const content = inspectReportFile(path, source.bytes)
+      if (content.status !== 'ok')
+        return content
+      const id = randomUUID()
+      const { kind, hidden } = content
+      this.#files.set(id, { kind, path, sha256: hashOf(source.bytes), approved: false })
+      return { status: 'review', id, kind, bytes: new Uint8Array(source.bytes), hidden }
+    }
+    catch {
+      // The error can name a path.
+      return { status: 'failed' }
+    }
+  }
+
+  /** Whether main now holds what the user decided. A rejection always does. */
+  decide(id: string, approved: boolean): boolean {
+    if (!approved) {
+      this.#files.delete(id)
+      return true
+    }
+    const file = this.#files.get(id)
+    if (file)
+      file.approved = true
+    return file !== undefined
+  }
+
+  /** Writes a new file into `folder` for each approved one. A saved or changed file is dropped. Never rejects. */
+  async copyTo(folder: string): Promise<WindowReportFileCopy[]> {
+    const copies: WindowReportFileCopy[] = []
+    for (const [id, file] of [...this.#files].filter(([, { approved }]) => approved)) {
+      const isHeld = (): boolean => !this.signal.aborted && this.#files.has(id)
+      const result = await copyFile(folder, file, isHeld)
+      if (result.status === 'saved' || result.status === 'changed')
+        this.#files.delete(id)
+      copies.push({ id, ...result })
+    }
+    return copies
+  }
+}
+
+type CopyResult = { status: 'saved', name: string } | { status: 'changed' | 'unreadable' | 'failed' | 'gone' }
+
+async function copyFile(folder: string, { kind, path, sha256 }: ReportFile, isHeld: () => boolean): Promise<CopyResult> {
+  if (!isHeld())
+    return { status: 'gone' }
+  const source = await readSource(path)
+  if (source.status === 'unreadable')
+    return { status: 'unreadable' }
+  if (source.status !== 'read' || hashOf(source.bytes) !== sha256)
+    return { status: 'changed' }
+  try {
+    const name = await writeNewFile(folder, COPY_NAMES[kind], source.bytes, isHeld)
+    return name ? { status: 'saved', name } : { status: 'gone' }
+  }
+  catch {
+    // The error can name a path.
+    return { status: 'failed' }
+  }
+}
+
+/**
+ * Writes `bytes` under the first free name and returns that name, or `null` when the file was dropped first. It never
+ * replaces a file or follows a link, and it removes what a failed write leaves.
+ */
+async function writeNewFile(folder: string, { base, extension }: { base: string, extension: string }, bytes: Buffer, isHeld: () => boolean): Promise<string | null> {
+  for (let number = 1; isHeld(); number += 1) {
+    const name = `${base}${number === 1 ? '' : `-${number}`}${extension}`
+    const path = join(folder, name)
+    const handle = await open(path, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST')
+        return null
+      throw error
+    })
+    if (!handle)
+      continue
+    // From here on the file is ours to remove.
+    let written = false
+    try {
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      }
+      finally {
+        await handle.close()
+      }
+      written = isHeld()
+    }
+    finally {
+      if (!written)
+        await rm(path, { force: true })
+    }
+    return written ? name : null
+  }
+  return null
+}
+
+/** Reads a whole regular file of at most {@link MAX_FILE_BYTES}, and notices a write in the meantime. Never rejects. */
+async function readSource(path: string): Promise<SourceRead> {
+  try {
+    // A link can point elsewhere by the next read, and opening a pipe would wait for its writer.
+    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    try {
+      const before = await handle.stat({ bigint: true })
+      if (!before.isFile())
+        return { status: 'unsupported' }
+      if (before.size > MAX_FILE_BYTES)
+        return { status: 'too-large' }
+      const size = Number(before.size)
+      // One byte more shows a file that grew.
+      const buffer = Buffer.alloc(size + 1)
+      let length = 0
+      while (length < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, length, buffer.length - length)
+        if (!bytesRead)
+          break
+        length += bytesRead
+      }
+      const after = await handle.stat({ bigint: true })
+      if (length !== size || after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs)
+        return { status: 'changed' }
+      return { status: 'read', bytes: buffer.subarray(0, size) }
+    }
+    finally {
+      await handle.close()
+    }
+  }
+  catch (error) {
+    // `O_NOFOLLOW` refuses a link with ELOOP.
+    return { status: (error as NodeJS.ErrnoException).code === 'ELOOP' ? 'unsupported' : 'unreadable' }
+  }
+}
+
+function hashOf(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
