@@ -6,6 +6,7 @@ import type { BodyActionRequest, BodyDirectorReport, BodyRefractory } from './in
 import { describe, expect, it } from 'vitest'
 
 import { urgencySpeedShare } from '../locomotion'
+import { createRandomStream } from '../random'
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
 import {
   decideBody,
@@ -1027,11 +1028,12 @@ describe('body director actions', () => {
   it('(e) ends a one-shot that never reports back with the watchdog, two seconds after its duration', () => {
     const request = action(1, { durationMs: 10_000 })
     const started = decide(world({ actionRequest: request }))
-    const nearly = decide(world({ nowMs: 11_999, actionRequest: request }), started.memory)
-    const ended = decide(world({ nowMs: 12_000, actionRequest: request }), nearly.memory)
+    // The performance lasts without its request, which the host may have cleared.
+    const nearly = decide(world({ nowMs: 11_999 }), started.memory)
+    const ended = decide(world({ nowMs: 12_000 }), nearly.memory)
 
     expect(started.intent.action?.phase).toBe('playing')
-    expect(nearly.intent.action).not.toBeNull()
+    expect(nearly.intent.action).toEqual({ seq: 1, clipId: 'clip', layer: 'full', loop: false, phase: 'playing' })
     expect(ended.intent.action).toBeNull()
     expect(ended.reports).toEqual([{ kind: 'clip-ended', clip: 'action', source: 'tool' }])
   })
@@ -1197,6 +1199,96 @@ describe('body director actions', () => {
 
     expect(started.intent.action).toMatchObject({ phase: 'playing' })
     expect(poked.intent.action).toBeNull()
+  })
+})
+
+describe('body director clip ownership', () => {
+  /** Ten minutes or so of random touches, drags, chats, walks, speech and clip feedback, with clip requests if `asked`. */
+  function session(seed: number, asked: boolean) {
+    const random = createRandomStream(seed)
+    const chance = (share: number) => random() < share
+    const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)]
+    const attend = { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 }
+    let memory = initialBodyDirectorMemory
+    let nowMs = 0
+    let latest: BodyActionRequest | null = null
+    let debugGoal: DirectorInput['debugGoal'] = null
+
+    return Array.from({ length: 1_000 }, () => {
+      nowMs += 100 + Math.floor(random() * 1_000)
+      attend.touchSeq += chance(0.05) ? 1 : 0
+      attend.chatSeq += chance(0.05) ? 1 : 0
+      if (chance(0.03))
+        debugGoal = { seq: (debugGoal?.seq ?? 0) + 1, x: random() * 20 - 10, urgency: WALK_URGENCY }
+      const fresh = chance(0.25)
+      if (fresh) {
+        const request = pick([action, gesture, dance])((latest?.seq ?? 0) + 1, { loop: chance(0.3), source: pick(['act', 'tool', 'debug', 'idle']) })
+        // The clip name is unique, so an action can match only its own request. An empty name asks to stop.
+        latest = { ...request, clipId: chance(0.15) ? '' : `${request.clipId}-${request.seq}`, layer: request.kind === 'gesture' ? 'upper' : pick(['full', 'upper']) }
+      }
+      // A host may hold the latest request or clear it.
+      const request = asked && (fresh || chance(0.5)) ? latest : null
+      const before = memory
+      const result = decide(world({
+        nowMs,
+        attend: { ...attend },
+        debugGoal,
+        away: chance(0.05),
+        dragging: chance(0.05),
+        speaking: chance(0.1),
+        performance: performance(pick(['idle', 'idle', 'watching', 'thinking', 'talking'])),
+        locomotionMode: pick(['idle', 'idle', 'walking']),
+        idle: { settled: chance(0.3), asleep: chance(0.05) },
+        refractory: refractory({ actionUntilMs: chance(0.1) ? nowMs + ACTION_MS : 0, danceUntilMs: chance(0.1) ? nowMs + DANCE_MS : 0 }),
+        actionRequest: request,
+        actionFeedback: chance(0.1) ? { seq: before.performing?.request.seq ?? 1, state: pick(['playing', 'finished', 'failed']) } : null,
+      }), before)
+      memory = result.memory
+      return { ...result, before, request: fresh ? request : null }
+    })
+  }
+
+  it.each([1, 2, 3])('names no clip while nobody asks for one, whatever else happens, seed %i', (seed) => {
+    for (const { intent, memory, reports } of session(seed, false)) {
+      expect(intent.action).toBeNull()
+      expect(memory.lastActionSeq).toBe(0)
+      expect(reports.filter(report => report.kind !== 'tool-accepted')).toEqual([])
+    }
+  })
+
+  it.each([1, 2, 3])('performs only a request it was given, once, and reads each request even when it refuses, seed %i', (seed) => {
+    const seen = { started: 0, continued: 0, ended: 0, refused: new Set<string | null>() }
+    let performed: BodyActionRequest | null = null
+    let lastSeq = 0
+    for (const { intent, memory, request } of session(seed, true)) {
+      const previous: BodyActionRequest | null = performed
+      lastSeq = request?.seq ?? lastSeq
+      expect(memory.lastActionSeq).toBe(lastSeq)
+
+      if (intent.action === null)
+        performed = null
+      // Another sequence than the last frame's is a start, which only this frame's new request can cause.
+      else if (intent.action.seq !== previous?.seq)
+        performed = request
+      if (intent.action !== null) {
+        const { phase, ...echoed } = intent.action
+        expect(echoed).toEqual({ seq: performed?.seq, clipId: performed?.clipId, layer: performed?.layer, loop: performed?.loop })
+        expect(echoed.clipId).not.toBe('')
+      }
+
+      if (request !== null && request.clipId !== '' && performed !== request) {
+        expect(memory.actionRefusal).not.toBeNull()
+        seen.refused.add(memory.actionRefusal)
+      }
+      seen.started += performed !== null && performed !== previous ? 1 : 0
+      seen.continued += performed !== null && performed === previous && request === null ? 1 : 0
+      seen.ended += previous !== null && performed === null ? 1 : 0
+    }
+
+    expect(seen.refused).toEqual(new Set(['refractory', 'busy', 'asleep', 'dragging']))
+    expect(seen.started).toBeGreaterThan(20)
+    expect(seen.continued).toBeGreaterThan(20)
+    expect(seen.ended).toBeGreaterThan(20)
   })
 })
 
