@@ -317,7 +317,11 @@ export function parseSegmentFileName(name: string): SegmentFile | null {
 /** Local history expires as whole segments, when the oldest record reaches this age. */
 export const WINDOW_HISTORY_RETENTION_DAYS = 14
 
-/** Whether local retention ends a segment that starts at `startedAt`. The header holds the oldest time of its segment. */
+/** When local retention ends a segment that starts at `startedAt`. The header holds the oldest time of its segment. */
+export function segmentExpiryMs(startedAt: string): number {
+  return addDays(new UTCDate(startedAt), WINDOW_HISTORY_RETENTION_DAYS).getTime()
+}
+
 export function isSegmentExpired(startedAt: string, nowMs: number): boolean {
-  return addDays(new UTCDate(startedAt), WINDOW_HISTORY_RETENTION_DAYS).getTime() <= nowMs
+  return segmentExpiryMs(startedAt) <= nowMs
 }

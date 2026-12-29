@@ -1,7 +1,7 @@
 import type { FileHandle } from 'node:fs/promises'
 
 import type { SegmentFile, SegmentState, WindowHistoryBodyRecord, WindowHistoryHeader, WindowHistoryRecord } from '../../../../shared/window-history/recording'
-import type { WindowHistoryFs } from './directory'
+import type { StoredSegment, WindowHistoryFs } from './directory'
 
 import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
@@ -11,11 +11,12 @@ import * as nodeFs from 'node:fs/promises'
 import { UTCDate } from '@date-fns/utc'
 import { Mutex } from 'async-mutex'
 import { isSameDay } from 'date-fns'
-import { isEqual } from 'es-toolkit'
+import { millisecondsInHour } from 'date-fns/constants'
+import { isEqual, sortBy } from 'es-toolkit'
 
-import { encodeWindowHistoryRecord, parseSegmentFileName, segmentFileName, WINDOW_HISTORY_FORMAT, WINDOW_HISTORY_VERSION } from '../../../../shared/window-history/recording'
-import { securePrivateDirectory } from './directory'
-import { orFail } from './failure'
+import { encodeWindowHistoryRecord, isSegmentExpired, segmentExpiryMs, segmentFileName, WINDOW_HISTORY_FORMAT, WINDOW_HISTORY_VERSION } from '../../../../shared/window-history/recording'
+import { listStoredSegments, securePrivateDirectory } from './directory'
+import { orFail, WindowHistoryStorageFailure } from './failure'
 
 type Baseline = Extract<WindowHistoryBodyRecord, { type: 'baseline' }>
 
@@ -46,7 +47,18 @@ export interface WindowHistoryStorageOptions {
   directory: string
   /** Facts that hold for the app session. `id` must be new for every session. */
   session: { id: string } & Pick<WindowHistoryHeader, 'os' | 'displayBackend' | 'stageMode'>
+  /**
+   * Observes the windows now. The storage asks only when the open segment expires although no window changed, because
+   * the recording then needs a new baseline.
+   */
+  observe: () => WindowHistoryObservation
+  /** Retention also runs on a timer, where no call can reject. It is tried again within the hour. */
+  onRetentionFailure: (failure: WindowHistoryStorageFailure) => void
   fs?: WindowHistoryFs
+  /** The wall clock in epoch milliseconds. Only the age limit uses it. */
+  now?: () => number
+  /** Schedules a callback and returns the function that cancels it. */
+  setTimer?: (callback: () => void, ms: number) => () => void
 }
 
 type StartReason = WindowHistoryHeader['startedBy']
@@ -54,19 +66,31 @@ type StartReason = WindowHistoryHeader['startedBy']
 /** Why the producer starts a segment. The storage finds the other reasons itself. */
 export type ProducerStartReason = Extract<StartReason, 'app-start' | 'recording-enabled' | 'storage-recovered'>
 
-interface ActiveSegment {
-  file: SegmentFile
+interface ActiveSegment extends StoredSegment {
   handle: FileHandle
-  startedAt: string
   build: WindowHistoryHeader['build']
-  bytes: number
 }
 
 /** A segment that an append would take past this size ends first. */
 const SEGMENT_MAX_BYTES = 4 * 1024 * 1024
 
+/** All segments together, with the open one. */
+const HISTORY_MAX_BYTES = 256 * 1024 * 1024
+
+/** A longer wait would miss a clock that was set forward or a computer that slept. */
+const RETENTION_CHECK_MS = millisecondsInHour
+
+function setBackgroundTimer(callback: () => void, ms: number): () => void {
+  const timer = setTimeout(callback, ms)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
+
 /**
  * Writes the window history of one app session as segments of recording format 1.
+ *
+ * Segments go as a whole, when their oldest record is 14 days old or when a write would take the folder past 256 MiB.
+ * Nothing is written while either limit cannot be enforced.
  *
  * Operations run one at a time, in the order of the calls. The caller bounds how many it leaves waiting.
  *
@@ -76,24 +100,33 @@ const SEGMENT_MAX_BYTES = 4 * 1024 * 1024
 export class WindowHistoryStorage {
   readonly #mutex = new Mutex()
   readonly #fs: WindowHistoryFs
+  readonly #now: () => number
+  readonly #setTimer: (callback: () => void, ms: number) => () => void
   /** Stays on after a failed append, so that the next one can recover. */
   #recording = false
   #active: ActiveSegment | null = null
+  /** The segments in the folder without the open one. */
+  #stored: StoredSegment[] = []
+  #cancelTimer: (() => void) | null = null
   /** The last numbers that a file holds. They never go back, also not after the files are gone. */
   #segment = 0
   #seq = 0
 
   constructor(private readonly options: WindowHistoryStorageOptions) {
     this.#fs = options.fs ?? nodeFs
+    this.#now = options.now ?? Date.now
+    this.#setTimer = options.setTimer ?? setBackgroundTimer
   }
 
   /**
-   * Recovers what an earlier session left open. Call it once at app start, also while recording is off, and only when
-   * this process owns the profile.
+   * Recovers what an earlier session left open, applies the limits and keeps applying the age limit until
+   * {@link dispose}. Call it once at app start, also while recording is off, and only when this process owns the profile.
    */
   open(): Promise<void> {
     return this.#mutex.runExclusive(async () => {
-      await this.#prepare()
+      await this.#retain()
+      if (this.#stored.some(({ file }) => file.session === this.options.session.id))
+        throw new Error('This session already has a window history.')
     })
   }
 
@@ -127,10 +160,32 @@ export class WindowHistoryStorage {
     })
   }
 
+  /**
+   * Deletes every segment, also those of other sessions and formats. Recording goes on in a new segment from `restart`,
+   * and `null` leaves it off. It also stays off when a segment cannot be deleted, and the others are gone then.
+   */
+  clear(restart: WindowHistoryObservation | null): Promise<void> {
+    return this.#mutex.runExclusive(async () => {
+      this.#recording = false
+      await this.#interrupt()
+      await this.#prepare()
+      for (const segment of this.#stored)
+        await this.#delete(segment).catch(() => {})
+      if (this.#stored.length)
+        throw new WindowHistoryStorageFailure('write-failed')
+      if (restart) {
+        await this.#begin('history-cleared', restart, [])
+        this.#recording = true
+      }
+    })
+  }
+
   /** Lets go of the files after the operations that are already waiting. A segment that is still open counts as interrupted. */
   dispose(): Promise<void> {
     return this.#mutex.runExclusive(async () => {
       this.#recording = false
+      this.#cancelTimer?.()
+      this.#cancelTimer = null
       await this.#interrupt()
     })
   }
@@ -148,6 +203,7 @@ export class WindowHistoryStorage {
     if (reason)
       return this.#begin(reason, observation, [event])
 
+    await this.#makeRoom(bytes)
     try {
       await orFail('write-failed', () => active.handle.appendFile(text))
     }
@@ -173,6 +229,8 @@ export class WindowHistoryStorage {
     await this.#complete()
     await orFail('write-failed', () => this.#fs.mkdir(directory, { recursive: true, mode: 0o700 }))
     await this.#prepare()
+    const bytes = Buffer.byteLength(text)
+    await this.#makeRoom(bytes)
 
     const path = join(directory, segmentFileName(file))
     const handle = await orFail('write-failed', () => this.#fs.open(path, 'ax', 0o600))
@@ -188,16 +246,20 @@ export class WindowHistoryStorage {
       })
       throw error
     }
-    this.#active = { file, handle, startedAt: observation.at, build: observation.build, bytes: Buffer.byteLength(text) }
+    this.#active = { file, handle, startedAt: observation.at, build: observation.build, bytes }
     this.#segment = file.segment
     this.#seq = seq
+    this.#scheduleRetention()
   }
 
   async #complete(): Promise<void> {
     const active = this.#active
     if (!active)
       return
+    const { file, startedAt, bytes } = active
+    const stored = { file, startedAt, bytes }
     this.#active = null
+    this.#stored.push(stored)
     await orFail('write-failed', async () => {
       try {
         await active.handle.sync()
@@ -205,7 +267,7 @@ export class WindowHistoryStorage {
       finally {
         await active.handle.close()
       }
-      await this.#rename(active.file, 'completed')
+      await this.#rename(stored, 'completed')
     })
   }
 
@@ -216,33 +278,93 @@ export class WindowHistoryStorage {
       return
     this.#active = null
     await active.handle.close().catch(() => {})
-    await this.#recover([active.file])
+    const { file, startedAt, bytes } = active
+    this.#stored.push({ file, startedAt, bytes })
+    await this.#recover()
   }
 
-  /** Makes the folder safe to use and recovers open segments that nothing writes to. */
+  /** Makes the folder safe to use, looks at what it holds and recovers open segments that nothing writes to. */
   async #prepare(): Promise<void> {
     await orFail('write-failed', async () => {
-      if (!await securePrivateDirectory(this.#fs, this.options.directory))
-        return
-      const entries = await this.#fs.readdir(this.options.directory, { withFileTypes: true })
-      await this.#recover(entries.filter(entry => entry.isFile()).map(entry => parseSegmentFileName(entry.name)).filter(file => file !== null))
+      const { directory } = this.options
+      const stored = await securePrivateDirectory(this.#fs, directory) ? await listStoredSegments(this.#fs, directory) : []
+      this.#stored = stored.filter(({ file }) => !this.#active || !isEqual(file, this.#active.file))
     })
+    await this.#recover()
   }
 
-  async #recover(files: SegmentFile[]): Promise<void> {
-    const names = new Set(files.map(segmentFileName))
-    for (const file of files) {
+  async #recover(): Promise<void> {
+    const names = new Set(this.#stored.map(({ file }) => segmentFileName(file)))
+    for (const segment of this.#stored) {
       // A copy that was put back can have both names. Renaming would replace one of them.
-      if (file.state !== 'active' || names.has(segmentFileName({ ...file, state: 'interrupted' })))
+      if (segment.file.state !== 'active' || names.has(segmentFileName({ ...segment.file, state: 'interrupted' })))
         continue
       // An open name only makes the evidence look unfinished, and the next segment tries again.
-      await this.#rename(file, 'interrupted').catch(() => {})
+      await this.#rename(segment, 'interrupted').catch(() => {})
     }
   }
 
-  #rename(file: SegmentFile, state: SegmentState): Promise<void> {
+  /** Deletes expired segments, then the oldest ones until `bytes` more fit. */
+  async #makeRoom(bytes: number): Promise<void> {
+    await orFail('storage-limit', async () => {
+      const nowMs = this.#now()
+      for (const segment of this.#stored.filter(({ startedAt }) => isSegmentExpired(startedAt, nowMs)))
+        await this.#delete(segment)
+
+      let total = this.#stored.reduce((sum, segment) => sum + segment.bytes, (this.#active?.bytes ?? 0) + bytes)
+      if (total <= HISTORY_MAX_BYTES)
+        return
+      for (const segment of sortBy(this.#stored, ['startedAt', ({ file }) => file.segment])) {
+        await this.#delete(segment)
+        total -= segment.bytes
+        if (total <= HISTORY_MAX_BYTES)
+          return
+      }
+      throw new WindowHistoryStorageFailure('storage-limit')
+    })
+  }
+
+  async #retain(): Promise<void> {
+    let retained = false
+    try {
+      if (this.#active && isSegmentExpired(this.#active.startedAt, this.#now())) {
+        // The new segment completes the open one, which then goes with the other expired ones.
+        await this.#begin('new-day', this.options.observe(), [])
+      }
+      else {
+        await this.#prepare()
+        await this.#makeRoom(0)
+      }
+      retained = true
+    }
+    finally {
+      this.#scheduleRetention(!retained)
+    }
+  }
+
+  /** Waits for the next segment to expire. Without a segment there is nothing to wait for, unless the last try failed. */
+  #scheduleRetention(retry = false): void {
+    this.#cancelTimer?.()
+    this.#cancelTimer = null
+    const segments = this.#active ? [this.#active, ...this.#stored] : this.#stored
+    if (!segments.length && !retry)
+      return
+    const expiresInMs = Math.min(...segments.map(({ startedAt }) => segmentExpiryMs(startedAt))) - this.#now()
+    this.#cancelTimer = this.#setTimer(() => {
+      void this.#mutex.runExclusive(() => orFail('write-failed', () => this.#retain())).catch(this.options.onRetentionFailure)
+    }, retry ? RETENTION_CHECK_MS : Math.min(Math.max(expiresInMs, 0), RETENTION_CHECK_MS))
+  }
+
+  async #delete(segment: StoredSegment): Promise<void> {
+    await this.#fs.rm(join(this.options.directory, segmentFileName(segment.file)), { force: true })
+    this.#stored = this.#stored.filter(stored => stored !== segment)
+  }
+
+  async #rename(segment: StoredSegment, state: SegmentState): Promise<void> {
     const { directory } = this.options
-    return this.#fs.rename(join(directory, segmentFileName(file)), join(directory, segmentFileName({ ...file, state })))
+    const file = { ...segment.file, state }
+    await this.#fs.rename(join(directory, segmentFileName(segment.file)), join(directory, segmentFileName(file)))
+    segment.file = file
   }
 }
 
