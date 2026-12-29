@@ -200,7 +200,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 ## Limits of the evidence
 
 - `gap` reports lost records: `reason` (`queue-full`, `write-failed`, `storage-limit`), the number `dropped`, and the first and last loss in `from` and `to`. [Lost records](#lost-records) says when each one is written.
-- `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the end of a session can also be a crash.
+- `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the app crashed, or the recorder could not store the end or a loss from before it.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
 - `responsive` is `unavailable` until the window stops responding or responds again, and `load` can be `unavailable` until the next load. Electron reports both only as they change.
@@ -219,11 +219,11 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 | The queue is full | Drops new records until the queue is empty | One `queue-full` for the whole overflow, after the records that were waiting |
 | A write fails | Loses that record, keeps the ones behind it, and tries again after 5 seconds or when the user asks | One for the record, in its place and with its time, at the start of a new segment |
 | A record is 14 days old when its turn comes, or only later segments could make room for it | Loses it and what waits from before the next record that can be stored | One for each reason, with the time of that next record or of a new observation. `from` and `to` keep the time of the loss. |
-| Recording stops while the disk refuses writes | Tries once more, then counts everything that waits | At the start of the next recording in the same app session, one for each reason |
+| Recording stops while the disk refuses writes | Counts everything that waits and tries once more to report it. If that fails too, ends the segment without `recording-stopped`. | One for each reason, with the time of the stop, or else at the start of the next recording in the same app session |
 
 - `dropped` is exact, also when writing the `gap` fails. Each reason has its own count and range, so the ranges of two gaps can overlap.
 - After a `gap`, the full state of the windows is known again only at the next `baseline`.
-- A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` can be missing.
+- A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` is missing.
 - Before each write, the recorder looks at every segment. At quit, one write therefore takes up to 16 waiting records, each still on its own line with its own `seq` and time. It ends before a `gap`, a record that needs a new segment, and a record that an older segment has to go for. If such a write fails halfway, its whole lines stay, and the `gap` counts only the others. The write under way when the second is over can still reach the file.
 - Clearing the history also forgets the losses from before it.
 
