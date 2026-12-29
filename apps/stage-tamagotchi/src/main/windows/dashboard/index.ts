@@ -24,6 +24,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { readWindowRect } from '../../services/electron/coordinates'
 import { protectPrivilegedWindowNavigation } from '../shared'
 import { registerWindowRole } from '../shared/identity'
+import { beginWindowMovement } from '../shared/window-movement'
 import { setupDashboardWindowElectronInvokes } from './rpc/index.electron'
 
 const appConfigSchema = object({
@@ -156,6 +157,7 @@ export async function setupDashboardWindow(params: {
     function handleStartDraggingWindow() {
       try {
         const windowId = window.getNativeWindowHandle()
+        beginWindowMovement(window, 'drag')
         clickDragPlugin.startDrag(windowId)
       }
       catch (error) {
