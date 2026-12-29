@@ -113,7 +113,7 @@ describe('window history choice', () => {
   it('records nothing before the user turns it on, then goes on after a restart until it is turned off', async () => {
     settings.focus()
     await restartApp()
-    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' })
+    expect(await running.get()).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false })
     expect(await readdir(profile)).toEqual([])
 
     await running.setEnabled({ enabled: true })
@@ -135,7 +135,7 @@ describe('window history choice', () => {
     await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ enabled: true }))
     await enabling
     await running.setEnabled({ enabled: false })
-    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' }))
+    await vi.waitFor(() => expect(published.at(-1)).toEqual({ state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false }))
   })
 
   // ROOT CAUSE:
@@ -156,7 +156,7 @@ describe('window history choice', () => {
     saves.resolve()
     await enabling
 
-    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: null, choice: 'start-not-saved' })
+    expect(await running.get()).toMatchObject({ state: 'off', enabled: false, failure: null, choice: 'saved', startNotSaved: true })
     await acceptSettings()
     await restartApp()
     settings.show()
@@ -276,6 +276,23 @@ describe('window history choice', () => {
     await mkdir(join(profile, 'window-history-options.json'))
     await restartApp()
     expect(await running.get()).toMatchObject({ enabled: false, choice: 'still-on' })
+  })
+
+  // ROOT CAUSE:
+  // One field held both the failed start and the doubt about the file, and the failed start won.
+  it('still says so after a start that cannot be saved, until a choice is saved', async () => {
+    const file = join(profile, 'window-history-options.json')
+    await mkdir(file)
+    await restartApp()
+    await running.setEnabled({ enabled: true })
+    expect(await running.get()).toMatchObject({ enabled: false, choice: 'still-on', startNotSaved: true })
+
+    await running.setEnabled({ enabled: false })
+    expect(await running.get()).toMatchObject({ enabled: false, choice: 'still-on', startNotSaved: false })
+
+    await rm(file, { recursive: true })
+    await running.setEnabled({ enabled: true })
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false })
   })
 })
 
