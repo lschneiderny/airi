@@ -82,6 +82,9 @@ describe('the fullscreen mode in window history', () => {
   const mode = (enabled: boolean) => ({ property: 'fullscreen', enabled })
   const enter = () => mocks.handlers.get(electronMainWindowEnterFullscreen)!()
   const exit = () => mocks.handlers.get(electronFullscreenExit)!({ reason: 'canary-reason' })
+  const refuse = () => {
+    throw new Error('canary-refusal')
+  }
   const setBounds = (payload: object) => mocks.handlers.get(electronMainWindowSetFullscreenBounds)!(payload)
 
   let history: RecordedHistory
@@ -132,6 +135,73 @@ describe('the fullscreen mode in window history', () => {
     expect(JSON.stringify(history.records())).not.toContain('canary')
   })
 
+  it('begins the way out before the first step back, and ends it only with the mode', () => {
+    enter()
+    setBounds({ bounds: workArea })
+    vi.advanceTimersByTime(600)
+    const before = history.operations().length
+
+    void setBounds({ bounds: { ...workArea, x: home.x, y: home.y }, duration: 400, closing: true })
+    expect(history.operations().slice(before)).toEqual([{ asked: 2, action: 'fullscreen', target: mode(false) }])
+    vi.advanceTimersByTime(200)
+    mocks.finishGlide()
+    vi.advanceTimersByTime(900)
+    setBounds({ bounds: home, closing: true })
+    vi.advanceTimersByTime(300)
+    expect(history.ends()).toHaveLength(1)
+    exit()
+
+    expect(history.operations().slice(before + 1)).toEqual([
+      { moved: 2, outcome: 'succeeded', to: { x: home.x, y: home.y } },
+      { moved: 2, outcome: 'succeeded', to: { x: home.x, y: home.y } },
+      { ended: 2, action: 'fullscreen', outcome: 'succeeded', observed: mode(false), durationMs: 1400 },
+    ])
+    expect(window.bounds).toEqual(home)
+  })
+
+  it.each([
+    { refused: 'a frame of the glide back', fail: () => {
+      void setBounds({ bounds: { ...workArea, x: home.x, y: home.y }, duration: 400, closing: true })
+      window.setBounds.mockImplementationOnce(refuse)
+      expect(mocks.drawGlide).toThrow('canary-refusal')
+      mocks.finishGlide()
+      setBounds({ bounds: home, closing: true })
+    } },
+    { refused: 'the final size', fail: () => {
+      window.setBounds.mockImplementationOnce(refuse)
+      expect(() => setBounds({ bounds: home, closing: true })).toThrow('canary-refusal')
+    } },
+    { refused: 'the restore', fail: () => {
+      setBounds({ bounds: home, closing: true })
+      window.setBounds.mockImplementationOnce(refuse)
+      expect(exit).toThrow('canary-refusal')
+    } },
+  ])('fails once when the host refuses $refused, also when a later step brings the window back', ({ fail }) => {
+    enter()
+    setBounds({ bounds: workArea })
+
+    fail()
+    exit()
+
+    expect(window.bounds).toEqual(home)
+    expect(history.ends()).toMatchObject([
+      { ended: 1, outcome: 'succeeded', observed: mode(true) },
+      { ended: 2, outcome: 'failed' },
+    ])
+    expect(JSON.stringify(history.records())).not.toContain('canary')
+  })
+
+  it('fails when the host refuses a frame of the glide in, though the glide ends in place', () => {
+    enter()
+    void setBounds({ bounds: workArea, duration: 350 })
+    window.setBounds.mockImplementationOnce(refuse)
+    expect(mocks.drawGlide).toThrow('canary-refusal')
+    mocks.finishGlide()
+
+    expect(window.bounds).toEqual(workArea)
+    expect(history.ends()).toMatchObject([{ ended: 1, outcome: 'failed' }])
+  })
+
   it('times out when the page never brings the window there', () => {
     enter()
     vi.advanceTimersByTime(1000)
@@ -178,6 +248,7 @@ describe('the fullscreen mode in window history', () => {
 
     enter()
     setBounds({ bounds: workArea })
+    setBounds({ bounds: home, closing: true })
     exit()
 
     expect(screen.getAllDisplays).not.toHaveBeenCalled()
@@ -231,6 +302,22 @@ describe('the fullscreen mode in window history', () => {
       expect(history.ends()).toMatchObject([
         { ended: 1, outcome: 'succeeded', observed: mode(true) },
         { ended: 2, outcome: 'succeeded', observed: mode(false) },
+      ])
+    })
+
+    it('is cancelled on the way out when a reloaded page takes the mode up again, and still knows the old place', () => {
+      enter()
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      kwin.change(id, output)
+      void setBounds({ bounds: { ...workArea, x: home.x, y: home.y }, duration: 400, closing: true })
+      setBounds({ bounds: { ...electronDisplays[0]!.bounds } })
+      exit()
+      kwin.change(id, place)
+
+      expect(history.ends()).toMatchObject([
+        { ended: 1, outcome: 'succeeded', observed: mode(true) },
+        { ended: 2, outcome: 'cancelled' },
+        { ended: 3, outcome: 'succeeded', observed: mode(false) },
       ])
     })
 

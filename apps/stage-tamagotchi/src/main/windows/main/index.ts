@@ -333,6 +333,11 @@ export async function setupMainWindow(params: {
 
   /** The way into the fullscreen mode, for window history. The page takes it in steps. */
   let fullscreenOperation: WindowOperation | undefined
+  /**
+   * The way out, from the first step back of the page to the end of the mode. It stays here after a refused step, so
+   * the restore that follows is no new operation and cannot hide the failure.
+   */
+  let fullscreenExit: { home: Rectangle, operation: WindowOperation } | undefined
 
   /** `null` if nobody vouches for both the window and the displays. */
   function readVerifiedPlace(): PlaceBeforeFullscreen | null {
@@ -380,6 +385,14 @@ export async function setupMainWindow(params: {
     })
   }
 
+  /** The way out to `home`, which begins here unless the page is on it already. */
+  function followFullscreenExit(home: Rectangle): WindowOperation {
+    // Centering the window on the way gives it another home.
+    if (!fullscreenExit || !isSameRectangle(fullscreenExit.home, home))
+      fullscreenExit = { home, operation: followFullscreen(home) }
+    return fullscreenExit.operation
+  }
+
   /** Ends the running glide. Its caller resolves at once, so no step waits on a glide that will never finish. */
   function stopFullscreenGlide() {
     const glide = fullscreenGlide
@@ -398,8 +411,10 @@ export async function setupMainWindow(params: {
     fullscreenLog.log(`Leaving fullscreen mode: ${reason}`)
     const bounds = boundsBeforeFullscreen
     boundsBeforeFullscreen = undefined
+    const operation = followFullscreenExit(bounds)
     fullscreenOperation = undefined
-    const operation = followFullscreen(bounds)
+    fullscreenExit = undefined
+    operation.extend(millisecondsInSecond)
     askHost(operation, () => window.setBounds(bounds))
     operation.applied()
     applyPin()
@@ -433,15 +448,25 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronMainWindowSetFullscreenBounds, (payload) => {
     stopFullscreenGlide()
     // Bounds outside fullscreen mode would leave the window changed with nothing to restore it.
-    const operation = fullscreenOperation
-    if (!payload || !boundsBeforeFullscreen || !operation || window.isDestroyed())
+    if (!payload || !boundsBeforeFullscreen || !fullscreenOperation || window.isDestroyed())
       throw new Error('The main window is not in fullscreen mode')
-    const { bounds, duration, delay, curve } = payload
+    const { bounds, duration, delay, curve, closing } = payload
+    if (!closing) {
+      // A page that reloads on the way out takes the mode up again.
+      fullscreenExit?.operation.end('cancelled')
+      fullscreenExit = undefined
+    }
+    const operation = closing ? followFullscreenExit(boundsBeforeFullscreen) : fullscreenOperation
+    // The window can be back before the mode ends, and `leaveFullscreen` still restores it. Only that completes the way out.
+    const applied = () => {
+      if (!closing)
+        operation.applied()
+    }
     // The page brings the window there in steps, so each step gets its own time.
     operation.extend((delay ?? 0) + (duration ?? 0) + millisecondsInSecond)
     if (!duration) {
       askHost(operation, () => window.setBounds(bounds))
-      operation.applied()
+      applied()
       return
     }
     // A glide moves the window and keeps its size, so the page content moves with it and never blinks.
@@ -466,12 +491,12 @@ export async function setupMainWindow(params: {
             // Source: https://github.com/electron/electron/issues/9477
             // Removal: Electron keeps the size of a window that `setPosition` moves.
             if (!window.isDestroyed())
-              window.setBounds({ x: state.x, y: state.y, width: bounds.width, height: bounds.height })
+              askHost(operation, () => window.setBounds({ x: state.x, y: state.y, width: bounds.width, height: bounds.height }))
           },
           onComplete: () => {
             if (fullscreenGlide === glide)
               fullscreenGlide = undefined
-            operation.applied()
+            applied()
             endWindowMovement(window)
             resolve()
           },

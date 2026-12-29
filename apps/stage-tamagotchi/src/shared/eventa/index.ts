@@ -85,9 +85,10 @@ export const electronMainWindowEnterFullscreen = defineInvokeEventa<{ bounds: Re
 export type FullscreenGlideCurve = [x1: number, y1: number, x2: number, y2: number]
 /**
  * Sets the main window bounds in fullscreen mode. With a duration, the window keeps its size and glides to the position
- * along `curve` after `delay`, and the call resolves when the glide ends.
+ * along `curve` after `delay`, and the call resolves when the glide ends. `closing` marks every step of the way back,
+ * from the first one on, for window history. It changes nothing about the step.
  */
-export const electronMainWindowSetFullscreenBounds = defineInvokeEventa<void, { bounds: Rectangle, duration?: number, delay?: number, curve?: FullscreenGlideCurve }>('eventa:invoke:electron:windows:main:fullscreen:bounds')
+export const electronMainWindowSetFullscreenBounds = defineInvokeEventa<void, { bounds: Rectangle, duration?: number, delay?: number, curve?: FullscreenGlideCurve, closing?: boolean }>('eventa:invoke:electron:windows:main:fullscreen:bounds')
 /**
  * Reports what the page shows on the right and which surfaces it keeps mounted, or nothing once fullscreen mode
  * closes. The main process shows the same surface after a reload, and collects the chat draft from a mounted chat.

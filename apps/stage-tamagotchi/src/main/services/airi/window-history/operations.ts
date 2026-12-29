@@ -223,7 +223,8 @@ export class WindowOperations {
       durationMs: this.options.elapsedMs() - atMs,
       observed: this.#read(tracked).observed,
     })
-    if (tracked.request.action === 'fullscreen' && !tracked.request.target.enabled)
+    // A way out that AIRI gives up leaves the mode on, and it can still end at the place from before it.
+    if (tracked.request.action === 'fullscreen' && !tracked.request.target.enabled && outcome !== 'cancelled')
       this.#beforeFullscreen = null
     if (movesWindow(tracked.request))
       this.options.movement.release(number, outcome === 'succeeded' && !completesGesture(tracked.request))
