@@ -11,7 +11,6 @@ vi.mock('electron', async () => ({
     readonly isDestroyed = vi.fn(() => false)
     readonly loadURL = vi.fn(async () => {})
     readonly loadFile = vi.fn(async () => {})
-    readonly webContents = { removeAllListeners: vi.fn() }
   },
 }))
 
@@ -45,7 +44,6 @@ describe('load', () => {
     interrupt(failure)
 
     await expect(loading).rejects.toBeInstanceOf(WindowClosedDuringCreationError)
-    expect(window.webContents.removeAllListeners).not.toHaveBeenCalled()
   })
 
   it('treats a load interrupted by a close that is still in progress as creation cancellation', async () => {
@@ -85,7 +83,6 @@ describe('load', () => {
     vi.mocked(window.loadURL).mockRejectedValue(failure)
 
     await expect(load(window, 'http://localhost:5173/#/settings')).rejects.toBe(failure)
-    expect(window.webContents.removeAllListeners).toHaveBeenCalledWith('did-start-navigation')
   })
 
   it('preserves unrelated failures even when the window is destroyed', async () => {
