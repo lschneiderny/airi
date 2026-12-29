@@ -27,6 +27,7 @@ import { createReusableWindow } from '../../libs/electron/window-manager'
 import { displayMatching, onCompositorWindowRect, readDisplays, readPrimaryDisplay, readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { mapForBreakpoints, resolutionBreakpoints, widthFrom } from '../shared/display'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 
@@ -125,6 +126,7 @@ function createCaptionWindow(options?: BrowserWindowConstructorOptions) {
     ...transparentWindowConfig(),
     ...options,
   })
+  registerWindowRole(window, 'caption')
 
   // Click-through is controlled by caller via setIgnoreMouseEvents
   // Avoid window buttons on macOS frameless windows

@@ -11,6 +11,7 @@ import {
   electronChatWindowTakeDraft,
 } from '../../../shared/eventa'
 import { FakeBrowserWindow } from '../../libs/electron/testing/electron-host'
+import { windowIdentityOf } from '../shared/identity'
 import { setupChatWindowManager } from './index'
 
 const mocks = vi.hoisted(() => {
@@ -140,6 +141,7 @@ it.each(['legacy', 'floating'] as const)('owns the %s chat window from before it
   await manager.open()
   const [chat] = chatWindows()
   expect(whileLoading.mock.results).toEqual([{ type: 'return', value: true }])
+  expect(windowIdentityOf(chat).role).toBe(mode === 'floating' ? 'floating-chat' : 'chat')
   expect(manager.owns(chat as never)).toBe(true)
   expect(manager.owns(main as never)).toBe(false)
   // The manager opens a new window in place of a crashed one, which can stay on the screen.

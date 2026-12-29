@@ -34,6 +34,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { readRendererWindowBounds } from '../../services/electron/coordinates'
 import { customTitleBarWindowConfig, glassWindowConfig, protectPrivilegedWindowNavigation, showGlassWindowButtons } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
 import { chatAttentionTargetOf, createChatAttentionTargetFeed } from './attention-target'
 import { setupFloatingChatWindow } from './floating'
@@ -253,6 +254,7 @@ export function setupChatWindowManager(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'chat')
 
     showGlassWindowButtons(window)
     window.on('ready-to-show', () => showWindow(window))

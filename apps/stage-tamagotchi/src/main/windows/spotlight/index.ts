@@ -26,6 +26,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { displayNearestPoint, readCursor, readPrimaryDisplay } from '../../services/electron/coordinates'
 import { excludeWindowFromTaskbar } from '../shared/app-icon'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, transparentWindowConfig } from '../shared/window'
 
@@ -94,6 +95,7 @@ export function setupSpotlightWindowManager(params: {
         sandbox: false,
       },
     })
+    registerWindowRole(window, 'spotlight')
 
     excludeWindowFromTaskbar(window)
     protectPrivilegedWindowNavigation(window)

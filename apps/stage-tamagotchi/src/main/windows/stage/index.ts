@@ -24,6 +24,7 @@ import { hideOnClose } from '../main/hide-on-close'
 import { mainWindowQuery } from '../main/query'
 import { setupMainWindowElectronInvokes } from '../main/rpc/index.electron'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { watchStageClickThrough } from './click-through-fallback'
 import { defaultStageConfig, resolveHomeDisplay } from './config'
@@ -104,6 +105,7 @@ export async function setupStageWindow(
     ...createStageWindowOptions({ workArea: home.workArea }),
     icon,
   })
+  registerWindowRole(window, 'stage')
   markStageWindow(window)
   params.onWindowCreated?.(window)
 

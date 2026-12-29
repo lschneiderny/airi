@@ -17,6 +17,7 @@ import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
 import { displayMatching, readPrimaryDisplay, readWindowRect, setSizeBeforePlacement } from '../../services/electron/coordinates'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { placeControlsMenu } from './placement'
@@ -85,6 +86,7 @@ export function setupControlsMenuWindowManager(params: {
       // character there instead of moving the user to another Space.
       type: isMacOS ? 'panel' : undefined,
     })
+    registerWindowRole(window, 'controls-menu')
 
     setSizeBeforePlacement(window)
     if (isMacOS) {

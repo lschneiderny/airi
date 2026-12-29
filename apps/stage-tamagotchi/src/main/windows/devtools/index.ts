@@ -10,6 +10,7 @@ import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
 import { createWindowService } from '../../services/electron'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 
 export interface OpenDevtoolsWindowParams extends Partial<Electron.Rectangle> {
@@ -46,6 +47,7 @@ export function setupDevtoolsWindow(): DevtoolsWindowManager {
           sandbox: false,
         },
       })
+      registerWindowRole(window, 'devtools')
 
       window.on('ready-to-show', () => showWindow(window))
       onWindowClosed(window, () => {

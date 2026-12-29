@@ -48,6 +48,7 @@ import { readWindowRect } from '../../services/electron/coordinates'
 import { setupSettingsPageInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared'
 import { centerWindowOnDisplay, computeCenteredWindowBounds } from '../shared/display'
+import { registerWindowRole } from '../shared/identity'
 import { hideOnClose } from './hide-on-close'
 import { mainWindowQuery } from './query'
 import { setupMainWindowElectronInvokes } from './rpc/index.electron'
@@ -139,6 +140,7 @@ export async function setupMainWindow(params: {
     type: isMacOS ? 'panel' : undefined,
     ...transparentWindowConfig(),
   })
+  registerWindowRole(window, 'main')
 
   if (params.onWindowCreated) {
     params.onWindowCreated(window)

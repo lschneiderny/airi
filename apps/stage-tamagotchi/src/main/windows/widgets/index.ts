@@ -29,6 +29,7 @@ import { createConfig } from '../../libs/electron/persistence'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { displayForWindow, displayMatching, onCompositorWindowRect, readPrimaryDisplay, readWindowRect, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
+import { registerWindowRole } from '../shared/identity'
 import { placeWindow } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, spotlightLikeWindowConfig, transparentWindowConfig } from '../shared/window'
 import { createWidgetIframeRequestCoordinator } from './iframe-request-coordinator'
@@ -237,6 +238,7 @@ function createWidgetsWindow() {
     ...transparentWindowConfig(),
     ...spotlightLikeWindowConfig(),
   })
+  registerWindowRole(window, 'widget')
 
   window.setFullScreenable(false)
   showWindowOnAllWorkspaces(window)
