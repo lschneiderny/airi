@@ -1,7 +1,7 @@
 import type { PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
 
 import type { SecondOrderCoefficients, SecondOrderParameters, SecondOrderState } from '../dynamics'
-import type { BodySide } from './channels'
+import type { BodySide, ReadonlyChannels } from './channels'
 import type { BodyArmForm, BodyEmotionReport, BodyPerformanceInput } from './contracts'
 import type { HandShape } from './hand-shapes'
 import type { PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
@@ -454,7 +454,7 @@ export function createEmotionLayer(): EmotionLayer {
    */
   const handBase = new Float64Array(BODY_CHANNELS.length)
 
-  function holdHandBase(input: BodyPerformanceInput, rest: Float32Array): void {
+  function holdHandBase(input: BodyPerformanceInput, rest: ReadonlyChannels): void {
     const { gait } = input
     for (const side of SIDES) {
       for (let c = ARM_START[side] + 9; c < ARM_START[side] + 26; c++)
@@ -502,7 +502,7 @@ export function createEmotionLayer(): EmotionLayer {
     channels[start + 7] += k * (arm.wflex ?? 0)
   }
 
-  function addPosture(track: Track, rest: Float32Array) {
+  function addPosture(track: Track, rest: ReadonlyChannels) {
     const w = track.state.y
     const { posture: p, hands } = track.spec
     const k = w * DEG

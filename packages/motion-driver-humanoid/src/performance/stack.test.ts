@@ -1,13 +1,37 @@
-import type { PerformanceLayer } from './stack'
+import type { PerformanceContext, PerformanceLayer } from './stack'
 
 import { describe, expect, it } from 'vitest'
 
 import { BODY_CHANNELS, channelIndex } from './channels'
+import { addHandShape } from './hand-shapes'
 import { createBodyPerformer } from './index'
 import { fixtureRigs, quietInput } from './performance.test-fixtures'
 
 const traits = fixtureRigs[0].traits
 const index = channelIndex('lowerYaw')
+
+/** Never runs. The typecheck fails when a layer can write the performer's hand or rest, or cannot read them. */
+export function layerAccess({ hand, rest }: PerformanceContext) {
+  const own = Float64Array.from(rest.subarray(0, 26))
+  own[0] = hand[0] + rest.length
+  hand.slice()[0] = 1
+  addHandShape('fist', 1, hand, own, 0)
+  // @ts-expect-error A layer cannot assign an element.
+  hand[0] += 0.5
+  // @ts-expect-error A layer cannot assign an element.
+  rest[0] = 0
+  // @ts-expect-error A mutating method is not there.
+  hand.fill(0)
+  // @ts-expect-error A view of part of the buffer reads only.
+  rest.subarray(0, 26)[0] = 0
+  // @ts-expect-error The buffer would give a writable view.
+  new Float32Array(rest.buffer)[0] = 0
+  // @ts-expect-error A writable array is another type.
+  const writable: Float32Array = hand
+  // @ts-expect-error A helper that writes needs a writable array.
+  addHandShape('fist', 1, own, rest, 0)
+  return writable
+}
 
 describe('performance layer stack', () => {
   it('orders later mixed layers above early overrides and ignores unmasked channels', () => {
