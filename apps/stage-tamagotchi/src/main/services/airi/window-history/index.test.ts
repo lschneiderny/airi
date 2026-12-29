@@ -8,11 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
 import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { storedDataDeleteActivity } from '../../../../shared/eventa/stored-data'
 import { MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { setupStoredData } from '../stored-data'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11') }))
@@ -45,6 +47,7 @@ function startApp() {
   const service = setupWindowHistory({ context, config, stageMode: 'window' })
   service.restore()
   return {
+    context,
     service,
     get: defineInvoke(context, windowHistoryGet),
     setEnabled: defineInvoke(context, windowHistorySetEnabled),
@@ -248,5 +251,20 @@ describe('erasing window history', () => {
     await expect(running.erase()).rejects.toThrow('AIRI could not delete the window history.')
     expect(await savedChoice()).toEqual({ enabled: false })
     expect(await running.get()).toMatchObject({ enabled: false, failure: { during: 'clear' }, choice: 'saved' })
+  })
+  it('ends a recording for good although the handler of the other main-process records fails', async () => {
+    // The handler reads nothing of the Electron options that its type names.
+    setupStoredData(running.context as unknown as Parameters<typeof setupStoredData>[0], {
+      fileLogger: () => ({ logFilePath: join(profile, 'logs', 'open.log'), logFileFd: null, appendLog: async () => {}, clear: () => Promise.reject(new Error('log left')), close: async () => {} }),
+      clearComputerUseStore: async () => {},
+    })
+    await running.setEnabled({ enabled: true })
+
+    const [erased, others] = await Promise.allSettled([running.erase(), defineInvoke(running.context, storedDataDeleteActivity)()])
+
+    expect(others.status).toBe('rejected')
+    expect(erased.status).toBe('fulfilled')
+    expect(await readdir(history)).toEqual([])
+    expect(await savedChoice()).toEqual({ enabled: false })
   })
 })
