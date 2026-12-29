@@ -322,8 +322,8 @@ export class WindowHistoryStorage {
    * operation starts with it, because someone can move, replace or add files while AIRI runs.
    *
    * A folder or an open segment that something else replaced can lead to a copy that is not the recorder's to change. This
-   * operation is refused then, and the next one takes the folder as it finds it. If the open segment is only gone, there
-   * is no current segment afterwards.
+   * operation is refused then, and the next one takes the folder as it finds it. If the open segment is only gone, or its
+   * length changed in place, there is no current segment afterwards. A changed one counts as interrupted.
    */
   async #prepare(create = false): Promise<void> {
     try {
@@ -336,9 +336,11 @@ export class WindowHistoryStorage {
         const own = active && listed.find(({ file }) => isEqual(file, active.file))
         if (own && !isSameFile(own, active))
           throw new WindowHistoryStorageFailure('write-failed')
-        if (!own)
+        // Only the recorder makes the open file longer. After any other change of its length, the last line can be torn.
+        const intact = own?.bytes === active?.bytes
+        if (!own || !intact)
           await this.#release()
-        this.#stored = listed.filter(segment => segment !== own)
+        this.#stored = listed.filter(segment => segment !== own || !intact)
 
         if (!this.#folder && create) {
           await this.#fs.mkdir(directory, { recursive: true, mode: 0o700 })
