@@ -1244,7 +1244,7 @@ describe('body director clip ownership', () => {
         actionFeedback: chance(0.1) ? { seq: before.performing?.request.seq ?? 1, state: pick(['playing', 'finished', 'failed']) } : null,
       }), before)
       memory = result.memory
-      return { ...result, before, request: fresh ? request : null }
+      return { ...result, request: fresh ? request : null }
     })
   }
 
