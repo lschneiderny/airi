@@ -39,7 +39,7 @@ segment 1                     segment 2                     marker, recording of
 └──────────────────────┘ day  └──────────────────────┘
 ```
 
-A segment starts with its header. A `baseline` follows, so each file explains windows that never move. When `startedBy` is `marker`, one `marker` record follows instead, its snapshot is the baseline, and nothing comes after it.
+A segment starts with its header. A `baseline` follows, so each file explains windows that never move. When `startedBy` is `marker`, one `marker` record follows instead, its snapshot is the baseline, and nothing comes after it. A reader reports any other record there and does not use it.
 
 The recorder keeps at most 14 days and 256 MiB of segments, counting the open one. It deletes whole segments only:
 

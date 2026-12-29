@@ -184,6 +184,9 @@ class SegmentOrder {
     if (record.seq <= this.#sequence || record.at < this.header.at)
       return { accepted: false, reasons: ['out-of-order'] }
     const explains = record.type === (markerOnly ? 'marker' : 'baseline')
+    // Without its marker the segment holds no evidence. A marker can still follow, so the wrong record counts for nothing.
+    if (markerOnly && !explains)
+      return { accepted: false, reasons: ['missing-baseline'] }
     const reasons: MalformedReason[] = this.#explained || explains ? [] : ['missing-baseline']
     this.#sequence = record.seq
     this.#explained = true
@@ -247,7 +250,7 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
   if (state === 'completed' && readable) {
     if (!order && !malformed.size)
       report('invalid-header', lastLine)
-    else if (order && !order.explained)
+    else if (order && !order.explained && !malformed.has('missing-baseline'))
       report('missing-baseline', lastLine)
   }
   if (state !== 'completed' && readable && !order?.explained)
