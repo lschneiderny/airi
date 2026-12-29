@@ -1,9 +1,22 @@
 import type { WindowHistoryRecord } from '../../../../shared/window-history/recording'
 import type { WindowObservation } from './windows'
 
+import { vi } from 'vitest'
+
 import { encodeWindowHistoryRecord, parseWindowHistoryRecord } from '../../../../shared/window-history/recording'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
+
+/** Runs `event` as if the main process had been too busy for `ms` to run a timer. Use it with fake timers. */
+export async function afterBusy(ms: number, event: () => unknown): Promise<void> {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + ms)
+  try {
+    await event()
+  }
+  finally {
+    clock.mockRestore()
+  }
+}
 
 /** An operation or a movement in short. Numbers count from 1 in each test, because the real ones count on. */
 interface Short {
