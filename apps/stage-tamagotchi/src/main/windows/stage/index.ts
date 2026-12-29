@@ -172,7 +172,7 @@ export async function setupStageWindow(
     displays: stageDisplays,
     window,
     readRect: () => readWindowRect(window),
-    place: bounds => placeWindow(window, bounds),
+    place: (bounds, operation) => placeWindow(window, bounds, operation),
     onRectChange(listener) {
       window.on('move', listener)
       window.on('resize', listener)

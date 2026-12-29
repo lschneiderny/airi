@@ -47,6 +47,11 @@ export function clampBoundsWithinRect(bounds: Rectangle, rect: Rectangle): Recta
   }
 }
 
+/** Whether two rectangles are the same to the pixel. A scaled display can put a window between two. */
+export function isSameRectangle(a: Rectangle, b: Rectangle): boolean {
+  return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1
+}
+
 function intersectionArea(a: Rectangle, b: Rectangle): number {
   const left = Math.max(a.x, b.x)
   const top = Math.max(a.y, b.y)

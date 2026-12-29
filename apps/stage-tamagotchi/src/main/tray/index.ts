@@ -31,7 +31,7 @@ import { presenceHides } from '../services/electron/presence-hides'
 import { Animator } from '../windows/shared/animator'
 import { AppIconVisibility } from '../windows/shared/app-icon'
 import { computeResizedBoundsAnchoredToDominantDisplay } from '../windows/shared/display'
-import { placeWindow } from '../windows/shared/placement'
+import { requestPlacement, requestSize } from '../windows/shared/placement'
 import { toggleWindowShow } from '../windows/shared/window'
 import { isStageWindow, showUserFacingWindow } from '../windows/stage/identity'
 import { presenceMenuItems } from './presence-menu'
@@ -46,7 +46,7 @@ function applyWindowSize(window: BrowserWindow, width: number, height: number, x
 
   const currentBounds = readWindowRect(window)
   if (!currentBounds) {
-    window.setSize(Math.round(width), Math.round(height))
+    requestSize(window, Math.round(width), Math.round(height), 'tray-layout')
     showWindow(window)
     return
   }
@@ -64,7 +64,7 @@ function applyWindowSize(window: BrowserWindow, width: number, height: number, x
         displays: readDisplays(),
       })
 
-  placeWindow(window, bounds)
+  requestPlacement(window, bounds, 'tray-layout')
   showWindow(window)
 }
 
@@ -88,14 +88,14 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
     if (isStageWindow(params.mainWindow))
       return
     const bounds = resolveAlignedWindowBounds(params.mainWindow, workArea, position)
-    mainWindowAnimator.windowBoundsAnimateTo(bounds)
+    mainWindowAnimator.windowBoundsAnimateTo(bounds, { action: 'tray-layout' })
     showWindow(params.mainWindow)
   }
 
   function applyMainWindowSize(width: number, height: number, x?: number, y?: number) {
     if (isStageWindow(params.mainWindow))
       return
-    mainWindowAnimator.stop()
+    mainWindowAnimator.stop('superseded')
     applyWindowSize(params.mainWindow, width, height, x, y)
   }
 

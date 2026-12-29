@@ -18,6 +18,7 @@ import type { NoticeWindowManager } from '../notice'
 import type { OnboardingWindowManager } from '../onboarding'
 import type { SettingsWindowManager } from '../settings'
 import type { FullscreenPlace } from '../shared/fullscreen'
+import type { WindowOperation } from '../shared/window-operation'
 import type { SpotlightWindowManager } from '../spotlight'
 import type { WidgetsWindowManager } from '../widgets'
 
@@ -29,6 +30,7 @@ import { defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { initScreenCaptureForWindow } from '@proj-airi/electron-screen-capture/main'
 import { isRendererUnavailable } from '@proj-airi/electron-vueuse/main'
 import { animate, cubicBezier, utils } from 'animejs'
+import { millisecondsInSecond } from 'date-fns/constants'
 import { defu } from 'defu'
 import { BrowserWindow, screen } from 'electron'
 import { Mutex } from 'es-toolkit/promise'
@@ -38,6 +40,7 @@ import { array, number, object, optional, string } from 'valibot'
 import icon from '../../../../resources/icon.png?asset'
 
 import { electronFullscreenExit, electronFullscreenOpen, electronFullscreenPack, electronFullscreenRequestClose, electronFullscreenSetMode, electronFullscreenSurfaceChanged, electronMainWindowEnterFullscreen, electronMainWindowGetFullscreenState, electronMainWindowSetFullscreenBounds, electronStartDraggingWindow } from '../../../shared/eventa'
+import { isSameRectangle } from '../../../shared/utils/electron/display'
 import { shouldOpenDevTools } from '../../libs/electron/devtools'
 import { isWindowFocusIgnored, showWindow } from '../../libs/electron/focus'
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
@@ -50,6 +53,7 @@ import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWin
 import { centerWindowOnDisplay, computeCenteredWindowBounds } from '../shared/display'
 import { registerWindowRole } from '../shared/identity'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
+import { askHost, beginWindowOperation } from '../shared/window-operation'
 import { hideOnClose } from './hide-on-close'
 import { mainWindowQuery } from './query'
 import { setupMainWindowElectronInvokes } from './rpc/index.electron'
@@ -326,6 +330,35 @@ export async function setupMainWindow(params: {
   const fullscreenLog = useLogg('main-window-fullscreen').useGlobalConfig()
   let fullscreenGlide: { animation: ReturnType<typeof animate>, finish: () => void } | undefined
 
+  /** What the window shows of the fullscreen mode, for window history. */
+  let fullscreenOperation: WindowOperation | undefined
+
+  /**
+   * The window is in the mode where it covers `workArea`, and out of it at `home`. The two can be the same place, so the
+   * one that was asked for counts first. `null` while the window is at neither after the mode, or nobody knows where.
+   */
+  function readFullscreen(home: Rectangle, workArea: Rectangle, wanted: boolean): boolean | null {
+    const rect = readWindowRect(window)
+    if (!rect)
+      return null
+    if (wanted)
+      return isSameRectangle(rect, workArea)
+    if (isSameRectangle(rect, home))
+      return false
+    return isSameRectangle(rect, workArea) || null
+  }
+
+  /** Follows the window until it reads as in the mode, or as out of it. */
+  function followFullscreen(home: Rectangle, enabled: boolean) {
+    const { workArea } = screen.getDisplayMatching(home)
+    fullscreenOperation = beginWindowOperation(window, {
+      action: 'fullscreen',
+      target: { property: 'fullscreen', enabled },
+      read: () => readFullscreen(home, workArea, enabled),
+    })
+    return fullscreenOperation
+  }
+
   /** Ends the running glide. Its caller resolves at once, so no step waits on a glide that will never finish. */
   function stopFullscreenGlide() {
     const glide = fullscreenGlide
@@ -344,7 +377,9 @@ export async function setupMainWindow(params: {
     fullscreenLog.log(`Leaving fullscreen mode: ${reason}`)
     const bounds = boundsBeforeFullscreen
     boundsBeforeFullscreen = undefined
-    window.setBounds(bounds)
+    const operation = followFullscreen(bounds, false)
+    askHost(operation, () => window.setBounds(bounds))
+    operation.applied()
     applyPin()
     params.chatWindow.setMainWindowCovered(false)
     params.onFullscreenChange?.(false)
@@ -364,6 +399,7 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronMainWindowEnterFullscreen, () => {
     if (!boundsBeforeFullscreen) {
       boundsBeforeFullscreen = window.getBounds()
+      followFullscreen(boundsBeforeFullscreen, true)
       fullscreenLog.log('Entering fullscreen mode')
       applyPin()
       window.setIgnoreMouseEvents(false)
@@ -375,11 +411,15 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronMainWindowSetFullscreenBounds, (payload) => {
     stopFullscreenGlide()
     // Bounds outside fullscreen mode would leave the window changed with nothing to restore it.
-    if (!payload || !boundsBeforeFullscreen || window.isDestroyed())
+    const operation = fullscreenOperation
+    if (!payload || !boundsBeforeFullscreen || !operation || window.isDestroyed())
       throw new Error('The main window is not in fullscreen mode')
     const { bounds, duration, delay, curve } = payload
+    // The page brings the window there in steps, so each step gets its own time.
+    operation.extend((delay ?? 0) + (duration ?? 0) + millisecondsInSecond)
     if (!duration) {
-      window.setBounds(bounds)
+      askHost(operation, () => window.setBounds(bounds))
+      operation.applied()
       return
     }
     // A glide moves the window and keeps its size, so the page content moves with it and never blinks.
@@ -409,6 +449,7 @@ export async function setupMainWindow(params: {
           onComplete: () => {
             if (fullscreenGlide === glide)
               fullscreenGlide = undefined
+            operation.applied()
             endWindowMovement(window)
             resolve()
           },

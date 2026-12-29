@@ -58,23 +58,23 @@ function isComplete(target: Partial<Rectangle>): target is Rectangle {
 }
 
 /** What a rectangle asks for. The window fills in what a partial one leaves out, unless nobody can vouch for its position. */
-function geometryRequest(window: Pick<BrowserWindow, 'getBounds'>, target: Partial<Rectangle>): WindowOperationRequest | null {
+function geometryRequest(window: Pick<BrowserWindow, 'getBounds'>, target: Partial<Rectangle>, action: 'place' | 'tray-layout'): WindowOperationRequest | null {
   if (isComplete(target))
-    return { action: 'place', target: { property: 'bounds', ...target } }
+    return { action, target: { property: 'bounds', ...target } }
   const { size, position } = readWindowGeometry(window)
   const { x = position?.x, y = position?.y, width = size.width, height = size.height } = target
   if (target.x === undefined && target.y === undefined)
-    return { action: 'resize', target: { property: 'size', width, height } }
+    return { action: action === 'place' ? 'resize' : action, target: { property: 'size', width, height } }
   if (x === undefined || y === undefined)
     return null
   if (target.width === undefined && target.height === undefined)
-    return { action: 'place', target: { property: 'position', x, y } }
-  return { action: 'place', target: { property: 'bounds', x, y, width, height } }
+    return { action, target: { property: 'position', x, y } }
+  return { action, target: { property: 'bounds', x, y, width, height } }
 }
 
 /** {@link placeWindow} for a placement that is complete in itself. Window history holds the request and its outcome. */
-export function requestPlacement(window: Pick<BrowserWindow, 'getBounds' | 'setBounds'>, target: Partial<Rectangle>): void {
-  const request = geometryRequest(window, target)
+export function requestPlacement(window: Pick<BrowserWindow, 'getBounds' | 'setBounds'>, target: Partial<Rectangle>, action: 'place' | 'tray-layout' = 'place'): void {
+  const request = geometryRequest(window, target, action)
   placeWindow(window, target, request ? beginWindowOperation(window, request) : undefined)
 }
 
