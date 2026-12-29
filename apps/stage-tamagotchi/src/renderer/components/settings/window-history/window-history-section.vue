@@ -7,12 +7,13 @@ import { intlFormat } from 'date-fns'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { windowHistoryLabel, windowHistoryNotice } from './notice'
+import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 import { useWindowHistory } from './use-window-history'
 
 const { t, locale } = useI18n()
 const { state, unreachable, run } = useWindowHistory()
 
+const switchedOn = computed(() => windowHistorySwitch(state.value))
 const label = computed(() => windowHistoryLabel(state.value))
 const notice = computed(() => windowHistoryNotice(state.value, unreachable.value))
 
@@ -51,7 +52,7 @@ const noticeActions: Record<WindowHistoryNoticeAction, { labelKey: string }> = {
 
     <div :class="['flex flex-col gap-2']">
       <CheckBar
-        :model-value="state?.enabled ?? false"
+        :model-value="switchedOn"
         :disabled="state === undefined"
         text="tamagotchi.settings.devtools.pages.window-history.title"
         description="tamagotchi.settings.devtools.pages.window-history.description"
@@ -87,7 +88,7 @@ const noticeActions: Record<WindowHistoryNoticeAction, { labelKey: string }> = {
       </p>
       <Bar
         text="tamagotchi.settings.devtools.pages.window-history.clear.title"
-        :description="state?.enabled
+        :description="switchedOn
           ? 'tamagotchi.settings.devtools.pages.window-history.clear.description-recording'
           : 'tamagotchi.settings.devtools.pages.window-history.clear.description-off'"
       >

@@ -1470,6 +1470,7 @@ devtools:
       lost: 1 window change is missing from the history of this session. | {count} window changes are missing from the history of this session.
       state:
         'off': 'Off'
+        off-saving: Off, saving this setting
         starting: Starting
         recording: Recording
         recording-with-gaps: Recording, with gaps
