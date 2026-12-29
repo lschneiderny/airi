@@ -686,6 +686,29 @@ describe('private files of a window report', () => {
     expect(await choose('huge.png', png({ width: 8192, height: 8193 }))).toEqual({ status: 'too-large' })
   })
 
+  it('takes a trace with a byte order mark, Windows line ends, empty lines and no line end after the last one', async () => {
+    expect(await review('trace.jsonl', Buffer.from('\uFEFF{}\r\n\r\n\n{"type":"end"}'))).toMatchObject({ kind: 'trace' })
+  })
+
+  it('counts the unpacked bytes of all hidden data of an image toward one limit of 16 MiB', async () => {
+    const limitBytes = 16 * 1024 * 1024
+    const packed = (type: string, start: string, content: Buffer) => pngChunk(type, Buffer.concat([Buffer.from(start, 'latin1'), deflateSync(content)]))
+    // The three bytes before the packed part count too.
+    const full = packed('zTXt', 'a\0\0', Buffer.alloc(limitBytes - 3, 'a'))
+    const { hidden } = await review('full.png', png({ extra: [full] }))
+    expect(hidden[0]!.text).toHaveLength(limitBytes)
+    expect(await choose('one-more.png', png({ extra: [full, packed('zTXt', 'a\0\0', Buffer.from('b'))] }))).toEqual({ status: 'unsupported' })
+    // Together 18 MiB, and 6 Mi characters.
+    const wide = packed('iTXt', 'a\0\x01\0\0\0', Buffer.alloc(9 * 1024 * 1024, '漢'))
+    expect(await choose('wide.png', png({ extra: [wide, wide] }))).toEqual({ status: 'unsupported' })
+  })
+
+  it('takes an image in many small parts, and refuses one in far more parts than an encoder writes', async () => {
+    const empty = Buffer.alloc(0)
+    await review('parts.png', png({ extra: Array.from({ length: 4096 }, () => pngChunk('IDAT', empty)) }))
+    expect(await choose('fragments.png', png({ extra: Array.from({ length: 20_000 }, () => pngChunk('teSt', empty)) }))).toEqual({ status: 'unsupported' })
+  })
+
   const damaged = png()
   damaged[damaged.length - 20]! ^= 1
   it.each<[string, string, Uint8Array]>([
@@ -700,6 +723,7 @@ describe('private files of a window report', () => {
     ['an empty log', 'empty.log', Buffer.alloc(0)],
     ['a log with binary data', 'binary.log', Buffer.from('a\0b')],
     ['a log in another encoding', 'latin1.log', Buffer.from('caf\u00E9', 'latin1')],
+    ['a trace that ends in the middle of a line', 'trace.jsonl', Buffer.from('{}\n{"type":')],
     ['a trace with a line that is no JSON', 'trace.jsonl', Buffer.from('{}\nnot json\n')],
   ])('refuses %s', async (_, name, content) => {
     expect(await choose(name, content)).toEqual({ status: 'unsupported' })

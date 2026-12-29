@@ -1,14 +1,20 @@
 import type { WindowReportFileKind, WindowReportFileReview } from '../../../../shared/eventa'
 
-import { Buffer } from 'node:buffer'
+import { Buffer, isUtf8 } from 'node:buffer'
 import { extname } from 'node:path'
 import { crc32, inflateSync } from 'node:zlib'
 
-/** The largest private file, and the most text that the metadata of one image can unpack to. */
+/** The largest private file, and the most bytes that all the hidden data of one image can have, unpacked. */
 export const MAX_FILE_BYTES = 16 * 1024 * 1024
 
 /** A picture of 8192 × 8192 takes 256 MiB to draw. A small file can claim a much larger one. */
 const MAX_IMAGE_PIXELS = 8192 * 8192
+
+/**
+ * The most parts of one PNG. Encoders write parts of a few KiB, so an image of 16 MiB has some thousands. Without a limit,
+ * a file of empty parts turns into more than a million objects.
+ */
+const MAX_CHUNKS = 16 * 1024
 
 const KINDS: Record<string, WindowReportFileKind> = { '.png': 'image', '.log': 'log', '.txt': 'log', '.jsonl': 'trace' }
 
@@ -32,16 +38,27 @@ export function inspectReportFile(path: string, bytes: Buffer): Content {
 
 function isText(bytes: Buffer, kind: WindowReportFileKind): boolean {
   // Text holds no NUL, and most binary formats do.
-  if (!bytes.length || bytes.includes(0))
+  if (!bytes.length || bytes.includes(0) || !isUtf8(bytes))
     return false
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  if (kind === 'trace') {
-    for (const line of text.split('\n')) {
-      if (line.trim())
-        JSON.parse(line)
-    }
-  }
+  if (kind === 'trace')
+    parseLines(bytes)
   return true
+}
+
+const BYTE_ORDER_MARK = Buffer.from([0xEF, 0xBB, 0xBF])
+const LINE_FEED = 0x0A
+
+/** Throws when a line is not JSON. It holds one line at a time, because 16 MiB can be millions of lines. */
+function parseLines(bytes: Buffer): void {
+  let start = bytes.subarray(0, BYTE_ORDER_MARK.length).equals(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0
+  for (let end = start; end <= bytes.length; end += 1) {
+    if (end < bytes.length && bytes[end] !== LINE_FEED)
+      continue
+    const line = bytes.toString('utf8', start, end)
+    if (line.trim())
+      JSON.parse(line)
+    start = end + 1
+  }
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -56,12 +73,16 @@ function inspectPng(bytes: Buffer): Content {
     return { status: 'unsupported' }
 
   const hidden: HiddenData = []
-  let unpackBytes = MAX_FILE_BYTES
+  let hiddenBytes = 0
+  let chunks = 0
   let hasPixels = false
   let type = ''
   let offset = PNG_SIGNATURE.length
   while (type !== 'IEND') {
     const first = !type
+    chunks += 1
+    if (chunks > MAX_CHUNKS)
+      return { status: 'unsupported' }
     const dataStart = offset + 8
     const dataEnd = dataStart + bytes.readUInt32BE(offset)
     type = bytes.toString('latin1', offset + 4, dataStart)
@@ -79,28 +100,36 @@ function inspectPng(bytes: Buffer): Content {
     }
     hasPixels ||= type === 'IDAT'
     if (!PICTURE_CHUNKS.has(type)) {
-      const text = readableChunk(type, data, unpackBytes)
-      unpackBytes -= text.length
-      hidden.push({ type, text })
+      const content = unpackChunk(type, data, MAX_FILE_BYTES - hiddenBytes)
+      hiddenBytes += content.length
+      hidden.push({ type, text: content.toString(type === 'iTXt' ? 'utf8' : 'latin1') })
     }
     offset = dataEnd + 4
   }
   return hasPixels && offset === bytes.length ? { status: 'ok', kind: 'image', hidden } : { status: 'unsupported' }
 }
 
-/** The whole chunk as text, with its compressed part unpacked. Throws when that is damaged or longer than `maxBytes`. */
-function readableChunk(type: string, data: Buffer, maxBytes: number): string {
-  const unpackFrom = (start: number) => Buffer.concat([data.subarray(0, start), inflateSync(data.subarray(start), { maxOutputLength: Math.max(1, maxBytes) })])
+/** The whole chunk with its compressed part unpacked. Throws when that is damaged or longer than `maxBytes`. */
+function unpackChunk(type: string, data: Buffer, maxBytes: number): Buffer {
+  const start = compressedStart(type, data)
+  const content = start === null
+    ? data
+    // zlib refuses a limit below 1, so the check below counts that byte.
+    : Buffer.concat([data.subarray(0, start), inflateSync(data.subarray(start), { maxOutputLength: Math.max(1, maxBytes - start) })])
+  if (content.length > maxBytes)
+    throw new RangeError('The hidden data of the image is too long.')
+  return content
+}
+
+/** Where the compressed part of a chunk starts, or `null` when it has none. */
+function compressedStart(type: string, data: Buffer): number | null {
   const keywordEnd = data.indexOf(0)
   // Both start with a name, its NUL, and the compression method.
   if (type === 'zTXt' || type === 'iCCP')
-    return unpackFrom(keywordEnd + 2).toString('latin1')
-  if (type === 'iTXt') {
-    if (data[keywordEnd + 1] !== 1)
-      return data.toString('utf8')
-    // After the flag and the method come a language and a translated name, each with its NUL.
-    const languageEnd = data.indexOf(0, keywordEnd + 3)
-    return unpackFrom(data.indexOf(0, languageEnd + 1) + 1).toString('utf8')
-  }
-  return data.toString('latin1')
+    return keywordEnd + 2
+  if (type !== 'iTXt' || data[keywordEnd + 1] !== 1)
+    return null
+  // After the flag and the method come a language and a translated name, each with its NUL.
+  const languageEnd = data.indexOf(0, keywordEnd + 3)
+  return data.indexOf(0, languageEnd + 1) + 1
 }
