@@ -41,6 +41,8 @@ export type WindowOperationRequest = {
 export interface WindowOperation {
   /** The host took the last request. A reading from before it can be older than the request, so it confirms nothing. */
   applied: () => void
+  /** The host window that took the last request is gone, so its answer says nothing about the next one. */
+  withdrawn: () => void
   /** The host refused the request. */
   failed: () => void
   /** The owner gave it up, or something else now decides about the same property. */
@@ -52,7 +54,7 @@ export interface WindowOperation {
 /** Answers `undefined` for a window that it does not observe. A `step` belongs to a gesture that can go on. */
 type Observer = (window: object, request: WindowOperationRequest, step: boolean) => WindowOperation | undefined
 
-const unobserved: WindowOperation = { applied() {}, failed() {}, end() {}, extend() {} }
+const unobserved: WindowOperation = { applied() {}, withdrawn() {}, failed() {}, end() {}, extend() {} }
 
 let observer: Observer | undefined
 
