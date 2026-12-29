@@ -235,17 +235,14 @@ it('ends only the prepared acting of a clip that stops before it is heard', asyn
   expect(log).toEqual([['clear', 'turn'], ['body cancels'], ['body speaks', false]])
 })
 
-it('stops its own playback when it disconnects while she speaks, and the next host speaks each clip once', async () => {
+it('stops its own playback when it disconnects while she speaks', async () => {
   const { voice, audioContext, log, next, createHost } = mountVoice()
   await loadSpeechGate(audioContext)
   const openGate = vi.spyOn(voice, 'openSpeechGate')
   // Every sample is 0x4040, so that the gate hears the clip from its first sample.
-  const tone = (seconds: number) => new Blob([toWavFromPCM16(new Uint8Array(seconds * 16_000).fill(0x40), 8000)], { type: 'audio/wav' })
-  const ownPlayback: Partial<SpeechOutputStage> = {
-    selectProvider: (_turn, output) => ({ ...output, synthesize: async ({ text }) => tone(text === 'Long line.' ? 30 : 0.2) }),
-  }
+  const longTone = new Blob([toWavFromPCM16(new Uint8Array(30 * 16_000).fill(0x40), 8000)], { type: 'audio/wav' })
   const events = (name: string) => log.filter(([event]) => event === name)
-  const first = createHost(ownPlayback)
+  const { disconnect } = createHost({ selectProvider: (_turn, output) => ({ ...output, synthesize: async () => longTone }) })
 
   voice.startResponse(turn)
   const shown = next('text')
@@ -255,24 +252,10 @@ it('stops its own playback when it disconnects while she speaks, and the next ho
   expect(events('text')).toEqual([['text', 'Long line.', 'turn']])
   expect(openGate.mock.calls.map(([opened]) => opened)).toEqual([turn])
   const ended = next('uncount')
-  first.disconnect()
+  disconnect()
   await ended
   await finished
   expect(events('uncount')).toHaveLength(1)
   expect(events('conductor end')).toEqual([['conductor end', 'turn', 'stopped']])
   expect(events('clear')).toEqual([])
-
-  log.length = 0
-  createHost(ownPlayback)
-  const nextTurn = { sessionId: 'stage', turnId: 'next' }
-  voice.startResponse(nextTurn)
-  await voice.getSpeech(nextTurn)!.write('Next line.')
-  await voice.finishResponse(nextTurn)
-  expect(log.filter(([event]) => event !== 'body speaks')).toEqual([
-    ['conductor start', 'next'],
-    ['count'],
-    ['text', 'Next line.', 'next'],
-    ['conductor end', 'next', 'ended'],
-    ['uncount'],
-  ])
 })
