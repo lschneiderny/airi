@@ -65,9 +65,15 @@ export function mapDisplaysToOutputs<D extends DisplayGeometry>(displays: readon
  * The same mapping, or `null` when any display could be more than one output. The positional order that
  * {@link mapDisplaysToOutputs} falls back on there compares origins that Electron makes up on native Wayland. It is good
  * enough to place a window, but it does not prove which display is which.
+ *
+ * `bounds` is all of the output, because the size that Electron reports can be one pixel off.
  */
 export function mapDisplaysWithoutTies<D extends DisplayGeometry>(displays: readonly D[], outputs: readonly BridgeOutput[]): D[] | null {
-  return displays.every(display => outputs.filter(output => isSameMode(display, output)).length === 1)
-    ? mapDisplaysToOutputs(displays, outputs)
-    : null
+  const matches = displays.map(display => outputs.filter(output => isSameMode(display, output)))
+  if (matches.some(({ length }) => length !== 1))
+    return null
+  return mapDisplaysToOutputs(displays, outputs)?.map((display, index) => {
+    const { x, y, width, height } = matches[index]![0]!
+    return { ...display, bounds: { x, y, width, height } }
+  }) ?? null
 }

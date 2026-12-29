@@ -74,6 +74,10 @@ function nearRect(a: Rectangle, b: Rectangle): boolean {
   return Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
 }
 
+function coversRect(a: Rectangle, b: Rectangle): boolean {
+  return a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height
+}
+
 /**
  * Keeps the stage window on the work area of the stage display: the home display, or the display the character walked
  * to.
@@ -125,9 +129,11 @@ export function bindStageWindowToDisplay(params: {
     const rect = params.readRect()
     if (!rect)
       return null
-    const covered = readVerifiedDisplays()?.filter(({ bounds, workArea }) => nearRect(rect, workArea ?? bounds)) ?? []
+    // The work area of a display can be all of it, so while it is unknown, a window that lacks one DIP proves nothing.
+    const covered = readVerifiedDisplays()?.filter(({ bounds, workArea }) => workArea ? nearRect(rect, workArea) : coversRect(rect, bounds)) ?? []
+    const [display] = covered
     // Mirrored displays share their place, so the rectangle does not tell which one it is.
-    return covered.length === 1 ? covered[0]!.id : null
+    return display && covered.length === 1 && nearRect(rect, display.workArea ?? display.bounds) ? display.id : null
   }
 
   /** Tells window history that the window goes to `displayId`. It ends the hand-off before it as superseded. */
