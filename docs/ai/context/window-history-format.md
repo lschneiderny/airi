@@ -162,7 +162,7 @@ The time is 1 second from the request, with these exceptions:
 - `display-hand-off` has 1.5 seconds, the limit of the stage itself. When it is over, the stage goes back, and that is a hand-off of its own.
 - `fullscreen` starts again with each step of the page, and has the length of the step and 1 second.
 
-`fullscreen` tells whether the main window covers the work area of a display, because the mode is AIRI's own and not the host's. After the mode, it is `false` once the window is back at its place from before it. `display` is the display whose work area the stage covers, give or take one pixel, which rounding to another scale can cost.
+`fullscreen` tells whether the main window covers the work area of a display, because the mode is AIRI's own and not the host's. After the mode, it is `false` once the window is back at its place from before it. The way out is one operation from its first step to the end of the mode. If the host refused a step, it is `failed`, also when a later step brought the window back. It is `cancelled` if the page reloads on the way and takes the mode up again. `display` is the display whose work area the stage covers, give or take one pixel, which rounding to another scale can cost.
 
 Both compare the window only with what the host vouches for at that moment, as `displays` holds it. AIRI can ask for a place that nobody can vouch for:
 
