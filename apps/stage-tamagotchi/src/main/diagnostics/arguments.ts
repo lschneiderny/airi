@@ -54,11 +54,6 @@ Options:
 ${table(OPTIONS.map(({ name, value, description }) => [value ? `${name} ${value}` : name, description]))}`
 }
 
-/** JSON output also covers refused arguments, so this cannot wait for the parser. */
-export function wantsJson(args: readonly string[]): boolean {
-  return args.includes('--json')
-}
-
 function parseOptions(args: string[]) {
   const text = { type: 'string' } as const
   const flag = { type: 'boolean', default: false } as const

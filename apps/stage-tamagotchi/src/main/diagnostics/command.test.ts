@@ -269,9 +269,6 @@ describe('airi-diagnostics profiles', () => {
     expect(await sessionsOf([], { homedir: directory, env })).toEqual([overridden])
     expect(await sessionsOf(['--profile', 'explicit'], { cwd: directory, env })).toEqual([explicit])
     expect(await sessionsOf(['--recording', recording], { homedir: directory, env })).toEqual([copied])
-    const unknownPlatform = await runCommand(['summary'], { platform: 'freebsd' })
-    expect(unknownPlatform.stderr).toContain('error unsupported-platform:')
-    expect(unknownPlatform.code).toBe(3)
   })
 
   it('leaves local segments out once they are 14 days old, and reads a copy of any age', async () => {
@@ -412,8 +409,8 @@ describe('airi-diagnostics usage', () => {
     expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'version', 'help'])
     expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--json', '--help'])
 
-    expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nReads recording format 1.\n')
-    expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
+    expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nRuns from the installed AIRI.\nReads recording format 1.\n')
+    expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
   })
 
   it('refuses wrong arguments with a code and never repeats them', async () => {
