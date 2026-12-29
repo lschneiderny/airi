@@ -100,17 +100,24 @@ describe('airi-diagnostics on imperfect recordings', () => {
     await writeSegment(directory, 4, [])
     await writeSegment(directory, 5, [headerLine(5), BASELINE_LINE], { tail: HISTORY_LINES[0]!.slice(0, 40) })
     await writeSegment(directory, 6, [headerLine(6, { startedBy: 'marker' }), BASELINE_LINE])
+    // Neither the baseline nor the change is evidence here, and their numbers do not hide the marker behind them.
+    const marker = MARKER_SEGMENT_LINES[1]!.replace('"seq":21', '"seq":3')
+    await writeSegment(directory, 7, [headerLine(7, { startedBy: 'marker' }), BASELINE_LINE, HISTORY_LINES[2]!, marker])
 
     const result = await runCommand(['history', '--recording', directory, '--json'])
 
     expect(result.code).toBe(4)
-    expect(JSON.parse(result.stdout).errors.map(({ segment, reason }: { segment: number, reason: string }) => [segment, reason])).toEqual([
+    const { entries, errors } = JSON.parse(result.stdout)
+    expect(entries.filter(({ segment }: { segment: number }) => segment >= 6).map(({ segment, record }: { segment: number, record: { type: string } }) => [segment, record.type])).toEqual([[6, 'header'], [7, 'header'], [7, 'marker']])
+    expect(errors.find(({ segment }: { segment: number }) => segment === 6)).toMatchObject({ count: 1, firstLine: 2 })
+    expect(errors.map(({ segment, reason }: { segment: number, reason: string }) => [segment, reason])).toEqual([
       [1, 'invalid-header'],
       [2, 'identity-mismatch'],
       [3, 'missing-baseline'],
       [4, 'invalid-header'],
       [5, 'unterminated-line'],
       [6, 'missing-baseline'],
+      [7, 'missing-baseline'],
     ])
   })
 
