@@ -40,6 +40,8 @@ export class WindowHistoryService {
   /** What the file holds. `null` means that it could not be read. */
   #saved: boolean | null
   #savesUnderWay = 0
+  /** What the newest save writes. */
+  #saving = false
   /** The number of the newest call that turned recording on or off. */
   #newest = 0
   #startNotSaved = false
@@ -60,9 +62,11 @@ export class WindowHistoryService {
   state(): WindowHistoryState {
     const status = this.#recorder.status()
     let choice: WindowHistoryState['choice'] = 'saved'
-    if (!status.enabled && this.#startNotSaved)
+    if (this.#savesUnderWay)
+      choice = this.#saving ? 'saving-on' : 'saving-off'
+    else if (!status.enabled && this.#startNotSaved)
       choice = 'start-not-saved'
-    else if (!status.enabled && this.#saved !== false && !this.#savesUnderWay)
+    else if (!status.enabled && this.#saved !== false)
       choice = 'still-on'
     return { ...status, choice }
   }
@@ -124,6 +128,7 @@ export class WindowHistoryService {
 
   async #save(enabled: boolean): Promise<boolean> {
     this.#savesUnderWay += 1
+    this.#saving = enabled
     try {
       return await this.#saves.runExclusive(async () => {
         if (this.#saved !== enabled) {

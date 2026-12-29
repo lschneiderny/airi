@@ -133,11 +133,18 @@ export function windowHistoryNotice(state: WindowHistoryState | undefined, unrea
   return null
 }
 
-/** The state in words, next to the section title. */
+/** Where the switch stands: what the user chose, also while that choice is still being saved. */
+export function windowHistorySwitch(state: WindowHistoryState | undefined): boolean {
+  return state !== undefined && (state.enabled || state.choice === 'saving-on')
+}
+
+/** The state in words, next to the section title. It says what the recorder does, and never that a choice is saved early. */
 export function windowHistoryLabel(state: WindowHistoryState | undefined): { labelKey: string } {
   switch (state?.state) {
     case undefined: return { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.unknown' }
-    case 'off': return { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.off' }
+    case 'off': return state.choice === 'saving-on' || state.choice === 'saving-off'
+      ? { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.off-saving' }
+      : { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.off' }
     case 'starting': return { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.starting' }
     case 'stopping': return { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.stopping' }
     case 'clearing': return { labelKey: 'tamagotchi.settings.devtools.pages.window-history.state.clearing' }
