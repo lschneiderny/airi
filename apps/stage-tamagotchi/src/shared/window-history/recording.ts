@@ -252,6 +252,7 @@ const bodyRecords = variant('type', [
       'fullscreen-left',
       'always-on-top-enabled',
       'always-on-top-disabled',
+      'always-on-top-unavailable',
       'unresponsive',
       'responsive',
       'load-started',
