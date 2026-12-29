@@ -2,7 +2,7 @@
 
 Window history is an optional record of what happened to AIRI's own windows. This page defines recording format 1 for people and tools that read the files. The [window diagnostics ADR](../adr/2026-12-28-window-diagnostics.md) explains why it holds no private content. The [desktop README](../../../apps/stage-tamagotchi/README.md#window-history-command) describes the command that reads it.
 
-The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. `WindowHistoryStorage` in `apps/stage-tamagotchi/src/main/services/airi/window-history/storage.ts` writes the segments. The app does not start it yet.
+The schemas in `apps/stage-tamagotchi/src/shared/window-history/recording.ts` are the exact contract. The app encodes each record through `encodeWindowHistoryRecord`, and every reader parses through `parseWindowHistoryRecord`. `WindowHistoryStorage` in `apps/stage-tamagotchi/src/main/services/airi/window-history/storage.ts` writes the segments, and `WindowHistoryRecorder` in `recorder.ts` beside it feeds them. The app does not start it yet.
 
 ## Versions
 
@@ -123,13 +123,28 @@ Later releases write these. Every reader of format 1 accepts them already.
 
 ## Limits of the evidence
 
-- `gap` reports lost records: `reason` (`queue-full`, `write-failed`, `storage-limit`), the number `dropped`, and the first and last loss in `from` and `to`.
+- `gap` reports lost records: `reason` (`queue-full`, `write-failed`, `storage-limit`), the number `dropped`, and the first and last loss in `from` and `to`. [Lost records](#lost-records) says when each one is written.
 - `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the end of a session can also be a crash.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
 - For a window that was open before the recording started, `responsive` and `load` can be `unavailable` until the next event. Electron reports both only as they change.
 - On native Wayland, `minimized` is `unavailable`, and so is `alwaysOnTop` until the host can vouch for it. The matching changes are left out.
 - `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts.
+
+## Lost records
+
+A window never waits for the disk. The recorder queues at most 1,024 records or 1 MiB, whichever comes first, and writes them one at a time. The queue counts the write under way and the window states that each record keeps in case it needs a new segment, so more open windows mean fewer records: about 170 with 20 windows.
+
+| Loss | What the recorder does | `gap` |
+| --- | --- | --- |
+| The queue is full | Drops new records until the queue is empty | One `queue-full` for the whole overflow, after the records that were waiting |
+| A write fails | Loses that record, keeps the ones behind it, and tries again after 5 seconds or when the user asks | One for the record, in its place and with its time, at the start of a new segment |
+| Recording stops while the disk refuses writes | Tries once more, then counts everything that waits | At the start of the next recording in the same app session, one for each reason |
+
+- `dropped` is exact, also when writing the `gap` fails. Each reason has its own count and range, so the ranges of two gaps can overlap.
+- After a `gap`, the full state of the windows is known again only at the next `baseline`.
+- A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` can be missing.
+- Clearing the history also forgets the losses from before it.
 
 ## Example
 

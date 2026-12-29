@@ -1,0 +1,537 @@
+import type { WindowHistoryFs } from './directory'
+import type { StorageFailureReason } from './failure'
+import type { WindowHistoryInstant, WindowHistorySession } from './session'
+import type { ProducerStartReason, WindowHistoryEvent, WindowHistoryObservation } from './storage'
+import type { WindowObservation, WindowObservations } from './windows'
+
+import { millisecondsInSecond } from 'date-fns/constants'
+import { sumBy } from 'es-toolkit'
+
+import { WindowHistoryStorageFailure } from './failure'
+import { WindowHistoryStorage } from './storage'
+
+type GapEvent = Extract<WindowHistoryEvent, { type: 'gap' }>
+
+/** Observations that are not in the history: how many, the first and the last one, and why. */
+export type WindowHistoryLoss = Omit<GapEvent, 'type'>
+
+export interface WindowHistoryStatus {
+  /**
+   * - `starting`: the first records are not stored yet. It stays so while the disk refuses them after an app start.
+   * - `stopping`: nothing is observed any more, and what was observed is still being stored.
+   */
+  state: 'off' | 'starting' | 'recording' | 'stopping' | 'clearing'
+  /** The latest failure, until something is stored again. */
+  failure: {
+    during: 'start' | 'write' | 'stop' | 'clear' | 'retention'
+    reason: StorageFailureReason
+    /** The recorder tries again by itself. Otherwise the user has to repeat the action. */
+    retrying: boolean
+  } | null
+  /** What no `gap` record reports yet, at most one entry for each reason. */
+  unreported: WindowHistoryLoss[]
+  /** Every lost observation since the app started or the history was cleared, also the ones that a `gap` reports. */
+  lost: number
+}
+
+export interface WindowHistoryRecorderOptions {
+  /** The `window-history` folder of the profile. */
+  directory: string
+  /** The host capabilities have to be known, because the recorder reads the facts of the session at once. */
+  session: Pick<WindowHistorySession, 'now' | 'context'>
+  windows: Pick<WindowObservations, 'start' | 'stop' | 'snapshot'>
+  /**
+   * Receives each change of the status, a first loss at once and a growing count once a second. It can run inside a
+   * window event, so it must not block or throw.
+   */
+  onStatus: (status: WindowHistoryStatus) => void
+  fs?: WindowHistoryFs
+}
+
+interface QueuedRecord {
+  type: 'record'
+  event: WindowHistoryEvent
+  observation: WindowHistoryObservation
+  bytes: number
+}
+
+interface QueuedStart {
+  type: 'start'
+  reason: Extract<ProducerStartReason, 'app-start' | 'recording-enabled'>
+  /** Taken when its turn comes, because nothing is observed before. */
+  observation: WindowHistoryObservation | null
+  bytes: number
+  done: PromiseWithResolvers<void>
+}
+
+interface QueuedStop {
+  type: 'stop'
+  reason: 'disabled' | 'app-quit'
+  observation: WindowHistoryObservation
+  bytes: number
+  done: PromiseWithResolvers<void>
+}
+
+interface QueuedClear {
+  type: 'clear'
+  /** The start of the next recording, or `null` to stay off. */
+  observation: WindowHistoryObservation | null
+  bytes: number
+  done: PromiseWithResolvers<void>
+}
+
+type QueuedControl = QueuedStart | QueuedStop | QueuedClear
+type Queued = QueuedRecord | QueuedControl
+
+/** Everything that waits for the disk, with the write under way and the window states that the records keep. */
+const QUEUE_MAX_RECORDS = 1024
+const QUEUE_MAX_BYTES = 1024 * 1024
+
+/** Added to each queued record. A failed record becomes a `gap`, which is longer, and that must still fit. */
+const RECORD_RESERVE_BYTES = 256
+
+/** A stop adds up to one `gap` for each reason, and its own record. */
+const STOP_MAX_RECORDS = 4
+
+const RETRY_MS = 5 * millisecondsInSecond
+const LOSS_STATUS_MS = millisecondsInSecond
+const SHUTDOWN_MAX_MS = millisecondsInSecond
+
+/**
+ * Records AIRI's windows without ever making them wait for the disk.
+ *
+ * A window event only puts its observation into a bounded queue. One write runs at a time. What does not fit or cannot
+ * be written is counted, and a `gap` record reports it as soon as the disk allows. After a queue overflow nothing is
+ * accepted until the queue is empty, so one `gap` stands for the whole overflow.
+ *
+ * Create one for each app session. Call `open` first, also while recording is off, and `shutdown` last.
+ */
+export class WindowHistoryRecorder {
+  readonly #storage: WindowHistoryStorage
+  #queue: Queued[] = []
+  /** The entry that the storage works on. A clear can take it out of the queue, but cannot call it back. */
+  #inFlight: Queued | null = null
+  /** Lost observations that no queued `gap` reports yet, at most one entry for each reason. */
+  #losses: WindowHistoryLoss[] = []
+  #lost = 0
+  #failure: Omit<NonNullable<WindowHistoryStatus['failure']>, 'retrying'> | null = null
+  #observing = false
+  #running = false
+  #retryTimer: NodeJS.Timeout | undefined
+  #lossTimer: NodeJS.Timeout | undefined
+  #shutdown: Promise<void> | null = null
+  #closed = false
+
+  constructor(private readonly options: WindowHistoryRecorderOptions) {
+    const { session: id, os, displayBackend, stageMode } = options.session.context()
+    this.#storage = new WindowHistoryStorage({
+      directory: options.directory,
+      session: { id, os, displayBackend, stageMode },
+      observe: () => this.#observation(),
+      onRetention: failure => this.#setRetentionFailure(failure),
+      fs: options.fs,
+    })
+  }
+
+  /** Recovers and limits what earlier sessions left. A failure goes to the status, and the recorder tries again later. */
+  async open(): Promise<void> {
+    try {
+      await this.#storage.open()
+    }
+    catch (error) {
+      this.#setRetentionFailure(asStorageFailure(error))
+    }
+  }
+
+  status(): WindowHistoryStatus {
+    return {
+      state: this.#state(),
+      failure: this.#failure && { ...this.#failure, retrying: this.#failure.during === 'retention' || this.#queue.length > 0 },
+      unreported: this.#queue.reduce(
+        (losses, item) => item.type === 'record' && item.event.type === 'gap' ? withLoss(losses, item.event) : losses,
+        this.#losses,
+      ).map(({ reason, dropped, from, to }) => ({ reason, dropped, from, to })),
+      lost: this.#lost,
+    }
+  }
+
+  /**
+   * Starts to observe the windows, in this call unless a stop or a clear is still under way.
+   *
+   * With `recording-enabled` it rejects with a {@link WindowHistoryStorageFailure} when nothing can be stored, and
+   * recording is off again. With `app-start` it goes on trying, because nobody is there to repeat it. It resolves early
+   * when a later call takes the start back, so read the state from the status.
+   */
+  start(reason: QueuedStart['reason']): Promise<void> {
+    if (this.#shutdown)
+      return Promise.resolve()
+    const last = this.#lastControl()
+    if (last?.type === 'start')
+      return last.done.promise
+    if (this.#observing)
+      return Promise.resolve()
+
+    const item: QueuedStart = { type: 'start', reason, observation: null, bytes: 0, done: Promise.withResolvers() }
+    this.#queue.push(item)
+    this.#runNow()
+    this.#notify()
+    return item.done.promise
+  }
+
+  /**
+   * Stops observing in this call and keeps the history. It never rejects: a failure is in the status, and what could not
+   * be stored is reported by the next recording of this app session.
+   */
+  stop(): Promise<void> {
+    return this.#stop('disabled')
+  }
+
+  /**
+   * Deletes all history, with everything observed before this call. A recording goes on from the current windows.
+   * Rejects with a {@link WindowHistoryStorageFailure} when something could not be deleted. Recording is off then.
+   */
+  clear(): Promise<void> {
+    return this.#clear(this.#observing ? this.#observation() : null)
+  }
+
+  /** Stops, takes back a start that waits, and deletes all history. Rejects as {@link clear} does. */
+  purge(): Promise<void> {
+    this.#stopObserving()
+    this.#takeBackStart()
+    return this.#clear(null)
+  }
+
+  /** Tries a failed start or write again now, not in a few seconds. */
+  retry(): void {
+    if (this.#retryTimer)
+      this.#runNow()
+  }
+
+  /** Stops for good. What waits has one second to reach the disk, and nothing new is written after that. */
+  shutdown(): Promise<void> {
+    this.#shutdown ??= this.#close()
+    return this.#shutdown
+  }
+
+  async #close(): Promise<void> {
+    const deadline = Promise.withResolvers<void>()
+    const timer = setTimeout(deadline.resolve, SHUTDOWN_MAX_MS)
+    await Promise.race([this.#stop('app-quit').then(() => this.#storage.dispose()), deadline.promise])
+    clearTimeout(timer)
+
+    this.#closed = true
+    clearTimeout(this.#retryTimer)
+    clearTimeout(this.#lossTimer)
+    for (const item of this.#queue.splice(0)) {
+      if (item.type !== 'record')
+        item.done.resolve()
+    }
+    // After a timeout, the storage still has to let go of its file when the disk answers.
+    void this.#storage.dispose()
+  }
+
+  /** Runs inside a window event. While records are being lost, it does not even read the windows. */
+  readonly #observe = ({ at, elapsedMs, ...event }: WindowObservation): void => {
+    if (!this.#observing)
+      return
+    const instant = { at, elapsedMs }
+    if (!this.#losses.length && this.#hasRoom(1, 0)) {
+      const item = queuedRecord(event, this.#observation(instant))
+      if (this.#hasRoom(1, item.bytes)) {
+        this.#queue.push(item)
+        this.#run()
+        return
+      }
+    }
+
+    const known = this.#losses.length
+    this.#lose({ reason: 'queue-full', dropped: 1, from: instant, to: instant })
+    if (this.#losses.length > known)
+      this.#notify()
+    else
+      this.#lossTimer ??= setTimeout(() => this.#notify(), LOSS_STATUS_MS)
+  }
+
+  #observation(instant: WindowHistoryInstant = this.options.session.now()): WindowHistoryObservation {
+    const { windows, displays, externalStage } = this.options.windows.snapshot()
+    return { at: instant.at, elapsedMs: instant.elapsedMs, build: this.options.session.context().build, snapshot: { windows, displays, externalStage } }
+  }
+
+  #stop(reason: QueuedStop['reason']): Promise<void> {
+    this.#takeBackStart()
+    if (!this.#observing)
+      return this.#lastControl()?.done.promise.catch(() => {}) ?? Promise.resolve()
+
+    // The windows are read first, because some of their state is known only while they are observed.
+    const observation = this.#observation()
+    this.#stopObserving()
+    this.#makeRoomForStop(observation)
+    const item: QueuedStop = { type: 'stop', reason, observation, bytes: bytesOf(observation), done: Promise.withResolvers() }
+    this.#queue.push(...this.#takeGaps(observation), item)
+    this.#runNow()
+    this.#notify()
+    return item.done.promise
+  }
+
+  #clear(observation: WindowHistoryObservation | null): Promise<void> {
+    const item: QueuedClear = { type: 'clear', observation, bytes: observation ? bytesOf(observation) : 0, done: Promise.withResolvers() }
+    const last = this.#lastControl()
+    const waitingStart = !this.#observing && last?.type === 'start' ? last : null
+    const superseded = this.#queue
+    this.#queue = waitingStart ? [item, waitingStart] : [item]
+    this.#losses = []
+    this.#lost = 0
+    this.#failure = null
+    for (const old of superseded) {
+      if (old.type === 'clear')
+        old.done.resolve(item.done.promise)
+      else if (old.type !== 'record' && old !== waitingStart)
+        old.done.resolve()
+    }
+    this.#runNow()
+    this.#notify()
+    return item.done.promise
+  }
+
+  #stopObserving(): void {
+    this.options.windows.stop()
+    this.#observing = false
+  }
+
+  /** Removes a start whose turn has not come. */
+  #takeBackStart(): void {
+    const last = this.#lastControl()
+    if (last?.type !== 'start' || this.#observing)
+      return
+    this.#queue = this.#queue.filter(item => item !== last)
+    last.done.resolve()
+    this.#notify()
+  }
+
+  #lastControl(): QueuedControl | undefined {
+    return this.#queue.findLast(item => item.type !== 'record')
+  }
+
+  #state(): WindowHistoryStatus['state'] {
+    switch (this.#lastControl()?.type) {
+      case 'start': return 'starting'
+      case 'stop': return 'stopping'
+      case 'clear': return 'clearing'
+      default: return this.#observing ? 'recording' : 'off'
+    }
+  }
+
+  #hasRoom(records: number, bytes: number): boolean {
+    const removed = this.#inFlight && this.#inFlight !== this.#queue[0] ? this.#inFlight : null
+    return this.#queue.length + (removed ? 1 : 0) + records <= QUEUE_MAX_RECORDS
+      && sumBy(this.#queue, item => item.bytes) + (removed?.bytes ?? 0) + bytes <= QUEUE_MAX_BYTES
+  }
+
+  /** A stop always gets into the queue. When it is full, the newest records give way and are counted. */
+  #makeRoomForStop(observation: WindowHistoryObservation): void {
+    const bytes = STOP_MAX_RECORDS * bytesOf(observation)
+    while (!this.#hasRoom(STOP_MAX_RECORDS, bytes)) {
+      const last = this.#queue.at(-1)
+      if (last?.type !== 'record' || last === this.#inFlight)
+        return
+      this.#queue.pop()
+      this.#loseRecord(last, 'queue-full')
+    }
+  }
+
+  #lose(loss: WindowHistoryLoss): void {
+    this.#lost += loss.dropped
+    this.#losses = withLoss(this.#losses, loss)
+  }
+
+  #loseRecord({ event, observation: { at, elapsedMs } }: QueuedRecord, reason: WindowHistoryLoss['reason']): void {
+    // What a `gap` reports is counted already.
+    if (event.type === 'gap')
+      this.#losses = withLoss(this.#losses, event)
+    else
+      this.#lose({ reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } })
+  }
+
+  /** Turns the losses into records, which the caller has to queue. */
+  #takeGaps(observation: WindowHistoryObservation): QueuedRecord[] {
+    const losses = this.#losses
+    this.#losses = []
+    return losses.map(loss => queuedRecord({ type: 'gap', ...loss }, observation))
+  }
+
+  #runNow(): void {
+    clearTimeout(this.#retryTimer)
+    this.#retryTimer = undefined
+    this.#run()
+  }
+
+  #run(): void {
+    if (!this.#running && !this.#retryTimer)
+      void this.#writeQueue()
+  }
+
+  async #writeQueue(): Promise<void> {
+    this.#running = true
+    while (true) {
+      if (!this.#queue.length && this.#observing && this.#losses.length)
+        this.#queue.push(...this.#takeGaps(this.#observation()))
+      const item = this.#queue[0]
+      if (!item)
+        break
+
+      this.#inFlight = item
+      let failure: WindowHistoryStorageFailure | null = null
+      try {
+        await this.#store(item)
+      }
+      catch (error) {
+        failure = asStorageFailure(error)
+      }
+      this.#inFlight = null
+      // A clear or the end of the shutdown removed it meanwhile, so its result says nothing about what is queued now.
+      if (this.#queue[0] !== item)
+        continue
+
+      if (failure) {
+        if (this.#settleFailure(item, failure))
+          continue
+        this.#retryTimer = setTimeout(() => this.#runNow(), RETRY_MS)
+        break
+      }
+      this.#queue.shift()
+      const recovered = this.#failure !== null
+      this.#failure = null
+      if (recovered || item.type !== 'record' || item.event.type === 'gap')
+        this.#notify()
+      if (item.type !== 'record')
+        item.done.resolve()
+    }
+    this.#running = false
+    if (this.#retryTimer)
+      this.#notify()
+  }
+
+  #store(item: Queued): Promise<void> {
+    switch (item.type) {
+      case 'record': return this.#storage.append(item.event, item.observation)
+      case 'start': return this.#storage.start(item.reason, item.observation ?? this.#begin(item))
+      case 'stop': return this.#storage.stop(item.reason, item.observation)
+      case 'clear': return this.#storage.clear(item.observation)
+    }
+  }
+
+  /** The start is at the head of the queue. What an earlier recording could not report follows it directly. */
+  #begin(item: QueuedStart): WindowHistoryObservation {
+    this.options.windows.start(this.#observe)
+    this.#observing = true
+    const observation = this.#observation()
+    item.observation = observation
+    item.bytes = bytesOf(observation)
+    this.#queue.splice(1, 0, ...this.#takeGaps(observation))
+    return observation
+  }
+
+  /** Decides what a failure of the first entry means for the queue. Returns `false` to try the first entry again later. */
+  #settleFailure(item: Queued, failure: WindowHistoryStorageFailure): boolean {
+    const { reason } = failure
+    const stop = this.#queue.find(queued => queued.type === 'stop')
+    this.#failure = { during: item.type === 'record' ? 'write' : item.type, reason }
+
+    if (item.type === 'record') {
+      if (item.event.type !== 'gap') {
+        // The `gap` takes the place and the time of the record, so that the records behind it stay in order.
+        const { at, elapsedMs } = item.observation
+        this.#lost += 1
+        this.#queue[0] = queuedRecord({ type: 'gap', reason, dropped: 1, from: { at, elapsedMs }, to: { at, elapsedMs } }, item.observation)
+      }
+      if (!stop)
+        return false
+      // A stop does not wait for the disk to recover. One more try stores the losses, or the next recording does.
+      this.#loseUntil(stop, reason)
+      if (item.event.type !== 'gap')
+        this.#queue.unshift(...this.#takeGaps(stop.observation))
+      this.#notify()
+      return true
+    }
+
+    if (item.type === 'start' && item.reason === 'app-start' && !stop) {
+      item.done.resolve()
+      return false
+    }
+
+    this.#queue.shift()
+    if (item.type !== 'stop') {
+      // Nothing records now, so the records behind it have no place to go.
+      if (stop) {
+        this.#loseUntil(stop, reason)
+        this.#queue.shift()
+      }
+      else {
+        this.#loseUntil(this.#queue.find(queued => queued.type === 'start'), reason)
+        this.#stopObserving()
+      }
+    }
+    this.#notify()
+    stop?.done.resolve()
+    if (item.type === 'clear' || (item.type === 'start' && !stop))
+      item.done.reject(failure)
+    else
+      item.done.resolve()
+    return true
+  }
+
+  /** Counts the records before `end` as lost, or all of them without one. */
+  #loseUntil(end: Queued | undefined, reason: StorageFailureReason): void {
+    const count = end ? this.#queue.indexOf(end) : this.#queue.length
+    for (const item of this.#queue.splice(0, count)) {
+      if (item.type === 'record')
+        this.#loseRecord(item, reason)
+    }
+  }
+
+  #setRetentionFailure(failure: WindowHistoryStorageFailure | null): void {
+    if (failure)
+      this.#failure ??= { during: 'retention', reason: failure.reason }
+    else if (this.#failure?.during === 'retention')
+      this.#failure = null
+    else
+      return
+    this.#notify()
+  }
+
+  #notify(): void {
+    clearTimeout(this.#lossTimer)
+    this.#lossTimer = undefined
+    if (!this.#closed)
+      this.options.onStatus(this.status())
+  }
+}
+
+/** Any other error is a record outside the format. It is lost as well, and it must not end the recording. */
+function asStorageFailure(error: unknown): WindowHistoryStorageFailure {
+  return error instanceof WindowHistoryStorageFailure ? error : new WindowHistoryStorageFailure('write-failed')
+}
+
+/** Adds `loss` to the entry with its reason. A `gap` has one reason, so losses of two kinds stay apart. */
+function withLoss(losses: WindowHistoryLoss[], { reason, dropped, from, to }: WindowHistoryLoss): WindowHistoryLoss[] {
+  const known = losses.find(loss => loss.reason === reason)
+  if (!known)
+    return [...losses, { reason, dropped, from, to }]
+  return losses.map(loss => loss !== known
+    ? loss
+    : {
+        reason,
+        dropped: known.dropped + dropped,
+        from: from.elapsedMs < known.from.elapsedMs ? from : known.from,
+        to: to.elapsedMs > known.to.elapsedMs ? to : known.to,
+      })
+}
+
+/** The length as JSON, which is about what the values take in memory. All of it is ASCII. */
+function bytesOf(value: object): number {
+  return JSON.stringify(value).length + RECORD_RESERVE_BYTES
+}
+
+function queuedRecord(event: WindowHistoryEvent, observation: WindowHistoryObservation): QueuedRecord {
+  return { type: 'record', event, observation, bytes: bytesOf({ event, observation }) }
+}

@@ -66,7 +66,7 @@ function optionsOf(changes: Partial<WindowHistoryStorageOptions> = {}): WindowHi
     directory: history,
     session: { id: FIXTURE_SESSION, os, displayBackend, stageMode },
     observe: () => observation(new Date(nowMs).toISOString()),
-    onRetentionFailure: failure => failures.push(failure),
+    onRetention: failure => failure && failures.push(failure),
     now: () => nowMs,
     setTimer: (callback, ms) => {
       const scheduled = { callback, dueMs: nowMs + ms }
