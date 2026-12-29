@@ -101,6 +101,15 @@ function describe(record: WindowHistoryRecord): string[] {
   }
 }
 
+/** A marker as the `markers` command lists it. `--marker` takes the `id`. */
+export function markerOf({ session, segment, record: { seq, at, source } }: HistoryEntry & { record: RecordOf<'marker'> }) {
+  return { id: `${session}-${seq}`, session, segment, seq, at, source }
+}
+
+export function markerText({ id, at, source }: ReturnType<typeof markerOf>): string {
+  return `${at}  ${id}  from ${source}\n`
+}
+
 export function entryText({ record }: HistoryEntry): string {
   const [first, ...below] = describe(record)
   return [`${record.at}  ${first}`, ...below.map(line => `  ${line}`)].map(line => `${line}\n`).join('')

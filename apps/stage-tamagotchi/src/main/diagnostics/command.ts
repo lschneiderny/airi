@@ -1,13 +1,15 @@
 import type { Writable } from 'node:stream'
 
 import type { CommandInvocation, CommandSelection } from '../../shared/diagnostics-command'
-import type { DiagnosticsArguments } from './arguments'
+import type { DiagnosticsArguments, HistoryFilter, MarkerRange } from './arguments'
 import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
 import type { SessionSummary } from './summary'
 
 import { join, resolve } from 'node:path'
 import { versions } from 'node:process'
+
+import { addMinutes, subMinutes } from 'date-fns'
 
 import { wantsJson } from '../../shared/diagnostics-command'
 import { WINDOW_HISTORY_DIRECTORY, WINDOW_HISTORY_VERSION, windowHistoryBuildOf } from '../../shared/window-history/recording'
@@ -18,7 +20,7 @@ import { Output, OutputFailure } from './output'
 import { errorText, EXIT_CODES, exitCodeFor, noticeText, ProblemList } from './problems'
 import { readWindowHistory } from './reader'
 import { HistorySummary } from './summary'
-import { entryText, sessionText } from './text'
+import { entryText, markerOf, markerText, sessionText } from './text'
 
 export interface DiagnosticsCommandOptions extends CommandInvocation {
   cwd: string
@@ -59,16 +61,44 @@ async function writeProblems<Problem extends { code: string }>(stderr: Output, k
     await stderr.write(`${kind} ${code}: ${count} more ${count === 1 ? 'is' : 'are'} not listed.\n`)
 }
 
+type HistoryCommand = Exclude<DiagnosticsArguments['command'], 'help' | 'version'>
+
+/** The member of the JSON document that holds the result of each command. */
+const RESULT_MEMBERS: Record<HistoryCommand, string> = { history: 'entries', summary: 'sessions', markers: 'markers' }
+
+/** Finds the marker and returns `filter` with the time around it. */
+async function filterAround(directory: string, { session, seq, minutes }: MarkerRange, filter: HistoryFilter, retentionAtMs: number | null, errors: ProblemList<CommandError>): Promise<HistoryFilter> {
+  const faults: CommandError[] = []
+  try {
+    for await (const event of readWindowHistory(directory, { session, retentionAtMs })) {
+      if (event.kind === 'error')
+        faults.push(event.error)
+      if (event.kind === 'entry' && event.entry.record.type === 'marker' && event.entry.record.seq === seq) {
+        const { at } = event.entry.record
+        return { ...filter, sinceMs: subMinutes(at, minutes).getTime(), untilMs: addMinutes(at, minutes).getTime() }
+      }
+    }
+  }
+  catch (error) {
+    if (!(error instanceof DiagnosticsFailure) || error.code !== 'session-not-found')
+      throw error
+  }
+  // The marker can be in what is damaged. Once it is found, the read that follows reports the same faults.
+  for (const fault of faults)
+    errors.add(fault)
+  throw new DiagnosticsFailure('marker-not-found')
+}
+
 /** Reads the chosen history, prints or counts it, and adds what limits the result to `problems`. */
-async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
+async function printHistory(command: HistoryCommand, parsed: DiagnosticsArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
   // The wrapper already resolved `--profile`, and this code comes from the bundle of that profile.
   const directory = parsed.recording === undefined ? join(options.profileDir, WINDOW_HISTORY_DIRECTORY) : resolve(options.cwd, parsed.recording)
-  const selector = new EntrySelector(parsed.filter)
+  const retentionAtMs = parsed.recording === undefined ? options.nowMs : null
   const summary = new HistorySummary()
 
   if (json) {
     const source = parsed.recording === undefined ? { kind: 'profile', selection: options.profileSource } : { kind: 'recording' }
-    await stdout.write(`{"command":"${command}","selection":${JSON.stringify(options.selection)},"source":${JSON.stringify(source)},"${command === 'history' ? 'entries' : 'sessions'}":[`)
+    await stdout.write(`{"command":"${command}","selection":${JSON.stringify(options.selection)},"source":${JSON.stringify(source)},"${RESULT_MEMBERS[command]}":[`)
   }
   let separator = '\n'
   const print = async (value: unknown, text: string): Promise<void> => {
@@ -81,7 +111,8 @@ async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsA
   }
 
   try {
-    for await (const event of readWindowHistory(directory, { session: parsed.session, retentionAtMs: parsed.recording === undefined ? options.nowMs : null })) {
+    const selector = new EntrySelector(parsed.around ? await filterAround(directory, parsed.around, parsed.filter, retentionAtMs, problems.errors) : parsed.filter)
+    for await (const event of readWindowHistory(directory, { session: parsed.session, retentionAtMs })) {
       if (event.kind === 'notice') {
         problems.notices.add(event.notice)
         continue
@@ -91,10 +122,17 @@ async function printHistory(command: 'history' | 'summary', parsed: DiagnosticsA
         continue
       }
       for (const entry of selector.select(event.entry)) {
-        if (command === 'history')
+        const { record } = entry
+        if (command === 'history') {
           await print(entry, entryText(entry))
-        else
+        }
+        else if (command === 'summary') {
           await printSession(summary.add(entry))
+        }
+        else if (record.type === 'marker') {
+          const marker = markerOf({ ...entry, record })
+          await print(marker, markerText(marker))
+        }
       }
     }
   }

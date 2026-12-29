@@ -11,10 +11,14 @@ import { DiagnosticsFailure } from './failure'
 export const COMMANDS = [
   { name: 'history', description: 'Print the recorded events in order.' },
   { name: 'summary', description: 'Print each session with its builds, windows, outcomes, lost records and markers.' },
+  { name: 'markers', description: 'Print the window problems that the user marked, each with its ID.' },
   { name: 'version', description: 'Print the version of this command and the recording formats it reads.' },
   { name: 'help', description: 'Print this help.' },
 ] as const
 type CommandName = typeof COMMANDS[number]['name']
+
+/** How much history a marker selects on each side without `--minutes`. */
+const DEFAULT_MARKER_MINUTES = 5
 
 export const OPTIONS = [
   { name: '--profile', value: '<folder>', description: 'Read the history of this AIRI profile. The default is APP_USER_DATA_PATH, then the profile of the installed app.' },
@@ -23,6 +27,8 @@ export const OPTIONS = [
   { name: '--until', value: '<time>', description: 'Leave out events that started at or after this time.' },
   { name: '--role', value: '<role>', description: `Show only windows of this role. Repeat it for several roles. Events that concern no single window stay. Roles: ${WINDOW_ROLES.join(', ')}.` },
   { name: '--session', value: '<id>', description: 'Read one session. The summary lists the IDs.' },
+  { name: '--marker', value: '<id>', description: 'Read only what happened around this marker, in every session. The markers command lists the IDs.' },
+  { name: '--minutes', value: '<count>', description: `How far to read before and after the marker. The default is ${DEFAULT_MARKER_MINUTES}.` },
   { name: '--json', value: null, description: 'Print one JSON document, also for errors.' },
   { name: '--help', value: null, description: 'Print this help.' },
 ] as const
@@ -34,12 +40,21 @@ export interface HistoryFilter {
   roles: ReadonlySet<WindowRole> | null
 }
 
+/** The history on both sides of one marker. */
+export interface MarkerRange {
+  session: string
+  seq: number
+  minutes: number
+}
+
 export interface DiagnosticsArguments {
   command: CommandName
   profile: string | undefined
   recording: string | undefined
   session: string | undefined
   filter: HistoryFilter
+  /** Gives the filter its time range once the marker is found. */
+  around: MarkerRange | null
 }
 
 export function helpText(): string {
@@ -61,7 +76,7 @@ function parseOptions(args: string[]) {
     return parseArgs({
       args,
       allowPositionals: true,
-      options: { profile: text, recording: text, since: text, until: text, session: text, role: { type: 'string', multiple: true }, json: flag, help: { ...flag, short: 'h' } },
+      options: { profile: text, recording: text, since: text, until: text, session: text, role: { type: 'string', multiple: true }, marker: text, minutes: text, json: flag, help: { ...flag, short: 'h' } },
     })
   }
   catch (error) {
@@ -91,6 +106,17 @@ function parseRoles(values: string[] | undefined): ReadonlySet<WindowRole> | nul
   }))
 }
 
+function parseMarkerRange(marker: string | undefined, minutes: string | undefined): MarkerRange | null {
+  if (minutes !== undefined && (marker === undefined || !/^[1-9]\d{0,3}$/.test(minutes)))
+    throw new DiagnosticsFailure('invalid-minutes')
+  if (marker === undefined)
+    return null
+  const [, session, seq] = /^([0-9a-f]{16})-([1-9]\d{0,15})$/.exec(marker) ?? []
+  if (!session || !seq)
+    throw new DiagnosticsFailure('invalid-marker')
+  return { session, seq: Number(seq), minutes: minutes === undefined ? DEFAULT_MARKER_MINUTES : Number(minutes) }
+}
+
 export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments {
   const { values, positionals } = parseOptions(args)
   const command = COMMANDS.find(({ name }) => name === (positionals[0] ?? 'help'))?.name
@@ -108,5 +134,8 @@ export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments 
   const filter = { sinceMs: parseTime(values.since), untilMs: parseTime(values.until), roles: parseRoles(values.role) }
   if (filter.sinceMs !== null && filter.untilMs !== null && filter.sinceMs >= filter.untilMs)
     throw new DiagnosticsFailure('invalid-time-range')
-  return { command: values.help ? 'help' : command, profile: values.profile, recording: values.recording, session: values.session, filter }
+  const around = parseMarkerRange(values.marker, values.minutes)
+  if (around && (filter.sinceMs !== null || filter.untilMs !== null))
+    throw new DiagnosticsFailure('conflicting-ranges')
+  return { command: values.help ? 'help' : command, profile: values.profile, recording: values.recording, session: values.session, filter, around }
 }

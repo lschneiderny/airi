@@ -41,6 +41,10 @@ export function errorText(error: CommandError): string {
     case 'invalid-session': return 'A session ID has 16 characters from 0 to 9 and a to f. The summary lists them.'
     case 'invalid-time': return 'Write a time with its zone, such as 2026-12-28T09:00:00Z.'
     case 'invalid-time-range': return 'The --since time must be before the --until time.'
+    case 'invalid-marker': return 'A marker ID is a session ID, a dash and a number. The markers command lists them.'
+    case 'invalid-minutes': return 'Use --minutes with --marker, and give it a whole number from 1 to 9999.'
+    case 'conflicting-ranges': return 'Use either --marker or --since and --until.'
+    case 'marker-not-found': return 'The selected window history does not hold this marker.'
     case 'session-not-found': return 'The selected window history does not hold this session.'
     case 'internal-error': return 'The command failed unexpectedly.'
     case 'recording-not-found': return 'There is no window history in the selected location.'
@@ -60,6 +64,7 @@ function exitCodeOf(error: CommandError): number {
     case 'recording-not-found':
     case 'recording-unreadable':
     case 'session-not-found':
+    case 'marker-not-found':
     case 'segment-unreadable':
       return EXIT_CODES.unavailable
     case 'malformed-record': return EXIT_CODES.malformed

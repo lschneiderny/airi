@@ -9,9 +9,12 @@ export type UsageCode
     | 'invalid-session'
     | 'invalid-time'
     | 'invalid-time-range'
+    | 'invalid-marker'
+    | 'invalid-minutes'
+    | 'conflicting-ranges'
 
 /** Why a command could not do its work. */
-export type FailureCode = UsageCode | 'recording-not-found' | 'recording-unreadable' | 'session-not-found' | 'internal-error'
+export type FailureCode = UsageCode | 'recording-not-found' | 'recording-unreadable' | 'session-not-found' | 'marker-not-found' | 'internal-error'
 
 /**
  * Ends the command with a code. It takes no other text, because a message of the system or of a parser can hold a path
