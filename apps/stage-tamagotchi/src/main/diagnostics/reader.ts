@@ -114,25 +114,28 @@ class SegmentListing {
   }
 }
 
-/** The states in the order in which a doubled segment is preferred, as in an archive that kept an older active copy. */
-const STATE_PREFERENCE = ['completed', 'interrupted', 'active'] as const satisfies readonly SegmentState[]
-
 /**
- * Opens a segment under the name that it has now, or returns `null` when it is gone.
- *
- * The recorder renames an active segment when it closes it. The completed name comes last again, because the rename can
- * fall between two attempts.
+ * The names to try, in the order in which a doubled segment is preferred, as in an archive that kept an older active
+ * copy. The final names come last again, because the recorder can rename an active segment between two attempts.
  */
+const STATE_ATTEMPTS = ['completed', 'interrupted', 'active', 'completed', 'interrupted'] as const satisfies readonly SegmentState[]
+
+/** Opens a segment under the name that it has now, or returns `null` when no regular file has one. */
 async function openSegment(directory: string, session: string, segment: number): Promise<{ file: SegmentFile, handle: FileHandle } | null> {
-  for (const state of [...STATE_PREFERENCE, 'completed'] as const) {
+  for (const state of STATE_ATTEMPTS) {
     const file: SegmentFile = { session, segment, state }
+    let handle: FileHandle | undefined
     try {
       // A link could lead out of the recording, and a pipe would block the open.
-      const handle = await open(join(directory, segmentFileName(file)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-      return { file, handle }
+      handle = await open(join(directory, segmentFileName(file)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      if ((await handle.stat()).isFile())
+        return { file, handle }
+      await handle.close()
     }
     catch (error) {
-      if (!isMissing(error))
+      await handle?.close()
+      // A socket has no content to open.
+      if (!isMissing(error) && codeOf(error) !== 'ENXIO')
         throw error
     }
   }
