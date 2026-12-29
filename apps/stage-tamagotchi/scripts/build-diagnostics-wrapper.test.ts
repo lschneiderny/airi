@@ -491,7 +491,12 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     expect((await runs([], { APP_USER_DATA_PATH: '', XDG_CONFIG_HOME: join(target.directory, 'config') })).ran).toMatchObject({ marker: 'B' })
     expect((await runs([], { APP_USER_DATA_PATH: '' })).ran).toMatchObject({ marker: 'A', profileDir: join(target.directory, 'home/.config', product) })
 
-    for (const args of [['--profile'], ['--profile=']])
+    // The command would refuse a separate value with a dash, so the wrapper must not take it as a directory.
+    const dashed = join(root, '-example')
+    await cp(target.profile, dashed, { recursive: true })
+    expect((await runs(['--profile=-example'])).ran).toMatchObject({ marker: 'B', profileDir: dashed })
+
+    for (const args of [['--profile'], ['--profile='], ['--profile', '--json'], ['--profile', '-example'], ['--profile', '--json', `--profile=${target.profile}`]])
       expect(await runs(args)).toMatchObject(refusal('profile-invalid'))
   })
 })
