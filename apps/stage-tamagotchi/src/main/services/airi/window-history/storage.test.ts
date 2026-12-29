@@ -220,7 +220,8 @@ describe('window history storage', () => {
 
   it('recovers what an earlier session left open without changing its content', async () => {
     const crashed = 'aaaaaaaaaaaaaaaa'
-    await mkdir(history, { mode: 0o755 })
+    await mkdir(history)
+    await chmod(history, 0o755)
     const tail = HISTORY_LINES[0]!.slice(0, 50)
     const left = await writeSegment(history, 1, [headerLine(1, { session: crashed }), BASELINE_LINE], { session: crashed, state: 'active', tail })
     const future = await writeSegment(history, 2, ['{"format":"airi-window-history","version":2,"payload":{}}'], { session: crashed })
@@ -239,7 +240,8 @@ describe('window history storage', () => {
 
   it('refuses a folder that leads somewhere else and leaves the other files there alone', async () => {
     const elsewhere = join(profile, 'elsewhere')
-    await mkdir(elsewhere, { mode: 0o755 })
+    await mkdir(elsewhere)
+    await chmod(elsewhere, 0o755)
     await writeFile(join(elsewhere, 'notes.jsonl'), 'canary')
     await symlink(elsewhere, history)
 
