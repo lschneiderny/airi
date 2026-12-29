@@ -1352,6 +1352,9 @@ pages:
       providers_reset: Provider settings reset.
       all_deleted: All local data deleted.
       change_running: AIRI is still importing, restoring, or removing data, so nothing was deleted. Try again when that ends, or delete the import that runs.
+      window_history_left: AIRI could not delete all window history, so some of it may still be on this device. Try again, or clear it in Settings > System > Developers.
+      window_history_can_resume: AIRI could not save window history recording as off, so recording can start again the next time AIRI starts. Try again, or save it as off in Settings > System > Developers.
+      other_data_left: Some other data could not be deleted either.
       desktop_window_centered: Desktop window moved to screen center.
       desktop_reset: Desktop data reset.
   behavior:
