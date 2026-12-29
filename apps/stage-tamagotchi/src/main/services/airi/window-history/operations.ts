@@ -49,8 +49,6 @@ interface Gesture {
 interface Asked {
   readonly request: WindowOperationRequest
   readonly target: OperationValue
-  /** What its owner holds. Absent for a step that is no operation, such as a frame of an animation. */
-  operation?: WindowOperation
   /** The last time at which the host can have got it, on the clock of `elapsedMs`. */
   askedAtMs: number
   /** The placement that KWin got for it. Absent while it waits, and for what Electron alone takes. */
@@ -86,6 +84,10 @@ const MAX_UNSHOWN = 32
  */
 export class WindowOperations {
   readonly #current = new Map<Channel, Tracked>()
+  /** By what the owner of each operation holds. */
+  readonly #tracked = new WeakMap<object, Tracked>()
+  /** The only way from there to here. It ends with the observation. */
+  readonly #link: { operations?: WindowOperations } = { operations: this }
   /** The resize by hand that the next step can go on with. A lost position records its first part before it is over. */
   #resize: Gesture | undefined
   /**
@@ -141,27 +143,45 @@ export class WindowOperations {
       this.#open(tracked)
     }
 
+    const operation = WindowOperations.#handle(this.#link)
+    this.#tracked.set(operation, tracked)
+    return operation
+  }
+
+  /**
+   * What the owner of an operation holds. The host keeps the last one of each window for as long as the window lives, and
+   * it can get one after the recording stopped, so it holds nothing of the recording but `link`. A closure in `begin`
+   * would hold everything there.
+   */
+  static #handle(link: { readonly operations?: WindowOperations }): WindowOperation {
     const operation: WindowOperation = {
-      applied: () => {
+      applied: () => tell((operations, tracked) => {
         tracked.applied = true
-        this.#check(tracked)
-      },
-      withdrawn: () => {
+        operations.#check(tracked)
+      }),
+      withdrawn: () => tell((_operations, tracked) => {
         tracked.applied = false
-      },
-      failed: () => {
+      }),
+      failed: () => tell((operations, tracked) => {
         tracked.gesture.refused = true
-        const current = this.#current.get(channel)
-        if (current?.gesture === tracked.gesture && !this.#expireIfLate(current))
-          this.#finish(current, 'failed')
-      },
-      end: outcome => this.#end(tracked, outcome),
-      extend: (deadlineMs) => {
-        if (tracked.opened && this.#isCurrent(tracked) && !this.#expireIfLate(tracked))
-          this.#expireIn(tracked, deadlineMs)
-      },
+        const current = operations.#current.get(channelOf(tracked.request))
+        if (current?.gesture === tracked.gesture && !operations.#expireIfLate(current))
+          operations.#finish(current, 'failed')
+      }),
+      end: outcome => tell((operations, tracked) => operations.#end(tracked, outcome)),
+      extend: deadlineMs => tell((operations, tracked) => {
+        if (tracked.opened && operations.#isCurrent(tracked) && !operations.#expireIfLate(tracked))
+          operations.#expireIn(tracked, deadlineMs)
+      }),
     }
-    tracked.operation = operation
+    function tell(change: (operations: WindowOperations, tracked: Tracked) => void): void {
+      const { operations } = link
+      if (!operations)
+        return
+      const tracked = operations.#tracked.get(operation)
+      if (tracked)
+        change(operations, tracked)
+    }
     return operation
   }
 
@@ -171,12 +191,12 @@ export class WindowOperations {
    */
   sent(rect: Rectangle, operation?: object): void {
     this.#followShown()
-    const current = this.#current.get('place')
-    if (operation)
-      this.#unshown = this.#unshown.filter(asked => asked.operation !== operation)
-    if (operation && current?.operation === operation) {
-      current.sent = rect
-      this.#addUnshown(current)
+    const tracked = operation && this.#tracked.get(operation)
+    if (tracked)
+      this.#unshown = this.#unshown.filter(asked => asked !== tracked)
+    if (tracked && this.#isCurrent(tracked)) {
+      tracked.sent = rect
+      this.#addUnshown(tracked)
       return
     }
     const { x, y, width, height } = rect
@@ -213,6 +233,7 @@ export class WindowOperations {
   }
 
   dispose(): void {
+    this.#link.operations = undefined
     for (const { timer } of this.#current.values())
       clearTimeout(timer)
     this.#current.clear()
