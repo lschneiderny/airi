@@ -59,7 +59,7 @@ function hear(...markers: string[]) {
         for (const stimulus of step.stimuli) {
           if (stimulus.kind === 'emotion')
             heard.push([stimulus.emotion, stimulus.nominal, stimulus.source, stimulus.turnId, simTime])
-          else if (stimulus.kind === 'cue-gesture' || stimulus.kind === 'expression-request')
+          else if (stimulus.kind === 'cue-gesture')
             heard.push([stimulus.kind])
         }
       },
@@ -81,6 +81,6 @@ describe('the ACT markers of a T2 scenario', () => {
   })
 
   it.each(['<|ACT {"gesture":"nod"}|>', '<|ACT {"emotion":"bored"}|>', '<|ACT happy'])('rejects %s, which names no known emotion', (marker) => {
-    expect(() => hear(marker)).toThrow(`[qa-tools] ACT marker has no recognized emotion: ${marker}`)
+    expect(() => hear(marker)).toThrow(expect.objectContaining({ message: `[qa-tools] ACT marker has no recognized emotion: ${marker}` }))
   })
 })
