@@ -61,6 +61,8 @@ export const previewSelection = {
       page('const { activeSpeechVoice } = storeToRefs(speechStore)\nObject.assign(activeSpeechVoice.value!, draft)'),
       page('speechStore.$state = { ...speechStore.$state, activeSpeechModel: \'tts-1\' }'),
       page('hearingStore.$state = { activeTranscriptionProvider: providerId } as typeof hearingStore.$state'),
+      page('if (speechStore.activeSpeechVoice)\n  delete speechStore.activeSpeechVoice.description'),
+      page('delete speechStore.activeSpeechVoice?.languages[0]'),
     ],
     accepted: [
       // Preview inputs and results of the page.
@@ -73,6 +75,7 @@ export const previewSelection = {
       page('let voice = speechStore.activeSpeechVoice\nvoice = { id: \'alloy\' }\nvoice.name = \'Alloy\''),
       page('let voice\nvoice = speechStore.activeSpeechVoice\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
       page('let { activeSpeechVoice: voice } = speechStore\nvoice = { ...voice }\nvoice.name = \'Alloy\''),
+      page('const voice = { ...speechStore.activeSpeechVoice }\ndelete voice.description'),
       page('function selectSource(id: string) {\n  source.value = id\n}\nselectSource(providerId)'),
       page('function preview(speechStore: { activeSpeechProvider: string }) {\n  speechStore.activeSpeechProvider = providerId\n}'),
       page('const preview = { activeSpeechModel: \'\' }\npreview.activeSpeechModel = speechStore.activeSpeechModel'),
@@ -105,6 +108,7 @@ export const previewSelection = {
       page('', '<button @click="speechStore.selectSource(providerId)" />'),
       page('', '<Playground @select="speechStore.selectSource" />'),
       page('const { selectProviderModel } = speechStore', '<Playground @select="selectProviderModel" />'),
+      page('', '<button @click="delete speechStore.activeSpeechVoice.description" />'),
     ],
     accepted: [
       page('const model = ref(\'\')\nconst voice = ref(\'\')', '<Playground v-model="model" v-model:voice="voice" @update:model-value="value => model = value" />'),
