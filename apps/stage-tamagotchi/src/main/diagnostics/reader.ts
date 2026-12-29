@@ -65,6 +65,14 @@ export interface ReadOptions {
    * reported.
    */
   markersOnly?: boolean
+  /**
+   * Passes over the records behind the baseline that lie outside this time without parsing them, for the same reason.
+   * Some records outside it still come, so the caller still has to filter. Faults in what was passed over are not
+   * reported.
+   */
+  range?: { sinceMs: number, untilMs: number }
+  /** Ends the read with the reason of the signal, also while records are passed over. */
+  signal?: AbortSignal
 }
 
 /** No value of the format can hold this text. */
@@ -80,6 +88,29 @@ function isOtherRecord({ bytes }: FileLine): boolean {
   const type = bytes && LEADING_TYPE.exec(bytes.toString('latin1', 0, LEADING_TYPE_BYTES))?.[1]
   // Two lines that a failed write joined can start with one type and hold another.
   return !!type && BODY_RECORD_TYPES.has(type) && !bytes.includes(MARKER_TYPE)
+}
+
+/** The recorder writes the time third. */
+const LEADING_TIME = /^\{"type":"([a-z-]+)","seq":\d{1,16},"at":"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)"/
+/** Longer than the start of any record up to the end of its time. */
+const LEADING_TIME_BYTES = 128
+
+/** Behind the type of the record itself. */
+const LEADING_TYPE_START = '{"type":'.length
+
+/** Builds the check that tells without parsing whether a line lies outside `range`. It never says so of a damaged line. */
+function outsideRange({ sinceMs, untilMs }: NonNullable<ReadOptions['range']>): (line: FileLine) => boolean {
+  // Times of this form sort as text.
+  const since = new Date(sinceMs).toISOString()
+  const until = new Date(untilMs).toISOString()
+  return ({ bytes }) => {
+    const [, type, at] = (bytes && LEADING_TIME.exec(bytes.toString('latin1', 0, LEADING_TIME_BYTES))) ?? []
+    // Two lines that a failed write joined can hold a record of another time.
+    if (!bytes || !type || !at || !BODY_RECORD_TYPES.has(type) || bytes.includes('"type":', LEADING_TYPE_START))
+      return false
+    // `at` is the end of a record. One that lasts can have begun in the range.
+    return at < since || (at >= until && type !== 'gap' && !bytes.includes('"durationMs":'))
+  }
 }
 
 function codeOf(error: unknown): string | undefined {
@@ -217,18 +248,20 @@ class SegmentOrder {
   }
 }
 
-async function* readSegment(handle: FileHandle, { session, segment, state }: SegmentFile, { retentionAtMs, markersOnly }: ReadOptions): AsyncGenerator<HistoryEvent | { kind: 'expired' }> {
+async function* readSegment(handle: FileHandle, { session, segment, state }: SegmentFile, { retentionAtMs, markersOnly, range, signal }: ReadOptions): AsyncGenerator<HistoryEvent | { kind: 'expired' }> {
   const malformed = new Map<MalformedReason, { count: number, firstLine: number }>()
   const report = (reason: MalformedReason, line: number): void => {
     const known = malformed.get(reason)
     malformed.set(reason, { count: (known?.count ?? 0) + 1, firstLine: known?.firstLine ?? line })
   }
 
+  const isOutside = range && outsideRange(range)
   let order: SegmentOrder | undefined
   let readable = true
   let torn = false
   let lastLine = 1
   for await (const line of readLines(handle, MAX_RECORD_BYTES)) {
+    signal?.throwIfAborted()
     lastLine = line.number
     torn = !line.terminated
     if (torn) {
@@ -236,7 +269,7 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
         report('unterminated-line', line.number)
       break
     }
-    if (markersOnly && order?.explained && isOtherRecord(line))
+    if (order?.explained && ((markersOnly && isOtherRecord(line)) || isOutside?.(line)))
       continue
     const value = parseLine(line)
     if (!order) {

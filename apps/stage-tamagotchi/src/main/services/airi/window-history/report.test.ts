@@ -1,0 +1,385 @@
+import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
+
+import type { WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
+
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { createContext, defineInvoke } from '@moeru/eventa'
+import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { app, BrowserWindow } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { setupWindowHistory } from '.'
+import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
+import { createWindowHistoryConfig } from '../../../configs/window-history'
+import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
+import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { registerWindowRole } from '../../../windows/shared/identity'
+
+const showSaveDialog = vi.hoisted(() => vi.fn())
+vi.mock('electron', async () => ({
+  ...(await import('../../../libs/electron/testing/electron-host')).createElectronHost(),
+  dialog: { showSaveDialog },
+}))
+vi.mock('../../electron/host-capabilities', () => ({
+  getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11'),
+  onHostCapabilitiesChange: () => () => {},
+}))
+vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 1766916000000 } }))
+vi.mock('../../../libs/electron/window-broadcast', () => ({ createWindowBroadcast: () => () => {} }))
+
+const NOW = '2026-12-20T10:10:00.000Z'
+const EARLIER_SESSION = 'fedcba9876543210'
+const GAP_LINE = HISTORY_LINES[9]!
+const MARKER = `${FIXTURE_SESSION}-7`
+
+let profile: string
+let history: string
+let settings: FakeBrowserWindow
+let running: ReturnType<typeof startApp>
+
+/** The IPC event of a request from the page of `window`. */
+function from(window: FakeBrowserWindow): ElectronMainEmitOptions {
+  const mainFrame = {}
+  const sender = Object.assign(window.webContents, { mainFrame })
+  return { raw: { ipcMainEvent: { sender, senderFrame: mainFrame }, event: null } } as unknown as ElectronMainEmitOptions
+}
+
+function startApp() {
+  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
+  service.restore()
+  const preview = defineInvoke(context, windowReportPreview)
+  const save = defineInvoke(context, windowReportSave)
+  const discard = defineInvoke(context, windowReportDiscard)
+  return {
+    context,
+    service,
+    setEnabled: defineInvoke(context, windowHistorySetEnabled),
+    mark: defineInvoke(context, windowHistoryMark),
+    markers: defineInvoke(context, windowHistoryMarkers),
+    clear: defineInvoke(context, windowHistoryClear),
+    erase: defineInvoke(context, windowHistoryErase),
+    save: (id: string, window = settings) => save({ id }, from(window)),
+    discard: (window = settings) => discard(undefined, from(window)),
+    preview: (request: WindowReportRequest, window = settings) => preview(request, from(window)),
+  }
+}
+
+function ready(preview: WindowReportPreview) {
+  if (preview.status !== 'ready')
+    throw new Error(`The preview is ${preview.status}.`)
+  return { ...preview, report: JSON.parse(preview.json) }
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(NOW) })
+  profile = await temporaryDirectory()
+  history = join(profile, 'window-history')
+  await mkdir(history, { mode: 0o700 })
+  vi.mocked(app.getPath).mockReturnValue(profile)
+  showSaveDialog.mockReset()
+  settings = new FakeBrowserWindow()
+  registerWindowRole(settings, 'settings')
+  running = startApp()
+})
+
+afterEach(async () => {
+  await running.service.shutdown()
+  for (const window of BrowserWindow.getAllWindows())
+    window.close()
+  vi.useRealTimers()
+  await rm(profile, { recursive: true, force: true })
+})
+
+/** An earlier app start, and the start with the marker. */
+async function writeTwoSessions(): Promise<void> {
+  await writeSegment(history, 1, [
+    headerLine(1, { session: EARLIER_SESSION, at: '2026-12-20T09:59:00.000Z', startedBy: 'app-start' }),
+    BASELINE_LINE.replace('10:00:00', '09:59:00'),
+    '{"type":"window-changed","seq":3,"at":"2026-12-20T09:59:30.000Z","elapsedMs":31000,"window":{"id":1,"role":"main"},"change":"hidden"}',
+    '{"type":"recording-stopped","seq":4,"at":"2026-12-20T09:59:50.000Z","elapsedMs":51000,"reason":"app-quit"}',
+  ], { session: EARLIER_SESSION })
+  await writeSegment(history, 1, [headerLine(1), BASELINE_LINE, ...LATER_LINES])
+}
+
+describe('window report', () => {
+  it('counts the time from the marker, also in another session, and holds the state at the marker', async () => {
+    await writeTwoSessions()
+    const { report, events, incomplete } = ready(await running.preview({ marker: MARKER, minutes: 5, utc: false }))
+    const marker = JSON.parse(LATER_LINES[4]!)
+
+    expect(report).toMatchObject({ format: 'airi-window-report', version: 1, times: 'relative', range: { fromMs: -300_000, toMs: 300_000 }, unrecorded: [], problems: [] })
+    expect(report.snapshot).toEqual({
+      taken: 'at-marker',
+      session: FIXTURE_SESSION,
+      offsetMs: 0,
+      elapsedMs: 6000,
+      build: { version: 'omitted', releaseId: 'omitted', commit: '03b70720d603b70720d603b70720d603b70720d6', electron: '43.8.13' },
+      os: 'linux',
+      displayBackend: 'linux-wayland',
+      stageMode: 'window',
+      source: 'tray',
+      windows: marker.windows,
+      displays: marker.displays,
+      externalStage: 'unavailable',
+    })
+    const timeline = report.sessions.map(({ session, events }: { session: string, events: { type: string, offsetMs: number }[] }) => [session, events.map(({ type, offsetMs }) => [type, offsetMs])])
+    expect(timeline).toEqual([
+      [EARLIER_SESSION, [['header', -65_000], ['baseline', -65_000], ['window-changed', -35_000], ['recording-stopped', -15_000]]],
+      [FIXTURE_SESSION, [['header', -5000], ['baseline', -5000], ['navigation', -4000], ['dialog', -3000], ['action', -2000], ['window-created', -1000]]],
+    ])
+    expect(report.sessions[1].events[4]).toEqual({ type: 'action', offsetMs: -2000, elapsedMs: 4000, window: null, action: 'show-floating-chat', outcome: 'superseded', durationMs: 120, operation: 4 })
+    expect({ events, incomplete }).toEqual({ events: 10, incomplete: false })
+  })
+
+  describe('without UTC times', () => {
+    const beforeMidnight = '{"type":"window-changed","seq":3,"at":"2026-12-19T23:59:58.000Z","elapsedMs":7000,"window":{"id":1,"role":"main"},"change":"hidden"}'
+    const afterMidnight = '{"type":"window-changed","seq":6,"at":"2026-12-20T00:00:03.000Z","elapsedMs":12000,"window":{"id":1,"role":"main"},"change":"shown"}'
+    const NIGHT = { sinceMs: Date.parse('2026-12-19T23:59:00.000Z'), untilMs: Date.parse('2026-12-20T00:01:00.000Z') }
+
+    /** A recording over midnight, whose second segment starts for `startedBy`. */
+    async function writeNight(startedBy: string, header = headerLine(2, { at: '2026-12-20T00:00:00.000Z', seq: 4, startedBy })): Promise<void> {
+      await writeSegment(history, 1, [headerLine(1, { at: '2026-12-19T23:00:00.000Z' }), BASELINE_LINE.replace('2026-12-20T10', '2026-12-19T23'), beforeMidnight])
+      await writeSegment(history, 2, [header, BASELINE_LINE.replace('"seq":2', '"seq":5').replace('T10', 'T00'), afterMidnight])
+    }
+
+    it.each(['new-day', 'size-limit'])('does not show where a segment ended with %s, because midnight tells the time of day', async (startedBy) => {
+      await writeNight(startedBy)
+      const { report, json } = ready(await running.preview({ ...NIGHT, utc: false }))
+      expect(report.sessions).toHaveLength(1)
+      expect(report.sessions[0].events).toEqual([
+        { type: 'window-changed', offsetMs: 58_000, elapsedMs: 7000, window: { id: 1, role: 'main' }, change: 'hidden' },
+        { type: 'window-changed', offsetMs: 63_000, elapsedMs: 12000, window: { id: 1, role: 'main' }, change: 'shown' },
+      ])
+      expect(json).not.toMatch(/new-day|size-limit|"seq"|"segment"/)
+    })
+
+    it('still shows a build that changed at the end of a segment', async () => {
+      const header = JSON.parse(headerLine(2, { at: '2026-12-20T00:00:00.000Z', seq: 4, startedBy: 'new-day' }))
+      await writeNight('new-day', JSON.stringify({ ...header, build: { ...header.build, version: '2026.12.0', commit: 'a'.repeat(40) } }))
+      const { report } = ready(await running.preview({ ...NIGHT, utc: false }))
+      expect(report.sessions[0].build.commit).toBe('03b70720d603b70720d603b70720d603b70720d6')
+      expect(report.sessions[0].events[1]).toMatchObject({ type: 'header', startedBy: 'build-changed', build: { version: 'omitted', commit: 'a'.repeat(40) } })
+      expect(report.sessions[0].events.map(({ type }: { type: string }) => type)).toEqual(['window-changed', 'header', 'baseline', 'window-changed'])
+    })
+
+    it('holds no date, version, release or file name, and has all of them with UTC times', async () => {
+      await writeTwoSessions()
+      const request = { sinceMs: Date.parse('2026-12-20T09:58:00.000Z'), untilMs: Date.parse('2026-12-20T10:05:00.000Z') }
+      const { json } = ready(await running.preview({ ...request, utc: false }))
+      // The fixtures and this app start hold each of these: dates, clock times, a nightly with its day, and release IDs.
+      for (const canary of ['2026', '1766', '20261228', 'T10:', '10:00', '09:5', 'nightly', 'jsonl', 'airi-diagnostics-', profile])
+        expect(json).not.toContain(canary)
+
+      const utc = ready(await running.preview({ ...request, utc: true }))
+      expect(utc.report).toMatchObject({
+        times: 'utc',
+        range: { fromMs: 0, toMs: 420_000, from: '2026-12-20T09:58:00.000Z', to: '2026-12-20T10:05:00.000Z' },
+        snapshot: { taken: 'at-export', at: NOW, offsetMs: 720_000, build: { version: '2026.12.0', releaseId: 1766916000000 } },
+      })
+      expect(utc.report.sessions[0].events[2]).toMatchObject({ at: '2026-12-20T09:59:30.000Z', offsetMs: 90_000 })
+      expect(utc.report.sessions[0].build.version).toBe('2026.12.0-nightly.20261228.03b70720d')
+      expect(utc.json).not.toContain(profile)
+    })
+  })
+
+  /** Everything of the last ten minutes. */
+  const LATEST = { sinceMs: Date.parse('2026-12-20T10:00:00.000Z'), untilMs: Date.parse('2026-12-20T10:30:00.000Z'), utc: false }
+
+  it('saves exactly what the user reviewed, although recording went on, over a restart', async () => {
+    const at = (time: string) => vi.setSystemTime(`2026-12-20T${time}.000Z`)
+    at('10:01:00')
+    await running.setEnabled({ enabled: true })
+    at('10:02:00')
+    settings.hide()
+    at('10:03:00')
+    await running.service.shutdown()
+    at('10:04:00')
+    running = startApp()
+    at('10:05:00')
+    settings.show()
+    at('10:06:00')
+    const asked = running.preview(LATEST)
+    // Observed at the cutoff and after it, while main reads.
+    settings.focus()
+    at('10:06:01')
+    settings.hide()
+    const { id, json, report, incomplete } = ready(await asked)
+
+    const events = report.sessions.map(({ events }: { events: { type: string, offsetMs: number, change?: string }[] }) => events.map(({ type, offsetMs, change }) => [change ?? type, offsetMs]))
+    expect(events).toEqual([
+      [['header', 60_000], ['baseline', 60_000], ['hidden', 120_000], ['recording-stopped', 180_000]],
+      [['header', 240_000], ['baseline', 240_000], ['shown', 300_000]],
+    ])
+    expect(incomplete).toBe(false)
+    expect(report.range).toEqual({ fromMs: 0, toMs: 360_000 })
+    expect(report.snapshot).toMatchObject({ taken: 'at-export', session: report.sessions[1].session, offsetMs: 360_000 })
+    expect(report.snapshot.windows).toEqual([expect.objectContaining({ role: 'settings', visible: true, focused: false })])
+
+    const file = join(profile, 'report.json')
+    showSaveDialog.mockImplementation(async () => {
+      settings.show()
+      return { canceled: false, filePath: file }
+    })
+    expect(await running.save(id)).toBe('saved')
+    expect(await readFile(file, 'utf8')).toBe(json)
+    expect(showSaveDialog.mock.calls).toEqual([[settings, { defaultPath: 'airi-window-report.json', filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['createDirectory', 'showOverwriteConfirmation'] }]])
+  })
+
+  it('reports on a marker that was saved while recording is off', async () => {
+    await running.mark()
+    const { markers } = (await running.markers())!
+    vi.setSystemTime('2026-12-20T10:10:30.000Z')
+    const { report } = ready(await running.preview({ marker: markers[0]!.id, minutes: 5, utc: false }))
+    expect(report.snapshot).toMatchObject({ taken: 'at-marker', source: 'developers', offsetMs: 0 })
+    expect(report.range).toEqual({ fromMs: -300_000, toMs: 30_000 })
+  })
+
+  it('keeps the report after a cancelled and a failed save, and leaves the old file until a save works', async () => {
+    const folder = join(profile, 'reports')
+    await mkdir(folder)
+    const file = join(folder, 'report.json')
+    await writeFile(file, 'old')
+    const { id, json } = ready(await running.preview(LATEST))
+
+    showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' })
+    expect(await running.save(id)).toBe('cancelled')
+    showSaveDialog.mockRejectedValueOnce(new Error(`no portal for ${file}`))
+    expect(await running.save(id)).toBe('failed')
+    showSaveDialog.mockResolvedValue({ canceled: false, filePath: file })
+    await chmod(folder, 0o500)
+    expect(await running.save(id)).toBe('failed')
+    await chmod(folder, 0o700)
+    expect(await readFile(file, 'utf8')).toBe('old')
+    // The write works and the step after it does not.
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: folder })
+    expect(await running.save(id)).toBe('failed')
+    expect(await readdir(profile)).not.toContainEqual(expect.stringContaining('.tmp'))
+
+    showSaveDialog.mockClear()
+    expect(await Promise.all([running.save(id), running.save(id)])).toEqual(['saved', 'saved'])
+    expect(showSaveDialog).toHaveBeenCalledOnce()
+    expect(await readFile(file, 'utf8')).toBe(json)
+    expect(await readdir(folder)).toEqual(['report.json'])
+  })
+
+  it.each<[string, () => unknown]>([
+    ['the history is cleared', () => running.clear()],
+    ['all data is deleted', () => running.erase()],
+    ['the page reloads', () => settings.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
+    ['the page crashes', () => settings.webContents.emit('render-process-gone')],
+    ['the window closes', () => settings.close()],
+    ['the page discards it', () => running.discard()],
+    ['the user asks for another one', () => running.preview(LATEST)],
+  ])('writes nothing when %s while the dialog is open', async (_, change) => {
+    const { id } = ready(await running.preview(LATEST))
+    const file = join(profile, 'report.json')
+    showSaveDialog.mockImplementation(async () => {
+      await change()
+      return { canceled: false, filePath: file }
+    })
+    expect(await running.save(id)).toBe('gone')
+    expect(await readdir(profile)).not.toContain('report.json')
+  })
+
+  it.each(['clear', 'erase', 'discard'] as const)('gives no report when a %s comes while main reads', async (control) => {
+    await writeTwoSessions()
+    const asked = running.preview(LATEST)
+    await running[control]()
+    expect(await asked).toEqual({ status: 'superseded' })
+  })
+
+  it('gives only the newest of two requests, and only to the window that asked', async () => {
+    const other = new FakeBrowserWindow()
+    registerWindowRole(other, 'workspace')
+    const [first, second] = await Promise.all([running.preview(LATEST), running.preview(LATEST, other)])
+    expect(first).toEqual({ status: 'superseded' })
+    const { id } = ready(second)
+    expect(await running.save(id)).toBe('gone')
+    await running.discard()
+    showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
+    expect(await running.save(id, other)).toBe('cancelled')
+  })
+
+  it('refuses pages that do not show the report, and requests with anything else in them', async () => {
+    const preview = defineInvoke(running.context, windowReportPreview)
+    const frame = from(settings)
+    frame.raw.ipcMainEvent = { ...frame.raw.ipcMainEvent, senderFrame: {} } as typeof frame.raw.ipcMainEvent
+    await expect(preview(LATEST, frame)).rejects.toThrow()
+    const widget = new FakeBrowserWindow()
+    await expect(running.preview(LATEST, widget)).rejects.toThrow()
+    registerWindowRole(widget, 'widget')
+    await expect(running.preview(LATEST, widget)).rejects.toThrow()
+
+    const { id } = ready(await running.preview(LATEST))
+    const save = defineInvoke(running.context, windowReportSave)
+    const forged = { id, path: join(profile, 'forged.json'), json: 'canary' }
+    await expect(save(forged, from(settings))).rejects.toThrow()
+    for (const request of [{ ...LATEST, directory: '/home/user' }, { ...LATEST, sinceMs: Number.NaN }, { marker: `../${MARKER}`, minutes: 5, utc: false }, { marker: MARKER, minutes: 0, utc: false }])
+      await expect(running.preview(request)).rejects.toThrow()
+    expect(showSaveDialog).not.toHaveBeenCalled()
+  })
+
+  it('says why there is no report', async () => {
+    expect(await running.preview({ ...LATEST, sinceMs: Date.parse(NOW) })).toEqual({ status: 'future-range' })
+    expect(await running.preview({ marker: MARKER, minutes: 5, utc: false })).toEqual({ status: 'marker-gone' })
+    await writeTwoSessions()
+    // The segment reaches its age limit between the list and the request, and its file is still there.
+    vi.setSystemTime('2027-01-03T10:00:00.000Z')
+    expect(await running.preview({ marker: MARKER, minutes: 5, utc: false })).toEqual({ status: 'marker-gone' })
+    await chmod(history, 0o000)
+    expect(await running.preview(LATEST)).toEqual({ status: 'unreadable' })
+    await chmod(history, 0o700)
+  })
+
+  it('refuses a report past its size limit, and reads a small range of the same history', async () => {
+    const line = (seq: number) => `{"type":"window-changed","seq":${seq},"at":"${new Date(LATEST.sinceMs + seq).toISOString()}","elapsedMs":${seq},"window":{"id":1,"role":"main"},"change":"hidden"}`
+    await writeSegment(history, 1, [headerLine(1), BASELINE_LINE, ...Array.from({ length: 50_000 }, (_, index) => line(index + 3))])
+    expect(await running.preview(LATEST)).toEqual({ status: 'too-large' })
+    const { report } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000, untilMs: LATEST.sinceMs + 1003 }))
+    expect(report.sessions[0].events.map(({ offsetMs }: { offsetMs: number }) => offsetMs)).toEqual([0, 1, 2])
+  })
+
+  it('has what began in the range and ended after it', async () => {
+    await writeSegment(history, 1, [headerLine(1), BASELINE_LINE, HISTORY_LINES[6]!, HISTORY_LINES[7]!, GAP_LINE])
+    const typesUntil = async (time: string) => {
+      const { report } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000, untilMs: Date.parse(`2026-12-20T10:00:${time}Z`) }))
+      return report.sessions.flatMap(({ events }: { events: { type: string }[] }) => events.map(({ type }) => type))
+    }
+    expect(await typesUntil('06.300')).toEqual([])
+    expect(await typesUntil('06.500')).toEqual(['geometry-changed'])
+    expect(await typesUntil('09.500')).toEqual(['geometry-changed', 'displays-changed', 'gap'])
+  })
+
+  it('says that events can be missing, and repeats nothing of a damaged line', async () => {
+    await writeSegment(history, 1, [
+      headerLine(1),
+      BASELINE_LINE,
+      '{"type":"window-changed","seq":3,"at":"2026-12-20T10:00:03.000Z","elapsedMs":4000,"window":{"id":1,"role":"main"},"change":"canary"}',
+      // Two lines that a failed write joined. The first is before the range, the second in it.
+      `{"type":"window-changed","seq":4,"at":"2026-12-20T09:00:00.000Z"${LATER_LINES[1]}`,
+      LATER_LINES[2]!,
+      GAP_LINE,
+    ])
+    const { report, json, incomplete } = ready(await running.preview({ ...LATEST, sinceMs: LATEST.sinceMs + 1000 }))
+    expect(incomplete).toBe(true)
+    expect(report.problems).toEqual([{ code: 'malformed-record', count: 2 }])
+    expect(json).not.toContain('canary')
+    expect(report.sessions[0].events.at(-1)).toEqual({ type: 'gap', offsetMs: 9000, elapsedMs: 11000, reason: 'queue-full', dropped: 3, from: { offsetMs: 8100, elapsedMs: 10100 }, to: { offsetMs: 8900, elapsedMs: 10900 } })
+  })
+
+  it('names the changes that the disk did not take yet', async () => {
+    await running.setEnabled({ enabled: true })
+    await rm(history, { recursive: true })
+    await writeFile(history, '')
+    vi.setSystemTime('2026-12-20T10:11:00.000Z')
+    settings.hide()
+    vi.setSystemTime('2026-12-20T10:12:00.000Z')
+    const { report, incomplete } = ready(await running.preview(LATEST))
+    expect(incomplete).toBe(true)
+    expect(report.unrecorded).toEqual([{ reason: 'write-failed', dropped: 1, from: { offsetMs: 660_000, elapsedMs: expect.any(Number) }, to: { offsetMs: 660_000, elapsedMs: expect.any(Number) } }])
+  })
+})
