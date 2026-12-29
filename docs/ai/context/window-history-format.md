@@ -196,7 +196,7 @@ Main writes these from fixed codes that a page of AIRI or main itself sends. It 
 | --- | --- |
 | `navigation` | `window`, `destination`, `outcome` |
 | `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
-| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes the last two yet. |
+| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes the last one yet. |
 
 - Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
 - Dialogs: `bug-report`, `unsaved-changes`, `delete-confirmation`
@@ -243,17 +243,20 @@ An `action` is one record at the end of something that the user asked for. `wind
 | `action` | `succeeded` when |
 | --- | --- |
 | `open-settings` | The window that shows settings in the current fullscreen mode is visible, its page is `settings` or `developers`, and it is the page that the user asked for. |
+| `show-floating-chat` | The floating chat is visible and unfolded, and its page is `chat`. |
 
 | `outcome` | Meaning |
 | --- | --- |
 | `succeeded` | A reading of the window and its page showed the result in time. |
 | `failed` | AIRI could not do its part, such as loading the window. The record never holds the error. |
-| `timed-out` | The time was up, and the window showed something else, for example a page that asks about unsaved changes. |
-| `superseded` | The user asked for the same kind of thing again. |
+| `timed-out` | The time was up, and the window showed something else, for example a page that asks about unsaved changes, or no chat because the main window covers the display. |
+| `superseded` | The user asked for the same kind of thing again, or folded the chat. |
 | `cancelled` | The window closed, the fullscreen mode ended, or recording stopped. |
 | `unverifiable` | The time was up and the page had not reported where it is, or the result showed only after it. |
 
 The time is 1 second after AIRI did its part, so the load of a new window does not count. The way into the fullscreen mode has the length of each step and 1 second. A load has no limit of its own, so an action can also end with a later request or with the recording. AIRI compares the page that the user asked for in memory, and no record names it. When AIRI moves settings to another window because the fullscreen mode changed, that is no action.
+
+The chat button of the main window shows the chat or folds it, and only a press that shows it is an action. A click on a notification counts for the window that it comes from: `spotlight` for a result, `main` for an approval. The chat in its own window or in the fullscreen mode is not recorded, and neither is a chat that opens because the user chose another chat mode.
 
 ## Limits of the evidence
 

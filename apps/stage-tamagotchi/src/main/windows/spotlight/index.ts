@@ -63,9 +63,9 @@ export function setupSpotlightWindowManager(params: {
 }): SpotlightWindowManager {
   const log = useLogg('spotlight-window').useGlobalConfig()
 
-  async function openChatWindowFromNotification() {
+  async function openChatWindowFromNotification(spotlight: BrowserWindow) {
     try {
-      await params.chatWindow.open()
+      await params.chatWindow.open({ by: spotlight })
     }
     catch (error) {
       log.withError(error).warn('Failed to open Chat window from Spotlight notification')
@@ -117,7 +117,7 @@ export function setupSpotlightWindowManager(params: {
       if (!payload || !isFromSpotlightWindow(options?.raw.ipcMainEvent.sender.id))
         return
 
-      notify(payload.body, () => void openChatWindowFromNotification())
+      notify(payload.body, () => void openChatWindowFromNotification(window))
     })
 
     await load(window, withHashRoute(baseUrl(getRendererRoot()), '/spotlight', {

@@ -6,6 +6,7 @@ import type { I18n } from '../../libs/i18n'
 import type { ServerChannel } from '../../services/airi/channel-server'
 import type { McpManager } from '../../services/airi/mcp-servers'
 import type { SettingsWindowManager } from '../settings'
+import type { Asked } from '../shared/ui-action'
 import type { WidgetsWindowManager } from '../widgets'
 import type { CharacterPlacementSource } from './anchor'
 
@@ -99,14 +100,14 @@ export interface FullscreenChatHost {
 
 /** Opens the chat in the mode the user chose. */
 export interface ChatWindowManager {
-  /** Shows the chat and brings it to the front. Spotlight notifications call this. */
-  open: () => Promise<void>
+  /** Shows the chat and brings it to the front. Notifications call this, for the window that they come from. */
+  open: (asked?: Asked) => Promise<void>
   /**
    * Runs the Controls Island chat button. The legacy window comes to the
    * front; the floating chat folds when it is shown and unfolds otherwise;
    * the fullscreen chat opens in the main window.
    */
-  toggle: () => Promise<void>
+  toggle: (asked?: Asked) => Promise<void>
   /** Whether the window shows the chat now, or loads the page of the chat. A crashed page shows nothing. */
   owns: (window: BrowserWindow) => boolean
   getButtonState: () => ChatButtonState
@@ -446,10 +447,10 @@ export function setupChatWindowManager(params: {
     open: modeSwitch.show,
     owns: window => (chatOnlyWindows.has(window) && !isRendererUnavailable(window))
       || [...fullscreenHosts].some(host => host.window === window && host.isActive() && hasChat(host)),
-    toggle: () => modeSwitch.run(async () => {
+    toggle: asked => modeSwitch.run(async () => {
       const mode = getConfig().mode
       if (mode === 'floating')
-        await floating.toggle()
+        await floating.toggle(asked)
       else if (mode === 'fullscreen')
         await params.openFullscreenChat()
       else
