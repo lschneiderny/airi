@@ -68,3 +68,17 @@ it('reports build values that could hold a branch name as unavailable', () => {
     build: { version: 'unavailable', releaseId: 'unavailable', commit: 'unavailable' },
   })
 })
+
+it('names a nightly only while its version matches the commit of the running release', () => {
+  const nightly = '2026.12.0-nightly.20261228.03b70720d'
+  Object.assign(mocks.bundle, { version: nightly })
+  const session = new WindowHistorySession({ stageMode: 'window' })
+  expect(decodedHeader(session)).toMatchObject({ build: { version: nightly, releaseId: 7, commit: COMMIT } })
+
+  // The pages were replaced, so the commit of the main process no longer vouches for the version.
+  Object.assign(mocks.bundle, { releaseId: 8 })
+  expect(decodedHeader(session)).toMatchObject({ build: { version: 'unavailable', releaseId: 8, commit: 'unavailable' } })
+
+  Object.assign(mocks.bundle, { version: '2026.12.0-nightly.20261228.deadbeefa', releaseId: 7 })
+  expect(decodedHeader(session)).toMatchObject({ build: { version: 'unavailable', releaseId: 7, commit: COMMIT } })
+})

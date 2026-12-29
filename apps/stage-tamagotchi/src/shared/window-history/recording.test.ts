@@ -2,7 +2,7 @@ import type { WindowHistoryRecord } from './recording'
 
 import { describe, expect, it } from 'vitest'
 
-import { encodeWindowHistoryRecord, parseSegmentFileName, segmentFileName } from './recording'
+import { encodeWindowHistoryRecord, parseSegmentFileName, parseWindowHistoryRecord, segmentFileName } from './recording'
 import { BASELINE_LINE, HEADER_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from './recording.fixtures'
 
 /** Passes a value the compiler would refuse, as a caller with a widened type can. */
@@ -43,6 +43,32 @@ describe('window history format 1 at the collection boundary', () => {
     for (const value of refused) {
       expect(() => encodeUnchecked(value)).toThrow('The record does not match window history format 1.')
     }
+  })
+
+  it('names a version only in a form that a release has, and a nightly only with the commit it was built from', () => {
+    const header = JSON.parse(HEADER_LINE)
+    const { commit } = header.build
+    const accepts = (build: object) => parseWindowHistoryRecord({ ...header, build: { ...header.build, ...build } }) !== null
+
+    for (const version of ['0.16.2', '2026.12.0', '0.9.0-beta.7', '0.14.0-rc.1', '0.13.1-dev.821'])
+      expect(accepts({ version, commit: 'unavailable' }), version).toBe(true)
+    // The commit of a nightly runs to its first letter after eight characters, or to its end without one.
+    expect(accepts({ version: '2026.12.0-nightly.20261228.0123456789012f', commit: '0123456789012f456789012345678901234567ab' })).toBe(true)
+    expect(accepts({ version: `2026.12.0-nightly.20261228.${'1'.repeat(40)}`, commit: '1'.repeat(40) })).toBe(true)
+
+    for (const version of [
+      '2026.12.0-beta.cafe',
+      '2026.12.0-dev.821.13eef81',
+      '2026.12.0-nightly.cafe',
+      '2026.12.0-nightly.20261228.deadbeefa',
+      '2026.12.0-nightly.20261228.03b70720d6',
+      '2026.12.0-nightly.20261328.03b70720d',
+      '2026.11.0-nightly.20261228.03b70720d',
+      '2026.12.1-nightly.20261228.03b70720d',
+    ])
+      expect(accepts({ version, commit }), version).toBe(false)
+    expect(accepts({ commit: 'unavailable' })).toBe(false)
+    expect(accepts({ version: 'unavailable', commit: 'unavailable' })).toBe(true)
   })
 
   it('accepts success only when the host confirmed what it reports', () => {

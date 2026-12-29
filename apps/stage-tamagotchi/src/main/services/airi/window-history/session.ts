@@ -53,11 +53,13 @@ export class WindowHistorySession {
   #build(): Build {
     const { version, releaseId, commit, electron } = windowHistoryBuildSchema.entries
     const bundle = { version: activeBundle.version, releaseId: activeBundle.releaseId }
-    return {
+    const build: Build = {
       version: safeParse(version, bundle.version).success ? bundle.version : 'unavailable',
       releaseId: safeParse(releaseId, bundle.releaseId).success ? bundle.releaseId : 'unavailable',
       commit: bundle.releaseId === this.#mainReleaseId && safeParse(commit, sha).success ? sha : 'unavailable',
       electron: safeParse(electron, versions.electron).success ? versions.electron : 'unavailable',
     }
+    // Each value is valid now, so only a nightly version that the commit does not confirm can fail here.
+    return safeParse(windowHistoryBuildSchema, build).success ? build : { ...build, version: 'unavailable' }
   }
 }
