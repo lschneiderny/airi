@@ -25,6 +25,14 @@ export function layerAccess({ hand, rest }: PerformanceContext) {
   hand.fill(0)
   // @ts-expect-error A view of part of the buffer reads only.
   rest.subarray(0, 26)[0] = 0
+  // @ts-expect-error A layer cannot replace a method that later layers call.
+  hand.subarray = () => new Float32Array(0)
+  // @ts-expect-error A layer cannot replace a method that later layers call.
+  hand.slice = () => new Float32Array(0)
+  // @ts-expect-error A layer cannot replace a method that later layers call.
+  rest[Symbol.iterator] = () => own.values()
+  // @ts-expect-error A view of part of the buffer keeps its methods too.
+  rest.subarray(0, 26).slice = () => new Float32Array(0)
   // @ts-expect-error The buffer would give a writable view.
   new Float32Array(rest.buffer)[0] = 0
   // @ts-expect-error A writable array is another type.

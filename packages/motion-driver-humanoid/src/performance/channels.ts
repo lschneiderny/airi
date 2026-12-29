@@ -11,8 +11,8 @@ export type BodySide = typeof SIDES[number]
  * A live channel buffer lent to be read. `slice` copies it; `subarray` allocates only the view, which reads only too.
  * `Readonly<Float32Array>` would not do: `fill`, `set`, `buffer` and the array that `forEach` hands its callback all write.
  */
-export interface ReadonlyChannels extends ArrayLike<number>, Iterable<number>, Pick<Float32Array, 'slice'> {
-  subarray: (begin?: number, end?: number) => ReadonlyChannels
+export interface ReadonlyChannels extends ArrayLike<number>, Readonly<Iterable<number>>, Readonly<Pick<Float32Array, 'slice'>> {
+  readonly subarray: (begin?: number, end?: number) => ReadonlyChannels
 }
 
 /**
