@@ -287,7 +287,7 @@ Only an installer replaces the wrapper. The command, `main/diagnostics.mjs`, shi
 - Start the wrapper with the AIRI executable and `ELECTRON_RUN_AS_NODE=1`. Clear `NODE_OPTIONS` first, because Node.js applies it before the wrapper runs.
 - The profile is the directory of `--profile <directory>`, else `APP_USER_DATA_PATH`, else the default profile of the packaged app. No other argument affects which command runs.
 - With updates off, the command comes from the installer, and the update state is not read. Otherwise the updater's own client chooses the bundle and checks its signature, without updates that wait for the next start. The wrapper also rejects an update whose signed manifest names another release. The wrapper writes nothing and opens no connection.
-- The wrapper compares every main-process file of the chosen bundle with its listed hash, then runs those same bytes. The installer's file list has no signature, so this check finds damage there, and does not stop someone who can write to the installation.
+- The wrapper compares every main-process file of the chosen bundle with its listed hash, then runs those same bytes. It refuses a file that a link places outside the bundle. The installer's file list has no signature, so this check finds damage there, and does not stop someone who can write to the installation.
 - Standard error names each update that the updater would not run, with a fixed reason. It also says when AIRI may still be running such an update, during the last launch that an unconfirmed update gets.
 - A refusal exits with code 3 and prints `airi-diagnostics: <code>: <message>` to standard error. `src/diagnostics-wrapper/refusal.ts` lists the codes. Any other exit code comes from the command.
 
