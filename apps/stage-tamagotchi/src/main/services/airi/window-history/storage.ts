@@ -1,7 +1,7 @@
 import type { FileHandle } from 'node:fs/promises'
 
 import type { SegmentFile, SegmentState, WindowHistoryBodyRecord, WindowHistoryHeader, WindowHistoryRecord } from '../../../../shared/window-history/recording'
-import type { StoredSegment, WindowHistoryFs } from './directory'
+import type { FileIdentity, StoredSegment, WindowHistoryFs } from './directory'
 
 import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ import { millisecondsInHour } from 'date-fns/constants'
 import { isEqual, sortBy } from 'es-toolkit'
 
 import { encodeWindowHistoryRecord, isSegmentExpired, segmentExpiryMs, segmentFileName, WINDOW_HISTORY_FORMAT, WINDOW_HISTORY_VERSION } from '../../../../shared/window-history/recording'
-import { listStoredSegments, securePrivateDirectory } from './directory'
+import { isSameFile, listStoredSegments, securePrivateDirectory, unlessMissing } from './directory'
 import { orFail, WindowHistoryStorageFailure } from './failure'
 
 type Baseline = Extract<WindowHistoryBodyRecord, { type: 'baseline' }>
@@ -111,6 +111,8 @@ export class WindowHistoryStorage {
   /** Stays on after a failed append, so that the next one can recover. */
   #recording = false
   #active: ActiveSegment | null = null
+  /** The folder that holds the segments, or `null` before it exists. */
+  #folder: FileIdentity | null = null
   /** The segments in the folder without the open one. */
   #stored: StoredSegment[] = []
   #cancelTimer: (() => void) | null = null
@@ -173,8 +175,8 @@ export class WindowHistoryStorage {
   clear(restart: WindowHistoryObservation | null): Promise<void> {
     return this.#mutex.runExclusive(async () => {
       this.#recording = false
-      await this.#interrupt()
       await this.#prepare()
+      await this.#interrupt()
       for (const segment of this.#stored)
         await this.#delete(segment).catch(() => {})
       if (this.#stored.length)
@@ -201,18 +203,17 @@ export class WindowHistoryStorage {
       throw new Error('Window history is not recording.')
     if (OPENING_TYPES.has(event.type))
       throw new Error('Only the storage writes the records that open a segment.')
+    const { text, seq } = encode([event], observation, this.#seq)
+    await this.#prepare()
     const active = this.#active
     if (!active)
       return this.#begin('storage-recovered', observation, [event])
 
-    const { text, seq } = encode([event], observation, this.#seq)
     const bytes = Buffer.byteLength(text)
     const reason = rotationReason(active, observation, bytes)
     if (reason)
       return this.#begin(reason, observation, [event])
 
-    // A segment that was put back since the last write counts too.
-    await this.#prepare()
     await this.#makeRoom(bytes)
     try {
       await orFail('write-failed', () => active.handle.appendFile(text))
@@ -238,27 +239,31 @@ export class WindowHistoryStorage {
       ...events,
     ], observation, this.#seq)
 
+    await this.#prepare(true)
     await this.#complete()
-    await orFail('write-failed', () => this.#fs.mkdir(directory, { recursive: true, mode: 0o700 }))
-    await this.#prepare()
     const bytes = Buffer.byteLength(text)
     await this.#makeRoom(bytes)
 
-    const path = join(directory, segmentFileName(file))
-    const handle = await orFail('write-failed', () => this.#fs.open(path, 'ax', 0o600))
+    const handle = await orFail('write-failed', async () => {
+      await this.#checkFolder()
+      return this.#fs.open(join(directory, segmentFileName(file)), 'ax', 0o600)
+    })
+    let segment: StoredSegment | null = null
     try {
+      const { dev, ino } = await orFail('write-failed', () => handle.stat({ bigint: true }))
+      segment = { file, startedAt: observation.at, bytes, changedNs: null, dev, ino }
       await orFail('write-failed', () => handle.appendFile(text))
     }
     catch (error) {
       await handle.close().catch(() => {})
       // It explains nothing, and a full disk would add one for every attempt. A file that stays keeps its number.
-      await this.#fs.rm(path).catch(() => {
+      if (!segment || !await this.#delete(segment).then(() => true, () => false)) {
         this.#segment = file.segment
         this.#seq = seq
-      })
+      }
       throw error
     }
-    this.#active = { file, handle, startedAt: observation.at, build: observation.build, bytes, changedNs: null }
+    this.#active = { ...segment, handle, build: observation.build }
     this.#segment = file.segment
     this.#seq = seq
     this.#scheduleRetention()
@@ -287,31 +292,60 @@ export class WindowHistoryStorage {
     const active = this.#active
     if (!active)
       return
-    this.#active = null
-    await active.handle.close().catch(() => {})
+    await this.#release()
     this.#stored.push(storedSegmentOf(active))
     await this.#recover()
   }
 
-  /** Makes the folder safe to use, looks at what it holds and recovers open segments that nothing writes to. */
-  async #prepare(): Promise<void> {
-    await orFail('write-failed', async () => {
-      const { directory } = this.options
-      const known = this.#active ? [...this.#stored, this.#active] : this.#stored
-      const stored = await securePrivateDirectory(this.#fs, directory) ? await listStoredSegments(this.#fs, directory, known) : []
-      this.#stored = stored.filter(({ file }) => !this.#active || !isEqual(file, this.#active.file))
-    })
+  /** Lets go of the open file and leaves its name alone. */
+  async #release(): Promise<void> {
+    const active = this.#active
+    this.#active = null
+    await active?.handle.close().catch(() => {})
+  }
+
+  /**
+   * Makes the folder safe to use, looks at what it holds and recovers open segments that nothing writes to. Each
+   * operation starts with it, because someone can move, replace or add files while AIRI runs.
+   *
+   * A folder or an open segment that something else replaced can lead to a copy that is not the recorder's to change. This
+   * operation is refused then, and the next one takes the folder as it finds it. If the open segment is only gone, there
+   * is no current segment afterwards.
+   */
+  async #prepare(create = false): Promise<void> {
+    try {
+      await orFail('write-failed', async () => {
+        const { directory } = this.options
+        const active = this.#active
+        this.#folder = await securePrivateDirectory(this.#fs, directory, active && this.#folder)
+        const known = active ? [...this.#stored, active] : this.#stored
+        const listed = this.#folder ? await listStoredSegments(this.#fs, directory, known) : []
+        const own = active && listed.find(({ file }) => isEqual(file, active.file))
+        if (own && !isSameFile(own, active))
+          throw new WindowHistoryStorageFailure('write-failed')
+        if (!own)
+          await this.#release()
+        this.#stored = listed.filter(segment => segment !== own)
+
+        if (!this.#folder && create) {
+          await this.#fs.mkdir(directory, { recursive: true, mode: 0o700 })
+          this.#folder = await securePrivateDirectory(this.#fs, directory, null)
+        }
+      })
+    }
+    catch (error) {
+      await this.#release()
+      this.#stored = []
+      throw error
+    }
     await this.#recover()
   }
 
   async #recover(): Promise<void> {
-    const names = new Set(this.#stored.map(({ file }) => segmentFileName(file)))
     for (const segment of this.#stored) {
-      // A copy that was put back can have both names. Renaming would replace one of them.
-      if (segment.file.state !== 'active' || names.has(segmentFileName({ ...segment.file, state: 'interrupted' })))
-        continue
       // An open name only makes the evidence look unfinished, and the next segment tries again.
-      await this.#rename(segment, 'interrupted').catch(() => {})
+      if (segment.file.state === 'active')
+        await this.#rename(segment, 'interrupted').catch(() => {})
     }
   }
 
@@ -367,20 +401,40 @@ export class WindowHistoryStorage {
   }
 
   async #delete(segment: StoredSegment): Promise<void> {
-    await this.#fs.rm(join(this.options.directory, segmentFileName(segment.file)), { force: true })
+    const path = await unlessMissing(this.#pathOf(segment))
+    if (path)
+      await this.#fs.rm(path, { force: true })
     this.#stored = this.#stored.filter(stored => stored !== segment)
   }
 
   async #rename(segment: StoredSegment, state: SegmentState): Promise<void> {
-    const { directory } = this.options
     const file = { ...segment.file, state }
-    await this.#fs.rename(join(directory, segmentFileName(segment.file)), join(directory, segmentFileName(file)))
+    // A copy that was put back can have both names. Renaming would replace one of them.
+    if (this.#stored.some(stored => isEqual(stored.file, file)))
+      throw new WindowHistoryStorageFailure('write-failed')
+    await this.#fs.rename(await this.#pathOf(segment), join(this.options.directory, segmentFileName(file)))
     segment.file = file
+  }
+
+  /** Rejects when the folder is no longer the one that was listed. Node has no way to tie a file operation to a folder. */
+  async #checkFolder(): Promise<void> {
+    const found = await this.#fs.lstat(this.options.directory, { bigint: true })
+    if (!this.#folder || !isSameFile(found, this.#folder))
+      throw new WindowHistoryStorageFailure('write-failed')
+  }
+
+  /** The path of a segment, for the operation that follows at once. Rejects when it leads to another file by now. */
+  async #pathOf(segment: StoredSegment): Promise<string> {
+    await this.#checkFolder()
+    const path = join(this.options.directory, segmentFileName(segment.file))
+    if (!isSameFile(await this.#fs.lstat(path, { bigint: true }), segment))
+      throw new WindowHistoryStorageFailure('write-failed')
+    return path
   }
 }
 
-function storedSegmentOf({ file, startedAt, bytes, changedNs }: ActiveSegment): StoredSegment {
-  return { file, startedAt, bytes, changedNs }
+function storedSegmentOf({ file, startedAt, bytes, changedNs, dev, ino }: ActiveSegment): StoredSegment {
+  return { file, startedAt, bytes, changedNs, dev, ino }
 }
 
 /** Why the record cannot go into the current segment, or `null` when it can. */
