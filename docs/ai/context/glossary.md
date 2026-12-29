@@ -953,7 +953,7 @@ The MMD body's base pose, which the body director holds: `stand`, `sit`, or `sle
 The one list of every piece of persisted renderer state. Each registration names its owner, the files that write it, its persistence tier, its locations in browser storage, and an optional owner reset. No two registrations claim the same storage, and a browser test fails when creating or resetting the owners writes storage that no registration owns.
 
 **Code:** `packages/stage-ui/src/persistence/state-registry.ts` `stateRegistry`, `StateRegistration`, `resetRegisteredState`.
-**Not to be confused with:** the main-process files, which `setupStoredData` declares and deletes.
+**Not to be confused with:** the main-process files, which `setupStoredData` and `setupWindowHistory` delete.
 **Avoid:** "storage keys list", "persistence manifest".
 
 ### Stimulus
