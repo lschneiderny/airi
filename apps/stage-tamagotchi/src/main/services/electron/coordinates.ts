@@ -462,12 +462,13 @@ export function recordPointerSample(window: CoordinateWindow, sample: PointerSam
  * Asks the compositor to keep a window above others. Only kwin on native
  * Wayland acts on it, on the window's proved compositor id; the request is
  * remembered and applied again whenever the window binds, so `listener` can
- * hear of it more than once. Everywhere else Electron's own request was all
- * there is, and `listener` hears at once that it was applied.
+ * hear of it more than once. On native Wayland without KWin, nobody takes the
+ * request, and `listener` hears nothing. Everywhere else Electron's own request
+ * was all there is, and `listener` hears at once that it was applied.
  */
 export function requestKeepAbove(window: object, on: boolean, listener?: HostRequestListener) {
   linux?.requestKeepAbove(window, { on, listener })
-  if (!placesThroughKWin(window))
+  if (getCurrentHostCapabilities().host !== 'linux-wayland')
     listener?.applied()
 }
 

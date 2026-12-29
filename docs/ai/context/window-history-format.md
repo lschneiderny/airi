@@ -176,7 +176,7 @@ A gesture becomes one operation when it ends, so its steps are never recorded: a
 
 On native Wayland, a window has a new size only when the compositor shows it. Until then, Electron already reports the size that AIRI asked for, so that size never ends an operation as `succeeded` or `timed-out`, and `observed` never holds it. A `size` target needs a window that proved which compositor window it is, but no known `position` or `displays`. Without that proof, the operation ends as `unverifiable`.
 
-A hide ends that proof, because the next show makes a new compositor window. The compositor can list the old one for a while. That confirms no pin, size, or place, and an answer about it neither confirms nor refuses a pin. An operation can still succeed when the window proves its new compositor window in time. For a pin, KWin also has to take the request for that new window.
+A hide ends that proof, because the next show makes a new compositor window. The compositor can list the old one for a while. That confirms no pin, size, or place, and an answer about it neither confirms nor refuses a pin. An operation can still succeed when the window proves its new compositor window in time. For a pin, KWin also has to take the request for that new window. That also holds for a pin that AIRI asked for while it had no connection to KWin.
 
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 
