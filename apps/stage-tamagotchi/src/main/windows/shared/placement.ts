@@ -78,9 +78,15 @@ export function requestPlacement(window: Pick<BrowserWindow, 'getBounds' | 'setB
   placeWindow(window, target, request ? beginWindowOperation(window, request) : undefined)
 }
 
-/** Sets the size alone, for a window whose position nobody can read. Window history holds the request and its outcome. */
-export function requestSize(window: Pick<BrowserWindow, 'setSize'>, width: number, height: number, action: 'resize' | 'tray-layout' = 'resize'): void {
-  const operation = beginWindowOperation(window, { action, target: { property: 'size', width, height } })
+/**
+ * Sets the size alone, for a window whose position nobody can read. Window history holds the request and its outcome.
+ * `tray-layout-without-place` is a layout that has a place too, so its size alone does not show that it worked.
+ */
+export function requestSize(window: Pick<BrowserWindow, 'setSize'>, width: number, height: number, action: 'resize' | 'tray-layout' | 'tray-layout-without-place' = 'resize'): void {
+  const target = { property: 'size' as const, width, height }
+  const operation = beginWindowOperation(window, action === 'resize'
+    ? { action, target }
+    : { action: 'tray-layout', target, withoutPlace: action === 'tray-layout-without-place' })
   askHost(operation, () => window.setSize(width, height))
   operation.applied()
 }

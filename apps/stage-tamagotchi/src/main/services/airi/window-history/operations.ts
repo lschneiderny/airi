@@ -21,6 +21,9 @@ type OperationValue = Requested['target']
 /** The parts of a record that belong to the operation itself, with the instant from which its duration counts or ends. */
 export type OperationFacts = WindowHistoryInstant & (Pick<Requested, 'type' | 'operation' | 'action' | 'target'> | Pick<Finished, 'type' | 'operation' | 'action' | 'outcome' | 'durationMs' | 'observed'>)
 
+/** How a layout ended for the user, which is not a success when AIRI could ask only for a part of it. */
+export type LayoutFacts = WindowHistoryInstant & Pick<Finished, 'operation' | 'outcome' | 'durationMs'>
+
 interface WindowOperationsOptions {
   window: BrowserWindow
   movement: Pick<WindowMovement, 'attribute' | 'release'>
@@ -33,6 +36,8 @@ interface WindowOperationsOptions {
   /** The time for a record, with its `elapsedMs` from the same clock. */
   now: () => WindowHistoryInstant
   report: (facts: OperationFacts) => void
+  /** Called after the record of a layout that the user chose in the tray. */
+  layoutFinished: (layout: LayoutFacts) => void
 }
 
 /** Operations on different properties of a window do not supersede each other. Every action but the pin sets its place. */
@@ -417,15 +422,18 @@ export class WindowOperations {
       this.#unshown = this.#unshown.filter(asked => asked !== tracked)
     const { number, atMs } = tracked.opened
     const now = this.options.now()
+    const durationMs = now.elapsedMs - atMs
     this.options.report({
       ...now,
       type: 'operation-finished',
       operation: number,
       action: tracked.request.action,
       outcome,
-      durationMs: now.elapsedMs - atMs,
+      durationMs,
       observed: this.#read(tracked).observed,
     })
+    if (tracked.request.action === 'tray-layout')
+      this.options.layoutFinished({ ...now, operation: number, outcome: outcome === 'succeeded' && tracked.request.withoutPlace ? 'unverifiable' : outcome, durationMs })
     // A way out that AIRI gives up leaves the mode on, and it can still end at the place from before it.
     if (tracked.request.action === 'fullscreen' && !tracked.request.target.enabled && outcome !== 'cancelled')
       this.#beforeFullscreen = null

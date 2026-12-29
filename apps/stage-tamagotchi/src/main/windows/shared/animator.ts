@@ -54,7 +54,7 @@ export class Animator {
 
     const current = readWindowRect(this.window)
     if (!current) {
-      requestSize(this.window, target.width, target.height, action === 'place' ? 'resize' : action)
+      requestSize(this.window, target.width, target.height, action === 'place' ? 'resize' : 'tray-layout-without-place')
       return
     }
 

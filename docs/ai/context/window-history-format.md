@@ -196,7 +196,7 @@ Main writes these from fixed codes that a page of AIRI or main itself sends. It 
 | --- | --- |
 | `navigation` | `window`, `destination`, `outcome` |
 | `dialog` | `window`, `dialog`, `change` (`opened`, `closed`) |
-| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. No release writes the last one yet. |
+| `action` | `window` (`null` for the tray), `action` (`open-settings`, `show-floating-chat`, `apply-window-layout`), `outcome`, `durationMs`, `operation`. |
 
 - Destinations: `stage`, `chat`, `workspace`, `settings`, `developers`, `editor`, `onboarding`, `other`
 - Dialogs: `bug-report`, `unsaved-changes`, `delete-confirmation`
@@ -244,6 +244,7 @@ An `action` is one record at the end of something that the user asked for. `wind
 | --- | --- |
 | `open-settings` | The window that shows settings in the current fullscreen mode is visible, its page is `settings` or `developers`, and it is the page that the user asked for. |
 | `show-floating-chat` | The floating chat is visible and unfolded, and its page is `chat`. |
+| `apply-window-layout` | The main window has the size, or the size and place, that the user chose in the tray. |
 
 | `outcome` | Meaning |
 | --- | --- |
@@ -257,6 +258,8 @@ An `action` is one record at the end of something that the user asked for. `wind
 The time is 1 second after AIRI did its part, so the load of a new window does not count. The way into the fullscreen mode has the length of each step and 1 second. A load has no limit of its own, so an action can also end with a later request or with the recording. AIRI compares the page that the user asked for in memory, and no record names it. When AIRI moves settings to another window because the fullscreen mode changed, that is no action.
 
 The chat button of the main window shows the chat or folds it, and only a press that shows it is an action. A click on a notification counts for the window that it comes from: `spotlight` for a result, `main` for an approval. The chat in its own window or in the fullscreen mode is not recorded, and neither is a chat that opens because the user chose another chat mode.
+
+A layout is also an [operation](#operations-and-outcomes) with the action `tray-layout`, and the action follows its end with the same outcome and `durationMs` and with its number in `operation`. There is one exception: when nobody can read where the window is, AIRI asks only for the size. For a layout that has a place too, the operation can then succeed while the action is `unverifiable`. When the page of the main window is gone, AIRI does not resize the window. The action is then `cancelled`, and its `operation` is `null`. `operation` is also `null` for the other two actions.
 
 ## Limits of the evidence
 

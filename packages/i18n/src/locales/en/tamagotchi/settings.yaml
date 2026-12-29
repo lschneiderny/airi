@@ -1465,7 +1465,7 @@ devtools:
     window-history:
       section: Window history
       title: Record window history
-      description: Saves changes to AIRI's windows, such as opening, closing, moving, resizing, focus, and crashes. It also saves which kind of page a window goes to, such as chat or settings, when a bug report, unsaved changes, or delete dialog opens and closes, whether opening settings and showing the floating chat worked, and the size and arrangement of your displays. It saves no other content of a window, nothing you type, and nothing about other apps. The times can show when you used AIRI.
+      description: Saves changes to AIRI's windows, such as opening, closing, moving, resizing, focus, and crashes. It also saves which kind of page a window goes to, such as chat or settings, when a bug report, unsaved changes, or delete dialog opens and closes, whether opening settings, showing the floating chat, and resizing or aligning the main window from the tray worked, and the size and arrangement of your displays. It saves no other content of a window, nothing you type, and nothing about other apps. The times can show when you used AIRI.
       storage: Kept on this device in AIRI's data folder for 14 days, up to 256 MiB in total, with the markers. The oldest history is removed first. Turning recording off keeps what is saved. AIRI cannot remove copies that you or other tools saved elsewhere.
       lost: 1 window change is missing from the history of this session. | {count} window changes are missing from the history of this session.
       state:

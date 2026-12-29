@@ -17,7 +17,8 @@ export type WindowOperationRequest = {
 } & (
   | { action: 'place' | 'floating-chat-move', target: PositionTarget | BoundsTarget, /** It completes the drag under way. */ gesture?: boolean }
   | { action: 'resize', target: SizeTarget | BoundsTarget }
-  | { action: 'tray-layout', target: PositionTarget | SizeTarget | BoundsTarget }
+  /** `withoutPlace`: the layout has a place too, and AIRI asked only for the size because nobody can read the place. */
+  | { action: 'tray-layout', target: PositionTarget | SizeTarget | BoundsTarget, withoutPlace?: boolean }
   | { action: 'pin', target: { property: 'always-on-top', enabled: boolean } }
   /**
    * Only the owner knows which bounds the mode has. `read` returns `null` while no trusted rectangle tells. The observer

@@ -96,14 +96,16 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const placements = () => (kwin.placeWindow.mock.calls as unknown as [string, Rectangle][]).map(([, rect]) => rect)
 const show = (rect: Partial<Rectangle>) => kwin.change(id, rect)
 
-/** Presses an item of the tray's "Align to" menu. */
-function align(item: string) {
-  const items = mocks.menu.find(({ label }) => label === 'align_to')?.submenu
+/** Presses an item of a submenu that the tray built last. */
+function press(submenu: string, item: string) {
+  const items = mocks.menu.find(({ label }) => label === submenu)?.submenu
   const click = Array.isArray(items) ? items.find(({ label }) => label === item)?.click : undefined
   if (!click)
-    throw new Error(`The tray has no ${item}`)
+    throw new Error(`The tray has no ${submenu} > ${item}`)
   click({} as never, {} as never, {} as never)
 }
+
+const align = (item: string) => press('align_to', item)
 
 /** Enters the fullscreen mode with the steps of the page. KWin covers the display soon after the request. */
 async function enterFullscreen() {
@@ -259,4 +261,27 @@ it('asks for the arrival on the first frame that can trust the place again', asy
 
   expect(placements()).toEqual([center])
   expect(history.ends()).toMatchObject([{ action: 'tray-layout', outcome: 'succeeded' }])
+})
+
+it('does not call a layout a success when only its size could be asked for', async () => {
+  // An output that no display matches, so nobody can read the place, and KWin still vouches for the size.
+  kwin.rearrange([{ x: 0, y: 0, width: 800, height: 600 }])
+  // The tray builds its menu again.
+  window.emit('move')
+  await wait(100)
+  history.start()
+  const layouts = () => history.records().flatMap(record => record.type === 'action' ? [record.outcome] : [])
+
+  press('adjust_sizes', 'recommended_size')
+  show({ width: 450, height: 600 })
+  await wait(1000)
+  expect(layouts()).toEqual(['succeeded'])
+
+  press('adjust_sizes', 'full_screen')
+  show({ width: window.getBounds().width, height: window.getBounds().height })
+  await wait(1000)
+  expect(history.ends()).toMatchObject([{ outcome: 'succeeded' }, { outcome: 'succeeded', observed: { property: 'size' } }])
+  expect(layouts()).toEqual(['succeeded', 'unverifiable'])
+
+  kwin.rearrange(mocks.displays.map(({ bounds }) => ({ ...bounds, scale: 1 })))
 })
