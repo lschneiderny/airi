@@ -1,4 +1,4 @@
-import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
+import type { HostId, LinuxDesktopFacts } from '@proj-airi/stage-shared/host-capabilities'
 
 import type { ElectronGodotStageStatus } from '../../../../shared/eventa'
 import type { WindowRole } from '../../../../shared/window-history/recording'
@@ -11,17 +11,33 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { encodeWindowHistoryRecord, parseWindowHistoryRecord } from '../../../../shared/window-history/recording'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
 
-const mocks = vi.hoisted(() => ({ host: 'linux-x11' as HostId }))
+const mocks = vi.hoisted(() => ({ host: 'linux-x11' as HostId, desktop: undefined as LinuxDesktopFacts | undefined }))
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
-vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost(mocks.host) }))
+vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost(mocks.host, mocks.desktop) }))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 
 /** Stands for any private text. No record may hold it. */
 const CANARY = 'violet-heron-ledger'
+
+/** KWin with a proven way to keep a window above, which makes `alwaysOnTop` live although Electron cannot read it back. */
+const kwinKeepsAbove: LinuxDesktopFacts = {
+  backend: 'kwin',
+  bridge: 'ready',
+  foregroundVerified: true,
+  cursorVerified: true,
+  geometryVerified: true,
+  keepAboveVerified: true,
+  lockSource: null,
+  portalShortcuts: 'absent',
+  bridgeFailure: null,
+  clickThroughToggle: false,
+  systemAudioVerified: false,
+}
 
 /** What an open window reports after a load, apart from its identity. */
 const openWindow = {
@@ -75,6 +91,7 @@ function decodedSnapshot() {
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-28T09:00:00.000Z') })
   mocks.host = 'linux-x11'
+  mocks.desktop = undefined
   observed = []
   observations = new WindowObservations(new WindowHistorySession({ stageMode: 'window' }))
 })
@@ -228,8 +245,10 @@ it('records how each load of the page ended, and nothing about a frame inside it
   ])
 })
 
-it('does not claim on native Wayland what the compositor keeps to itself', () => {
+it('does not claim on native Wayland what the compositor keeps to itself, also when AIRI can keep a window above', () => {
   mocks.host = 'linux-wayland'
+  mocks.desktop = kwinKeepsAbove
+  expect(getCurrentHostCapabilities().signals.alwaysOnTop).toEqual({ kind: 'live' })
   observations.start(observation => observed.push(observation))
   const window = open('main', { alwaysOnTop: true })
   window.minimize()
