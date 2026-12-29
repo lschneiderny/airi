@@ -59,11 +59,12 @@ export type WindowRole = typeof WINDOW_ROLES[number]
 
 const DISPLAY_BACKENDS = ['macos', 'linux-wayland', 'linux-xwayland', 'linux-x11', 'windows'] as const satisfies readonly HostId[]
 const STAGE_MODES = ['window', 'desktop'] as const satisfies readonly StageHostMode[]
-const DESTINATIONS = ['stage', 'chat', 'workspace', 'settings', 'developers', 'editor', 'onboarding', 'other'] as const
+export const DESTINATIONS = ['stage', 'chat', 'workspace', 'settings', 'developers', 'editor', 'onboarding', 'other'] as const
+export type Destination = typeof DESTINATIONS[number]
 const DIALOGS = ['bug-report', 'unsaved-changes', 'delete-confirmation'] as const
 const EXTERNAL_STAGE_STATES = ['stopped', 'starting', 'running', 'stopping', 'failed'] as const
 
-const OUTCOMES = ['succeeded', 'failed', 'timed-out', 'superseded', 'cancelled', 'unverifiable'] as const
+export const OUTCOMES = ['succeeded', 'failed', 'timed-out', 'superseded', 'cancelled', 'unverifiable'] as const
 
 /** Counters and session-local numbers. Zero never identifies anything. */
 const positiveInteger = pipe(number(), integer(), minValue(1), maxValue(Number.MAX_SAFE_INTEGER))

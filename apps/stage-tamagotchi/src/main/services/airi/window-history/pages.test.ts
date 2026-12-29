@@ -1,0 +1,218 @@
+import type { WindowRole } from '../../../../shared/window-history/recording'
+
+import { rm } from 'node:fs/promises'
+
+import { createContext, defineInvoke } from '@moeru/eventa'
+import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { app, BrowserWindow } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+import { setupWindowHistory } from '.'
+import { installPageReports } from '../../../../renderer/bridges/window-history'
+import { windowHistoryPageReport, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { createWindowHistoryConfig } from '../../../configs/window-history'
+import { runCommand, temporaryDirectory } from '../../../diagnostics/command.test-helper'
+import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { registerWindowRole } from '../../../windows/shared/identity'
+
+vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
+vi.mock('../../electron/host-capabilities', () => ({
+  getCurrentHostCapabilities: () => capabilitiesForHost('linux-x11'),
+  onHostCapabilitiesChange: () => () => {},
+}))
+vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+
+/** Stands for anything private that a page knows. It must reach neither the history nor the command. */
+const CANARY = 'canary-7f3a'
+
+let profile: string
+let airi: ReturnType<typeof startApp>
+
+function startApp() {
+  const context = createContext()
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
+  service.restore()
+  return { context, service, setEnabled: (enabled: boolean) => defineInvoke(context, windowHistorySetEnabled)({ enabled }) }
+}
+
+/** What Electron hands to main for a message of `window`. */
+function sendFrom(window: FakeBrowserWindow, body: unknown, senderFrame: unknown = window.webContents.mainFrame): void {
+  const raw = { ipcMainEvent: { sender: window.webContents, senderFrame } }
+  // The channel carries whatever a page sends, so the test passes over the type of the contract.
+  void airi.context.emit(windowHistoryPageReport, structuredClone(body) as never, { raw })
+}
+
+function openWindow(role?: Exclude<WindowRole, 'unknown'>): FakeBrowserWindow {
+  const window = new FakeBrowserWindow()
+  if (role)
+    registerWindowRole(window, role)
+  return window
+}
+
+/** Loads the app's page in `window`: the real router with the real reports, over the message channel. */
+function loadPage(window: FakeBrowserWindow) {
+  window.webContents.emit('did-navigate')
+  const context = createContext()
+  context.on(windowHistoryPageReport, event => sendFrom(window, event.body))
+  const page = { template: '' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: ['/', '/stage', '/chat', '/chat-floating', '/workspace', '/settings', '/settings/airi-card/:cardId/edit', '/settings/system/developer', '/devtools/io-tracer', '/editor', '/onboarding', '/about']
+      .map(path => ({ path, component: page })),
+  })
+  installPageReports(context, router)
+  return { router }
+}
+
+/** Turns recording off, so that everything is on disk, and reads the history with the command. */
+async function history(args: string[] = []) {
+  await airi.setEnabled(false)
+  const json = await runCommand(['history', '--profile', profile, '--json', ...args], { nowMs: Date.now() })
+  const text = await runCommand(['history', '--profile', profile, ...args], { nowMs: Date.now() })
+  expect(json.stdout + text.stdout).not.toContain(CANARY)
+  const { entries }: { entries: { record: Record<string, unknown> }[] } = JSON.parse(json.stdout)
+  return { records: entries.map(entry => entry.record), text: text.stdout }
+}
+
+/** The navigations of the history, in short. */
+async function navigations() {
+  return (await history()).records.filter(record => record.type === 'navigation').map(({ window, destination, outcome }) => ({ window, destination, outcome }))
+}
+
+async function baselineWindows() {
+  const baseline = (await history()).records.findLast(record => record.type === 'baseline')!
+  return (baseline.windows as { role: WindowRole, destination: string, dialogs: unknown }[]).map(({ role, destination, dialogs }) => ({ role, destination, dialogs }))
+}
+
+beforeEach(async () => {
+  profile = await temporaryDirectory()
+  vi.mocked(app.getPath).mockReturnValue(profile)
+  airi = startApp()
+})
+
+afterEach(async () => {
+  await airi.service.shutdown()
+  for (const window of BrowserWindow.getAllWindows())
+    window.close()
+  await rm(profile, { recursive: true, force: true })
+})
+
+describe('navigation in window history', () => {
+  // Catches a route that maps to the wrong place, and a parameter, a query or an unknown path that gets out.
+  it('records the fixed destination of each matched route and nothing else of it', async () => {
+    const settings = openWindow('settings')
+    await airi.setEnabled(true)
+    const { router } = loadPage(settings)
+    for (const path of ['/', '/chat', '/chat-floating', '/workspace', '/settings', `/settings/airi-card/${CANARY}/edit?q=${CANARY}#${CANARY}`, '/settings/system/developer', '/devtools/io-tracer', '/editor', '/onboarding', '/about', `/${CANARY}`])
+      await router.push(path)
+
+    const recorded = await navigations()
+    expect(recorded.map(({ destination }) => destination)).toEqual(['stage', 'chat', 'chat', 'workspace', 'settings', 'settings', 'developers', 'developers', 'editor', 'onboarding', 'other', 'other'])
+    expect(recorded.every(({ window, outcome }) => (window as { role: string }).role === 'settings' && outcome === 'succeeded')).toBe(true)
+    expect((await history()).text).toMatch(/settings.* navigation to developers succeeded/)
+  })
+
+  // Catches a guard, a newer navigation or an error that passes as a success, and a new parameter that counts as a place.
+  it('tells how a navigation ended, and skips one that stays on the same page', async () => {
+    const settings = openWindow('settings')
+    await airi.setEnabled(true)
+    const { router } = loadPage(settings)
+    await router.push('/settings/airi-card/one/edit')
+    await router.push('/settings/airi-card/two/edit')
+
+    const allow = router.beforeEach(() => false)
+    await router.push('/chat')
+    allow()
+    const slow = router.push('/editor')
+    await router.push('/about')
+    await slow
+    const recover = router.beforeEach(() => {
+      throw new Error(CANARY)
+    })
+    await router.push('/onboarding').catch(() => {})
+    recover()
+
+    expect((await navigations()).map(({ destination, outcome }) => [destination, outcome])).toEqual([
+      ['settings', 'succeeded'],
+      ['chat', 'cancelled'],
+      ['editor', 'superseded'],
+      ['other', 'succeeded'],
+      ['onboarding', 'failed'],
+    ])
+  })
+
+  // Catches records while history is off, and a baseline that does not know the page of a window that was open before.
+  it('records nothing while history is off, and starts with the page that each window shows', async () => {
+    const settings = openWindow('settings')
+    openWindow('notice')
+    const { router } = loadPage(settings)
+    await router.push('/settings/system/developer')
+    router.beforeEach(() => false)
+    await router.push('/chat')
+    await airi.setEnabled(true)
+    await airi.setEnabled(false)
+    router.push('/about')
+
+    expect(await navigations()).toEqual([])
+    expect(await baselineWindows()).toEqual([
+      { role: 'settings', destination: 'developers', dialogs: 'unavailable' },
+      { role: 'notice', destination: 'unavailable', dialogs: 'unavailable' },
+    ])
+  })
+
+  // Catches a page that is gone and still counts, and a new document whose first report counts as a replay.
+  it.each([
+    ['loads another document', (window: FakeBrowserWindow) => window.webContents.emit('did-navigate')],
+    ['crashes', (window: FakeBrowserWindow) => window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })],
+    ['cannot load', (window: FakeBrowserWindow) => window.webContents.emit('did-fail-load', {}, -105, CANARY, CANARY, true)],
+  ])('forgets the page when the window %s', async (_, end) => {
+    const settings = openWindow('settings')
+    await loadPage(settings).router.push('/settings')
+    end(settings)
+    await airi.setEnabled(true)
+    await loadPage(settings).router.push('/chat')
+
+    expect(await baselineWindows()).toEqual([{ role: 'settings', destination: 'unavailable', dialogs: 'unavailable' }])
+    expect((await navigations()).map(({ destination }) => destination)).toEqual(['chat'])
+  })
+})
+
+describe('page reports that main refuses', () => {
+  // Catches a report that is taken at its word: another frame, a window that main did not open, a replay, or free text.
+  it('takes only a new, exact report from the main frame of a window that it opened', async () => {
+    const settings = openWindow('settings')
+    const stranger = openWindow()
+    const preview = openWindow('capture-preview')
+    const closed = openWindow('about')
+    closed.close()
+    await airi.setEnabled(true)
+    const report = { sequence: 5, type: 'navigation', destination: 'settings', outcome: 'succeeded' }
+
+    sendFrom(settings, report, {})
+    sendFrom(settings, report, null)
+    for (const window of [stranger, preview, closed])
+      sendFrom(window, report)
+    void airi.context.emit(windowHistoryPageReport, report as never)
+    for (const body of [
+      undefined,
+      CANARY,
+      { ...report, note: CANARY },
+      { ...report, destination: CANARY },
+      { ...report, destination: 'unavailable' },
+      { ...report, outcome: CANARY },
+      { ...report, type: CANARY },
+      { ...report, sequence: 0 },
+      { ...report, sequence: 1.5 },
+      { ...report, window: { id: 1, role: 'main' } },
+      { sequence: 5, type: 'dialog', dialog: CANARY, change: 'opened' },
+      { sequence: 5, type: 'dialog', dialog: 'bug-report', change: 'opened', text: CANARY },
+    ])
+      sendFrom(settings, body)
+
+    sendFrom(settings, report)
+    sendFrom(settings, report)
+    sendFrom(settings, { ...report, sequence: 4, destination: 'chat' })
+    expect((await navigations()).map(({ destination }) => destination)).toEqual(['settings'])
+  })
+})

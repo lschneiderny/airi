@@ -1,3 +1,4 @@
+import type { PageReport } from '../window-history/page-report'
 import type { WindowHistoryBodyRecord } from '../window-history/recording'
 
 import { defineEventa, defineInvokeEventa } from '@moeru/eventa'
@@ -88,3 +89,6 @@ export const windowHistoryMarkers = defineInvokeEventa<WindowMarkerList | null, 
 export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')
 /** For "Delete all data": stops, saves that recording is off, and deletes the history. The answer says what worked. */
 export const windowHistoryErase = defineInvokeEventa<WindowHistoryErased>('eventa:invoke:electron:window-history:erase')
+
+/** A page reports its place whether or not anything records. Main keeps only the latest one, and checks every report. */
+export const windowHistoryPageReport = defineEventa<PageReport>('eventa:event:electron:window-history:page-report')

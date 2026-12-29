@@ -44,6 +44,7 @@ let nextWindowId = 1
  */
 export class FakeBrowserWindow extends EventEmitter {
   static getAllWindows = vi.fn(() => installedHost().windows.filter(window => !window.destroyed))
+  static fromWebContents = vi.fn((contents: unknown) => installedHost().windows.find(window => window.webContents === contents) ?? null)
 
   readonly id = nextWindowId++
   bounds: Rectangle
@@ -57,6 +58,7 @@ export class FakeBrowserWindow extends EventEmitter {
 
   readonly #webContents = Object.assign(new EventEmitter(), {
     id: this.id,
+    mainFrame: {},
     send: vi.fn(),
     focus: vi.fn(),
     openDevTools: vi.fn(),

@@ -15,9 +15,11 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { WindowMarkers } from './markers'
+import { reportingWindowOf } from './pages'
 import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
@@ -306,6 +308,12 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
   defineInvokeHandler(options.context, windowHistoryMarkers, options => service.markers(options ?? undefined))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
   defineInvokeHandler(options.context, windowHistoryErase, () => service.erase())
+  options.context.on(windowHistoryPageReport, ({ body }, emitOptions) => {
+    const window = reportingWindowOf(emitOptions)
+    const report = parsePageReport(body)
+    if (window && report)
+      windows.receivePageReport(window, report)
+  })
 
   return {
     restore: () => service.restore(),
