@@ -185,9 +185,11 @@ function namesRelease(manifest: Uint8Array, releaseId: string): boolean {
 }
 
 async function verifySelection({ components, dir, fromInstaller, rejected, releaseId, version }: BootSelection, uncertain: boolean): Promise<SelectedCommand> {
+  // An installer bundle is `bundle` in `out/`. A downloaded one is `bundles/<release>` next to the update state.
+  const root = fromInstaller ? dirname(dir) : dirname(dirname(dir))
   return {
     dir,
-    modules: await readVerifiedModules({ components, dir }),
+    modules: await readVerifiedModules({ components, dir, root }),
     selection: {
       fromInstaller,
       rejected: rejected.map(({ problem, releaseId }) => ({ reason: rejectionOf(problem), releaseId })),
