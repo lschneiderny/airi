@@ -14,7 +14,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { run } from './lib/exec'
 import { procStat } from './qa-display-guard'
-import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayReuseConflict, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunSignalArgs, qaDisplayRunSignals, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, describeSession, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunSignalArgs, qaDisplayRunSignals, qaDisplaySessionRefusal, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
 
 const startTimeoutMs = 20_000
 /** Extra startup time for `--private-audio`, whose own waits add up to 20 seconds at most. */
@@ -110,10 +110,6 @@ function runningSystemBusPid(pidFile: string): number | null {
   return pid !== null && sessionProcessRunning('dbus-daemon', procStat(pid)) ? pid : null
 }
 
-function describeSession(session: Omit<QaSession, 'env'>): string {
-  return `${session.compositor}${session.portals ? ' with portals' : ''}${session.noActivation ? ' without service activation' : ''}${session.outputs > 1 ? `, ${session.outputs} outputs` : ''}${session.audio === 'none' ? '' : `, ${session.audio} audio`}`
-}
-
 function hasBinary(binary: string): boolean {
   const candidates = binary.startsWith('/') ? [binary] : (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(dir => join(dir, binary))
   return candidates.some((file) => {
@@ -149,8 +145,9 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
   if ('error' in plan)
     fail(plan.error)
   if ('reuse' in plan && running) {
-    if (qaDisplayReuseConflict(args, running))
-      fail(`"${args.name}" already runs ${describeSession(running)}. Stop it first with: pnpm qa:display down --name ${args.name}`)
+    const refusal = qaDisplaySessionRefusal(args, running, 'running')
+    if (refusal)
+      fail(refusal)
     if (runningSystemBusPid(paths.systemBusPid) === null)
       fail(`the private system bus of "${args.name}" is not running. Restart the session: pnpm qa:display down --name ${args.name} && pnpm qa:display up --name ${args.name}`)
     if (running.audio === 'private') {
@@ -202,6 +199,10 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
   while (Date.now() < deadline) {
     const session = readSession(paths)
     if (session) {
+      // The unit may belong to the invocation that replaced this one, so it is not stopped here.
+      const refusal = qaDisplaySessionRefusal(args, session, 'started')
+      if (refusal)
+        fail(refusal)
       if (!quiet) {
         const where = [session.env.WAYLAND_DISPLAY, session.env.DISPLAY && `X display ${session.env.DISPLAY}`].filter(Boolean).join(' and ')
         console.info(`qa:display: "${args.name}" is up (${describeSession(session)}) on ${where} (${args.width}x${args.height}${args.windowed ? ', windowed' : ''}).`)
