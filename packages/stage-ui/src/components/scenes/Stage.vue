@@ -58,6 +58,7 @@ import StageRenderError from './stage-render-error.vue'
 
 import { useHostDataDeletion } from '../../composables/host-data-deletion'
 import { SpeechActing } from '../../composables/performance/speech-acting'
+import { SpeechOutputHost } from '../../composables/performance/speech-output-host'
 import { StageDirector } from '../../composables/performance/stage-director'
 import { useIdleProps } from '../../composables/performance/use-idle-props'
 import { useStagePerformanceConductor } from '../../composables/performance/use-stage-performance-conductor'
@@ -1008,6 +1009,7 @@ watch(speechVolume, (volume) => {
 }, { immediate: true })
 const browserPlayback = new BrowserPlayback(audioContext, { destination: speechDestination })
 const playback = new Playback(browserPlayback)
+const speechOutputHost = new SpeechOutputHost({ voice, playback })
 /**
  * The playback of one response. Its group plays behind a gate of its own, which the voice host's stop worker can
  * withdraw on the audio thread while a render frame holds this page, so a Stop pressed before her first sound keeps
@@ -1086,64 +1088,68 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
   if (provider)
     await speechStore.loadVoicesForCharacter(provider, model || undefined)
 }, { immediate: true })
-const disconnectVoiceOutput = voice.connectOutput((turn, userStop) => {
-  // A Stop clears the caption at once. A clip can still report its start while the playback stops, and that start must
-  // not bring the text back, but the mouth and the playback state follow it.
-  const showText = (text: string) => {
-    if (!userStop.aborted)
-      showSpeechText(turn, text)
-  }
-  userStop.addEventListener('abort', () => {
+const disconnectVoiceOutput = speechOutputHost.connect({
+  openOutput: (turn, userStop) => {
+    // A Stop clears the caption at once. A clip can still report its start while the playback stops, and that start must
+    // not bring the text back, but the mouth and the playback state follow it.
+    const showText = (text: string) => {
+      if (!userStop.aborted)
+        showSpeechText(turn, text)
+    }
+    userStop.addEventListener('abort', () => {
+      try {
+        postCaption({ type: 'caption-assistant', text: '', turnKey: turnKey(turn) })
+      }
+      catch (error) {
+        console.warn('[Stage] Failed to clear the caption of a stopped turn (channel may be closed)', { error })
+      }
+    }, { once: true })
+    return {
+      playback: responsePlayback(turn),
+      onSpecial: (special: string) => void playSpecialToken(special, turn),
+      // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
+      onDisplayText: showText,
+      onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => movesStage(turn.sessionId) ? speechActing.ready(id, audio) : undefined,
+      onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
+        if (movesStage(turn.sessionId)) {
+          actedClips.add(id)
+          speechActing.started(id, startedAtMs)
+          performanceConductor.clipStart(turn.turnId, id, sentenceStart)
+        }
+        playingCount += 1
+        nowSpeaking.value = true
+        speechVoicing.value = true
+        showText(text)
+      },
+      onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
+        speechActing.ended(id, end.status)
+        // The end of a clip cues a pause gesture, so only a clip that she acted to reports it.
+        if (actedClips.delete(id))
+          performanceConductor.clipEnd(turn.turnId, id, end.status)
+        playingCount -= 1
+        if (playingCount === 0)
+          resetSpeakingState()
+      },
+      // A clip stopped during its lead-in was never heard: nothing was announced, and its prepared beat eases out.
+      onPlaybackWithdrawn: ({ id }: SpeechClip) => speechActing.ended(id, 'withdrawn'),
+    }
+  },
+  selectProvider: (turn, output) => {
+    if (speechMuted.value)
+      return { ...output, synthesize: async () => null }
     try {
-      postCaption({ type: 'caption-assistant', text: '', turnKey: turnKey(turn) })
+      const [characterId] = chatSession.characterMembersOf(turn.sessionId)
+      if (!characterId)
+        throw new Error('The response session has no character')
+      return speechStore.createOutput(turn, cards.getModules(characterId).speech, output, audioContext)
     }
     catch (error) {
-      console.warn('[Stage] Failed to clear the caption of a stopped turn (channel may be closed)', { error })
+      // Text replies remain available when optional speech output is not configured.
+      console.error('Speech output is unavailable', error)
+      return { ...output, synthesize: async () => null }
     }
-  }, { once: true })
-  const output = {
-    playback: responsePlayback(turn),
-    onSpecial: (special: string) => void playSpecialToken(special, turn),
-    // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
-    onDisplayText: showText,
-    onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => movesStage(turn.sessionId) ? speechActing.ready(id, audio) : undefined,
-    onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
-      if (movesStage(turn.sessionId)) {
-        actedClips.add(id)
-        speechActing.started(id, startedAtMs)
-        performanceConductor.clipStart(turn.turnId, id, sentenceStart)
-      }
-      playingCount += 1
-      nowSpeaking.value = true
-      speechVoicing.value = true
-      showText(text)
-    },
-    onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
-      speechActing.ended(id, end.status)
-      // The end of a clip cues a pause gesture, so only a clip that she acted to reports it.
-      if (actedClips.delete(id))
-        performanceConductor.clipEnd(turn.turnId, id, end.status)
-      playingCount -= 1
-      if (playingCount === 0)
-        resetSpeakingState()
-    },
-    // A clip stopped during its lead-in was never heard: nothing was announced, and its prepared beat eases out.
-    onPlaybackWithdrawn: ({ id }: SpeechClip) => speechActing.ended(id, 'withdrawn'),
-  }
-  if (speechMuted.value)
-    return { ...output, synthesize: async () => null }
-  try {
-    const [characterId] = chatSession.characterMembersOf(turn.sessionId)
-    if (!characterId)
-      throw new Error('The response session has no character')
-    return speechStore.createOutput(turn, cards.getModules(characterId).speech, output, audioContext)
-  }
-  catch (error) {
-    // Text replies remain available when optional speech output is not configured.
-    console.error('Speech output is unavailable', error)
-    return { ...output, synthesize: async () => null }
-  }
-}, playback)
+  },
+})
 
 function startLipSyncLoop() {
   if (lipSyncLoopId.value)
