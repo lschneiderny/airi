@@ -44,7 +44,7 @@ describe('window history notice', () => {
     expect(read(stillOn)).toEqual({ tone: 'warning', text: ['still-on.title', 'still-on.description'], actions: ['save-off'] })
     expect(read({ ...stillOn, state: 'stopping' })?.actions).toEqual(['save-off'])
     expect(read({ ...stillOn, failure: { during: 'clear', reason: 'write-failed', retrying: false } }))
-      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'still-on.description'], actions: ['clear', 'save-off'] })
+      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'still-on.description'], actions: ['save-off'] })
     expect(read({ ...stillOn, failure: { during: 'start', reason: 'write-failed', retrying: false } }))
       .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.write-failed', 'still-on.description'], actions: ['start', 'save-off'] })
     expect(read({ ...stillOn, failure: { during: 'retention', reason: 'storage-limit', retrying: true } }))
@@ -53,9 +53,11 @@ describe('window history notice', () => {
       .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
   })
 
-  it('does not claim that a kept choice is a danger when it is off', () => {
+  // ROOT CAUSE:
+  // "Try again" on a failed clear deleted the history without the confirmation of the Clear button.
+  it('never offers to delete the history, which only the confirmed Clear button does', () => {
     expect(read({ ...off, failure: { during: 'clear', reason: 'write-failed', retrying: false } }))
-      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description'], actions: ['clear'] })
+      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description'], actions: [] })
   })
 
   it('says that the end may be missing after a stop that failed, also without a lost change', () => {
@@ -93,9 +95,10 @@ describe('window history notice', () => {
       .toEqual({ tone: 'danger', text: ['stop-failed.title', 'stop-failed.description', 'start-failed.not-saved'], actions: ['start'] })
     expect(read({ ...failed('stop'), unreported: [loss('write-failed', 2, 1, 3)], lost: 2, choice: 'still-on' }))
       .toEqual({ tone: 'danger', text: ['write-failed.title', 'end-lost.description', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
-    // A second "Try again" could not be told from the one that clears. The switch starts the recording.
     expect(read(failed('clear')))
-      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'start-failed.not-saved'], actions: ['clear'] })
+      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'start-failed.not-saved'], actions: ['start'] })
+    expect(read({ ...failed('clear'), choice: 'still-on' }))
+      .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
     expect(read(failed('restart')))
       .toEqual({ tone: 'danger', text: ['restart-failed.title', 'start-failed.write-failed', 'start-failed.not-saved'], actions: ['start'] })
     expect(read(failed('retention')))

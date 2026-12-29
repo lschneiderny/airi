@@ -1485,6 +1485,7 @@ devtools:
         confirm: Delete history
         cancel: Cancel
       action:
+        start: Start recording
         try-again: Try again
         try-now: Try now
         stop: Stop recording
