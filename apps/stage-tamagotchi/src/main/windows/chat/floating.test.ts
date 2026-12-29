@@ -531,6 +531,30 @@ describe('floating chat resized by a held handle', () => {
       expect(JSON.stringify(history.records())).not.toMatch(/571|471|171|161/)
     })
 
+    it.each([
+      { placement: 'free', openThere: () => openChat({ x: start.x, y: start.y }), step: { x: -71, y: -33 }, rests: { x: -71, y: -33 } },
+      // Pushed onto its anchor, the chat gives way, and it goes back once the hand lets go.
+      { placement: 'attached', openThere: () => openChat({}, createManualAnchor(homeAt(start.x + start.width)).anchor), step: { x: 71, y: 0 }, rests: { x: 0, y: 0 } },
+    ])('holds where a drag was to bring a $placement chat, also when the host stops vouching for it before the hand lets go', async ({ openThere, step, rests }) => {
+      const { window } = await openThere()
+      const { x, y } = window.getBounds()
+      history.start()
+
+      mocks.handlers.get(electronChatFloatingMoveTo)!({ x: x + step.x, y: y + step.y })
+      const held = window.getBounds()
+      Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'))
+      mocks.handlers.get(electronChatFloatingMoveTo)!({ x: x + 5, y: y + 5 })
+      mocks.handlers.get(electronChatFloatingMoveEnd)!()
+      finishGlides()
+      vi.advanceTimersByTime(1500)
+
+      expect(moves().filter(fact => fact.moved === undefined)).toMatchObject([
+        { asked: 1, action: 'floating-chat-move', target: { property: 'bounds', x: x + rests.x, y: y + rests.y, ...chatSize } },
+        { ended: 1, outcome: 'unverifiable', observed: { property: 'size', ...chatSize } },
+      ])
+      expect(window.getBounds()).toEqual(held)
+    })
+
     it('holds one resize for the steps of a held edge, once no other one comes', async () => {
       const { resize } = await openChat({ x: start.x, y: start.y })
       history.start()
