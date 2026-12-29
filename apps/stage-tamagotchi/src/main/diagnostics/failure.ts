@@ -1,0 +1,24 @@
+/** Why the arguments were refused. */
+export type UsageCode
+  = | 'unknown-command'
+    | 'unexpected-argument'
+    | 'unknown-option'
+    | 'invalid-option-value'
+    | 'conflicting-sources'
+    | 'invalid-role'
+    | 'invalid-session'
+    | 'invalid-time'
+    | 'invalid-time-range'
+
+/** Why a command could not do its work. */
+export type FailureCode = UsageCode | 'unsupported-platform' | 'recording-not-found' | 'recording-unreadable' | 'session-not-found' | 'internal-error'
+
+/**
+ * Ends the command with a code. It takes no other text, because a message of the system or of a parser can hold a path
+ * or file content.
+ */
+export class DiagnosticsFailure extends Error {
+  constructor(readonly code: FailureCode) {
+    super(code)
+  }
+}

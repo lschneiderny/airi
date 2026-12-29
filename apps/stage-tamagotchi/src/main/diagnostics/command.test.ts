@@ -1,0 +1,502 @@
+import type { Buffer } from 'node:buffer'
+
+import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Writable } from 'node:stream'
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from '../../shared/window-history/recording.fixtures'
+import { FIXTURE_NOW_MS, headerLine, runCommand, temporaryDirectory, writeSegment } from './command.test-helper'
+
+let directory: string
+
+beforeEach(async () => {
+  directory = await temporaryDirectory()
+})
+
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true })
+})
+
+describe('airi-diagnostics history', () => {
+  it('prints every record of a supplied recording as JSON, also the records of later releases', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...LATER_LINES])
+    await writeSegment(directory, 2, MARKER_SEGMENT_LINES)
+
+    const result = await runCommand(['history', '--recording', directory, '--json'])
+
+    expect(result.stderr).toBe('')
+    expect(result.code).toBe(0)
+    const output = JSON.parse(result.stdout)
+    expect(output.command).toBe('history')
+    expect(output.errors).toEqual([])
+    expect(output.notices).toEqual([])
+    expect(output.entries).toEqual([
+      ...[HEADER_LINE, BASELINE_LINE, ...LATER_LINES].map(line => ({ session: FIXTURE_SESSION, segment: 1, record: JSON.parse(line) })),
+      ...MARKER_SEGMENT_LINES.map(line => ({ session: FIXTURE_SESSION, segment: 2, record: JSON.parse(line) })),
+    ])
+  })
+
+  it('prints a readable line for each record', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES])
+
+    const result = await runCommand(['history', '--recording', directory])
+
+    expect(result.code).toBe(0)
+    const lines = result.stdout.trimEnd().split('\n')
+    expect(lines).toContain('2026-12-20T10:00:00.000Z  segment 1 of session 0123456789abcdef starts (recording-enabled), AIRI 2026.12.0-nightly.20261228.03b70720d, release 1766916000000, commit 03b70720d603b70720d603b70720d603b70720d6, Electron 43.8.13, linux, linux-wayland, stage mode window')
+    expect(lines).toContain('  settings #2: visible, not focused, size 960x720, position unavailable, loaded, always on top unavailable, showing developers, dialog bug-report')
+    expect(lines).toContain('  display #2: 1920x1080 at -1920,0, work area unavailable, scale unavailable')
+    expect(lines).toContain('2026-12-20T10:00:03.000Z  floating-chat #3 blurred')
+    expect(lines).toContain('2026-12-20T10:00:06.000Z  main #1 display-hand-off timed-out after 1000 ms, observed unavailable (operation 1)')
+    expect(lines).toContain('2026-12-20T10:00:07.000Z  main #1 drag succeeded after 640 ms, from 450x600 at -1200.5,80 to 450x600 at 40,80')
+    expect(lines).toContain('2026-12-20T10:00:10.000Z  gap: 3 records lost (queue-full) from 2026-12-20T10:00:09.100Z to 2026-12-20T10:00:09.900Z')
+  })
+})
+
+describe('airi-diagnostics on imperfect recordings', () => {
+  it('keeps the valid records around malformed ones and exits with their code', async () => {
+    const [created, loaded, changed, crashed] = HISTORY_LINES as [string, string, string, string]
+    await writeSegment(directory, 1, [
+      HEADER_LINE,
+      BASELINE_LINE,
+      created,
+      '{"type":"window-changed"',
+      loaded.replace('"failed"', '"exploded"'),
+      changed,
+      changed,
+      HEADER_LINE.replace('"seq":1,', '"seq":6,'),
+      crashed.replace('10:00:04', '09:59:59'),
+      `"${'x'.repeat(1024 * 1024)}"`,
+      crashed,
+    ])
+
+    const result = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(result.stdout)
+    expect(output.entries.map(({ record }: { record: unknown }) => record)).toEqual([HEADER_LINE, BASELINE_LINE, created, changed, crashed].map(line => JSON.parse(line)))
+    expect(output.errors).toEqual([
+      { code: 'malformed-record', session: FIXTURE_SESSION, segment: 1, reason: 'invalid-record', count: 2, firstLine: 4 },
+      { code: 'malformed-record', session: FIXTURE_SESSION, segment: 1, reason: 'out-of-order', count: 2, firstLine: 7 },
+      { code: 'malformed-record', session: FIXTURE_SESSION, segment: 1, reason: 'unexpected-record', count: 1, firstLine: 8 },
+      { code: 'malformed-record', session: FIXTURE_SESSION, segment: 1, reason: 'oversized-line', count: 1, firstLine: 10 },
+    ])
+    expect(result.code).toBe(4)
+
+    const text = await runCommand(['history', '--recording', directory])
+    expect(text.code).toBe(4)
+    expect(text.stderr).toContain(`error malformed-record: Segment 1 of session ${FIXTURE_SESSION} has 2 malformed lines (invalid-record), the first at line 4.`)
+  })
+
+  it('reports a segment that no header or baseline explains', async () => {
+    await writeSegment(directory, 1, [BASELINE_LINE])
+    await writeSegment(directory, 2, [headerLine(3), BASELINE_LINE])
+    await writeSegment(directory, 3, [headerLine(3), HISTORY_LINES[0]!])
+    await writeSegment(directory, 4, [])
+    await writeSegment(directory, 5, [headerLine(5), BASELINE_LINE], { tail: HISTORY_LINES[0]!.slice(0, 40) })
+    await writeSegment(directory, 6, [headerLine(6, { startedBy: 'marker' }), BASELINE_LINE])
+
+    const result = await runCommand(['history', '--recording', directory, '--json'])
+
+    expect(result.code).toBe(4)
+    expect(JSON.parse(result.stdout).errors.map(({ segment, reason }: { segment: number, reason: string }) => [segment, reason])).toEqual([
+      [1, 'invalid-header'],
+      [2, 'identity-mismatch'],
+      [3, 'missing-baseline'],
+      [4, 'invalid-header'],
+      [5, 'unterminated-line'],
+      [6, 'missing-baseline'],
+    ])
+  })
+
+  it('names an unsupported version before it looks at the rest, and still reads the other segments', async () => {
+    await writeSegment(directory, 1, ['{"format":"airi-window-history","version":2,"payload":{"future":true}}', '{"type":"from-the-future"}'])
+    await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE])
+
+    const json = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(json.stdout)
+    expect(json.code).toBe(5)
+    expect(output.errors).toEqual([{ code: 'unsupported-recording-version', session: FIXTURE_SESSION, segment: 1, encountered: 2, supported: [1] }])
+    expect(output.entries).toHaveLength(2)
+
+    const text = await runCommand(['history', '--recording', directory])
+    expect(text.code).toBe(5)
+    expect(text.stderr).toBe(`error unsupported-recording-version: Segment 1 of session ${FIXTURE_SESSION} uses recording format 2. This command supports 1.\n`)
+  })
+
+  it('reports missing segments and accepts the incomplete last line of an open or interrupted segment', async () => {
+    const tail = HISTORY_LINES[1]!.slice(0, 50)
+    await writeSegment(directory, 3, [headerLine(3), BASELINE_LINE, HISTORY_LINES[0]!], { state: 'interrupted', tail })
+    await writeSegment(directory, 6, [headerLine(6), BASELINE_LINE], { state: 'active', tail })
+
+    const json = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(json.stdout)
+    expect(json.code).toBe(0)
+    expect(output.entries).toHaveLength(5)
+    expect(output.errors).toEqual([])
+    expect(output.notices).toEqual([
+      { code: 'missing-segments', session: FIXTURE_SESSION, first: 1, last: 2 },
+      { code: 'incomplete-tail', session: FIXTURE_SESSION, segment: 3 },
+      { code: 'missing-segments', session: FIXTURE_SESSION, first: 4, last: 5 },
+      { code: 'incomplete-tail', session: FIXTURE_SESSION, segment: 6 },
+    ])
+
+    const text = await runCommand(['history', '--recording', directory])
+    expect(text.stderr).toContain(`notice missing-segments: Segments 1 to 2 of session ${FIXTURE_SESSION} are not in this recording.`)
+  })
+
+  it('refuses a recording that it cannot read or that holds no segment', async () => {
+    await writeFile(join(directory, 'canary-notes.jsonl'), 'canary')
+    for (const recording of [directory, join(directory, 'canary-missing')]) {
+      const json = await runCommand(['history', '--recording', recording, '--json'])
+      expect(json.code).toBe(3)
+      expect(JSON.parse(json.stdout).errors).toEqual([{ code: 'recording-not-found' }])
+      const text = await runCommand(['history', '--recording', recording])
+      expect(text.code).toBe(3)
+      expect(text.stderr).toBe('error recording-not-found: There is no window history in the selected location.\n')
+    }
+  })
+})
+
+describe('airi-diagnostics while AIRI writes', () => {
+  /** Enough records that the command prints its first chunk before it reaches the end of the file. */
+  function manyChanges(firstSeq: number, count = 2000): string[] {
+    return Array.from({ length: count }, (_, index) => HISTORY_LINES[2]!.replace('"seq":5', `"seq":${firstSeq + index}`))
+  }
+
+  /** Runs `change` when the first text reaches the reader, so the files change in the middle of the read. */
+  function duringRead(change: () => Promise<void>): { stdout: Writable, text: () => string } {
+    let text = ''
+    let changed = false
+    const stdout = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        text += chunk.toString('utf8')
+        const step = changed ? Promise.resolve() : change()
+        changed = true
+        void step.then(() => done(), done)
+      },
+    })
+    return { stdout, text: () => text }
+  }
+
+  it('follows a segment that grows, completes and rotates during the read', async () => {
+    const late = HISTORY_LINES[2]!.replace('"seq":5', '"seq":5000')
+    const active = await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...manyChanges(3)], { state: 'active', tail: late.slice(0, 60) })
+    const { stdout, text } = duringRead(async () => {
+      await appendFile(active, `${late.slice(60)}\n`)
+      await rename(active, active.replace('.active.', '.'))
+      await writeSegment(directory, 2, [headerLine(2, { seq: 5001 }), BASELINE_LINE.replace('"seq":2', '"seq":5002')], { state: 'active', tail: late.slice(0, 60) })
+    })
+
+    const { code } = await runCommand(['history', '--recording', directory, '--json'], { stdout })
+
+    const output = JSON.parse(text())
+    expect(code).toBe(0)
+    expect(output.entries.map(({ record }: { record: { seq: number } }) => record.seq)).toEqual([1, 2, ...Array.from({ length: 2000 }, (_, index) => index + 3), 5000, 5001, 5002])
+    expect(output.notices).toEqual([{ code: 'incomplete-tail', session: FIXTURE_SESSION, segment: 2 }])
+    expect(output.errors).toEqual([])
+  })
+
+  it('finds segments that were renamed or listed late, and reports one that retention removed', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...manyChanges(3)])
+    const removed = await writeSegment(directory, 3, [headerLine(3), BASELINE_LINE])
+    const active = await writeSegment(directory, 4, [headerLine(4), BASELINE_LINE], { state: 'active' })
+    const { stdout, text } = duringRead(async () => {
+      await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE])
+      await rm(removed)
+      await rename(active, active.replace('.active.', '.'))
+    })
+
+    const { code } = await runCommand(['history', '--recording', directory, '--json'], { stdout })
+
+    const output = JSON.parse(text())
+    expect(code).toBe(0)
+    expect(output.entries.filter(({ record }: { record: { type: string } }) => record.type === 'header').map(({ segment }: { segment: number }) => segment)).toEqual([1, 2, 4])
+    expect(output.notices).toEqual([{ code: 'removed-segment', session: FIXTURE_SESSION, segment: 3 }])
+  })
+
+  it('orders sessions by their start, reads a doubled segment once and keeps going after an unreadable one', async () => {
+    const later = 'aaaaaaaaaaaaaaaa'
+    const earlier = 'ffffffffffffffff'
+    await writeSegment(directory, 1, [headerLine(1, { session: later, at: '2026-12-20T11:00:00.000Z' }), BASELINE_LINE.replace('10:00:00', '11:00:00')], { session: later })
+    await writeSegment(directory, 1, [headerLine(1, { session: earlier }), BASELINE_LINE], { session: earlier })
+    await writeSegment(directory, 1, [headerLine(1, { session: earlier })], { session: earlier, state: 'active' })
+    await chmod(await writeSegment(directory, 2, [headerLine(2, { session: earlier }), BASELINE_LINE], { session: earlier }), 0)
+
+    const result = await runCommand(['history', '--recording', directory, '--json'])
+
+    const output = JSON.parse(result.stdout)
+    expect(output.entries.map(({ session }: { session: string }) => session)).toEqual([earlier, earlier, later, later])
+    expect(output.errors).toEqual([{ code: 'segment-unreadable', session: earlier, segment: 2 }])
+    expect(result.code).toBe(3)
+  })
+})
+
+describe('airi-diagnostics profiles', () => {
+  async function profile(path: string, session: string): Promise<string> {
+    const history = join(directory, path, 'window-history')
+    await mkdir(history, { recursive: true })
+    await writeSegment(history, 1, [headerLine(1, { session }), BASELINE_LINE], { session })
+    return join(directory, path)
+  }
+
+  async function sessionsOf(args: string[], options: Parameters<typeof runCommand>[1] = {}): Promise<string[]> {
+    const { stdout } = await runCommand(['summary', '--json', ...args], options)
+    return JSON.parse(stdout).sessions.map(({ session }: { session: string }) => session)
+  }
+
+  it('resolves the default, overridden and explicit profile, and lets a recording folder win over the override', async () => {
+    const linux = '1111111111111111'
+    const xdg = '2222222222222222'
+    const mac = '3333333333333333'
+    const overridden = '4444444444444444'
+    const explicit = '5555555555555555'
+    const copied = '6666666666666666'
+    await profile('.config/ai.moeru.airi', linux)
+    await profile('xdg/ai.moeru.airi', xdg)
+    await profile('Library/Application Support/ai.moeru.airi', mac)
+    const overridePath = await profile('override', overridden)
+    await profile('explicit', explicit)
+    const recording = join(await profile('copy', copied), 'window-history')
+    const env = { APP_USER_DATA_PATH: ` ${overridePath} ` }
+
+    expect(await sessionsOf([], { homedir: directory })).toEqual([linux])
+    expect(await sessionsOf([], { homedir: directory, env: { XDG_CONFIG_HOME: join(directory, 'xdg'), APP_USER_DATA_PATH: ' ' } })).toEqual([xdg])
+    expect(await sessionsOf([], { homedir: directory, platform: 'darwin' })).toEqual([mac])
+    expect(await sessionsOf([], { homedir: directory, env })).toEqual([overridden])
+    expect(await sessionsOf(['--profile', 'explicit'], { cwd: directory, env })).toEqual([explicit])
+    expect(await sessionsOf(['--recording', recording], { homedir: directory, env })).toEqual([copied])
+    const unknownPlatform = await runCommand(['summary'], { platform: 'freebsd' })
+    expect(unknownPlatform.stderr).toContain('error unsupported-platform:')
+    expect(unknownPlatform.code).toBe(3)
+  })
+
+  it('leaves local segments out once they are 14 days old, and reads a copy of any age', async () => {
+    const path = await profile('local', FIXTURE_SESSION)
+    const history = join(path, 'window-history')
+    await writeSegment(history, 2, [headerLine(2, { at: '2026-12-20T10:00:00.001Z' }), BASELINE_LINE.replace('00.000Z', '00.001Z')])
+    const nowMs = Date.parse('2027-01-03T10:00:00.000Z')
+
+    const local = JSON.parse((await runCommand(['history', '--profile', path, '--json'], { nowMs })).stdout)
+    const copy = JSON.parse((await runCommand(['history', '--recording', history, '--json'], { nowMs })).stdout)
+
+    expect(local.entries.map(({ segment }: { segment: number }) => segment)).toEqual([2, 2])
+    expect(local.notices).toEqual([{ code: 'expired-segments', session: FIXTURE_SESSION, count: 1 }])
+    expect(copy.entries.map(({ segment }: { segment: number }) => segment)).toEqual([1, 1, 2, 2])
+    expect(copy.notices).toEqual([])
+  })
+
+  it('changes nothing in a profile or a recording', async () => {
+    const path = await profile('local', FIXTURE_SESSION)
+    const history = join(path, 'window-history')
+    await writeSegment(history, 2, [headerLine(2), BASELINE_LINE, 'damaged'], { state: 'active', tail: '{"type"' })
+    const read = async (): Promise<unknown> => Promise.all((await readdir(path, { recursive: true })).sort().map(async (name) => {
+      const file = join(path, name)
+      const { mtimeMs, ctimeMs, mode, size } = await stat(file)
+      return { name, mtimeMs, ctimeMs, mode, size, content: name.endsWith('.jsonl') ? await readFile(file, 'utf8') : null }
+    }))
+    const before = await read()
+    for (const source of [['--profile', path], ['--recording', history]]) {
+      for (const nowMs of [FIXTURE_NOW_MS, Date.parse('2030-01-01T00:00:00.000Z')]) {
+        await runCommand(['history', ...source], { nowMs })
+        await runCommand(['summary', ...source, '--json'], { nowMs })
+      }
+    }
+    expect(await read()).toEqual(before)
+  })
+})
+
+describe('airi-diagnostics filters', () => {
+  async function typesOf(args: string[]): Promise<string[]> {
+    const { stdout } = await runCommand(['history', '--recording', directory, '--json', ...args])
+    return JSON.parse(stdout).entries.map(({ record }: { record: { type: string } }) => record.type)
+  }
+
+  it('selects records that overlap the time range and keeps the header that identifies their build', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES])
+
+    // The move ran from 06.360 to 07.000, the lost records lie between 09.100 and 09.900, and the end is exclusive.
+    expect(await typesOf(['--since', '2026-12-20T10:00:06.500Z', '--until', '2026-12-20T10:00:07Z'])).toEqual(['header', 'geometry-changed'])
+    expect(await typesOf(['--since', '2026-12-20T12:00:09.500+02:00', '--until', '2026-12-20T10:00:09.600Z'])).toEqual(['header', 'gap'])
+    expect(await typesOf(['--since', '2026-12-20T10:00:11Z'])).toEqual(['header', 'recording-stopped'])
+    expect(await typesOf(['--since', '2026-12-20T10:01:00Z'])).toEqual([])
+  })
+
+  it('selects windows by role, and keeps the records that concern no single window', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES])
+
+    const { stdout } = await runCommand(['history', '--recording', directory, '--json', '--role', 'settings', '--role', 'chat'])
+
+    const records = JSON.parse(stdout).entries.map(({ record }: { record: unknown }) => record)
+    expect(records.map(({ type }: { type: string }) => type)).toEqual(['header', 'baseline', 'displays-changed', 'external-stage-changed', 'gap', 'recording-stopped'])
+    expect(records[1].windows.map(({ role }: { role: string }) => role)).toEqual(['settings'])
+  })
+
+  it('reads one session without the faults of the others', async () => {
+    const other = 'aaaaaaaaaaaaaaaa'
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE])
+    await writeSegment(directory, 1, ['damaged'], { session: other })
+
+    const chosen = await runCommand(['history', '--recording', directory, '--session', FIXTURE_SESSION, '--json'])
+    expect(chosen.code).toBe(0)
+    expect(JSON.parse(chosen.stdout).entries).toHaveLength(2)
+
+    const unknown = await runCommand(['history', '--recording', directory, '--session', 'bbbbbbbbbbbbbbbb'])
+    expect(unknown.code).toBe(3)
+    expect(unknown.stderr).toContain('error session-not-found:')
+  })
+})
+
+describe('airi-diagnostics summary', () => {
+  it('explains one session in JSON and text', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE, ...HISTORY_LINES])
+    await writeSegment(directory, 2, MARKER_SEGMENT_LINES)
+
+    const json = await runCommand(['summary', '--recording', directory, '--json'])
+
+    expect(json.code).toBe(0)
+    const { sessions } = JSON.parse(json.stdout)
+    const header = JSON.parse(HEADER_LINE)
+    expect(sessions).toEqual([{
+      session: FIXTURE_SESSION,
+      firstAt: '2026-12-20T10:00:00.000Z',
+      lastAt: '2026-12-20T10:00:11.000Z',
+      segments: 2,
+      runs: [{ build: header.build, os: 'linux', displayBackend: 'linux-wayland', stageMode: 'window' }],
+      windows: [
+        { id: 1, role: 'main', records: 5, closed: false },
+        { id: 2, role: 'settings', records: 2, closed: false },
+        { id: 3, role: 'floating-chat', records: 4, closed: false },
+      ],
+      records: {
+        'baseline': 1,
+        'window-created': 1,
+        'window-loaded': 1,
+        'window-changed': 1,
+        'window-crashed': 1,
+        'operation-requested': 1,
+        'operation-finished': 1,
+        'geometry-changed': 1,
+        'displays-changed': 1,
+        'external-stage-changed': 1,
+        'gap': 1,
+        'recording-stopped': 1,
+        'marker': 1,
+      },
+      outcomes: { 'failed': 1, 'timed-out': 1, 'succeeded': 1 },
+      lostRecords: 3,
+      markers: [{ segment: 2, seq: 21, at: '2026-12-20T10:00:00.000Z', source: 'developers' }],
+    }])
+
+    const text = await runCommand(['summary', '--recording', directory])
+    expect(text.code).toBe(0)
+    expect(text.stdout).toContain(`session ${FIXTURE_SESSION}\n  2026-12-20T10:00:00.000Z to 2026-12-20T10:00:11.000Z, 2 segments\n`)
+    expect(text.stdout).toContain('  windows: main #1 (5 records), settings #2 (2 records), floating-chat #3 (4 records)\n')
+    expect(text.stdout).toContain('  outcomes: failed 1, timed-out 1, succeeded 1\n')
+    expect(text.stdout).toContain('  lost records: 3\n')
+    expect(text.stdout).toContain('  marker 2026-12-20T10:00:00.000Z from developers (segment 2, record 21)\n')
+  })
+})
+
+describe('airi-diagnostics usage', () => {
+  it('prints help and its version in text and JSON', async () => {
+    for (const args of [[], ['help'], ['--help'], ['history', '--help']]) {
+      const help = await runCommand(args)
+      expect(help.code).toBe(0)
+      expect(help.stdout).toContain('Usage: airi-diagnostics <command> [options]')
+    }
+    const help = JSON.parse((await runCommand(['help', '--json'])).stdout)
+    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'version', 'help'])
+    expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--json', '--help'])
+
+    expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nReads recording format 1.\n')
+    expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
+  })
+
+  it('refuses wrong arguments with a code and never repeats them', async () => {
+    const wrong: [string[], string][] = [
+      [['canary'], 'unknown-command'],
+      [['history', 'canary'], 'unexpected-argument'],
+      [['history', '--canary'], 'unknown-option'],
+      [['history', '--session'], 'invalid-option-value'],
+      [['history', '--profile', ''], 'invalid-option-value'],
+      [['history', '--profile', 'canary', '--recording', 'canary'], 'conflicting-sources'],
+      [['history', '--role', 'canary'], 'invalid-role'],
+      [['history', '--session', 'canary'], 'invalid-session'],
+      [['history', '--since', 'canary'], 'invalid-time'],
+      [['history', '--since', '2026-12-20T10:00:00'], 'invalid-time'],
+      [['history', '--until', '2026-02-30T10:00:00Z'], 'invalid-time'],
+      [['history', '--since', '2026-12-20T10:00:00Z', '--until', '2026-12-20T10:00:00Z'], 'invalid-time-range'],
+    ]
+    for (const [args, code] of wrong) {
+      const text = await runCommand(args)
+      expect(text.code, code).toBe(2)
+      expect(text.stdout).toBe('')
+      expect(text.stderr).toMatch(new RegExp(`^error ${code}: .+\\n$`))
+      expect(text.stderr).not.toContain('canary')
+      const json = await runCommand([...args, '--json'])
+      expect(json.code, code).toBe(2)
+      expect(json.stderr).toBe('')
+      expect(JSON.parse(json.stdout).errors).toEqual([{ code }])
+    }
+  })
+})
+
+describe('airi-diagnostics output', () => {
+  it('never prints private content from a recording, its folder or the arguments', async () => {
+    const canaries = ['canary-app-title', 'canary-widget-id', 'https://canary.example.com/?q=1', 'canary-chat-text', 'canary-typed-input', 'canary-secret', 'canary-raw-error', 'canary-branch', 'canary-monitor', 'canary-sensor', 'canary-file-name']
+    const [title, widget, url, chat, input, secret, rawError, branch, monitor, sensor, fileName] = canaries as [string, string, string, string, string, string, string, string, string, string, string]
+    const found = (text: string): string[] => canaries.filter(canary => text.includes(canary))
+    const history = join(directory, secret, 'window-history')
+    await mkdir(history, { recursive: true })
+    const changed = JSON.parse(HISTORY_LINES[2]!)
+    const crashed = JSON.parse(HISTORY_LINES[3]!)
+    const baseline = JSON.parse(BASELINE_LINE)
+    const files = [
+      await writeSegment(history, 1, [
+        HEADER_LINE,
+        BASELINE_LINE,
+        JSON.stringify({ ...changed, title }),
+        JSON.stringify({ ...changed, window: { id: 1, role: widget } }),
+        JSON.stringify({ ...changed, url }),
+        JSON.stringify({ ...changed, type: chat }),
+        JSON.stringify({ ...changed, constructor: input }),
+        JSON.stringify({ ...crashed, reason: rawError }),
+        JSON.stringify({ ...baseline, seq: 9, displays: [{ ...baseline.displays[0], name: monitor }] }),
+        `not json ${sensor}`,
+        HISTORY_LINES[10]!,
+      ], { state: 'active', tail: `{"text":"${chat}` }),
+      await writeSegment(history, 2, [JSON.stringify({ ...JSON.parse(headerLine(2)), build: { branch } })]),
+      await writeSegment(history, 3, [`{"format":"airi-window-history","version":2,"note":"${secret}"}`]),
+      join(history, `${fileName}.jsonl`),
+    ]
+    await writeFile(files[3]!, fileName)
+
+    // The control: the same search finds every canary in what the command reads.
+    const read = await Promise.all(files.map(file => readFile(file, 'utf8')))
+    expect(found(read.join('\n'))).toEqual(canaries)
+
+    const profile = join(directory, secret)
+    for (const args of [['history', '--profile', profile], ['summary', '--profile', profile], ['history', '--recording', history], ['history', '--recording', join(history, `${fileName}.jsonl`)], [chat], ['history', `--${chat}`], ['history', '--role', input]]) {
+      for (const json of [[], ['--json']]) {
+        const result = await runCommand([...args, ...json], { env: { APP_USER_DATA_PATH: secret } })
+        expect(result.code).toBeGreaterThan(0)
+        expect(result.stdout + result.stderr).not.toBe('')
+        expect(found(result.stdout + result.stderr)).toEqual([])
+      }
+    }
+    const valid = await runCommand(['history', '--recording', history])
+    expect(valid.stdout).toContain('recording stopped (disabled)')
+  })
+
+  it('ends quietly when the reader of a pipe leaves, and fails when the output cannot be written', async () => {
+    await writeSegment(directory, 1, [HEADER_LINE, BASELINE_LINE])
+    for (const [code, exitCode] of [['EPIPE', 0], ['ENOSPC', 1]] as const) {
+      const stdout = new Writable({ write: (_chunk, _encoding, done) => done(Object.assign(new Error('write failed'), { code })) })
+      expect(await runCommand(['history', '--recording', directory], { stdout })).toEqual({ code: exitCode, stdout: '', stderr: '' })
+    }
+  })
+})

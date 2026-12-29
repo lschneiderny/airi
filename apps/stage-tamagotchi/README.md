@@ -103,6 +103,41 @@ The desktop app writes local performance records that `pnpm perf` reads. The **R
 
 Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../packages/qa-tools/README.md#perf-reports). The design is in the [usage performance recording ADR](../../docs/ai/adr/2026-11-14-usage-performance-recording.md).
 
+## Window history command
+
+`src/main/diagnostics.ts` is the entry of `airi-diagnostics`, a command that reads window history without starting AIRI. Packaged builds do not include it yet, and AIRI does not record window history yet. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
+
+| Command | Prints |
+| --- | --- |
+| `history` | The events in order |
+| `summary` | Each session with its builds, windows, outcomes, lost records, and markers |
+| `version` | The build of the command and the recording formats it reads |
+| `help` | The options and the window roles |
+
+```sh
+airi-diagnostics summary
+airi-diagnostics history --since 2026-12-28T09:00:00Z --until 2026-12-28T10:00:00Z --role floating-chat
+airi-diagnostics history --recording ./copied-history --session 0123456789abcdef --json
+```
+
+- The default source is the profile in `APP_USER_DATA_PATH`, else `ai.moeru.airi` in the user configuration folder of Linux or macOS. `--profile <folder>` names another profile. The command leaves out segments of a profile that are 14 days old.
+- `--recording <folder>` reads copied segments of any age. It changes only which data is read.
+- `--since` is inclusive and `--until` is exclusive. An event with a duration counts when any part of it is in the range. The header of a segment comes along with its first matching event, because it names the build.
+- `--role` keeps events that concern no single window, such as gaps and display changes.
+- `--json` prints one JSON document with `entries` or `sessions`, `notices`, and `errors`. Without it, notices and errors go to stderr.
+- The command opens files for reading only. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
+
+A notice, such as a missing segment, an incomplete last line, or an expired segment, limits the evidence and keeps exit code 0. Errors set the exit code. With several errors, the highest code wins.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The selected history was read |
+| 1 | Unexpected failure, or the output cannot be written |
+| 2 | Refused arguments |
+| 3 | No history, no such session, or an unreadable file |
+| 4 | Malformed records. The valid ones are still printed. |
+| 5 | A recording format that the command does not support. The error names the found and the supported versions. |
+
 ## Foreground window sensor
 
 Situational presence runs in the Electron desktop app on Windows, macOS, and the Linux desktop-bridge backends whose foreground signal is live. The character reaches out a few times a day for her own reasons, with long quiet stretches between messages. She stays quiet during calls, games, presentations, and full-screen apps. Eligible long sessions, returns, and notifications can also prompt a turn; app switches alone cannot.
