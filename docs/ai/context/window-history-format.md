@@ -150,7 +150,7 @@ AIRI records an operation where it decides about a window, not for each frame of
 | `outcome` | Meaning |
 | --- | --- |
 | `succeeded` | The host took the request, and a trusted read shows the `target`, within the same pixel. |
-| `failed` | Electron or KWin refused the request. The record never holds the error. |
+| `failed` | Electron or KWin refused the request, or one step of it. The record never holds the error. |
 | `timed-out` | The host vouches for the property, and it was not the `target` when the time was up. That a host accepted the request does not change this. |
 | `superseded` | A newer operation on the same window decides about the property. The pin is one property, and everything else is the other. |
 | `cancelled` | The window closed, recording stopped, or AIRI gave the request up. |
@@ -172,7 +172,7 @@ Both compare the window only with what the host vouches for at that moment, as `
 
 `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 
-A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
+A gesture becomes one operation when it ends, so its steps are never recorded: a drag of the floating chat when the hand lets go, with the place where the chat comes to rest, and a resize by hand after 250 ms without a step. If the host refused one step of a resize, the whole resize is `failed`, also when a later step worked. The movement of the gesture names that operation, and `durationMs` starts at the request, not at the start of the gesture. A new drag or resize supersedes an operation on the place of the window.
 
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 
