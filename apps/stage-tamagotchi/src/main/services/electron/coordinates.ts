@@ -87,8 +87,11 @@ class LinuxCoordinates {
     onIdle: notifyCoordinates,
   })
 
-  /** Who heard last that a placement was accepted, which holds only as long as the compositor window that accepted it. */
-  private readonly acceptedPlacements = new WeakMap<object, HostRequestListener>()
+  /**
+   * Who asked last where a window goes. An acceptance holds only as long as the compositor window that gave it, and the
+   * late answer to an earlier request must not decide who hears of its end.
+   */
+  private readonly placementListeners = new WeakMap<object, HostRequestListener>()
   private readonly lastRects = new WeakMap<BrowserWindow, string>()
   /** Placements asked for before the window proved its compositor identity; applied when it binds. */
   private readonly deferredPlacements = new WeakMap<BrowserWindow, PlacementRequest>()
@@ -104,8 +107,7 @@ class LinuxCoordinates {
       source: bridge,
       onUnbound: (window) => {
         this.keepAboveWanted.get(window)?.listener?.withdrawn?.()
-        this.acceptedPlacements.get(window)?.withdrawn?.()
-        this.acceptedPlacements.delete(window)
+        this.placementListeners.get(window)?.withdrawn?.()
       },
     })
     const onCreated = (_event: unknown, window: BrowserWindow) => this.track(window)
@@ -172,7 +174,7 @@ class LinuxCoordinates {
   acceptPlacement(window: object, listener: HostRequestListener) {
     if (!this.currentEntryFor(window))
       return
-    this.acceptedPlacements.set(window, listener)
+    this.placementListeners.set(window, listener)
     listener.applied()
   }
 
@@ -186,7 +188,9 @@ class LinuxCoordinates {
     if (!windowOriginTrusted() || !this.kwinRoute(window))
       return false
     const target = window as BrowserWindow
-    const { rect } = request
+    const { rect, listener } = request
+    if (listener)
+      this.placementListeners.set(target, listener)
     if (!this.binder.entryFor(target)) {
       // Electron applies the size now; KWin moves the window once it proves its identity.
       this.deferredPlacements.set(target, request)
@@ -305,8 +309,8 @@ class LinuxCoordinates {
         listener?.failed()
       throw error
     }
-    if (listener && this.currentTarget(window) === id)
-      this.acceptPlacement(window, listener)
+    if (this.currentTarget(window) === id)
+      listener?.applied()
   }
 
   private reapplyKeepAbove(window: BrowserWindow) {
