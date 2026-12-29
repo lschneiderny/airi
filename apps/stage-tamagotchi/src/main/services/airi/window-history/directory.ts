@@ -7,7 +7,7 @@ import process from 'node:process'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 
-import { parseSegmentFileName } from '../../../../shared/window-history/recording'
+import { parseSegmentFileName, segmentFileName } from '../../../../shared/window-history/recording'
 import { readSegmentStart } from '../../../diagnostics/reader'
 import { hasErrorCode } from '../perf-recording/retention-fs'
 import { WindowHistoryStorageFailure } from './failure'
@@ -46,6 +46,8 @@ export interface StoredSegment {
   /** The oldest time in the segment, which its age counts from. */
   startedAt: string
   bytes: number
+  /** When the file system last saw a change to the file, or `null` while the recorder itself appends to it. */
+  changedNs: bigint | null
 }
 
 /** The header of the segment, or `null` when nothing there can be read as format 1. */
@@ -64,25 +66,46 @@ async function headerStart(fs: WindowHistoryFs, path: string): Promise<string | 
   }
 }
 
-/** Every segment in the folder, of any session and format version. Other files are none of the recorder's business. */
-export async function listStoredSegments(fs: WindowHistoryFs, directory: string): Promise<StoredSegment[]> {
-  const segments: StoredSegment[] = []
-  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+/**
+ * Every segment in the folder, of any session and format version. Other files are none of the recorder's business.
+ *
+ * It looks at each file every time, because the time of the folder does not show a second change within one tick, or a
+ * copy that still grows. It reads a header only when the file differs from its entry in `known`.
+ */
+export async function listStoredSegments(fs: WindowHistoryFs, directory: string, known: readonly StoredSegment[]): Promise<StoredSegment[]> {
+  const knownByName = new Map(known.map(segment => [segmentFileName(segment.file), segment]))
+  const found = await Promise.all((await fs.readdir(directory, { withFileTypes: true })).map(async (entry) => {
     const file = entry.isFile() ? parseSegmentFileName(entry.name) : null
-    if (!file)
+    return file && { file, stats: await unlessMissing(fs.lstat(join(directory, entry.name), { bigint: true })) }
+  }))
+
+  const segments: StoredSegment[] = []
+  for (const entry of found) {
+    if (!entry?.stats)
       continue
-    const path = join(directory, entry.name)
-    try {
-      const { size, mtimeMs, birthtimeMs } = await fs.lstat(path)
-      // A torn header or a later format hides the oldest record. The file is about as old as that record. Some file
-      // systems do not know when a file was created and report 0.
-      const fileStart = new Date(birthtimeMs > 0 ? Math.min(birthtimeMs, mtimeMs) : mtimeMs).toISOString()
-      segments.push({ file, bytes: size, startedAt: await headerStart(fs, path) ?? fileStart })
+    const { file, stats: { size, mtimeNs, birthtimeNs, ctimeNs: changedNs } } = entry
+    const name = segmentFileName(file)
+    const bytes = Number(size)
+    const before = knownByName.get(name)
+    if (before && (before.changedNs === null || (before.changedNs === changedNs && before.bytes === bytes))) {
+      segments.push({ file, startedAt: before.startedAt, bytes, changedNs })
+      continue
     }
-    catch (error) {
-      if (!hasErrorCode(error, 'ENOENT'))
-        throw error
-    }
+    // A torn header or a later format hides the oldest record. The file is about as old as that record. Some file
+    // systems do not know when a file was created and report 0.
+    const fileStartMs = Number(birthtimeNs > 0n && birthtimeNs < mtimeNs ? birthtimeNs : mtimeNs) / 1e6
+    segments.push({ file, startedAt: await headerStart(fs, join(directory, name)) ?? new Date(fileStartMs).toISOString(), bytes, changedNs })
   }
   return segments
+}
+
+async function unlessMissing<T>(found: Promise<T>): Promise<T | null> {
+  try {
+    return await found
+  }
+  catch (error) {
+    if (hasErrorCode(error, 'ENOENT'))
+      return null
+    throw error
+  }
 }
