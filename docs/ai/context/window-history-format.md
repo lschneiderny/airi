@@ -103,7 +103,7 @@ Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-men
 | Type | Fields |
 | --- | --- |
 | `window-created` | `window`: the full state, as in a snapshot |
-| `window-changed` | `change`: `closed`, `shown`, `hidden`, `focused`, `blurred`, `minimized`, `restored`, `maximized`, `unmaximized`, `fullscreen-entered`, `fullscreen-left`, `always-on-top-enabled`, `always-on-top-disabled`, `unresponsive`, `responsive`, `load-started` |
+| `window-changed` | `change`: `closed`, `shown`, `hidden`, `focused`, `blurred`, `minimized`, `restored`, `maximized`, `unmaximized`, `fullscreen-entered`, `fullscreen-left`, `always-on-top-enabled`, `always-on-top-disabled`, `always-on-top-unavailable`, `unresponsive`, `responsive`, `load-started` |
 | `window-loaded` | `outcome`: `succeeded`, `failed`, `cancelled` |
 | `window-crashed` | `reason`: `clean-exit`, `abnormal-exit`, `killed`, `crashed`, `oom`, `launch-failed`, `integrity-failure`, `memory-eviction`, `other` |
 | `geometry-changed` | One drag, resize, or animation: `cause` (`drag`, `resize`, `animation`, `unattributed`), `from`, `to`, `endedBy` (`signal`, `quiet`), `outcome`, `durationMs`, `operation` |
@@ -199,7 +199,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 - The times show when AIRI was in use.
 - `responsive` is `unavailable` until the window stops responding or responds again, and `load` can be `unavailable` until the next load. Electron reports both only as they change.
 - `position`, `displays`, and `alwaysOnTop` hold only what the host can vouch for. macOS, X11, and XWayland report them. Native Wayland reports none of them by itself. There, `position` and `displays` need KWin, sway, or Hyprland and a window that proved which compositor window it is. `displays` also needs monitors that differ in size or scale: nothing else tells Electron's display from the compositor's, so with two alike monitors all of `displays` is `unavailable`.
-- On native Wayland, `alwaysOnTop` needs KWin: it is what KWin shows for that window, after KWin has confirmed a pin of AIRI in this session. When the state of a window becomes known, also again after a loss, an `always-on-top-enabled` or `always-on-top-disabled` says which one it is.
+- On native Wayland, `alwaysOnTop` needs KWin: it is what KWin shows for that window, after KWin has confirmed a pin of AIRI in this session. When the state of a window becomes known, also again after a loss, an `always-on-top-enabled` or `always-on-top-disabled` says which one it is. When KWin stops showing the window, for example because it is hidden, or no longer confirms the pins of AIRI, one `always-on-top-unavailable` ends what the history said before.
 - `size` is known on every host. While `position` is `unavailable`, it is the size that Electron reports for its own window.
 - On native Wayland, `workArea` and `minimized` are `unavailable`, and `minimized` and `restored` are left out. The compositor tells no app what its panels cover or whether a window is minimized.
 - `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts, and so is the `version` of a nightly.

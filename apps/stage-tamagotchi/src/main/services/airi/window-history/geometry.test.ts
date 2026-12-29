@@ -152,7 +152,7 @@ it('records a pin on native Wayland only when KWin shows it for that window', as
   const other = kwin.open('chat', { x: 900, y: 620, width: 400, height: 300 })
   await settled()
   record()
-  const pins = () => decoded().filter(fact => fact.type === 'window-changed').map(({ window, change }) => `${window.role} ${change}`)
+  const pins = () => decoded().flatMap(fact => fact.type === 'window-changed' && fact.change.startsWith('always-on-top') ? [`${fact.window.role} ${fact.change}`] : [])
 
   // Electron repeats the request at once, before KWin did anything.
   window.setAlwaysOnTop(true)
@@ -170,9 +170,29 @@ it('records a pin on native Wayland only when KWin shows it for that window', as
   kwin.change(other.id, { keepAbove: true })
   expect(pins().slice(2)).toEqual(['chat always-on-top-enabled'])
 
+  // KWin drops one window, while the displays and the other window stay known.
+  const own = kwin.ownWindows()!
+  kwin.push(own.filter(entry => entry.id !== id))
+  kwin.push(own.filter(entry => entry.id !== id))
+  screen.emit('display-metrics-changed')
+  expect(pins().slice(3)).toEqual(['main always-on-top-unavailable'])
+  expect(snapshot().windows).toMatchObject([{ alwaysOnTop: 'unavailable' }, { alwaysOnTop: true }])
+  expect(decoded().filter(fact => fact.type === 'displays-changed')).toEqual([])
+
+  kwin.push(own)
+  window.show()
+  await settled()
+  expect(pins().slice(4)).toEqual(['main always-on-top-enabled'])
+
+  // KWin no longer confirms what AIRI asked for, so nobody vouches for either window.
+  kwin.setKeepAbove.mockRejectedValueOnce(new Error(CANARY))
+  requestKeepAbove(window, false)
+  await settled()
+  const lost = ['main always-on-top-unavailable', 'chat always-on-top-unavailable']
+  expect(pins().slice(5)).toEqual(lost)
   kwin.fail()
+  expect(pins().slice(5)).toEqual(lost)
   expect(snapshot().windows).toMatchObject([{ alwaysOnTop: 'unavailable' }, { alwaysOnTop: 'unavailable' }])
-  expect(pins()).toHaveLength(3)
   expect(JSON.stringify(decoded())).not.toMatch(new RegExp(`${CANARY}|77777|kwin`))
 })
 
