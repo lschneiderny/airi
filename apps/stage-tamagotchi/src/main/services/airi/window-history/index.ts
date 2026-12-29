@@ -64,11 +64,9 @@ export class WindowHistoryService {
     let choice: WindowHistoryState['choice'] = 'saved'
     if (this.#savesUnderWay)
       choice = this.#saving ? 'saving-on' : 'saving-off'
-    else if (!status.enabled && this.#startNotSaved)
-      choice = 'start-not-saved'
     else if (!status.enabled && this.#saved !== false)
       choice = 'still-on'
-    return { ...status, choice }
+    return { ...status, choice, startNotSaved: this.#startNotSaved }
   }
 
   /** Never rejects. The state says what failed. */

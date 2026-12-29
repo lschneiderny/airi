@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { windowHistoryLabel, windowHistoryNotice, windowHistorySwitch } from './notice'
 
 const KEYS = 'tamagotchi.settings.devtools.pages.window-history.'
-const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved' }
+const off: WindowHistoryState = { state: 'off', enabled: false, failure: null, unreported: [], lost: 0, choice: 'saved', startNotSaved: false }
 const recording: WindowHistoryState = { ...off, state: 'recording', enabled: true }
 
 const at = (elapsedMs: number) => ({ at: `2026-12-28T09:00:0${elapsedMs}.000Z`, elapsedMs })
@@ -47,6 +47,8 @@ describe('window history notice', () => {
       .toEqual({ tone: 'danger', text: ['clear-failed.title', 'clear-failed.description', 'still-on.description'], actions: ['clear', 'save-off'] })
     expect(read({ ...stillOn, failure: { during: 'start', reason: 'write-failed', retrying: false } }))
       .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.write-failed', 'still-on.description'], actions: ['start', 'save-off'] })
+    expect(read({ ...stillOn, startNotSaved: true }))
+      .toEqual({ tone: 'danger', text: ['start-failed.title', 'start-failed.not-saved', 'still-on.description'], actions: ['start', 'save-off'] })
   })
 
   it('does not claim that a kept choice is a danger when it is off', () => {
@@ -76,7 +78,7 @@ describe('window history notice', () => {
 
   it('says why recording did not start', () => {
     const reasonOf = (state: WindowHistoryState) => read(state)?.text[1]
-    expect(reasonOf({ ...off, choice: 'start-not-saved' })).toBe('start-failed.not-saved')
+    expect(reasonOf({ ...off, startNotSaved: true })).toBe('start-failed.not-saved')
     expect(reasonOf({ ...off, failure: { during: 'start', reason: 'storage-limit', retrying: false } })).toBe('start-failed.storage-limit')
   })
 
