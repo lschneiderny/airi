@@ -422,8 +422,16 @@ const sceneOperations = createSceneOperations({
   spine: () => spineSceneRef.value,
   tachie: () => tachieSceneRef.value,
 })
-/** The selected renderer with its operations. Read it again for each cue, because a cue can select another renderer. */
-const sceneHandle = computed<StageSceneHandle>(() => ({ ...performanceRenderer.value, ...sceneOperations(stageModelRenderer.value) }))
+/**
+ * The selected renderer with its operations. Read it again for each cue, because a cue can select another renderer.
+ * The getters keep a reader of one operation from tracking the performance renderer too.
+ */
+const sceneHandle = computed<StageSceneHandle>(() => ({
+  get scene() { return performanceRenderer.value.scene },
+  get capabilities() { return performanceRenderer.value.capabilities },
+  get expressionBackend() { return performanceRenderer.value.expressionBackend },
+  ...sceneOperations(stageModelRenderer.value),
+}))
 /** Whether a VRM poke goes to the mind: VRM Natural plays and the stage declares her posture to the mind. */
 const vrmTouchesMind = computed(() => stageModelRenderer.value === 'vrm' && vrmNaturalReady.value && performanceRenderer.value.capabilities.posture)
 const situationStore = useSituationStore()
