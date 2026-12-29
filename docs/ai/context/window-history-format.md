@@ -69,10 +69,18 @@ Positions, sizes, and work areas are in device-independent pixels.
 | --- | --- |
 | `session`, `segment` | The same as in the file name |
 | `startedBy` | `app-start`, `recording-enabled`, `size-limit`, `new-day`, `clock-changed`, `build-changed`, `history-cleared`, `storage-recovered`, `marker` |
-| `build` | `version`, `releaseId`, and `commit` of the running bundle, and the `electron` version, each possibly `unavailable`. A version has digits and at most one of the channel names `alpha`, `beta`, `rc`, `canary`, `nightly`, `dev`. |
+| `build` | `version`, `releaseId`, and `commit` of the running bundle, and the `electron` version, each possibly `unavailable`. [Build versions](#build-versions) lists the forms of `version`. |
 | `os` | `linux`, `macos`, `windows` |
 | `displayBackend` | `macos`, `linux-wayland`, `linux-xwayland`, `linux-x11`, `windows`, `unavailable` |
 | `stageMode` | `window`, `desktop` |
+
+### Build versions
+
+- A release: `2026.12.0`
+- A numbered prerelease: `2026.12.0-beta.7`, with the channel `alpha`, `beta`, `rc`, `canary`, `nightly`, or `dev` and one number
+- A published nightly: `2026.12.0-nightly.20261228.03b70720d`. The date has to match the year and month, and the last part has to be the start of `commit`, as `pnpm publish-update` cuts it.
+
+Every other version is `unavailable`, because a version made by hand can hold a branch name. A published nightly without its `commit` is `unavailable` too. `releaseId` still names the release.
 
 ## Snapshots
 
@@ -129,7 +137,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 - The times show when AIRI was in use.
 - For a window that was open before the recording started, `responsive` and `load` can be `unavailable` until the next event. Electron reports both only as they change.
 - On native Wayland, `minimized` and `alwaysOnTop` are `unavailable`, and the matching changes are left out. Electron knows there only what AIRI asked for.
-- `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts.
+- `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts, and so is the `version` of a nightly.
 
 ## Lost records
 
