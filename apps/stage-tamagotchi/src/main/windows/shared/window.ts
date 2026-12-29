@@ -16,8 +16,9 @@ import { focusWindow } from '../../libs/electron/focus'
 import { createServerChannelService } from '../../services/airi/channel-server'
 import { createI18nService } from '../../services/airi/i18n'
 import { createAppService, createAppVersionService, createDesktopActivityService, createForegroundWindowService, createHostCapabilitiesService, createPowerMonitorService, createPresenceHidesService, createScreenService, createSystemPreferencesService, createWindowService } from '../../services/electron'
-import { readWindowRect, requestKeepAbove } from '../../services/electron/coordinates'
+import { readWindowRect } from '../../services/electron/coordinates'
 import { WindowBackdropService } from '../../services/electron/window-backdrop'
+import { requestPin } from './pin'
 import { placeWindow } from './placement'
 import { beginWindowMovement } from './window-movement'
 
@@ -149,13 +150,14 @@ export function setWindowAlwaysOnTop(
   flag: boolean,
   relativeLevel = 1,
 ): void {
-  if (!flag)
-    window.setAlwaysOnTop(false)
-  else if (isMacOS || isWindows)
-    window.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
-  else
-    window.setAlwaysOnTop(true)
-  requestKeepAbove(window, flag)
+  requestPin(window, flag, () => {
+    if (!flag)
+      window.setAlwaysOnTop(false)
+    else if (isMacOS || isWindows)
+      window.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
+    else
+      window.setAlwaysOnTop(true)
+  })
 }
 
 interface ResizeByDeltaOptions {

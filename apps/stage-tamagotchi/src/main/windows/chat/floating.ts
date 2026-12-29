@@ -33,10 +33,11 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
-import { displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, requestKeepAbove, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
+import { displayMatching, onCompositorWindowRect, placesThroughKWin, readDisplays, readHeldPoint, readRendererWindowBounds, readWindowRect, setSizeBeforePlacement, windowOriginTrusted } from '../../services/electron/coordinates'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { registerWindowRole } from '../shared/identity'
-import { placeWindow } from '../shared/placement'
+import { requestPin } from '../shared/pin'
+import { placeWindow, requestPlacement } from '../shared/placement'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 import { defaultAttachedOffset, followingOffset, keepChatOnDisplay, wholePixels } from './floating-placement'
@@ -482,8 +483,7 @@ export function setupFloatingChatWindow(params: {
 
   /** Preserve the default Electron level for input methods, and let KWin apply it on native Wayland. */
   function pinChat(target: BrowserWindow, on: boolean) {
-    target.setAlwaysOnTop(on)
-    requestKeepAbove(target, on)
+    requestPin(target, on, () => target.setAlwaysOnTop(on))
   }
 
   /**
@@ -782,7 +782,7 @@ export function setupFloatingChatWindow(params: {
     if (windowOriginTrusted() && params.getPlacement() !== 'attached' && saved.x != null && saved.y != null) {
       const kept = keepChatOnDisplay({ x: saved.x, y: saved.y, ...size }, readDisplays())
       size = { width: kept.width, height: kept.height }
-      placeWindow(target, kept)
+      requestPlacement(target, kept)
     }
     const rect = readWindowRect(target)
     freePosition = rect ? { x: rect.x, y: rect.y } : { x: saved.x ?? 0, y: saved.y ?? 0 }

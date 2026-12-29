@@ -125,7 +125,7 @@ A `geometry-changed` sums up one movement of a window. It holds the first and th
 
 - `succeeded` says that the host confirmed where the window is. It does not say that AIRI, or anyone, wanted it there.
 - `cause` is known when AIRI moves the window itself or starts the gesture, and when Electron announces a gesture by hand, which it does on macOS and Windows. Everything else is `unattributed`, such as a move by the window manager, or a drag that goes on after the hand rested for 250 ms on Linux.
-- `operation` is `null`.
+- `operation` is the [operation](#operations-and-outcomes) that was under way when the movement began, or `null`. A movement that is under way when an operation begins ends there with `signal`, and so does the movement of an operation that `succeeded`. A later change is then a movement of its own.
 
 ## Operations and outcomes
 
@@ -144,6 +144,19 @@ Each action sets its own properties. The `target` is one of them, and `succeeded
 | `display-hand-off` | `display` |
 | `fullscreen` | `fullscreen` |
 | `pin` | `always-on-top` |
+
+AIRI records an operation where it decides about a window, not for each frame of an animation or each step of a gesture. A window that moves without an operation was moved by the user, the window manager, or a part of AIRI that only follows another window.
+
+| `outcome` | Meaning |
+| --- | --- |
+| `succeeded` | The host took the request, and a trusted read shows the `target`, within the same pixel. |
+| `failed` | Electron or KWin refused the request. The record never holds the error. |
+| `timed-out` | The host vouches for the property, and it was not the `target` when the time was up. That a host accepted the request does not change this. |
+| `superseded` | A newer operation on the same window decides about the property. The pin is one property, and everything else is the other. |
+| `cancelled` | The window closed, recording stopped, or AIRI gave the request up. |
+| `unverifiable` | The time was up, and nobody could vouch for the property, or the host never took the request. |
+
+The time is 1 second from the request, unless the action has its own limit. `durationMs` counts from the request to its end. An answer that comes after the end is not recorded.
 
 Without success, `observed` can be `unavailable`, and the actions of the first three rows can report any of `position`, `size`, and `bounds`.
 

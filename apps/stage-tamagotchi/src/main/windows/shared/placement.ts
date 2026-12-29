@@ -1,6 +1,9 @@
 import type { BrowserWindow, Point, Rectangle } from 'electron'
 
-import { placeOwnWindow } from '../../services/electron/coordinates'
+import type { WindowOperation, WindowOperationRequest } from './window-operation'
+
+import { placeOwnWindow, placesThroughKWin, readWindowGeometry } from '../../services/electron/coordinates'
+import { beginWindowOperation } from './window-operation'
 
 type BoundsWindow = Pick<BrowserWindow, 'setBounds'>
 type PositionWindow = Pick<BrowserWindow, 'setPosition' | 'getBounds'>
@@ -12,21 +15,78 @@ type PositionWindow = Pick<BrowserWindow, 'setPosition' | 'getBounds'>
  * actuator places the bound compositor window, because Electron cannot
  * position a native Wayland window. Everywhere else, and for a partial
  * rectangle, Electron places it exactly as `setBounds` or `setPosition` would.
+ *
+ * Pass the `operation` that this call completes, and none for a step on the way.
  */
-export function placeWindow(window: BoundsWindow, bounds: Partial<Rectangle>): void
-export function placeWindow(window: PositionWindow, point: Point): void
-export function placeWindow(window: BoundsWindow | PositionWindow, target: Partial<Rectangle> | Point): void {
+export function placeWindow(window: BoundsWindow, bounds: Partial<Rectangle>, operation?: WindowOperation): void
+export function placeWindow(window: PositionWindow, point: Point, operation?: WindowOperation): void
+export function placeWindow(window: BoundsWindow | PositionWindow, target: Partial<Rectangle> | Point, operation?: WindowOperation): void {
+  try {
+    if (place(window, target, operation) || !operation)
+      return
+    // KWin alone moves its windows. It answers once the window proved its identity, or never.
+    const onlyResizes = target.x === undefined && target.y === undefined
+    if (onlyResizes || !placesThroughKWin(window))
+      operation.applied()
+  }
+  catch (error) {
+    operation?.failed()
+    throw error
+  }
+}
+
+/** Returns `true` when KWin places the window, and answers the operation later. */
+function place(window: BoundsWindow | PositionWindow, target: Partial<Rectangle> | Point, operation: WindowOperation | undefined): boolean {
   const { x, y } = target
   if ('setPosition' in window && !('width' in target) && !('height' in target) && x !== undefined && y !== undefined) {
     const { width, height } = window.getBounds()
-    if (!placeOwnWindow(window, { x, y, width, height }))
-      window.setPosition(x, y)
-    return
+    if (placeOwnWindow(window, { x, y, width, height }, operation))
+      return true
+    window.setPosition(x, y)
+    return false
   }
   if (!('setBounds' in window))
-    return
-  const { width, height } = target as Partial<Rectangle>
-  if (x !== undefined && y !== undefined && width !== undefined && height !== undefined && placeOwnWindow(window, { x, y, width, height }))
-    return
+    return false
+  if (isComplete(target) && placeOwnWindow(window, { x: target.x, y: target.y, width: target.width, height: target.height }, operation))
+    return true
   window.setBounds(target)
+  return false
+}
+
+function isComplete(target: Partial<Rectangle>): target is Rectangle {
+  return target.x !== undefined && target.y !== undefined && target.width !== undefined && target.height !== undefined
+}
+
+/** What a rectangle asks for. The window fills in what a partial one leaves out, unless nobody can vouch for its position. */
+function geometryRequest(window: Pick<BrowserWindow, 'getBounds'>, target: Partial<Rectangle>): WindowOperationRequest | null {
+  if (isComplete(target))
+    return { action: 'place', target: { property: 'bounds', ...target } }
+  const { size, position } = readWindowGeometry(window)
+  const { x = position?.x, y = position?.y, width = size.width, height = size.height } = target
+  if (target.x === undefined && target.y === undefined)
+    return { action: 'resize', target: { property: 'size', width, height } }
+  if (x === undefined || y === undefined)
+    return null
+  if (target.width === undefined && target.height === undefined)
+    return { action: 'place', target: { property: 'position', x, y } }
+  return { action: 'place', target: { property: 'bounds', x, y, width, height } }
+}
+
+/** {@link placeWindow} for a placement that is complete in itself. Window history holds the request and its outcome. */
+export function requestPlacement(window: Pick<BrowserWindow, 'getBounds' | 'setBounds'>, target: Partial<Rectangle>): void {
+  const request = geometryRequest(window, target)
+  placeWindow(window, target, request ? beginWindowOperation(window, request) : undefined)
+}
+
+/** Sets the size alone, for a window whose position nobody can read. Window history holds the request and its outcome. */
+export function requestSize(window: Pick<BrowserWindow, 'setSize'>, width: number, height: number, action: 'resize' | 'tray-layout' = 'resize'): void {
+  const operation = beginWindowOperation(window, { action, target: { property: 'size', width, height } })
+  try {
+    window.setSize(width, height)
+  }
+  catch (error) {
+    operation.failed()
+    throw error
+  }
+  operation.applied()
 }

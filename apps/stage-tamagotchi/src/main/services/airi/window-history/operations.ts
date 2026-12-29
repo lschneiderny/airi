@@ -1,0 +1,261 @@
+import type { BrowserWindow } from 'electron'
+
+import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
+import type { WindowOperation, WindowOperationRequest } from '../../../windows/shared/window-operation'
+import type { WindowMovement } from './movement'
+
+import { millisecondsInSecond } from 'date-fns/constants'
+import { is } from 'valibot'
+
+import { operationValue } from '../../../../shared/window-history/recording'
+import { readAlwaysOnTop, readWindowGeometry } from '../../electron/coordinates'
+import { MOVEMENT_QUIET_MS } from './movement'
+
+type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
+type Requested = RecordOf<'operation-requested'>
+type Finished = RecordOf<'operation-finished'>
+type OperationValue = Requested['target']
+
+/** The parts of a record that belong to the operation itself. */
+export type OperationFacts = Pick<Requested, 'type' | 'operation' | 'action' | 'target'> | Pick<Finished, 'type' | 'operation' | 'action' | 'outcome' | 'durationMs' | 'observed'>
+
+interface WindowOperationsOptions {
+  window: BrowserWindow
+  movement: Pick<WindowMovement, 'attribute' | 'release'>
+  /** Counts the operations of the session. */
+  nextNumber: () => number
+  /** The number that stands for Electron's display id in the records of the session. */
+  displayNumberOf: (id: number) => number
+  /** Milliseconds from a clock that never moves back. */
+  elapsedMs: () => number
+  report: (facts: OperationFacts) => void
+}
+
+/** Operations on different properties of a window do not supersede each other. Every action but the pin sets its place. */
+type Channel = 'place' | 'pin'
+
+interface Tracked {
+  readonly request: WindowOperationRequest
+  readonly target: OperationValue
+  /** `null` while more steps of its gesture can come. Nothing is recorded until then. */
+  opened: { number: number, atMs: number } | null
+  applied: boolean
+  failed: boolean
+  timer: NodeJS.Timeout | undefined
+}
+
+interface Reading {
+  observed: Finished['observed']
+  /** Whether the host vouches for the property that the operation sets. */
+  trusted: boolean
+}
+
+const DEFAULT_DEADLINE_MS = millisecondsInSecond
+
+/**
+ * Follows what AIRI asks of one window until a trusted reading shows it, or until it is certain that none will.
+ *
+ * It never polls: it reads when the host answers, when the window or the coordinates change, and at the deadline.
+ */
+export class WindowOperations {
+  readonly #current = new Map<Channel, Tracked>()
+
+  constructor(private readonly options: WindowOperationsOptions) {}
+
+  /** Returns `undefined` for a target that no record can hold, such as a number that a page made up. */
+  begin(request: WindowOperationRequest, step: boolean): WindowOperation | undefined {
+    const target = this.#targetOf(request)
+    if (!is(operationValue, target))
+      return undefined
+
+    const channel = channelOf(request)
+    const previous = this.#current.get(channel)
+    // A step replaces the step before it, and only the last one of a gesture is an operation.
+    if (previous && !previous.opened && step)
+      clearTimeout(previous.timer)
+    else if (previous)
+      this.#end(previous, 'superseded')
+
+    const tracked: Tracked = { request, target, opened: null, applied: false, failed: false, timer: undefined }
+    this.#current.set(channel, tracked)
+    if (step)
+      tracked.timer = setTimeout(() => this.#open(tracked), MOVEMENT_QUIET_MS)
+    else
+      this.#open(tracked)
+
+    return {
+      applied: () => {
+        tracked.applied = true
+        this.#check(tracked)
+      },
+      failed: () => {
+        tracked.failed = true
+        if (tracked.opened)
+          this.#finish(tracked, 'failed')
+      },
+      end: outcome => this.#end(tracked, outcome),
+      extend: (deadlineMs) => {
+        if (tracked.opened && this.#isCurrent(tracked))
+          this.#expireIn(tracked, deadlineMs)
+      },
+    }
+  }
+
+  /** Compares every operation with the window. Call it whenever a reading can have changed. */
+  update(): void {
+    for (const tracked of this.#current.values())
+      this.#check(tracked)
+  }
+
+  /** The user takes hold of the window. The steps of a resize under way are not another gesture. */
+  yieldTo(gesture: 'drag' | 'resize'): void {
+    const tracked = this.#current.get('place')
+    if (tracked && (tracked.opened || gesture === 'drag'))
+      this.#end(tracked, 'superseded')
+  }
+
+  /** Records the operation of a gesture whose movement just ended, and returns its number. */
+  completeGesture(): number | null {
+    const tracked = this.#current.get('place')
+    return tracked && !tracked.opened ? this.#open(tracked) : null
+  }
+
+  /** Reports every operation under way as cancelled. After it, no answer of the host is recorded. */
+  cut(): void {
+    for (const tracked of this.#current.values())
+      this.#end(tracked, 'cancelled')
+  }
+
+  dispose(): void {
+    for (const { timer } of this.#current.values())
+      clearTimeout(timer)
+    this.#current.clear()
+  }
+
+  #isCurrent(tracked: Tracked): boolean {
+    return this.#current.get(channelOf(tracked.request)) === tracked
+  }
+
+  #open(tracked: Tracked): number {
+    const { request, target } = tracked
+    const number = this.options.nextNumber()
+    tracked.opened = { number, atMs: this.options.elapsedMs() }
+    this.#expireIn(tracked, request.deadlineMs ?? DEFAULT_DEADLINE_MS)
+    if (movesWindow(request))
+      this.options.movement.attribute(number, completesGesture(request))
+    this.options.report({ type: 'operation-requested', operation: number, action: request.action, target })
+    if (tracked.failed)
+      this.#finish(tracked, 'failed')
+    else
+      this.#check(tracked)
+    return number
+  }
+
+  #expireIn(tracked: Tracked, deadlineMs: number): void {
+    clearTimeout(tracked.timer)
+    tracked.timer = setTimeout(() => {
+      this.#check(tracked)
+      const { observed, trusted } = this.#read(tracked)
+      // A match without an answer can be a reading from before the request.
+      this.#finish(tracked, trusted && !matches(tracked.target, observed) ? 'timed-out' : 'unverifiable')
+    }, deadlineMs)
+  }
+
+  #check(tracked: Tracked): void {
+    if (!tracked.opened || !tracked.applied || !this.#isCurrent(tracked))
+      return
+    const { observed, trusted } = this.#read(tracked)
+    if (trusted && matches(tracked.target, observed))
+      this.#finish(tracked, 'succeeded')
+  }
+
+  /** Ends an operation from outside. A gesture that has not ended yet was still a request. */
+  #end(tracked: Tracked, outcome: 'cancelled' | 'superseded'): void {
+    if (this.#isCurrent(tracked) && !tracked.opened)
+      this.#open(tracked)
+    this.#finish(tracked, outcome)
+  }
+
+  #finish(tracked: Tracked, outcome: Finished['outcome']): void {
+    if (!tracked.opened || !this.#isCurrent(tracked))
+      return
+    clearTimeout(tracked.timer)
+    this.#current.delete(channelOf(tracked.request))
+    const { number, atMs } = tracked.opened
+    this.options.report({
+      type: 'operation-finished',
+      operation: number,
+      action: tracked.request.action,
+      outcome,
+      durationMs: this.options.elapsedMs() - atMs,
+      observed: this.#read(tracked).observed,
+    })
+    if (movesWindow(tracked.request))
+      this.options.movement.release(number, outcome === 'succeeded' && !completesGesture(tracked.request))
+  }
+
+  #targetOf({ target }: WindowOperationRequest): OperationValue {
+    switch (target.property) {
+      case 'position': return { property: 'position', x: target.x, y: target.y }
+      case 'size': return { property: 'size', width: target.width, height: target.height }
+      case 'bounds': return { property: 'bounds', x: target.x, y: target.y, width: target.width, height: target.height }
+      case 'display': return { property: 'display', display: this.options.displayNumberOf(target.display) }
+      case 'fullscreen':
+      case 'always-on-top': return { property: target.property, enabled: target.enabled }
+    }
+  }
+
+  #read({ request }: Tracked): Reading {
+    const { window } = this.options
+    if (window.isDestroyed())
+      return { observed: 'unavailable', trusted: false }
+    switch (request.action) {
+      case 'pin': {
+        const enabled = readAlwaysOnTop(window)
+        return enabled === null ? { observed: 'unavailable', trusted: false } : { observed: { property: 'always-on-top', enabled }, trusted: true }
+      }
+      case 'fullscreen': {
+        const enabled = request.read()
+        return enabled === null ? { observed: 'unavailable', trusted: false } : { observed: { property: 'fullscreen', enabled }, trusted: true }
+      }
+      case 'display-hand-off': {
+        const display = request.read()
+        return display === null
+          ? { observed: 'unavailable', trusted: false }
+          : { observed: { property: 'display', display: this.options.displayNumberOf(display) }, trusted: true }
+      }
+      default: {
+        const { size: { width, height }, position } = readWindowGeometry(window)
+        const { property } = request.target
+        if (property === 'size' || !position)
+          return { observed: { property: 'size', width, height }, trusted: property === 'size' }
+        const { x, y } = position
+        return { observed: property === 'position' ? { property, x, y } : { property, x, y, width, height }, trusted: true }
+      }
+    }
+  }
+}
+
+function channelOf({ action }: WindowOperationRequest): Channel {
+  return action === 'pin' ? 'pin' : 'place'
+}
+
+function movesWindow(request: WindowOperationRequest): boolean {
+  return channelOf(request) === 'place'
+}
+
+/** The movement of a gesture ends with the gesture, not with the operation that completes it. */
+function completesGesture(request: WindowOperationRequest): boolean {
+  return request.action === 'resize' || ('gesture' in request && request.gesture === true)
+}
+
+/** Within the same pixel, because a scaled display can put a window between two. */
+function matches(target: OperationValue, observed: Finished['observed']): boolean {
+  if (observed === 'unavailable' || observed.property !== target.property)
+    return false
+  const read = new Map<string, unknown>(Object.entries(observed))
+  return Object.entries(target).every(([key, wanted]) => {
+    const value = read.get(key)
+    return typeof wanted === 'number' && typeof value === 'number' ? Math.abs(wanted - value) < 1 : wanted === value
+  })
+}
