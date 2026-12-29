@@ -214,6 +214,8 @@ export class WindowHistoryStorage {
     const reason = rotationReason(active, observation, bytes, this.#now())
       // After the clock moved back, the open segment can be the oldest one. Then it has to go before the others.
       ?? (await this.#makeRoom(bytes, segment => isOlder(segment, active)) ? null : 'size-limit')
+      // The clock can jump while room is made. Nothing may wait between this check and the write.
+      ?? rotationReason(active, observation, bytes, this.#now())
     if (reason)
       return this.#begin(reason, observation, [event])
 
@@ -259,6 +261,8 @@ export class WindowHistoryStorage {
     try {
       const { dev, ino } = await orFail('write-failed', () => handle.stat({ bigint: true }))
       segment = { file, startedAt: observation.at, bytes, changedNs: null, dev, ino }
+      // The clock can jump during all of the above. Nothing may wait between this check and the write.
+      this.#refuseExpired(observation)
       await orFail('write-failed', () => handle.appendFile(text))
     }
     catch (error) {
