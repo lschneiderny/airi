@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayRunSignalArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayReuseConflict, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayRunSignalArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionBusConfig, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
 
 describe('qa display arguments', () => {
   it('defaults to a 1920x1080 headless session named qa without portals or audio', () => {
-    expect(parseQaDisplayArgs(['up'])).toEqual({ command: 'up', name: 'qa', width: 1920, height: 1080, outputs: 1, windowed: false, portals: false, audio: 'none', argv: [] })
+    expect(parseQaDisplayArgs(['up'])).toEqual({ command: 'up', name: 'qa', width: 1920, height: 1080, outputs: 1, windowed: false, portals: false, noActivation: false, audio: 'none', argv: [] })
   })
 
   it.each([
@@ -33,6 +33,7 @@ describe('qa display arguments', () => {
       outputs: 1,
       windowed: true,
       portals: false,
+      noActivation: false,
       audio: 'none',
       argv: ['pnpm', 'qa:stage', '--', '--x'],
     })
@@ -51,6 +52,15 @@ describe('qa display arguments', () => {
     expect(parseQaDisplayArgs(['up', '--portals'])).toMatchObject({ portals: true })
     expect(parseQaDisplayArgs(['up', '--portals'])).not.toHaveProperty('compositor')
     expect(parseQaDisplayArgs(['up', '--compositor', 'kwin', '--portals'])).toMatchObject({ compositor: 'kwin', portals: true })
+  })
+
+  it('takes --no-activation for up and run, without portals', () => {
+    expect(parseQaDisplayArgs(['up', '--no-activation'])).toMatchObject({ noActivation: true, portals: false })
+    expect(parseQaDisplayArgs(['run', '--no-activation', '--private-audio', '--', 'x'])).toMatchObject({ noActivation: true, audio: 'private' })
+    expect(parseQaDisplayArgs(['run', '--', 'x', '--no-activation'])).toMatchObject({ noActivation: false, argv: ['x', '--no-activation'] })
+    expect(parseQaDisplayArgs(['up', '--no-activation', '--portals'])).toEqual({ error: '--portals and --no-activation cannot be combined' })
+    expect(parseQaDisplayArgs(['run', '--portals', '--no-activation', '--', 'x'])).toEqual({ error: '--portals and --no-activation cannot be combined' })
+    expect(parseQaDisplayArgs(['status', '--no-activation'])).toEqual({ error: '--no-activation is only valid with up and run' })
   })
 
   it('rejects an unknown compositor and portals or windowed outside kwin', () => {
@@ -111,6 +121,8 @@ describe('qa display unit', () => {
       systemBusConf: '/run/user/1000/airi-qa-display/qa/system-bus.conf',
       systemBusSocket: '/run/user/1000/airi-qa-display/qa/runtime/system_bus_socket',
       systemBusPid: '/run/user/1000/airi-qa-display/qa/system-bus.pid',
+      sessionBusConf: '/run/user/1000/airi-qa-display/qa/session-bus.conf',
+      noActivationRecord: '/run/user/1000/airi-qa-display/qa/no-activation',
     })
   })
 
@@ -177,6 +189,32 @@ describe('qa display unit', () => {
     expect(config).toContain('<allow own="*"/>')
     for (const tag of ['<servicedir', '<standard_system_servicedirs', '<includedir', '<include>', '<user>', '<pidfile>', '<syslog'])
       expect(config).not.toContain(tag)
+  })
+
+  it('writes a session bus config at the private address that has no way to start a service', () => {
+    const config = sessionBusConfig(paths.bus)
+    expect(config).toContain('<type>session</type>')
+    expect(config.match(/<listen>[^<]*<\/listen>/g)).toEqual(['<listen>unix:path=/run/user/1000/airi-qa-display/qa/bus</listen>'])
+    expect(config).toContain('<allow own="*"/>')
+    expect(config).toContain('<allow send_destination="*" eavesdrop="true"/>')
+    expect(config).toContain('<allow eavesdrop="true"/>')
+    expect(config).not.toMatch(/servicedir|servicehelper|<include|<deny/)
+  })
+
+  it.each(['kwin', 'x11', 'sway'] as const)('%s without activation starts only the generated session bus, then records it before the compositor starts', (compositor) => {
+    const options = { ...kwin, compositor, x11Display: 90 }
+    const isolated = qaDisplayUnitArgs({ ...options, noActivation: true }, paths, host)
+    const steps = isolated.at(-1)!.split(' && ')
+    const start = steps.indexOf('dbus-daemon --config-file="$AIRI_QA_DIR/session-bus.conf" --fork >/dev/null')
+    expect(start).toBeGreaterThan(0)
+    expect(steps[start + 1]).toBe(': > "$AIRI_QA_DIR/no-activation"')
+    expect(steps[start + 2]).toBe('export DBUS_SESSION_BUS_ADDRESS="unix:path=$AIRI_QA_DIR/bus"')
+    expect(isolated.at(-1)).not.toContain('dbus-daemon --session')
+
+    // The two bus steps are the only difference from an ordinary session, which records nothing.
+    const ordinary = qaDisplayUnitArgs(options, paths, host)
+    expect(isolated.slice(0, -1)).toEqual(ordinary.slice(0, -1))
+    expect(steps.toSpliced(start, 2, 'dbus-daemon --session --fork --address="unix:path=$AIRI_QA_DIR/bus" >/dev/null')).toEqual(ordinary.at(-1)!.split(' && '))
   })
 
   it.each([
@@ -401,6 +439,7 @@ describe('qa display session environment', () => {
     expect(parseSessionEnv(kwinText)).toEqual({
       compositor: 'kwin',
       portals: false,
+      noActivation: false,
       outputs: 1,
       audio: 'none',
       env: {
@@ -450,6 +489,11 @@ describe('qa display session environment', () => {
     expect(clientEnv({ ...kdeHost, DBUS_SYSTEM_BUS_ADDRESS: 'unix:path=/run/dbus/system_bus_socket', XDG_RUNTIME_DIR: '/run/user/1000', XAUTHORITY: '/run/user/1000/xauth_x', SWAYSOCK: '/x', HYPRLAND_INSTANCE_SIGNATURE: 'h', KDE_SESSION_VERSION: '6', PULSE_SERVER: 'unix:/run/user/1000/pulse/native', PIPEWIRE_REMOTE: 'pipewire-0', PIPEWIRE_RUNTIME_DIR: '/run/user/1000' }, parseSessionEnv(text)!.env, 'qa')).toEqual(expected)
   })
 
+  it('takes the no-activation mode from the record the unit made, never from an inherited variable', () => {
+    expect(parseSessionEnv(kwinText, true)?.noActivation).toBe(true)
+    expect(parseSessionEnv(`${kwinText}AIRI_QA_NO_ACTIVATION=1\nnoActivation=true\n`)?.noActivation).toBe(false)
+  })
+
   it('prints shell exports that unset deleted keys', () => {
     expect(shellExports(parseSessionEnv(kwinText)!.env, 'qa')).toBe([
       'export AIRI_QA_DISPLAY=qa',
@@ -474,19 +518,23 @@ describe('qa display session environment', () => {
 
 describe('qa display on macOS', () => {
   it('runs the command on the desktop with the display and the Mac kept awake', () => {
-    expect(qaDisplayHostPlan('darwin', { command: 'run', argv: ['pnpm', 'qa:bench', '--runs', '3'] })).toEqual({ kind: 'spawn', command: 'caffeinate', args: ['-di', 'pnpm', 'qa:bench', '--runs', '3'] })
+    expect(qaDisplayHostPlan('darwin', { command: 'run', noActivation: false, argv: ['pnpm', 'qa:bench', '--runs', '3'] })).toEqual({ kind: 'spawn', command: 'caffeinate', args: ['-di', 'pnpm', 'qa:bench', '--runs', '3'] })
+  })
+
+  it('refuses run --no-activation, which the desktop session bus cannot honor', () => {
+    expect(qaDisplayHostPlan('darwin', { command: 'run', noActivation: true, argv: ['x'] })).toEqual({ kind: 'refuse', message: '--no-activation needs a Linux session; on macOS the command would run on your desktop.' })
   })
 
   it('has nothing to stop on down', () => {
-    expect(qaDisplayHostPlan('darwin', { command: 'down', argv: [] })).toMatchObject({ kind: 'done' })
+    expect(qaDisplayHostPlan('darwin', { command: 'down', noActivation: false, argv: [] })).toMatchObject({ kind: 'done' })
   })
 
   it.each(['up', 'status', 'env', 'shot', 'pointer'] as const)('refuses %s, which needs a Linux session', (command) => {
-    expect(qaDisplayHostPlan('darwin', { command, argv: [] })).toMatchObject({ kind: 'refuse' })
+    expect(qaDisplayHostPlan('darwin', { command, noActivation: false, argv: [] })).toMatchObject({ kind: 'refuse' })
   })
 
   it('refuses Windows', () => {
-    expect(qaDisplayHostPlan('win32', { command: 'run', argv: ['pnpm', 'qa:bench'] })).toMatchObject({ kind: 'refuse' })
+    expect(qaDisplayHostPlan('win32', { command: 'run', noActivation: false, argv: ['pnpm', 'qa:bench'] })).toMatchObject({ kind: 'refuse' })
   })
 })
 
@@ -533,6 +581,31 @@ describe('qa display up', () => {
 
   it('keeps the directory when systemd cannot say whether the unit runs', () => {
     expect(qaDisplayUpPlan('qa', { unit: 'unknown', sessionReady: false, dirExists: true })).toMatchObject({ error: expect.stringContaining('"qa"') })
+  })
+})
+
+describe('qa display session reuse', () => {
+  const running = { compositor: 'kwin', portals: false, noActivation: false, outputs: 1, audio: 'none' } as const
+  const conflict = (argv: string[], session: Partial<Parameters<typeof qaDisplayReuseConflict>[1]>) => {
+    const args = parseQaDisplayArgs(argv)
+    if ('error' in args)
+      throw new Error(args.error)
+    return qaDisplayReuseConflict(args, { ...running, ...session })
+  }
+
+  it.each([
+    ['no flags on an ordinary session', ['up'], {}, false],
+    ['no flags on a session without activation', ['run', '--', 'x'], { noActivation: true }, false],
+    ['--no-activation on a session without activation', ['up', '--no-activation'], { noActivation: true }, false],
+    ['--no-activation on an ordinary session', ['run', '--no-activation', '--', 'x'], {}, true],
+    ['--no-activation on a session with portals', ['up', '--no-activation'], { portals: true }, true],
+    ['--portals on a session without activation', ['up', '--portals'], { noActivation: true }, true],
+    ['no flags on a session with portals, outputs, and audio', ['up'], { portals: true, outputs: 2, audio: 'private' }, false],
+    ['another compositor', ['up', '--compositor', 'x11'], {}, true],
+    ['another output count', ['up', '--outputs', '2'], {}, true],
+    ['another audio mode', ['up', '--private-audio'], {}, true],
+  ] as const)('compares the request with the running session: %s', (_, argv, session, expected) => {
+    expect(conflict([...argv], session)).toBe(expected)
   })
 })
 
