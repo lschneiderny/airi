@@ -93,7 +93,7 @@ export async function listStoredSegments(fs: WindowHistoryFs, directory: string,
     const name = segmentFileName(file)
     const bytes = Number(size)
     const before = knownByName.get(name)
-    if (before && (before.changedNs === null || (before.changedNs === changedNs && before.bytes === bytes))) {
+    if (before && before.bytes === bytes && (before.changedNs === null || before.changedNs === changedNs)) {
       segments.push({ file, startedAt: before.startedAt, bytes, changedNs, dev, ino })
       continue
     }
