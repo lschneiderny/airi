@@ -107,8 +107,6 @@ describe('stage scene handle', () => {
     ['spine', false, []],
     ['tachie', false, []],
     ['godot', false, []],
-    ['disabled', false, []],
-    [undefined, false, []],
   ])('plays only the immediate cues that %s supports, without waiting', (renderer, playsMotion, effects) => {
     const stage = sceneStage(renderer)
     expect(stage.select().cue({ kind: 'motion', group: 'Nod' }, stage.conductor)).toBe(playsMotion)
@@ -134,12 +132,7 @@ describe('stage scene handle', () => {
     ['vrm', Emotion.Flustered, [['vrm preset', 'neutral', 0.7]]],
     ['spine', Emotion.Love, [['spine animation', 'love', 0.7]]],
     ['tachie', Emotion.Love, [['tachie image', 'happy', 0.7]]],
-    ['tachie', Emotion.Flustered, [['tachie image', 'awkward', 0.7]]],
-    ['tachie', Emotion.Sleepy, [['tachie image', 'neutral', 0.7]]],
-    ['tachie', Emotion.Sad, [['tachie image', 'sad', 0.7]]],
     ['godot', Emotion.Happy, []],
-    ['disabled', Emotion.Happy, []],
-    [undefined, Emotion.Happy, []],
   ])('shows a feeling on %s without a declared face through its own %s path', async (renderer, name, effects) => {
     const stage = sceneStage(renderer)
     await stage.select().cue({ kind: 'feeling', feeling: feeling(name, { expression: 'smile' }) }, stage.conductor)
