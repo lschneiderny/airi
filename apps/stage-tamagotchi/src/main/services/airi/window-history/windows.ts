@@ -1,4 +1,4 @@
-import type { BrowserWindow, RenderProcessGoneDetails } from 'electron'
+import type { BrowserWindow, Rectangle, RenderProcessGoneDetails } from 'electron'
 
 import type { ElectronGodotStageState } from '../../../../shared/eventa'
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
@@ -6,16 +6,18 @@ import type { GodotStageManager } from '../godot-stage'
 import type { WindowHistorySession } from './session'
 
 import { app, BrowserWindow as ElectronBrowserWindow } from 'electron'
+import { isEqual } from 'es-toolkit'
 
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
 import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
+import { onCoordinatesChange, readAlwaysOnTop, readVerifiedDisplays, readWindowGeometry } from '../../electron/coordinates'
 import { getCurrentHostCapabilities } from '../../electron/host-capabilities'
 
 type RecordOf<Type extends WindowHistoryBodyRecord['type']> = Extract<WindowHistoryBodyRecord, { type: Type }>
 type Without<Record, Key extends PropertyKey> = Record extends unknown ? Omit<Record, Key> : never
 
 /** A record without its sequence number, which the writer assigns. */
-export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'external-stage-changed'>, 'seq'>
+export type WindowObservation = Without<RecordOf<'window-created' | 'window-changed' | 'window-loaded' | 'window-crashed' | 'displays-changed' | 'external-stage-changed'>, 'seq'>
 
 /** The facts that a `baseline` and a `marker` share, with the time at which they were read. */
 export type WindowSnapshot = Omit<RecordOf<'baseline'>, 'type' | 'seq'>
@@ -26,11 +28,19 @@ type WindowState = RecordOf<'window-created'>['window']
 type WindowChange = RecordOf<'window-changed'>['change']
 type CrashReason = RecordOf<'window-crashed'>['reason']
 type ExternalStageState = WindowSnapshot['externalStage']
+type Displays = WindowSnapshot['displays']
 
 /** What only events tell, because Electron has no way to ask for it later. */
 interface EventState {
   load: WindowState['load']
   responsive: WindowState['responsive']
+}
+
+interface TrackedWindow {
+  state: EventState
+  /** Compares the facts that no event of the window reports on every host. */
+  compare: () => void
+  untrack: () => void
 }
 
 /** The network error of a load that something stopped, such as the next navigation. */
@@ -55,17 +65,9 @@ const EXTERNAL_STAGE_STATES: Record<ElectronGodotStageState, ExternalStageState>
   error: 'failed',
 }
 
-/** Which window facts this host vouches for. The others read `unavailable`, and their events are left out. */
-function observableFacts(): { alwaysOnTop: boolean, minimized: boolean } {
-  const { host, signals } = getCurrentHostCapabilities()
-  const nativeWayland = host === 'linux-wayland'
-  return {
-    // On native Wayland the live signal means that KWin keeps a window above. Electron's flag and event there only
-    // repeat what AIRI asked for.
-    alwaysOnTop: !nativeWayland && signals.alwaysOnTop.kind === 'live',
-    // The Wayland window protocol lets an app ask to be minimized, but never tells it whether it is.
-    minimized: !nativeWayland,
-  }
+/** The Wayland window protocol lets an app ask to be minimized, but never tells it whether it is. */
+function minimizedObservable(): boolean {
+  return getCurrentHostCapabilities().host !== 'linux-wayland'
 }
 
 /** The state of a window before its first event. */
@@ -82,13 +84,15 @@ function readEventState(window: BrowserWindow): EventState {
  * Observes AIRI's own windows for window history, in the closed vocabulary of format 1.
  *
  * Between `start` and `stop` it reports each change as it happens. Otherwise it listens to nothing, but `snapshot`
- * still works. It never reads a title, a URL, an Electron id, or an event argument that can hold text. Sizes, positions
- * and displays are `unavailable`, because Electron's own bounds are not a trusted source on every host.
+ * still works. It never records a title, a URL, an Electron id, or an event argument that can hold text. Sizes,
+ * positions, displays and pins come only from the owner of the coordinates, which knows what the host can vouch for.
  */
 export class WindowObservations {
   readonly #session: WindowHistorySession
   readonly #stoppers: (() => void)[] = []
-  readonly #tracked = new Map<BrowserWindow, { state: EventState, untrack: () => void }>()
+  readonly #tracked = new Map<BrowserWindow, TrackedWindow>()
+  /** Electron's display ids can identify a monitor, so records use numbers of this session. */
+  readonly #displayNumbers = new Map<number, number>()
   /**
    * Windows whose constructor still runs. Electron announces a window before the constructor returns, so before its
    * role is registered. Such a window is in no snapshot, and `window-created` holds its state from after the constructor.
@@ -124,6 +128,16 @@ export class WindowObservations {
         }
       }),
     )
+    let displays = this.#displays()
+    this.#stoppers.push(onCoordinatesChange(() => {
+      const next = this.#displays()
+      if (!isEqual(next, displays)) {
+        displays = next
+        this.#observe?.({ type: 'displays-changed', ...this.#session.now(), displays })
+      }
+      for (const { compare } of this.#tracked.values())
+        compare()
+    }))
     for (const window of this.#openWindows())
       this.#track(window, readEventState(window))
     this.#followExternalStage(this.#externalStageState())
@@ -160,9 +174,20 @@ export class WindowObservations {
       windows: this.#openWindows()
         .map(window => this.#stateOf(window, this.#tracked.get(window)?.state ?? readEventState(window)))
         .sort((a, b) => a.id - b.id),
-      displays: 'unavailable',
+      displays: this.#displays(),
       externalStage: this.#externalStageState(),
     }
+  }
+
+  #displays(): Displays {
+    const displays = readVerifiedDisplays()
+    if (!displays)
+      return 'unavailable'
+    return displays.map(({ id, bounds, workArea, scaleFactor }) => {
+      const number = this.#displayNumbers.get(id) ?? this.#displayNumbers.size + 1
+      this.#displayNumbers.set(id, number)
+      return { id: number, bounds: rectangleOf(bounds), workArea: workArea ? rectangleOf(workArea) : 'unavailable' as const, scale: scaleFactor }
+    }).sort((a, b) => a.id - b.id)
   }
 
   #openWindows(): BrowserWindow[] {
@@ -188,21 +213,30 @@ export class WindowObservations {
       this.#observe?.({ type: 'window-loaded', ...this.#session.now(), window: windowIdentityOf(window), outcome })
     }
 
+    let alwaysOnTop = readAlwaysOnTop(window)
+    const compare = (): void => {
+      if (window.isDestroyed())
+        return
+      const next = readAlwaysOnTop(window)
+      if (next === alwaysOnTop)
+        return
+      alwaysOnTop = next
+      if (next !== null)
+        change(next ? 'always-on-top-enabled' : 'always-on-top-disabled')
+    }
+
     const windowListeners = {
       'show': () => change('shown'),
       'hide': () => change('hidden'),
       'focus': () => change('focused'),
       'blur': () => change('blurred'),
-      'minimize': () => observableFacts().minimized && change('minimized'),
-      'restore': () => observableFacts().minimized && change('restored'),
+      'minimize': () => minimizedObservable() && change('minimized'),
+      'restore': () => minimizedObservable() && change('restored'),
       'maximize': () => change('maximized'),
       'unmaximize': () => change('unmaximized'),
       'enter-full-screen': () => change('fullscreen-entered'),
       'leave-full-screen': () => change('fullscreen-left'),
-      'always-on-top-changed': (_event: unknown, enabled: boolean) => {
-        if (observableFacts().alwaysOnTop)
-          change(enabled ? 'always-on-top-enabled' : 'always-on-top-disabled')
-      },
+      'always-on-top-changed': compare,
       'unresponsive': () => {
         state.responsive = false
         change('unresponsive')
@@ -272,6 +306,7 @@ export class WindowObservations {
     })
     this.#tracked.set(window, {
       state,
+      compare,
       untrack: () => {
         offClosed()
         offWindow()
@@ -302,23 +337,28 @@ export class WindowObservations {
   }
 
   #stateOf(window: BrowserWindow, { load, responsive }: EventState): WindowState {
-    const observable = observableFacts()
+    const { size, position } = readWindowGeometry(window)
     return {
       ...windowIdentityOf(window),
       visible: window.isVisible(),
       focused: window.isFocused(),
-      minimized: observable.minimized ? window.isMinimized() : 'unavailable',
+      minimized: minimizedObservable() ? window.isMinimized() : 'unavailable',
       maximized: window.isMaximized(),
       fullscreen: window.isFullScreen(),
-      alwaysOnTop: observable.alwaysOnTop ? window.isAlwaysOnTop() : 'unavailable',
+      alwaysOnTop: readAlwaysOnTop(window) ?? 'unavailable',
       responsive,
       load,
-      size: 'unavailable',
-      position: 'unavailable',
+      size,
+      position: position ?? 'unavailable',
       destination: 'unavailable',
       dialogs: 'unavailable',
     }
   }
+}
+
+/** Only the four numbers, because Electron can add fields to its objects. */
+function rectangleOf({ x, y, width, height }: Rectangle): Rectangle {
+  return { x, y, width, height }
 }
 
 function listen(emitter: NodeJS.EventEmitter, listeners: Record<string, (...args: never[]) => void>): () => void {

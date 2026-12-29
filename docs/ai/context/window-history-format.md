@@ -87,7 +87,7 @@ Every other version is `unavailable`, because a version made by hand can hold a 
 `baseline` and `marker` hold the state of every window. A marker also has the `source` `tray` or `developers`.
 
 - `windows` lists each window with its `id`, `role`, the flags `visible`, `focused`, `minimized`, `maximized`, `fullscreen`, `alwaysOnTop`, and `responsive`, then `load` (`loading`, `loaded`, `failed`, `crashed`), `size`, `position`, `destination`, and the open `dialogs`.
-- `displays` lists each verified display with its `id`, `bounds`, `workArea`, and `scale`. The bounds give the arrangement.
+- `displays` lists each verified display with its `id`, `bounds`, `workArea`, and `scale`. The bounds give the arrangement. The `id` is a number of this session and never names the monitor.
 - `externalStage` is the state of the Godot stage: `stopped`, `starting`, `running`, `stopping`, `failed`. Its windows are not recorded.
 
 Roles: `about`, `beat-sync`, `caption`, `capture-preview`, `chat`, `controls-menu`, `dashboard`, `desktop-overlay`, `devtools`, `editor`, `floating-chat`, `inlay`, `main`, `notice`, `onboarding`, `settings`, `spotlight`, `stage`, `widget`, `workspace`, and `unknown` for a window without a registered role. `capture-preview` is the local screenshot review. It has only [window records](#window-records), and its `destination` and `dialogs` are always `unavailable`. A reader rejects an operation or a UI record that names it.
@@ -148,12 +148,15 @@ Later releases write these. Every reader of format 1 accepts them already.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
 - `responsive` is `unavailable` until the window stops responding or responds again, and `load` can be `unavailable` until the next load. Electron reports both only as they change.
-- On native Wayland, `minimized` and `alwaysOnTop` are `unavailable`, and the matching changes are left out. Electron knows there only what AIRI asked for.
+- `position`, `displays`, and `alwaysOnTop` hold only what the host can vouch for. macOS, X11, and XWayland report them. Native Wayland reports none of them by itself. There, `position` and `displays` need KWin, sway, or Hyprland and a window that proved which compositor window it is.
+- On native Wayland, `alwaysOnTop` needs KWin: it is what KWin shows for that window, after KWin has confirmed a pin of AIRI in this session. When the state of a window becomes known, also again after a loss, an `always-on-top-enabled` or `always-on-top-disabled` says which one it is.
+- `size` is known on every host. While `position` is `unavailable`, it is the size that Electron reports for its own window.
+- On native Wayland, `workArea` and `minimized` are `unavailable`, and `minimized` and `restored` are left out. The compositor tells no app what its panels cover or whether a window is minimized.
 - `build.commit` belongs to the release whose main process runs. After an update that replaced only the pages, it is `unavailable` until AIRI restarts, and so is the `version` of a nightly.
 
 ## Lost records
 
-A window never waits for the disk. The recorder queues at most 1,024 records or 1 MiB, whichever comes first, and writes them one at a time. The queue counts the write under way and the window states that each record keeps in case it needs a new segment, so more open windows mean fewer records: about 170 with 20 windows.
+A window never waits for the disk. The recorder queues at most 1,024 records or 1 MiB, whichever comes first, and writes them one at a time. The queue counts the write under way and the window states that each record keeps in case it needs a new segment, so more open windows mean fewer records: about 150 with 20 windows on two displays.
 
 | Loss | What the recorder does | `gap` |
 | --- | --- | --- |

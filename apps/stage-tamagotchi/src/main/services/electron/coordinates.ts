@@ -1,7 +1,8 @@
 import type { CursorSample } from '@proj-airi/electron-eventa'
-import type { BrowserWindow, Display, Point, Rectangle } from 'electron'
+import type { BrowserWindow, Display, Point, Rectangle, Size } from 'electron'
 
 import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from '../linux-desktop'
+import type { KeepAboveEntry } from '../linux-desktop/geometry/actuators'
 import type { PointerSample } from '../linux-desktop/geometry/verification'
 
 import { useLogg } from '@guiiai/logg'
@@ -15,7 +16,7 @@ import { OwnWindowBinder } from '../linux-desktop/geometry/binding'
 import { mapDisplaysToOutputs } from '../linux-desktop/geometry/outputs'
 import { coordinateOwners } from '../linux-desktop/geometry/ownership'
 import { CoordinateVerifier } from '../linux-desktop/geometry/verification'
-import { getCurrentHostCapabilities, reportLinuxDesktop, setPointerSampleSink } from './host-capabilities'
+import { getCurrentHostCapabilities, onHostCapabilitiesChange, reportLinuxDesktop, setPointerSampleSink } from './host-capabilities'
 
 export type CoordinateWindow = Pick<BrowserWindow, 'getBounds'>
 
@@ -26,10 +27,17 @@ type OwnWindowEntry = NonNullable<ReturnType<LinuxCoordinateBridge['ownWindows']
 const log = useLogg('linux-desktop').useGlobalConfig()
 const cursorLoops = new Set<object>()
 const rectListeners = new WeakMap<object, Set<() => void>>()
+const coordinateListeners = new Set<() => void>()
+const displayEvents = ['display-added', 'display-removed', 'display-metrics-changed'] as const
 const placementSettleMs = 1000
 /** Windows that {@link setSizeBeforePlacement} registered. */
 const sizedBeforePlacement = new WeakSet<object>()
 let linux: LinuxCoordinates | undefined
+
+function notifyCoordinates() {
+  for (const listener of coordinateListeners)
+    listener()
+}
 
 function owners() {
   return coordinateOwners(getCurrentHostCapabilities().host, linux?.bridge.ready() ? linux.bridge.backend : null)
@@ -78,12 +86,12 @@ class LinuxCoordinates {
     const onCreated = (_event: unknown, window: BrowserWindow) => this.track(window)
     const refresh = () => this.refresh()
     app.on('browser-window-created', onCreated)
-    for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+    for (const event of displayEvents)
       screen.on(event as 'display-added', refresh)
     this.disposers.push(
       () => app.off('browser-window-created', onCreated),
       () => {
-        for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+        for (const event of displayEvents)
           screen.off(event as 'display-added', refresh)
       },
       bridge.onOwnWindows(refresh),
@@ -110,6 +118,12 @@ class LinuxCoordinates {
 
   mappedDisplays(): Display[] | null {
     return mapDisplaysToOutputs(screen.getAllDisplays(), this.bridge.outputs() ?? [])
+  }
+
+  /** What KWin last pushed about a bound window, or `undefined` for a window whose pin KWin does not own. */
+  keepAboveOf(window: object): boolean | undefined {
+    const entry: KeepAboveEntry | undefined = this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow) : undefined
+    return entry?.keepAbove
   }
 
   syncCursorStreaming() {
@@ -301,6 +315,7 @@ class LinuxCoordinates {
       this.keepAbove.reset()
       this.batch = undefined
       this.rebindAll = false
+      notifyCoordinates()
       return
     }
     this.syncCursorStreaming()
@@ -334,6 +349,7 @@ class LinuxCoordinates {
     // After the grant above, so a listener can read the first rectangle of its window.
     for (const [window, rect] of reported)
       this.notifyRect(window, rect)
+    notifyCoordinates()
   }
 
   private notifyRect(window: BrowserWindow, rect: Rectangle) {
@@ -423,6 +439,25 @@ export function onCompositorWindowRect(window: object, listener: () => void): ()
   }
 }
 
+/**
+ * Calls `listener` after the host or a compositor may have changed what the readings here return, for any window or
+ * display. It names no change, so the listener compares the readings itself. Unlike {@link onCompositorWindowRect}, it
+ * also covers the steps of a placement and a reading that is withdrawn. A window that Electron places reports its own
+ * `move` and `resize` instead. It can run inside a compositor push, so the listener must not block or throw.
+ */
+export function onCoordinatesChange(listener: () => void): () => void {
+  coordinateListeners.add(listener)
+  const offCapabilities = onHostCapabilitiesChange(listener)
+  for (const event of displayEvents)
+    screen.on(event as 'display-added', listener)
+  return () => {
+    coordinateListeners.delete(listener)
+    offCapabilities()
+    for (const event of displayEvents)
+      screen.off(event as 'display-added', listener)
+  }
+}
+
 export function setCursorLoopActive(loop: object, active: boolean) {
   const before = cursorLoops.size
   if (active)
@@ -503,6 +538,27 @@ export function readWindowRect(window: CoordinateWindow): Rectangle | null {
   return entry ? { x: entry.x, y: entry.y, width: entry.width, height: entry.height } : null
 }
 
+/**
+ * The size of a window, with its position or `null` while nobody can vouch for it. Electron knows the size of its own
+ * window on every host, also where it can only make up the origin.
+ */
+export function readWindowGeometry(window: CoordinateWindow): { size: Size, position: Point | null } {
+  const rect = readWindowRect(window)
+  const { width, height } = rect ?? window.getBounds()
+  return { size: { width, height }, position: rect && { x: rect.x, y: rect.y } }
+}
+
+/**
+ * Whether the window stays above others, or `null` while nobody can vouch for it. On native Wayland only KWin knows,
+ * and only for a window that proved its identity: Electron's flag there repeats what AIRI asked for.
+ */
+export function readAlwaysOnTop(window: Pick<BrowserWindow, 'isAlwaysOnTop'>): boolean | null {
+  const { host, signals } = getCurrentHostCapabilities()
+  if (signals.alwaysOnTop.kind !== 'live')
+    return null
+  return host === 'linux-wayland' ? linux?.keepAboveOf(window) ?? null : window.isAlwaysOnTop()
+}
+
 /** Whether the app places this window through KWin: KWin runs a native Wayland session with a ready bridge. */
 export function placesThroughKWin(window: object): boolean {
   return linux?.kwinRoute(window) ?? false
@@ -540,6 +596,19 @@ export function readDisplays(): Display[] {
   if (owners().displays === 'electron')
     return screen.getAllDisplays()
   return linux?.mappedDisplays() ?? screen.getAllDisplays()
+}
+
+/**
+ * The displays that the host vouches for, or `null`. Unlike {@link readDisplays} it never falls back to displays whose
+ * arrangement is a guess. `workArea` is `null` where a compositor owns the arrangement: native Wayland tells no app
+ * which part of a display the panels cover, so Electron returns the whole display there.
+ */
+export function readVerifiedDisplays(): (Pick<Display, 'id' | 'bounds' | 'scaleFactor'> & { workArea: Rectangle | null })[] | null {
+  if (getCurrentHostCapabilities().signals.displayOrigins.kind !== 'live')
+    return null
+  if (owners().displays === 'electron')
+    return screen.getAllDisplays()
+  return linux?.mappedDisplays()?.map(display => ({ ...display, workArea: null })) ?? null
 }
 
 export function readPrimaryDisplay(): Display {
