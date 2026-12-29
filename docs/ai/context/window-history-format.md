@@ -47,7 +47,7 @@ A segment starts with its header. A `baseline` follows, so each file explains wi
 The recorder keeps at most 14 days and 256 MiB of segments, counting the open one. It deletes whole segments only:
 
 - A segment expires when its header is 14 days old, also while recording is off. The recorder checks this at app start, before each write, and when the next segment is due. Without a readable header of this format, the age of the file counts.
-- If the open segment expires, a new one starts with `new-day`. A record that is itself 14 days old is not stored.
+- If the open segment expires, a new one starts with `new-day`. Its baseline has the time of the oldest record that waits, or the current time when none does. A record that is itself 14 days old is not stored.
 - If a write would pass 256 MiB, the segments with the oldest headers go first. If the open one is the oldest, because the clock moved back, it ends with `size-limit` and goes first too.
 - A record never pushes out a segment with a later header. While such segments fill the folder, new records are lost with the reason `storage-limit` until the clock has passed the oldest of them.
 - If a segment that has to go cannot be deleted, nothing is written. The lost records are reported with the reason `storage-limit`.
