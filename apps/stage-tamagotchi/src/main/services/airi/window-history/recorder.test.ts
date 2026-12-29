@@ -1,6 +1,7 @@
 import type { WindowHistoryStatus } from '../../../../shared/eventa'
 import type { WindowHistoryFs } from './directory'
 
+import { readdirSync } from 'node:fs'
 import { mkdir, readdir, rm, truncate } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
@@ -567,7 +568,25 @@ describe('window history controls', () => {
     expect((await readBack()).types.slice(-3)).toEqual(['header', 'baseline', 'window-changed'])
   })
 
-  it('records nothing after the end of the app when a clear took longer than that', async () => {
+  // ROOT CAUSE:
+  // The clear took the place of the stop that the quit waited for, so the quit went on and settled the clear as done.
+  it.each(['clear', 'purge'] as const)('ends the app only after a %s during the quit has deleted the history', async (control) => {
+    await writeSegmentOfAnotherSession()
+    await recorder.start('app-start')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    settings.focus()
+    await writing
+    const filesLeft = (): string[] => readdirSync(history)
+    const leftAtQuit = recorder.shutdown().then(filesLeft)
+    const leftAtDelete = recorder[control]().then(filesLeft)
+    release()
+
+    expect(await leftAtDelete).toEqual([])
+    expect(await leftAtQuit).toEqual([])
+  })
+
+  it.each(['before', 'during'] as const)('gives a delete from %s the quit no more than its one second, and then says that it failed', async (moment) => {
     await recorder.start('recording-enabled')
     const deleting = Promise.withResolvers<void>()
     const held = Promise.withResolvers<void>()
@@ -577,11 +596,22 @@ describe('window history controls', () => {
       await held.promise
       await deleteFile(...args)
     }
-    const cleared = recorder.clear()
+    const settled: string[] = []
+    const early = moment === 'before' ? recorder.clear() : null
+    const shutdown = recorder.shutdown().finally(() => settled.push('shutdown'))
+    tick(600)
+    const deleted = (early ?? recorder.purge()).finally(() => settled.push('delete'))
+    const refused = expect(deleted).rejects.toMatchObject({ reason: 'write-failed' })
     await deleting.promise
-    const shutdown = recorder.shutdown()
-    tick(1000)
-    await Promise.all([shutdown, cleared])
+    tick(399)
+    await new Promise(setImmediate)
+    expect(settled).toEqual([])
+    tick(1)
+    await Promise.all([refused, shutdown])
+    expect(recorder.status()).toMatchObject({ state: 'off', enabled: false, failure: { during: 'clear', reason: 'write-failed', retrying: false } })
+    // The disk still does not answer, and nothing waits for it anymore.
+    await expect(recorder.clear()).rejects.toMatchObject({ reason: 'write-failed' })
+    await expect(recorder.purge()).rejects.toMatchObject({ reason: 'write-failed' })
 
     held.resolve()
     await vi.waitFor(async () => expect(await readdir(history)).toEqual([]))

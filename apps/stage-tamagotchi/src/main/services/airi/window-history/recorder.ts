@@ -169,7 +169,8 @@ export class WindowHistoryRecorder {
   /**
    * Deletes all history, with everything observed before this call. A recording goes on from the current windows.
    * Rejects with a {@link WindowHistoryStorageFailure} when something could not be deleted, or when the recording could
-   * not go on. Recording is off then, and the status says which of them failed.
+   * not go on. Recording is off then, and the status says which of them failed. During a {@link shutdown}
+   * it also rejects when the history is not deleted by the end of its one second, and afterwards at once.
    */
   clear(): Promise<void> {
     this.options.windows.cutMovements()
@@ -189,23 +190,32 @@ export class WindowHistoryRecorder {
       this.#runNow()
   }
 
-  /** Stops for good. What waits has one second to reach the disk, and nothing new is written after that. */
+  /**
+   * Stops for good. What waits has one second to reach the disk, also a clear that comes meanwhile, and nothing new is
+   * written after that.
+   */
   shutdown(): Promise<void> {
     this.#shutdown ??= this.#close()
     return this.#shutdown
   }
 
   async #close(): Promise<void> {
-    const deadline = Promise.withResolvers<void>()
-    const timer = setTimeout(deadline.resolve, SHUTDOWN_MAX_MS)
-    await Promise.race([this.#stop('app-quit').then(() => this.#storage.dispose()), deadline.promise])
+    const deadline = Promise.withResolvers<'late'>()
+    const timer = setTimeout(deadline.resolve, SHUTDOWN_MAX_MS, 'late')
+    let ended = await Promise.race([this.#stop('app-quit').then(() => this.#storage.dispose()), deadline.promise])
+    // A clear during the quit takes the place of the stop, and another one can take its place in turn. Nothing may wait
+    // between the last look at the queue and the end below, because a clear could still come in between.
+    for (let control = this.#lastControl(); control && ended !== 'late'; control = this.#lastControl())
+      ended = await Promise.race([control.done.promise.catch(() => {}), deadline.promise])
     clearTimeout(timer)
 
     this.#closed = true
     clearTimeout(this.#retryTimer)
     clearTimeout(this.#lossTimer)
     for (const item of this.#queue.splice(0)) {
-      if (item.type !== 'record')
+      if (item.type === 'clear' && !item.deleted)
+        item.done.reject(this.#refuseClear())
+      else if (item.type !== 'record')
         item.done.resolve()
     }
     // After a timeout, the storage still has to let go of its file when the disk answers.
@@ -257,6 +267,8 @@ export class WindowHistoryRecorder {
   }
 
   #clear(observation: WindowHistoryObservation | null): Promise<void> {
+    if (this.#closed)
+      return Promise.reject(this.#refuseClear())
     const item: QueuedClear = { type: 'clear', observation, deleted: false, bytes: observation ? bytesOf(observation) : 0, done: Promise.withResolvers() }
     const last = this.#lastControl()
     const waitingStart = !this.#observing && last?.type === 'start' ? last : null
@@ -274,6 +286,13 @@ export class WindowHistoryRecorder {
     this.#runNow()
     this.#notify()
     return item.done.promise
+  }
+
+  /** The recorder has ended, and nobody waits to see whether the history still goes. */
+  #refuseClear(): WindowHistoryStorageFailure {
+    const failure = new WindowHistoryStorageFailure('write-failed')
+    this.#failure = { during: 'clear', reason: failure.reason }
+    return failure
   }
 
   #stopObserving(): void {
