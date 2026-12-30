@@ -647,7 +647,7 @@ app.whenReady().then(async () => {
   log.log(`Building the ${hostMode === 'desktop' ? 'desktop stage' : 'classic window'} host${isLinux ? ` (Linux desktop stage eligible: ${linuxStageEligible})` : ''}`)
 
   // `injeca.start` below builds the windows, so a recording that the user left on observes each of them from its creation.
-  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode })
+  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn: () => placeOf(fullscreenMode)?.settingsShownIn() })
   windowHistory = history
   history.restore()
 

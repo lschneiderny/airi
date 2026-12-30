@@ -15,7 +15,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
@@ -98,11 +98,13 @@ const MARKER = `${FIXTURE_SESSION}-7`
 let profile: string
 let history: string
 let settings: FakeBrowserWindow
+/** The window that shows the settings pages now, as the fullscreen mode of the app start tells it. */
+let settingsShownIn: FakeBrowserWindow | undefined
 let running: ReturnType<typeof startApp>
 
 function startApp() {
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
-  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => settingsShownIn as BrowserWindow | undefined })
   service.restore()
   const preview = defineInvoke(context, windowReportPreview)
   const save = defineInvoke(context, windowReportSave)
@@ -145,6 +147,7 @@ beforeEach(async () => {
   broadcast.revoked = []
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
+  settingsShownIn = undefined
   running = startApp()
 })
 
@@ -496,6 +499,44 @@ describe('window report', () => {
     for (const request of [{ ...LATEST, directory: '/home/user' }, { ...LATEST, sinceMs: Number.NaN }, { marker: `../${MARKER}`, minutes: 5, utc: false }, { marker: MARKER, minutes: 0, utc: false }])
       await expect(running.preview(request)).rejects.toThrow()
     expect(showSaveDialog).not.toHaveBeenCalled()
+  })
+
+  it('gives the main window a report of a marker only while Developers shows there, and lets it drop the report after that', async () => {
+    const main = new FakeBrowserWindow()
+    registerWindowRole(main, 'main')
+    let sequence = 0
+    const goTo = (destination: 'developers' | 'settings' | 'stage') =>
+      running.context.emit(windowHistoryPageReport, { sequence: sequence += 1, type: 'navigation', destination, outcome: 'succeeded' }, messageFrom(main))
+    await running.mark()
+    vi.setSystemTime('2026-12-20T10:10:30.000Z')
+    const request = { marker: (await running.markers())!.markers[0]!.id, minutes: 5, utc: false }
+
+    // The page alone cannot say that it shows Developers, and settings that show there can be on another page.
+    void goTo('developers')
+    await expect(running.preview(request, main)).rejects.toThrow()
+    settingsShownIn = main
+    void goTo('settings')
+    await expect(running.preview(request, main)).rejects.toThrow()
+
+    void goTo('developers')
+    const { id, report } = ready(await running.preview(request, main))
+    expect(report.snapshot).toMatchObject({ taken: 'at-marker', source: 'developers' })
+    showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
+    expect(await running.save(id, main)).toBe('cancelled')
+
+    // Another surface shows in front of the settings, which stay mounted with the report.
+    settingsShownIn = undefined
+    await expect(running.save(id, main)).rejects.toThrow()
+    settingsShownIn = main
+    expect(await running.save(id, main)).toBe('cancelled')
+
+    // The page unmounts Developers after it told main that it left.
+    void goTo('stage')
+    settingsShownIn = undefined
+    await running.discard(main)
+    settingsShownIn = main
+    void goTo('developers')
+    expect(await running.save(id, main)).toBe('gone')
   })
 
   it('says why there is no report', async () => {

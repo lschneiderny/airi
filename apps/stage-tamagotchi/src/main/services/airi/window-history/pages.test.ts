@@ -38,7 +38,7 @@ let airi: ReturnType<typeof startApp>
 
 function startApp() {
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
-  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window' })
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => undefined })
   service.restore()
   return { context, service, setEnabled: (enabled: boolean) => defineInvoke(context, windowHistorySetEnabled)({ enabled }) }
 }
