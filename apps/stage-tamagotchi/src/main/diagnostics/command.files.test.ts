@@ -73,7 +73,7 @@ it('finds an active segment that recovery renames while the command looks for it
   expect(code).toBe(0)
   const output = JSON.parse(stdout)
   expect(output.entries).toHaveLength(2)
-  expect(output.notices).toEqual([])
+  expect(output.notices).toEqual([{ code: 'interrupted-segment', session: FIXTURE_SESSION, segment: 1 }])
 })
 
 it.each([
