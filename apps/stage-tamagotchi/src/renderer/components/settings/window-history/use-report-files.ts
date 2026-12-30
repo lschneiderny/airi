@@ -5,11 +5,16 @@ import { computed, ref, shallowRef } from 'vue'
 
 import { windowReportChooseFile, windowReportDecideFile } from '../../../../shared/eventa'
 
-export type ReviewedFile = Extract<WindowReportFileReview, { status: 'review' }>
+export type ReviewedFile = Extract<WindowReportFileReview, { status: 'review' }> & Pick<ReportFile, 'number'>
 
 /** A file that the user approved. */
 export interface ReportFile {
   id: string
+  /**
+   * Names the file to the user from its review to its result, because main never sends its real name. The files of a
+   * report count from 1, and no other file gets the number of a rejected or removed one. Main does not know it.
+   */
+  number: number
   kind: WindowReportFileKind
   sizeBytes: number
   /** What the last save did with it. */
@@ -25,6 +30,7 @@ export function useReportFiles(report: () => string) {
   const reviewed = shallowRef<ReviewedFile | null>(null)
   const files = ref<ReportFile[]>([])
   const refusal = shallowRef<Exclude<WindowReportFileReview['status'], 'review' | 'cancelled'> | null>(null)
+  let lastNumber = 0
   /** Main has not answered yet, for example because the file dialog is open. */
   const waiting = ref(false)
   /**
@@ -42,10 +48,13 @@ export function useReportFiles(report: () => string) {
     refusal.value = null
     const answer = await requestFile({ id: report() }).catch(() => ({ status: 'failed' as const }))
     waiting.value = false
-    if (answer.status === 'review')
-      reviewed.value = answer
-    else if (answer.status !== 'cancelled')
+    if (answer.status === 'review') {
+      lastNumber += 1
+      reviewed.value = { ...answer, number: lastNumber }
+    }
+    else if (answer.status !== 'cancelled') {
       refusal.value = answer.status
+    }
   }
 
   async function decide(isApproved: boolean): Promise<void> {
@@ -60,7 +69,7 @@ export function useReportFiles(report: () => string) {
     if (!isApproved)
       return
     if (held) {
-      files.value.push({ id: file.id, kind: file.kind, sizeBytes: file.bytes.length, copy: null })
+      files.value.push({ id: file.id, number: file.number, kind: file.kind, sizeBytes: file.bytes.length, copy: null })
       return
     }
     refusal.value = held === null ? 'failed' : 'gone'

@@ -246,6 +246,7 @@ describe('developer settings page: window report', () => {
   /** As main writes it: a line for each event, and text that a page must not read as markup. */
   const json = '{"format":"airi-window-report","version":1,"times":"relative",\n"events":[\n{"type":"navigation","offsetMs":-4000,"note":"<b>&amp;</b>"}\n]\n}\n'
   const text = (key: string, count = 1) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.report.${key}`, count)
+  const numbered = (key: string, number: number) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-history.report.files.${key}`, { number })
 
   async function openReport(name: RegExp) {
     invokeMocks.perfRecordingGet.mockResolvedValue(recording)
@@ -340,6 +341,9 @@ describe('developer settings page: window report', () => {
     await button('files.add').click()
     await button('files.approve').click()
     await expect.element(report).toHaveTextContent(text('files.approved'))
+    await expect.element(report.getByRole('listitem')).toHaveTextContent(numbered('label', 2))
+    const remove = report.getByRole('button', { name: numbered('remove-label', 2), exact: true })
+    await expect.element(remove).toBeEnabled()
     expect(invokeMocks.windowReportDecideFile.mock.calls).toEqual([[{ id: 'first', approved: false }], [{ id: 'second', approved: true }]])
 
     invokeMocks.windowReportSave.mockResolvedValueOnce({ status: 'saved', files: [{ id: 'second', status: 'failed' }] })
@@ -350,7 +354,7 @@ describe('developer settings page: window report', () => {
     await button('save').click()
     await expect.element(report).toHaveTextContent('Saved as airi-window-report-trace.jsonl')
     await expect.element(report).toHaveTextContent(text('result.saved'))
-    await expect.element(button('files.remove')).not.toBeInTheDocument()
+    await expect.element(remove).not.toBeInTheDocument()
     expect(invokeMocks.windowReportSave.mock.calls).toEqual([[{ id: 'report', files: ['second'] }], [{ id: 'report', files: ['second'] }]])
 
     // The next preview starts without files.

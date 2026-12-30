@@ -66,6 +66,19 @@ it('leaves a removed file out of the next save, also when main does not answer',
   await vi.waitFor(() => expect(decisions.at(-1)).toEqual({ id: 'file-1', approved: false }))
 })
 
+it('names each file by the number that its review had, and gives the number of a rejected or removed one to no other', async () => {
+  const { choose, decide, remove, settle, reviewed, files } = useReportFiles(() => 'report')
+  for (const [number, isApproved] of [[1, true], [2, false], [3, true], [4, true]] as const) {
+    await choose()
+    expect(reviewed.value?.number).toBe(number)
+    await decide(isApproved)
+    if (number === 3)
+      remove('file-1')
+  }
+  settle([{ id: 'file-3', status: 'failed' }])
+  expect(files.value.map(({ id, number }) => [id, number])).toEqual([['file-3', 3], ['file-4', 4]])
+})
+
 it('names the files that a save could not copy again, and no used or dropped approval', async () => {
   const { choose, decide, settle, approved } = useReportFiles(() => 'report')
   for (let count = 0; count < 5; count += 1) {
