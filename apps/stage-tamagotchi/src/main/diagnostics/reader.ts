@@ -108,8 +108,11 @@ function outsideRange({ sinceMs, untilMs }: NonNullable<ReadOptions['range']>): 
     // Two lines that a failed write joined can hold a record of another time.
     if (!bytes || !type || !at || !BODY_RECORD_TYPES.has(type) || bytes.includes('"type":', LEADING_TYPE_START))
       return false
+    // Losses have their own times. After the clock was set back, they can be later than the `gap` that reports them.
+    if (type === 'gap')
+      return false
     // `at` is the end of a record. One that lasts can have begun in the range.
-    return at < since || (at >= until && type !== 'gap' && !bytes.includes('"durationMs":'))
+    return at < since || (at >= until && !bytes.includes('"durationMs":'))
   }
 }
 

@@ -4,18 +4,25 @@ import type { HistoryEntry } from './reader'
 
 import { parseISO } from 'date-fns'
 
-/** The time that a record describes. Most records describe one moment; `at` is the end of the others. */
-function intervalOf(record: WindowHistoryRecord): { startMs: number, endMs: number } {
-  if (record.type === 'gap')
-    return { startMs: parseISO(record.from.at).getTime(), endMs: parseISO(record.to.at).getTime() }
-  const endMs = parseISO(record.at).getTime()
-  return { startMs: 'durationMs' in record ? endMs - record.durationMs : endMs, endMs }
+type TimeRange = Pick<HistoryFilter, 'sinceMs' | 'untilMs'>
+type Losses = Pick<Extract<WindowHistoryRecord, { type: 'gap' }>, 'from' | 'to'>
+
+function overlaps(startMs: number, endMs: number, { sinceMs, untilMs }: TimeRange): boolean {
+  return (sinceMs === null || endMs >= sinceMs) && (untilMs === null || startMs < untilMs)
 }
 
-/** Whether any part of what the record describes is in the range. */
-export function inRange(record: WindowHistoryRecord, { sinceMs, untilMs }: Pick<HistoryFilter, 'sinceMs' | 'untilMs'>): boolean {
-  const { startMs, endMs } = intervalOf(record)
-  return (sinceMs === null || endMs >= sinceMs) && (untilMs === null || startMs < untilMs)
+/** Whether losses can be in the range. When the clock was set back between them, the last one has the earlier time. */
+export function lossesInRange({ from, to }: Losses, range: TimeRange): boolean {
+  const times = [parseISO(from.at).getTime(), parseISO(to.at).getTime()]
+  return overlaps(Math.min(...times), Math.max(...times), range)
+}
+
+/** Whether any part of what the record describes is in the range. Most records describe one moment; `at` is the end of the others. */
+export function inRange(record: WindowHistoryRecord, range: TimeRange): boolean {
+  if (record.type === 'gap')
+    return lossesInRange(record, range)
+  const endMs = parseISO(record.at).getTime()
+  return overlaps('durationMs' in record ? endMs - record.durationMs : endMs, endMs, range)
 }
 
 /** The part of a record that concerns the chosen roles, or `null`. A record about no single window concerns every role. */

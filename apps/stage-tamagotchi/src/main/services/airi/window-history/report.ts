@@ -8,7 +8,7 @@ import { addMinutes, parseISO, subMinutes } from 'date-fns'
 import { isEqual } from 'es-toolkit'
 
 import { DiagnosticsFailure } from '../../../diagnostics/failure'
-import { inRange } from '../../../diagnostics/filter'
+import { inRange, lossesInRange } from '../../../diagnostics/filter'
 import { readWindowHistory } from '../../../diagnostics/reader'
 import { withLoss } from './recorder'
 
@@ -243,8 +243,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
-  const inTime = options.losses.filter(({ from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < range.untilMs)
-  const unrecorded = unreportedLosses(inTime, gaps)
+  const unrecorded = unreportedLosses(options.losses.filter(loss => lossesInRange(loss, range)), gaps)
   if (options.waiting)
     problems.set('waiting-observations', options.waiting)
   report.add(`${openSession === undefined ? '' : '\n]}\n'}],\n"unrecorded":${JSON.stringify(unrecorded.map(({ reason, dropped, from, to }) => ({ reason, dropped, from: facts.time(from), to: facts.time(to) })))},\n`)
