@@ -106,6 +106,11 @@ const STOP_MAX_RECORDS = 4
 const QUIT_RUN_MAX_RECORDS = 16
 
 const RETRY_MS = 5 * millisecondsInSecond
+/**
+ * How long a marker can wait for its write to begin, before whoever asked for it hears that it failed. A disk that
+ * recovers has two tries by then.
+ */
+const MARKER_MAX_WAIT_MS = 2 * RETRY_MS
 const LOSS_STATUS_MS = millisecondsInSecond
 /** What waits for the disk has this long before the process ends. */
 export const SHUTDOWN_MAX_MS = millisecondsInSecond
@@ -122,8 +127,10 @@ export const SHUTDOWN_MAX_MS = millisecondsInSecond
 export class WindowHistoryRecorder {
   readonly #storage: WindowHistoryStorage
   #queue: Queued[] = []
-  /** The entry that the storage works on. A clear can take it out of the queue, but cannot call it back. */
-  #inFlight: Queued | null = null
+  /** The entries that the storage works on. A clear can take them out of the queue, but cannot call them back. */
+  #inFlight: readonly Queued[] = []
+  /** Markers whose time is over. One that a write already has stays here until that write ends. */
+  readonly #overdue = new Set<QueuedRecord | QueuedMarker>()
   /** Lost observations that no queued `gap` reports yet, at most one entry for each reason. */
   #losses: WindowHistoryLoss[] = []
   #lost = 0
@@ -228,8 +235,8 @@ export class WindowHistoryRecorder {
    * Saves the state of the windows as they are in this call. While recording, the marker is one of its records, and a
    * lost one counts as every lost record does. While recording is off, it stays off.
    *
-   * `stored` never rejects. It is `false` when the marker is not in the history, also because a clear deleted it. It
-   * waits for as long as the disk refuses the records before the marker.
+   * `stored` never rejects. It is `false` when the marker is not in the history, also because a clear deleted it. A
+   * marker whose write has not begun after 10 seconds is lost. Once it has begun, only its result or a quit ends the wait.
    */
   mark(source: WindowMarkerSource): { at: string, stored: Promise<boolean> } {
     const observation = this.#observation()
@@ -358,7 +365,11 @@ export class WindowHistoryRecorder {
   #enqueueMarker(source: WindowMarkerSource, observation: WindowHistoryObservation): Promise<boolean> {
     const { promise, resolve } = Promise.withResolvers<boolean>()
     if (this.#observing) {
-      if (!this.#enqueue({ ...queuedRecord(markerEvent(source, observation), observation), settle: resolve })) {
+      const item: QueuedRecord = { ...queuedRecord(markerEvent(source, observation), observation), settle: resolve }
+      if (this.#enqueue(item)) {
+        this.#limitWait(item, promise)
+      }
+      else {
         this.#loseNew({ at: observation.at, elapsedMs: observation.elapsedMs })
         resolve(false)
       }
@@ -371,8 +382,38 @@ export class WindowHistoryRecorder {
     // The marker is older than a recording that has not begun. One that has begun comes first, with its stop.
     const start = this.#queue.findIndex(queued => queued.type === 'start' && !queued.observation)
     this.#queue.splice(start === -1 ? this.#queue.length : start, 0, item)
+    this.#limitWait(item, promise)
     this.#runNow()
     return promise
+  }
+
+  #limitWait(item: QueuedRecord | QueuedMarker, stored: Promise<boolean>): void {
+    const timer = setTimeout(() => {
+      this.#overdue.add(item)
+      this.#giveUpOverdue()
+    }, MARKER_MAX_WAIT_MS)
+    void stored.then(() => clearTimeout(timer))
+  }
+
+  /** Ends the wait of each overdue marker that no write has. A record becomes a `gap`, and a separate marker just goes. */
+  #giveUpOverdue(): void {
+    for (const item of this.#overdue) {
+      if (this.#inFlight.includes(item))
+        continue
+      this.#overdue.delete(item)
+      const index = this.#queue.indexOf(item)
+      // Its write has ended, or a clear took it out.
+      if (index === -1)
+        continue
+      if (item.type === 'marker') {
+        this.#queue.splice(index, 1)
+        item.done.resolve(false)
+      }
+      else {
+        this.#replaceWithGap(index, item, this.#failure?.reason ?? 'write-failed')
+        this.#notify()
+      }
+    }
   }
 
   #observation(instant: WindowHistoryInstant = this.options.session.now()): WindowHistoryObservation {
@@ -386,9 +427,9 @@ export class WindowHistoryRecorder {
    */
   #oldestWaiting(): WindowHistoryObservation | undefined {
     const nowMs = Date.now()
-    // The entry in flight comes first. A clear can have taken it out of the queue.
-    return [this.#inFlight, ...this.#queue]
-      .flatMap(item => item?.observation ?? [])
+    // The entries in flight come first. A clear can have taken them out of the queue.
+    return [...this.#inFlight, ...this.#queue]
+      .flatMap(item => item.observation ?? [])
       .find(({ at }) => !isSegmentExpired(at, nowMs))
   }
 
@@ -474,9 +515,9 @@ export class WindowHistoryRecorder {
   }
 
   #hasRoom(records: number, bytes: number): boolean {
-    const removed = this.#inFlight && this.#inFlight !== this.#queue[0] ? this.#inFlight : null
-    return this.#queue.length + (removed ? 1 : 0) + records <= QUEUE_MAX_RECORDS
-      && sumBy(this.#queue, item => item.bytes) + (removed?.bytes ?? 0) + bytes <= QUEUE_MAX_BYTES
+    const removed = this.#inFlight[0] === this.#queue[0] ? [] : this.#inFlight
+    return this.#queue.length + removed.length + records <= QUEUE_MAX_RECORDS
+      && sumBy(this.#queue, item => item.bytes) + sumBy(removed, item => item.bytes) + bytes <= QUEUE_MAX_BYTES
   }
 
   /** A stop always gets into the queue. When it is full, the newest records give way and are counted. */
@@ -484,7 +525,7 @@ export class WindowHistoryRecorder {
     const bytes = STOP_MAX_RECORDS * bytesOf(observation)
     while (!this.#hasRoom(STOP_MAX_RECORDS, bytes)) {
       const last = this.#queue.at(-1)
-      if (last?.type !== 'record' || last === this.#inFlight)
+      if (last?.type !== 'record' || this.#inFlight.includes(last))
         return
       this.#queue.pop()
       this.#loseRecord(last, 'queue-full')
@@ -498,6 +539,11 @@ export class WindowHistoryRecorder {
 
   #loseRecord(item: QueuedRecord, reason: WindowHistoryLoss['reason']): void {
     this.#losses = withLoss(this.#losses, this.#countLost(item, reason))
+  }
+
+  /** The `gap` takes the place and the time of the record, so that the records behind it stay in order. */
+  #replaceWithGap(index: number, item: QueuedRecord, reason: StorageFailureReason): void {
+    this.#queue[index] = queuedRecord({ type: 'gap', ...this.#countLost(item, reason) }, item.observation)
   }
 
   #countLost(item: QueuedRecord, reason: WindowHistoryLoss['reason']): WindowHistoryLoss {
@@ -560,13 +606,14 @@ export class WindowHistoryRecorder {
   async #writeQueue(): Promise<void> {
     this.#running = true
     while (true) {
+      this.#giveUpOverdue()
       if (!this.#queue.length && this.#observing && this.#losses.length)
         this.#queue.push(...this.#takeGaps(this.#observation()))
       const item = this.#queue[0]
       if (!item)
         break
 
-      this.#inFlight = item
+      this.#inFlight = [item]
       let stored = 1
       let failure: WindowHistoryStorageFailure | null = null
       try {
@@ -576,7 +623,7 @@ export class WindowHistoryRecorder {
         failure = asStorageFailure(error)
         stored = failure.stored
       }
-      this.#inFlight = null
+      this.#inFlight = []
       // A clear or the end of the shutdown removed it meanwhile, so its result says nothing about what is queued now.
       if (this.#queue[0] !== item)
         continue
@@ -615,8 +662,11 @@ export class WindowHistoryRecorder {
   async #store(item: Queued): Promise<number> {
     switch (item.type) {
       case 'record':
-        if (this.#quitting)
-          return this.#storage.appendRun([item, ...this.#recordsBehind(item)])
+        if (this.#quitting) {
+          const run: [QueuedRecord, ...QueuedRecord[]] = [item, ...this.#recordsBehind(item)]
+          this.#inFlight = run
+          return this.#storage.appendRun(run)
+        }
         await this.#storage.append(item.event, item.observation)
         break
       case 'marker':
@@ -685,10 +735,8 @@ export class WindowHistoryRecorder {
     }
 
     if (item.type === 'record') {
-      if (item.event.type !== 'gap') {
-        // The `gap` takes the place and the time of the record, so that the records behind it stay in order.
-        this.#queue[0] = queuedRecord({ type: 'gap', ...this.#countLost(item, reason) }, item.observation)
-      }
+      if (item.event.type !== 'gap')
+        this.#replaceWithGap(0, item, reason)
       if (!stop)
         return false
       // A stop does not wait for the disk to recover. One more try stores the losses, or the next recording does.

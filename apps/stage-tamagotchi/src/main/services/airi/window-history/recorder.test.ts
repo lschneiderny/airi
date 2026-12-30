@@ -360,6 +360,97 @@ describe('window markers', () => {
     expect(await readdir(history)).toEqual([expect.stringMatching(/-000001\.jsonl$/)])
   })
 
+  /** Fails the next write that the recorder begins, and lets it go on to wait for its next try. */
+  async function failWrite(begin: () => void): Promise<void> {
+    disk.failNext = 1
+    const failed = disk.nextAppend().then(() => reported(({ failure }) => failure?.retrying === true))
+    begin()
+    await failed
+  }
+
+  // ROOT CAUSE:
+  // A failed write keeps its place in the queue, and nothing ended the wait of a marker behind it. The tray never said
+  // what became of the marker.
+  it('gives up a marker after 10 seconds behind a write that keeps failing, and reports it in its place', async () => {
+    await recorder.start('recording-enabled')
+    await failWrite(() => settings.focus())
+    tick(10)
+    const marker = recorder.mark('tray')
+    let result: boolean | undefined
+    void marker.stored.then(stored => result = stored)
+    const report = recorder.settled(60_000, new AbortController().signal)
+    settings.hide()
+    await failWrite(() => tick(4990))
+    await failWrite(() => tick(5000))
+    tick(9)
+    await new Promise(setImmediate)
+    expect(result).toBeUndefined()
+    expect(recorder.status().lost).toBe(1)
+
+    tick(1)
+    await new Promise(setImmediate)
+    expect(result).toBe(false)
+    expect(statuses.at(-1)).toMatchObject({ state: 'recording', enabled: true, lost: 2, unreported: [{ reason: 'write-failed', dropped: 2 }] })
+    recorder.retry()
+    // The report began after the first loss, so it counts the marker alone, and the change behind it is stored.
+    expect(await report).toMatchObject({ waiting: 0, losses: [{ reason: 'write-failed', dropped: 1, from: { at: marker.at } }] })
+    await recorder.stop()
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types.filter(type => type !== 'header' && type !== 'baseline')).toEqual(['gap', 'gap', 'window-changed', 'recording-stopped'])
+    expect(records.filter(({ type }) => type === 'gap')).toMatchObject([
+      { dropped: 1, from: { at: '2026-12-28T09:00:00.000Z' } },
+      { dropped: 1, from: { at: marker.at }, to: { at: marker.at } },
+    ])
+  })
+
+  it('waits for its own write for as long as that takes, also for a write of several records', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    const alone = recorder.mark('tray')
+    await writing
+    tick(60_000)
+    const run = disk.nextAppend()
+    settings.hide()
+    const together = recorder.mark('tray')
+    // This one needs a segment of its own, so the write of the others leaves it behind.
+    bundle.releaseId = 8
+    const behind = recorder.mark('tray')
+    const suspended = recorder.suspend()
+    release()
+    disk.hold()
+    expect(await alone.stored).toBe(true)
+    await run
+    tick(60_000)
+    expect(recorder.status()).toMatchObject({ failure: null, lost: 0 })
+    disk.release()
+    expect(await Promise.all([together.stored, behind.stored])).toEqual([true, false])
+    await suspended
+
+    const { code, records, types } = await readBack()
+    expect(code).toBe(0)
+    expect(types.filter(type => type !== 'header' && type !== 'baseline')).toEqual(['marker', 'window-changed', 'marker', 'gap', 'recording-stopped'])
+    expect(records.find(({ type }) => type === 'gap')).toMatchObject({ dropped: 1, from: { at: behind.at }, to: { at: behind.at } })
+  })
+
+  it('never writes a separate marker after it gave it up behind a stop that the disk holds', async () => {
+    await recorder.start('recording-enabled')
+    const release = disk.hold()
+    const writing = disk.nextAppend()
+    const stopping = recorder.stop()
+    await writing
+    const marker = recorder.mark('tray')
+    const starting = recorder.start('recording-enabled')
+    tick(10_000)
+    expect(await marker.stored).toBe(false)
+    release()
+    await Promise.all([stopping, starting])
+    expect((await readBack()).types).toEqual(['header', 'baseline', 'recording-stopped', 'header', 'baseline'])
+    expect(recorder.status()).toEqual({ state: 'recording', enabled: true, failure: null, unreported: [], lost: 0 })
+  })
+
   it('goes with its whole segment after 14 days, although nothing was recorded since', async () => {
     await recorder.mark('tray').stored
     vi.setSystemTime('2027-01-11T08:59:59.999Z')
@@ -691,7 +782,8 @@ describe('the wait for a window report', () => {
     const writing = disk.nextAppend()
     const marker = recorder.mark('tray')
     await writing
-    tick()
+    // The marker has its write, so the end of its own time changes nothing.
+    tick(10_000)
     settings.hide()
     return { marker, release }
   }
