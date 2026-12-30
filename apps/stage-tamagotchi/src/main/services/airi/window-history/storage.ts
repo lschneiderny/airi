@@ -149,6 +149,11 @@ export class WindowHistoryStorage {
     this.#setTimer = options.setTimer ?? setBackgroundTimer
   }
 
+  /** The last number that a record of this session has or can have in a file. The next one gets a greater number. */
+  get lastSeq(): number {
+    return this.#seq
+  }
+
   /**
    * Recovers what an earlier session left open, applies the limits and keeps applying the age limit until
    * {@link dispose}. Call it once at app start, also while recording is off, and only when this process owns the profile.
