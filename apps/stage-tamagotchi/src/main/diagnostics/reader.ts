@@ -312,8 +312,6 @@ async function* readSession(directory: string, session: string, listing: Segment
   let expired = 0
   let listed = listing.segments(session)
   let cursor = 0
-  // A session is one run of the app, so nothing follows its quit.
-  let quit = false
   for (let next = 1; ; next += 1) {
     // Before a segment counts as missing, look for files that a scan missed during a rename and for those that came later.
     if (listed[cursor] !== next && await listing.refresh()) {
@@ -325,9 +323,8 @@ async function* readSession(directory: string, session: string, listing: Segment
       // The recorder can have started the next segment since the scan. Only a listed one is reported as unreadable.
       opened = await openSegment(directory, session, next).catch(() => null)
       if (!opened) {
-        if (quit)
-          break
-        // This number, or a later one behind the gap of a clear, can have come since that attempt.
+        // This number, or a later one behind the gap of a clear, can have come since that attempt. That also holds after
+        // `app-quit`, because the recording goes on when an update does not restart the app.
         await listing.refresh(session)
         listed = listing.segments(session, next)
         cursor = 0
@@ -354,8 +351,6 @@ async function* readSession(directory: string, session: string, listing: Segment
             expired += 1
             continue
           }
-          if (event.kind === 'entry')
-            quit = event.entry.record.type === 'recording-stopped' && event.entry.record.reason === 'app-quit'
           yield event
         }
       }
