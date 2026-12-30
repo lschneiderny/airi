@@ -133,3 +133,37 @@ it('waits for the window to load, and tells a newer request, a closed window, a 
   await expect(press()).rejects.toThrow('canary-error')
   expect(actions().at(-1)).toEqual({ ...opened, outcome: 'failed', durationMs: 0 })
 })
+
+// Catches a payload of a page that ends the request under way, opens a window, or throws later while main reads the page.
+it.each([[7], [null], [{ path: 'canary' }]])('refuses the route %j before it asks anything of a window', async (route) => {
+  await press('/settings/models')
+  const window = electronHost().lastWindow()
+  window.show.mockClear()
+  await expect(press(route as never)).rejects.toThrow('The settings route is not a string')
+  expect(window.show).not.toHaveBeenCalled()
+  expect(actions()).toEqual([])
+
+  arrive('/settings/models')
+  expect(actions()).toEqual([{ ...opened, durationMs: 0 }])
+})
+
+// Catches a reading that throws in a window event or in the timer, where nothing handles it.
+it.each([
+  ['has no address', (window: FakeBrowserWindow) => window.webContents.getURL.mockReturnValue('')],
+  ['has an address that is none', (window: FakeBrowserWindow) => window.webContents.getURL.mockReturnValue('canary')],
+  ['is gone', (window: FakeBrowserWindow) => {
+    window.webContents.isDestroyed.mockReturnValue(true)
+    window.webContents.getURL.mockImplementation(() => {
+      throw new TypeError('Object has been destroyed')
+    })
+  }],
+  ['Electron no longer gives', (window: FakeBrowserWindow) => vi.spyOn(window, 'webContents', 'get').mockReturnValue(null as never)],
+])('does not vouch for a page that %s', async (_, lose) => {
+  await press('/settings/models')
+  const window = electronHost().lastWindow()
+  history.observations.receivePageReport(window as never, { sequence: 1, type: 'navigation', destination: 'settings', outcome: 'succeeded' })
+  lose(window)
+  window.emit('show')
+  vi.advanceTimersByTime(1000)
+  expect(actions()).toEqual([{ ...opened, outcome: 'unverifiable', durationMs: 1000 }])
+})
