@@ -282,11 +282,17 @@ describe('window markers', () => {
     ])
   })
 
-  it('keeps a marker apart from a recording that ends or has not begun', async () => {
-    await recorder.start('recording-enabled')
+  // ROOT CAUSE:
+  // A marker after the stop went before any waiting start, also before one that was being written. The first recording was
+  // then begun twice, and the marker was refused.
+  it.each(['start', 'last change'] as const)('keeps a marker apart from a recording that ends while its %s is written, and from one that has not begun', async (written) => {
+    const beginning = recorder.start('recording-enabled')
+    if (written === 'last change')
+      await beginning
     const release = disk.hold()
     const writing = disk.nextAppend()
-    settings.focus()
+    if (written === 'last change')
+      settings.focus()
     await writing
     const stopping = recorder.stop()
     tick()
@@ -298,11 +304,11 @@ describe('window markers', () => {
     expect(recorder.status()).toMatchObject({ state: 'starting', enabled: true })
     release()
     expect(await Promise.all([marker.stored, second.stored])).toEqual([true, true])
-    await Promise.all([stopping, starting])
+    await Promise.all([beginning, stopping, starting])
 
     const { code, notices, errors, types } = await readBack()
     expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
-    expect(types).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped', 'header', 'marker', 'header', 'marker', 'header', 'baseline'])
+    expect(types).toEqual(['header', 'baseline', ...written === 'last change' ? ['window-changed'] : [], 'recording-stopped', 'header', 'marker', 'header', 'marker', 'header', 'baseline'])
   })
 
   it.each(['clear', 'purge'] as const)('leaves nothing of a marker whose write races a %s, and keeps one from after it', async (control) => {
