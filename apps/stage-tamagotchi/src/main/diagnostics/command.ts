@@ -66,15 +66,16 @@ type HistoryCommand = Exclude<DiagnosticsArguments['command'], 'help' | 'version
 /** The member of the JSON document that holds the result of each command. */
 const RESULT_MEMBERS: Record<HistoryCommand, string> = { history: 'entries', summary: 'sessions', markers: 'markers' }
 
-/** Finds the marker and returns `filter` with the time around it. */
-async function filterAround(directory: string, { session, seq, minutes }: MarkerRange, filter: HistoryFilter, retentionAtMs: number | null, errors: ProblemList<CommandError>): Promise<HistoryFilter> {
-  const faults: CommandError[] = []
+/** Finds the marker and returns `filter` with the time around it. `problems` gets the faults only if there is no marker. */
+async function filterAround(directory: string, { session, seq, minutes }: MarkerRange, filter: HistoryFilter, retentionAtMs: number | null, problems: Problems): Promise<HistoryFilter> {
   try {
     for await (const event of readWindowHistory(directory, { session, retentionAtMs })) {
       if (event.kind === 'error')
-        faults.push(event.error)
+        problems.errors.add(event.error)
       if (event.kind === 'entry' && event.entry.record.type === 'marker' && event.entry.record.seq === seq) {
         const { at } = event.entry.record
+        // The read that follows reports the same faults.
+        problems.errors = new ProblemList()
         return { ...filter, sinceMs: subMinutes(at, minutes).getTime(), untilMs: addMinutes(at, minutes).getTime() }
       }
     }
@@ -83,9 +84,7 @@ async function filterAround(directory: string, { session, seq, minutes }: Marker
     if (!(error instanceof DiagnosticsFailure) || error.code !== 'session-not-found')
       throw error
   }
-  // The marker can be in what is damaged. Once it is found, the read that follows reports the same faults.
-  for (const fault of faults)
-    errors.add(fault)
+  // The marker can be in what is damaged, so those faults stay.
   throw new DiagnosticsFailure('marker-not-found')
 }
 
@@ -111,7 +110,7 @@ async function printHistory(command: HistoryCommand, parsed: DiagnosticsArgument
   }
 
   try {
-    const selector = new EntrySelector(parsed.around ? await filterAround(directory, parsed.around, parsed.filter, retentionAtMs, problems.errors) : parsed.filter)
+    const selector = new EntrySelector(parsed.around ? await filterAround(directory, parsed.around, parsed.filter, retentionAtMs, problems) : parsed.filter)
     for await (const event of readWindowHistory(directory, { session: parsed.session, retentionAtMs })) {
       if (event.kind === 'notice') {
         problems.notices.add(event.notice)
