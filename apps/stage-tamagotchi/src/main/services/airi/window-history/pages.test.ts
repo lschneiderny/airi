@@ -247,6 +247,9 @@ describe('page reports that main refuses', () => {
       { ...report, destination: CANARY },
       { ...report, destination: 'unavailable' },
       { ...report, outcome: CANARY },
+      // The format has these outcomes, but a page never ends a navigation with one.
+      { ...report, destination: 'chat', outcome: 'timed-out' },
+      { ...report, destination: 'chat', outcome: 'unverifiable' },
       { ...report, type: CANARY },
       { ...report, sequence: 0 },
       { ...report, sequence: 1.5 },
