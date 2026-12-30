@@ -83,7 +83,8 @@ const QUIT_RUN_MAX_RECORDS = 16
 
 const RETRY_MS = 5 * millisecondsInSecond
 const LOSS_STATUS_MS = millisecondsInSecond
-const SHUTDOWN_MAX_MS = millisecondsInSecond
+/** What waits for the disk has this long before the process ends. */
+export const SHUTDOWN_MAX_MS = millisecondsInSecond
 
 /**
  * Records AIRI's windows without ever making them wait for the disk.
@@ -108,7 +109,7 @@ export class WindowHistoryRecorder {
   #retryTimer: NodeJS.Timeout | undefined
   #lossTimer: NodeJS.Timeout | undefined
   #shutdown: Promise<void> | null = null
-  /** Nothing is observed anymore, and what waits has to reach the disk soon. */
+  /** Nothing is observed anymore, and what waits has to reach the disk soon. A start after a {@link suspend} ends it. */
   #quitting = false
   #closed = false
 
@@ -156,6 +157,7 @@ export class WindowHistoryRecorder {
   start(reason: QueuedStart['reason']): Promise<void> {
     if (this.#shutdown)
       return Promise.resolve()
+    this.#quitting = false
     const last = this.#lastControl()
     if (last?.type === 'start')
       return last.done.promise
@@ -199,6 +201,18 @@ export class WindowHistoryRecorder {
   retry(): void {
     if (this.#retryTimer)
       this.#runNow()
+  }
+
+  /**
+   * Ends the recording as a quit does, and a later {@link start} can go on. Resolves when what waits is stored or counted
+   * as lost, and when a clear that comes meanwhile has ended. It never rejects and has no time limit of its own.
+   */
+  async suspend(): Promise<void> {
+    this.#quitting = true
+    await this.#stop('app-quit')
+    // A clear takes the place of the stop, and another one can take its place in turn.
+    for (let control = this.#lastControl(); control && control.type !== 'start'; control = this.#lastControl())
+      await control.done.promise.catch(() => {})
   }
 
   /**

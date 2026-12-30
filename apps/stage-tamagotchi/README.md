@@ -114,6 +114,7 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 - **Clear** deletes the saved history after a second press and keeps the choice. If a file cannot be deleted, recording turns off and the section says so. Another attempt also goes through **Clear** and its second press. If the files are gone but the new recording cannot start, the section says that and offers to start it again.
 - **Delete all data** in Settings > Data turns recording off and deletes the history, also when another part of that deletion fails. When some history is left, or recording can start again with the next app start, Settings > Data says so, and adds when other data is left too.
 - The section shows a stop that could not finish the history, failed writes, lost changes, and the time range they cover. The recorder tries again by itself every 5 seconds.
+- An update does not restart AIRI while a change to this setting or a deletion of the history is under way, or when one began after the click on the restart button. The update stays ready for another click, and `logs/updater-log.txt` has a line about it.
 
 Main owns the state (`src/main/services/airi/window-history/index.ts`), and every window that shows the section shows the same state.
 

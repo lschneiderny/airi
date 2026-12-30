@@ -169,11 +169,24 @@ export interface AutoUpdater {
   subscribe: (callback: (state: AutoUpdaterState) => void) => () => void
 }
 
+/** What has to happen before the launcher ends the process, for an update that needs a restart. */
+export interface RestartPreparation {
+  /** Read it in the same task as the restart. With `false`, the update stays ready, and the user can apply it again. */
+  mayRestart: () => boolean
+  /** Undoes the preparation, for an update that did not end the app. */
+  undo: () => void
+}
+
 export interface AutoUpdaterOptions {
   /** Reads the release channel persisted by the application configuration. */
   getStoredUpdateLane?: () => UpdateLane | undefined
   /** Persists a release-channel change requested through updater IPC. */
   setStoredUpdateLane?: (lane: UpdateLane | undefined) => void
+  /**
+   * Stores what a quit would store. The launcher restarts the app with `app.exit()`, which emits no `before-quit`. It must
+   * not reject, and the update waits for it.
+   */
+  beforeRestart?: () => Promise<RestartPreparation | undefined>
   /** The updater of `@ergosphere-it/electron/main`. Tests pass their own. */
   updater?: Updater
   /** Reads the release notes of a version. Tests pass their own. */
@@ -328,6 +341,37 @@ export function setupAutoUpdater(options: AutoUpdaterOptions = {}): AutoUpdater 
   // apply again.
   let applying: Promise<void> | undefined
 
+  async function applyReadyUpdate() {
+    const { status } = updater
+    // An installer quits the app the normal way, and a reload keeps it.
+    if (status.status !== 'ready' || status.update.requires !== 'restart') {
+      await updater.applyUpdate()
+      return
+    }
+
+    const preparation = await options.beforeRestart?.()
+    // A check can withdraw or replace the update meanwhile. The user agreed to the one from before.
+    const { status: current } = updater
+    const unchanged = current.status === 'ready' && current.update.releaseId === status.update.releaseId
+    const mayRestart = preparation?.mayRestart() ?? true
+    if (!mayRestart) {
+      const message = '[auto-updater] did not restart, because a change to window history was under way'
+      log.warn(message)
+      void logToFile('WARN', message)
+    }
+    let restarting = false
+    try {
+      if (unchanged && mayRestart) {
+        await updater.applyUpdate()
+        restarting = updater.status.status === 'applying'
+      }
+    }
+    finally {
+      if (!restarting)
+        preparation?.undo()
+    }
+  }
+
   // The launcher keeps a new bundle only when it reports healthy, and rolls it back otherwise. The bundle works when
   // main started every module and the main window finished loading its stage. After a page-only update, the reloaded
   // page reports again.
@@ -362,7 +406,7 @@ export function setupAutoUpdater(options: AutoUpdaterOptions = {}): AutoUpdater 
       if (!applying && updater.status.status !== 'ready')
         return
 
-      applying ??= updater.applyUpdate()
+      applying ??= applyReadyUpdate()
         .catch(error => broadcastUpdaterError(error, 'applyUpdate() failed'))
         .finally(() => {
           applying = undefined
