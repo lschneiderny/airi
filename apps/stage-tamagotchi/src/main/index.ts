@@ -397,6 +397,7 @@ app.whenReady().then(async () => {
           updateChannel: lane,
         })
       },
+      beforeRestart: async () => windowHistory?.suspend(),
     }),
   })
 

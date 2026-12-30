@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -15,6 +15,8 @@ import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { setupAutoUpdater } from '../../electron/auto-updater'
+import { createFakeUpdater, update } from '../../electron/auto-updater.test-helper'
 import { setupStoredData } from '../stored-data'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
@@ -23,6 +25,26 @@ vi.mock('../../electron/host-capabilities', () => ({
   onHostCapabilitiesChange: () => () => {},
 }))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+
+/** Holds or fails a change to a file of the history. */
+const disk = vi.hoisted(() => ({
+  beforeRename: undefined as Promise<void> | undefined,
+  beforeRemove: undefined as Promise<void> | undefined,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const files = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...files,
+    rename: async (...args: Parameters<typeof files.rename>) => {
+      await disk.beforeRename
+      return files.rename(...args)
+    },
+    rm: async (...args: Parameters<typeof files.rm>) => {
+      await disk.beforeRemove
+      return files.rm(...args)
+    },
+  }
+})
 
 const published = vi.hoisted(() => [] as unknown[])
 vi.mock('../../../libs/electron/window-broadcast', () => ({
@@ -103,6 +125,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  disk.beforeRename = undefined
+  disk.beforeRemove = undefined
   await acceptSettings()
   await running.service.shutdown()
   for (const window of BrowserWindow.getAllWindows())
@@ -294,6 +318,187 @@ describe('window history choice', () => {
     await rm(file, { recursive: true })
     await running.setEnabled({ enabled: true })
     expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved', startNotSaved: false })
+  })
+})
+
+// ROOT CAUSE:
+// The launcher applies an update that needs a restart with `app.exit()`, which emits no `before-quit`. What waited for the
+// disk was lost, and the recording had no end.
+describe('window history at an update that restarts AIRI', () => {
+  /**
+   * The updater service with a ready update, joined to window history as the app start does it. As in the launcher, an
+   * apply ends the process in its call, so `exits` holds what the next start would find.
+   */
+  function readyUpdate() {
+    const fake = createFakeUpdater({ status: 'ready', update })
+    const exits: { records: Record<string, unknown>[], choice: unknown }[] = []
+    fake.updater.applyUpdate.mockImplementation(async () => {
+      fake.setStatus({ status: 'applying', update })
+      exits.push({ records: recordsOnDisk(), choice: JSON.parse(readFileSync(join(profile, 'window-history-options.json'), 'utf8')) })
+    })
+    const service = setupAutoUpdater({ updater: fake.updater, fetchReleaseNotes: async () => undefined, beforeRestart: () => running.service.suspend() })
+    return { ...fake, service, exits }
+  }
+
+  function recordsOnDisk(): Record<string, unknown>[] {
+    if (!existsSync(history))
+      return []
+    return readdirSync(history).toSorted().flatMap(file => readFileSync(join(history, file), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line)))
+  }
+
+  it('stores what waits and the end of the recording first, and records again after the restart', async () => {
+    await running.setEnabled({ enabled: true })
+    const { service, exits } = readyUpdate()
+    settings.setPosition(200, 100)
+    settings.hide()
+
+    await service.quitAndInstall()
+
+    expect(exits).toHaveLength(1)
+    expect(exits[0]?.records).toMatchObject([
+      { type: 'header' },
+      { type: 'baseline' },
+      { type: 'window-changed', change: 'hidden' },
+      { type: 'geometry-changed', outcome: 'cancelled' },
+      { type: 'recording-stopped', reason: 'app-quit' },
+    ])
+    expect(await readdir(history)).toEqual([expect.stringMatching(/-000001\.jsonl$/)])
+    // The process ends now, so nothing may start another segment.
+    expect(await running.get()).toMatchObject({ state: 'off' })
+    expect(await savedChoice()).toEqual({ enabled: true })
+    await restartApp()
+    expect(await running.get()).toMatchObject({ enabled: true, choice: 'saved' })
+  })
+
+  it.each(['fails', 'changes during the wait'] as const)('goes on recording when the update %s, and can apply it later', async (reason) => {
+    await running.setEnabled({ enabled: true })
+    const { service, setStatus, updater } = readyUpdate()
+    if (reason === 'fails')
+      updater.applyUpdate.mockRejectedValueOnce(new Error('The update is gone.'))
+    settings.hide()
+
+    const applying = service.quitAndInstall()
+    if (reason !== 'fails')
+      setStatus({ status: 'ready', update: { ...update, releaseId: update.releaseId + 1 } })
+    await applying
+    expect(updater.applyUpdate).toHaveBeenCalledTimes(reason === 'fails' ? 1 : 0)
+    settings.show()
+    await vi.waitFor(async () => expect(await recordedTypes()).toEqual(['header', 'baseline', 'window-changed', 'recording-stopped', 'header', 'baseline', 'window-changed']))
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved' })
+
+    updater.applyUpdate.mockClear()
+    await service.quitAndInstall()
+    expect(updater.applyUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('restarts after one second although the disk does not answer', async () => {
+    await running.setEnabled({ enabled: true })
+    const { service, exits } = readyUpdate()
+    const stalled = Promise.withResolvers<void>()
+    disk.beforeRename = stalled.promise
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const applying = service.quitAndInstall()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(exits).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      await applying
+      expect(exits).toHaveLength(1)
+    }
+    finally {
+      stalled.resolve()
+      vi.useRealTimers()
+    }
+  })
+
+  // ROOT CAUSE:
+  // The update went on after its second, also while "off" was still being saved or had just failed. The next start then read
+  // the old choice and recorded again.
+  it.each([
+    { control: 'a stop', moment: 'before', offSaved: true },
+    { control: 'a stop', moment: 'after', offSaved: true },
+    { control: 'a stop', moment: 'after', offSaved: false },
+    { control: 'a delete', moment: 'before', offSaved: true },
+    { control: 'a delete', moment: 'after', offSaved: true },
+  ] as const)('waits for another click when $control comes right $moment the click, and "off" is saved: $offSaved', async ({ control, moment, offSaved }) => {
+    await running.setEnabled({ enabled: true })
+    const { service, exits } = readyUpdate()
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    const turnOff = () => control === 'a stop' ? running.setEnabled({ enabled: false }) : running.erase()
+
+    const before = moment === 'before' ? turnOff() : undefined
+    if (before)
+      await vi.waitFor(async () => expect(await running.get()).toMatchObject({ choice: 'saving-off' }))
+    const applying = service.quitAndInstall()
+    const ending = before ?? turnOff()
+    await applying
+    await service.quitAndInstall()
+    expect(exits).toEqual([])
+
+    if (!offSaved)
+      await refuseSettings()
+    saves.resolve()
+    await ending
+    await vi.waitFor(() => expect(published.at(-1)).toMatchObject({ state: 'off', enabled: false, choice: offSaved ? 'saved' : 'still-on' }))
+    await service.quitAndInstall()
+    expect(exits).toMatchObject([{ choice: { enabled: !offSaved } }])
+  })
+
+  // ROOT CAUSE:
+  // The save of "on" ended while the update waited for it, and the recording began after the end that the update had written.
+  it.each(['before', 'after'] as const)('never cuts off a recording that the user starts right %s the click', async (moment) => {
+    const { service, exits } = readyUpdate()
+    const saves = Promise.withResolvers<void>()
+    heldSaves = saves.promise
+    const before = moment === 'before' ? running.setEnabled({ enabled: true }) : undefined
+    if (before)
+      await vi.waitFor(async () => expect(await running.get()).toMatchObject({ choice: 'saving-on' }))
+    const applying = service.quitAndInstall()
+    const enabling = before ?? running.setEnabled({ enabled: true })
+    saves.resolve()
+    await Promise.all([applying, enabling])
+    expect(exits).toEqual([])
+    expect(await running.get()).toMatchObject({ state: 'recording', choice: 'saved' })
+
+    await service.quitAndInstall()
+    expect(exits).toMatchObject([{ records: [{ type: 'header' }, { type: 'baseline' }, { type: 'recording-stopped', reason: 'app-quit' }], choice: { enabled: true } }])
+  })
+
+  it.each([
+    { result: 'deletes the history', state: { state: 'recording', enabled: true, failure: null, choice: 'saved' } },
+    { result: 'fails', state: { state: 'off', enabled: false, failure: { during: 'clear' }, choice: 'still-on' } },
+  ])('waits for another click when a clear outlasts the second, and does what the clear leaves when it $result', async ({ result, state }) => {
+    await running.setEnabled({ enabled: true })
+    const { service, exits } = readyUpdate()
+    const removal = Promise.withResolvers<void>()
+    // The clear can reach the file only after the promise is rejected.
+    removal.promise.catch(() => {})
+    disk.beforeRemove = removal.promise
+    let clearing: Promise<void> | undefined
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const applying = service.quitAndInstall()
+      clearing = running.clear()
+      await vi.advanceTimersByTimeAsync(1000)
+      await applying
+      expect(exits).toEqual([])
+      const again = service.quitAndInstall()
+      await vi.advanceTimersByTimeAsync(1000)
+      await again
+      expect(exits).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+      if (result === 'fails')
+        removal.reject(new Error('The file is in use.'))
+      else
+        removal.resolve()
+    }
+    await clearing
+    await vi.waitFor(async () => expect(await running.get()).toMatchObject(state))
+    await service.quitAndInstall()
+    expect(exits).toHaveLength(1)
   })
 })
 
