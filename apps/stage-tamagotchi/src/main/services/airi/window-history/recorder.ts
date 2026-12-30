@@ -45,9 +45,9 @@ interface QueuedRecord {
 
 /** One call of {@link WindowHistoryRecorder.settled} that still waits. */
 interface SettleWait {
-  /** The records of the call that are neither stored nor counted as lost. */
-  open: Set<QueuedRecord>
-  /** How many of the records can still get a result. */
+  /** The entries of the call that are neither stored nor counted as lost. */
+  open: Set<Queued>
+  /** How many of the entries can still get a result. */
   unsettled: number
   /** One entry for each `gap` that can still report it, so at most one for each record and each reason. */
   losses: WindowHistoryLoss[]
@@ -58,7 +58,10 @@ interface SettleWait {
 
 /** What {@link WindowHistoryRecorder.settled} found out about the observations from before its call. */
 export interface SettledObservations {
-  /** How many still wait, for example because the disk refuses them. */
+  /**
+   * How many are not stored and in no loss. They still wait, for example because the disk refuses them, or they are a
+   * start, a stop or a marker while recording is off, whose write failed during the wait.
+   */
   waiting: number
   /**
    * The lost ones that no stored `gap` reported before the call. They are not added up, because a `gap` for one of them
@@ -285,9 +288,10 @@ export class WindowHistoryRecorder {
    */
   async settled(limitMs: number, signal: AbortSignal): Promise<SettledObservations> {
     const { lastSeq } = this.#storage
-    const records = this.#queue.filter(item => item.type === 'record')
-    const wait: SettleWait = { open: new Set(records), unsettled: records.length, losses: [...this.#losses], storedGaps: new Set(), ended: Promise.withResolvers() }
-    if (records.length && !signal.aborted) {
+    // A start whose turn has not come has observed nothing yet.
+    const observed = this.#queue.filter(item => item.observation)
+    const wait: SettleWait = { open: new Set(observed), unsettled: observed.length, losses: [...this.#losses], storedGaps: new Set(), ended: Promise.withResolvers() }
+    if (observed.length && !signal.aborted) {
       const end = (): void => wait.ended.resolve()
       const timer = setTimeout(end, limitMs)
       signal.addEventListener('abort', end)
@@ -297,7 +301,7 @@ export class WindowHistoryRecorder {
       signal.removeEventListener('abort', end)
       clearTimeout(timer)
     }
-    const gaps = [...wait.open].flatMap(({ event }) => event.type === 'gap' ? [event] : [])
+    const gaps = [...wait.open].flatMap(item => item.type === 'record' && item.event.type === 'gap' ? [item.event] : [])
     return {
       waiting: wait.open.size - gaps.length,
       losses: [...wait.losses, ...gaps],
@@ -429,7 +433,7 @@ export class WindowHistoryRecorder {
         continue
       if (item.type === 'marker') {
         this.#queue.splice(index, 1)
-        item.done.resolve(false)
+        this.#settleUnstored(item)
       }
       else {
         this.#replaceWithGap(index, item, this.#failure?.reason ?? 'write-failed')
@@ -579,18 +583,19 @@ export class WindowHistoryRecorder {
   }
 
   /**
-   * Gives a record its one result. `loss` says what is lost. It is missing when nobody counts the record any longer, as
-   * after a clear.
+   * Gives an entry its one result, when it leaves the queue. `loss` says what is lost. It is missing when nobody counts
+   * the entry, as a record after a clear, and always for one that is no record.
    */
-  #settle(item: QueuedRecord, stored: boolean, loss?: WindowHistoryLoss): void {
-    item.settle?.(stored)
+  #settle(item: Queued, stored: boolean, loss?: WindowHistoryLoss): void {
+    if (item.type === 'record')
+      item.settle?.(stored)
     for (const wait of this.#waits) {
       if (!wait.open.has(item))
         continue
       if (loss)
         wait.losses.push(loss)
       // A `gap` is always written alone, so the last number is its own.
-      else if (stored && item.event.type === 'gap')
+      else if (stored && item.type === 'record' && item.event.type === 'gap')
         wait.storedGaps.add(this.#storage.lastSeq)
       if (stored || loss)
         wait.open.delete(item)
@@ -602,11 +607,10 @@ export class WindowHistoryRecorder {
 
   /** Ends the wait for an entry that leaves the queue without a result. */
   #settleUnstored(item: Queued): void {
-    if (item.type === 'record')
-      this.#settle(item, false)
-    else if (item.type === 'marker')
+    this.#settle(item, false)
+    if (item.type === 'marker')
       item.done.resolve(false)
-    else
+    else if (item.type !== 'record')
       item.done.resolve()
   }
 
@@ -656,13 +660,12 @@ export class WindowHistoryRecorder {
       if (item.type === 'marker') {
         // Its result is the only news. The status still says what the last recording or clear left behind.
         this.#queue.shift()
+        this.#settle(item, !failure)
         item.done.resolve(!failure)
         continue
       }
-      for (const done of this.#queue.splice(0, stored)) {
-        if (done.type === 'record')
-          this.#settle(done, true)
-      }
+      for (const done of this.#queue.splice(0, stored))
+        this.#settle(done, true)
       if (failure) {
         // At least one entry of a failed write is not stored, and it is the first one now.
         const failed = this.#queue[0]!
@@ -781,11 +784,13 @@ export class WindowHistoryRecorder {
     }
 
     this.#queue.shift()
+    this.#settle(item, false)
     if (item.type !== 'stop') {
       // Nothing records now, so the records behind it have no place to go.
       if (stop) {
         this.#loseUntil(stop, reason)
         this.#queue.shift()
+        this.#settle(stop, false)
       }
       else {
         this.#loseUntil(this.#queue.find(queued => queued.type !== 'record'), reason)
