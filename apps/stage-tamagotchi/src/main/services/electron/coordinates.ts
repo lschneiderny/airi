@@ -73,6 +73,11 @@ class LinuxCoordinates {
   private readonly windows = new Set<BrowserWindow>()
   private readonly verifier = new CoordinateVerifier({
     report: patch => reportLinuxDesktop(patch),
+    // A disagreeing sample means the window identities or spaces are wrong; prove them again.
+    onRevoke: () => {
+      this.binder.clear()
+      this.rebindAll = true
+    },
     log: message => log.warn(message),
     now: () => Date.now(),
   })
@@ -223,12 +228,8 @@ class LinuxCoordinates {
       const { x, y } = window.getBounds()
       this.verifier.observeWindowOrigin(window, { x, y })
     }
-    if (this.verifier.comparePointer(window, sample) === 'revoked') {
-      // A disagreeing sample means the window identities or spaces are wrong; prove them again.
-      this.binder.clear()
-      this.rebindAll = true
+    if (this.verifier.comparePointer(window, sample) === 'revoked')
       notifyCoordinates()
-    }
   }
 
   private binds() {

@@ -15,7 +15,7 @@ import { resizeWindowByDelta } from '../../../windows/shared/window'
 import { beginWindowOperation } from '../../../windows/shared/window-operation'
 import { defaultStageConfig } from '../../../windows/stage/config'
 import { bindStageWindowToDisplay } from '../../../windows/stage/displays'
-import { acceptCurrentPlace, attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, readDisplays, readPrimaryDisplay, readWindowRect, requestKeepAbove, setSizeBeforePlacement } from '../../electron/coordinates'
+import { acceptCurrentPlace, attachLinuxCoordinates, onCompositorWindowRect, placeOwnWindow, readDisplays, readPrimaryDisplay, readWindowRect, recordPointerSample, requestKeepAbove, setSizeBeforePlacement } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { DISPLAY_ID_CANARY, electronDisplays, FakeKwin, KWIN_CANARY } from './fake-kwin.test-helper'
 import { afterBusy, RecordedHistory } from './recorded-history.test-helper'
@@ -57,6 +57,15 @@ function open(role: Parameters<typeof registerWindowRole>[1], bounds = home) {
   app.emit('browser-window-created', {}, window)
   registerWindowRole(window, role)
   return window
+}
+
+/**
+ * Says twice that the pointer is elsewhere in `window` than KWin shows it, which ends the proof of every window. The next
+ * focus proves them again, and KWin still shows the same windows.
+ */
+function contradictKwin(window: FakeBrowserWindow) {
+  for (let sample = 0; sample < 2; sample += 1)
+    recordPointerSample(window, { clientX: 200, clientY: 80, atMs: Date.now() })
 }
 
 const operations = () => history.operations()
@@ -588,6 +597,15 @@ describe('a size alone', () => {
 })
 
 describe('a pin', () => {
+  async function openPinned() {
+    const opened = await openInKwin('chat')
+    requestPin(opened.window, true, () => {})
+    await settled()
+    opened.kwin.change(opened.id, { keepAbove: true })
+    history.start()
+    return opened
+  }
+
   it('succeeds only when KWin shows it for that window, and does not disturb a placement', async () => {
     const { kwin, window, id } = await openInKwin('main')
     history.start()
@@ -609,15 +627,6 @@ describe('a pin', () => {
   })
 
   describe('of a window that is hidden while KWin still lists it', () => {
-    async function openPinned() {
-      const opened = await openInKwin('chat')
-      requestPin(opened.window, true, () => {})
-      await settled()
-      opened.kwin.change(opened.id, { keepAbove: true })
-      history.start()
-      return opened
-    }
-
     function hide(kwin: FakeKwin, window: FakeBrowserWindow) {
       window.hide()
       kwin.unmap(window)
@@ -698,6 +707,17 @@ describe('a pin', () => {
       await settled()
       expect(ends()).toEqual([{ ended: 1, action: 'pin', outcome: 'succeeded', observed: pinned(false), durationMs: 0 }])
     })
+  })
+
+  it('is unverifiable when contradicting pointers end the proof after the time was up, before the timer of a busy process runs', async () => {
+    const { kwin, window } = await openPinned()
+    kwin.moveCursor({ x: home.x + 100, y: home.y + 80 })
+
+    requestPin(window, false, () => {})
+    await settled()
+    await afterBusy(1001, () => contradictKwin(window))
+
+    expect(ends()).toEqual([{ ended: 1, action: 'pin', outcome: 'unverifiable', observed: 'unavailable', durationMs: 1001 }])
   })
 
   it('waits for the answer of KWin when it was asked for while the connection to KWin was down', async () => {
