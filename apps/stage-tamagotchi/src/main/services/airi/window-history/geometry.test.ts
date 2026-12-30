@@ -9,7 +9,7 @@ import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/
 import { Animator } from '../../../windows/shared/animator'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { beginWindowMovement, endWindowMovement } from '../../../windows/shared/window-movement'
-import { attachLinuxCoordinates, requestKeepAbove } from '../../electron/coordinates'
+import { attachLinuxCoordinates, recordPointerSample, requestKeepAbove } from '../../electron/coordinates'
 import { getCurrentHostCapabilities, reportLinuxDesktop } from '../../electron/host-capabilities'
 import { KWIN_CANARY as CANARY, DISPLAY_ID_CANARY, electronDisplays, FakeKwin } from './fake-kwin.test-helper'
 import { WindowHistorySession } from './session'
@@ -184,14 +184,33 @@ it('records a pin on native Wayland only when KWin shows it for that window', as
   await settled()
   expect(pins().slice(4)).toEqual(['main always-on-top-enabled'])
 
+  // KWin puts the pointer at (100, 80) in the main window, and the renderer disagrees. The second time ends the proof of
+  // every window. KWin has nothing to push then, so the records must not wait for it.
+  kwin.moveCursor({ x: 400, y: 700 })
+  const contradict = () => recordPointerSample(window, { clientX: 200, clientY: 80, atMs: Date.now() })
+  const before = observed.length
+  contradict()
+  expect(observed).toHaveLength(before)
+  contradict()
+  const withdrawn = ['chat always-on-top-unavailable', 'main always-on-top-unavailable']
+  expect(pins().slice(5).toSorted()).toEqual(withdrawn)
+  kwin.change(other.id, { x: 950 })
+  expect(pins().slice(5).toSorted()).toEqual(withdrawn)
+  expect(snapshot().windows).toMatchObject([{ alwaysOnTop: 'unavailable' }, { alwaysOnTop: 'unavailable' }])
+
+  window.show()
+  await settled()
+  expect(pins().slice(7).toSorted()).toEqual(['chat always-on-top-enabled', 'main always-on-top-enabled'])
+  expect(snapshot().windows).toMatchObject([{ alwaysOnTop: true }, { alwaysOnTop: true }])
+
   // KWin no longer confirms what AIRI asked for, so nobody vouches for either window.
   kwin.setKeepAbove.mockRejectedValueOnce(new Error(CANARY))
   requestKeepAbove(window, false)
   await settled()
   const lost = ['main always-on-top-unavailable', 'chat always-on-top-unavailable']
-  expect(pins().slice(5)).toEqual(lost)
+  expect(pins().slice(9)).toEqual(lost)
   kwin.fail()
-  expect(pins().slice(5)).toEqual(lost)
+  expect(pins().slice(9)).toEqual(lost)
   expect(snapshot().windows).toMatchObject([{ alwaysOnTop: 'unavailable' }, { alwaysOnTop: 'unavailable' }])
   expect(JSON.stringify(decoded())).not.toMatch(new RegExp(`${CANARY}|77777|kwin`))
 })
