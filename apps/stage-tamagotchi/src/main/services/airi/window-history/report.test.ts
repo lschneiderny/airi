@@ -1213,6 +1213,40 @@ describe('private files of a window report', () => {
     }
   })
 
+  it('saves the report and the other files when one that the user added cannot be reached, and still protects that one', async () => {
+    const locked = join(sources, 'locked')
+    await mkdir(locked)
+    const unreachable = await approve('locked/approved.log', LOG)
+    const { id: rejected } = await review('locked/rejected.log', LOG)
+    await running.decideFile(rejected, false)
+    await writeFile(join(locked, 'unreadable.log'), LOG)
+    await chmod(join(locked, 'unreadable.log'), 0o200)
+    expect(await choose('locked/unreadable.log')).toEqual({ status: 'unreadable' })
+    const good = await approve('good.log', LOG)
+    for (const name of ['approved.log', 'rejected.log', 'unreadable.log'])
+      await link(join(locked, name), join(target, name))
+    await writeFile(join(target, 'report.json'), 'an older report')
+    await chmod(locked, 0o000)
+    try {
+      for (const name of ['approved.log', 'rejected.log', 'unreadable.log']) {
+        showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(target, name) })
+        expect(await running.saveWithFiles(id), name).toEqual({ status: 'source', files: [] })
+      }
+      // AIRI cannot tell what is at this place, so it writes nothing there.
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(locked, 'approved.log') })
+      expect(await running.saveWithFiles(id)).toEqual({ status: 'failed', files: [] })
+
+      expect(await running.saveWithFiles(id, [unreachable, good])).toEqual({
+        status: 'saved',
+        files: [{ id: unreachable, status: 'unreadable' }, { id: good, status: 'saved', name: 'airi-window-report-log.txt' }],
+      })
+      expect(await readFile(join(target, 'report.json'), 'utf8')).toBe(json)
+    }
+    finally {
+      await chmod(locked, 0o700)
+    }
+  })
+
   it('keeps the files that are there, also behind a link', async () => {
     const outside = join(profile, 'outside.txt')
     await writeFile(join(target, 'airi-window-report-log.txt'), 'old')

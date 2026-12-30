@@ -45,8 +45,8 @@ export class WindowReportFiles {
   readonly #files = new Map<string, ReportFile>()
   /** Every file that the user chose, also a rejected, removed or saved one. Each is still the user's own. */
   readonly #sources = new Set<string>()
-  /** The identity of every regular file that main opened at those paths. It stays the same when the user moves the file. */
-  readonly #opened = new Set<string>()
+  /** The identity of every file that main found at those paths. It stays the same when the user moves the file. */
+  readonly #identities = new Set<string>()
   #choosing: Promise<WindowReportFileReview> | null = null
 
   /** `signal` aborts when the report is gone. */
@@ -75,7 +75,11 @@ export class WindowReportFiles {
       if (canceled || !path)
         return { status: 'cancelled' }
       this.#sources.add(path)
-      const source = await readSource(path, this.#opened)
+      // Also of a file that main cannot open, because a later lookup can fail.
+      const file = await identityOf(path).catch(() => null)
+      if (file)
+        this.#identities.add(file)
+      const source = await readSource(path, this.#identities)
       if (this.signal.aborted)
         return { status: 'gone' }
       if (source.status !== 'read')
@@ -108,16 +112,20 @@ export class WindowReportFiles {
     return file !== undefined
   }
 
-  /** Whether `path` is one of the files that the user chose, also through a link, under another name, or after a move. */
+  /**
+   * Whether `path` is one of the files that the user chose, also through a link, under another name, or after a move.
+   * Throws when main cannot tell what is at `path`.
+   */
   async isSource(path: string): Promise<boolean> {
     const file = await identityOf(path)
     if (!file)
       return false
-    if (this.#opened.has(file))
+    if (this.#identities.has(file) || this.#sources.has(path))
       return true
-    // Another file can be at a chosen path by now. That one is the user's own too.
+    // Another file can be at a chosen path by now. That one is the user's own too. A chosen path that main cannot look up
+    // any longer says nothing about `path`, and its copy fails on its own.
     for (const source of this.#sources) {
-      if (await identityOf(source) === file)
+      if (await identityOf(source).catch(() => null) === file)
         return true
     }
     return false
@@ -139,7 +147,7 @@ export class WindowReportFiles {
     const copies: WindowReportFileCopy[] = []
     for (const { id, file } of selected) {
       const isHeld = (): boolean => !this.signal.aborted && this.#files.has(id)
-      const result: CopyResult = file ? await copyFile(folder, file, this.#opened, isHeld) : { status: 'gone' }
+      const result: CopyResult = file ? await copyFile(folder, file, this.#identities, isHeld) : { status: 'gone' }
       if (result.status === 'saved' || result.status === 'changed')
         this.#files.delete(id)
       copies.push({ id, ...result })
@@ -150,10 +158,10 @@ export class WindowReportFiles {
 
 type CopyResult = { status: 'saved', name: string } | { status: 'changed' | 'unreadable' | 'failed' | 'gone' }
 
-async function copyFile(folder: string, { kind, path, sha256 }: ReportFile, opened: Set<string>, isHeld: () => boolean): Promise<CopyResult> {
+async function copyFile(folder: string, { kind, path, sha256 }: ReportFile, identities: Set<string>, isHeld: () => boolean): Promise<CopyResult> {
   if (!isHeld())
     return { status: 'gone' }
-  const source = await readSource(path, opened)
+  const source = await readSource(path, identities)
   if (!isHeld())
     return { status: 'gone' }
   if (source.status === 'unreadable')
@@ -210,9 +218,9 @@ function identityFrom({ dev, ino }: BigIntStats): string {
 
 /**
  * Reads a whole regular file of at most {@link MAX_FILE_BYTES}, and notices a write in the meantime. Adds the identity of
- * the file to `opened`, also when it does not read it. Never rejects.
+ * the file to `identities`, also when it does not read it. Never rejects.
  */
-async function readSource(path: string, opened: Set<string>): Promise<SourceRead> {
+async function readSource(path: string, identities: Set<string>): Promise<SourceRead> {
   try {
     // A link can point elsewhere by the next read, and opening a pipe would wait for its writer.
     const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
@@ -220,7 +228,7 @@ async function readSource(path: string, opened: Set<string>): Promise<SourceRead
       const before = await handle.stat({ bigint: true })
       if (!before.isFile())
         return { status: 'unsupported' }
-      opened.add(identityFrom(before))
+      identities.add(identityFrom(before))
       if (before.size > MAX_FILE_BYTES)
         return { status: 'too-large' }
       const size = Number(before.size)
