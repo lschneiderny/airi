@@ -199,14 +199,23 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   let header: WindowHistoryHeader | undefined
   /** The header as an event, or `null` when it and its baseline stay out. */
   let start: WindowHistoryHeader | null = null
+  /** The header with which the build of the session last changed, or `null`. It can be outside the range. */
+  let change: WindowHistoryHeader | null = null
+  /** The build that the report last named in the open session. */
+  let named: WindowHistoryHeader['build'] | undefined
   let openSession: string | undefined
-  const addEvent = (session: string, event: object): void => {
-    if (session === openSession)
+  const addEvent = (session: string, event: WindowHistoryRecord): void => {
+    if (session === openSession) {
       report.add(',\n')
-    else
+    }
+    else {
+      named = header!.build
       report.add(`${openSession === undefined ? '\n' : '\n]},\n'}{"session":"${session}",${JSON.stringify(facts.context(header!)).slice(1, -1)},"events":[\n`)
+    }
     openSession = session
-    report.add(JSON.stringify(event))
+    if (event.type === 'header')
+      named = event.build
+    report.add(JSON.stringify(facts.event(event)))
     events += 1
   }
 
@@ -220,7 +229,12 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       }
       const { session, record } = event.entry
       if (record.type === 'header') {
-        start = facts.segmentStart(record, header?.session === session ? header : undefined)
+        const previous = header?.session === session ? header : undefined
+        start = facts.segmentStart(record, previous)
+        if (!previous)
+          change = null
+        else if (!isEqual(previous.build, record.build))
+          change = start
         header = record
       }
       const shown = record.type === 'header' ? start : record
@@ -233,7 +247,10 @@ async function build(options: ReportOptions): Promise<WindowReport> {
         continue
       if (record.type === 'gap' && session === current.header.session)
         gaps.push(record)
-      addEvent(session, facts.event(shown))
+      // After the clock was set back, that header can be older than the range although the events behind it are not.
+      if (record.type !== 'header' && session === openSession && change && !isEqual(change.build, named))
+        addEvent(session, change)
+      addEvent(session, shown)
       if (report.tooLong)
         return { status: 'too-large' }
     }

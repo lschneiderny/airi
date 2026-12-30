@@ -216,6 +216,29 @@ describe('window report', () => {
     })
 
     it.each([
+      ['names a build whose segment began before the range, but not the midnight after it', '10:10:30', true, ['hidden', 'build-changed', 'shown']],
+      ['names no build that changed back before the next event', '10:09:00', false, ['hidden', 'shown']],
+    ])('%s, when the clock was set back', async (_, midnight, stays, expected) => {
+      vi.setSystemTime('2026-12-20T10:30:00.000Z')
+      const segment = (number: number, time: string, startedBy: string, updated: boolean) => {
+        const header = JSON.parse(headerLine(number, { at: `2026-12-20T${time}.000Z`, startedBy }))
+        const build = updated ? { ...header.build, version: '2026.12.0', commit: 'a'.repeat(40) } : header.build
+        return [JSON.stringify({ ...header, build }), BASELINE_LINE.replace('10:00:00', time)]
+      }
+      const change = (time: string, change: string) => `{"type":"window-changed","seq":3,"at":"2026-12-20T${time}.000Z","elapsedMs":7000,"window":{"id":1,"role":"main"},"change":"${change}"}`
+      await writeSegment(history, 1, [...segment(1, '10:05:00', 'app-start', false), change('10:12:00', 'hidden')])
+      await writeSegment(history, 2, segment(2, '10:00:00', 'build-changed', true))
+      await writeSegment(history, 3, [...segment(3, midnight, 'new-day', stays), change('10:11:00', 'shown')])
+      const { report, events } = ready(await running.preview({ sinceMs: Date.parse('2026-12-20T10:10:00.000Z'), untilMs: Date.parse('2026-12-20T10:20:00.000Z'), utc: false }))
+      const [session] = report.sessions
+      expect(session.build.commit).toBe('03b70720d603b70720d603b70720d603b70720d6')
+      expect(session.events.map(({ change, startedBy }: { change?: string, startedBy?: string }) => change ?? startedBy)).toEqual(expected)
+      expect(events).toBe(expected.length)
+      if (stays)
+        expect(session.events[1]).toMatchObject({ type: 'header', offsetMs: -600_000, build: { version: 'omitted', commit: 'a'.repeat(40) } })
+    })
+
+    it.each([
       ['45.0.0-nightly.20261228', '45.0.0-nightly'],
       ['45.0.0-beta.20261228', '45.0.0-beta'],
       ['45.0.0-beta.3', '45.0.0-beta.3'],
