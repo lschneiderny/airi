@@ -41,12 +41,6 @@ import { presenceMenuItems } from './presence-menu'
 import { resolveAlignedWindowBounds, windowLayoutMenuItems } from './window-layout'
 
 function applyWindowSize(window: BrowserWindow, width: number, height: number, x?: number, y?: number): void {
-  if (isRendererUnavailable(window)) {
-    // Nothing is asked of the window, so no operation tells window history about it.
-    beginUiAction({ action: 'apply-window-layout', asked: { by: null }, read: () => false }).end('cancelled')
-    return
-  }
-
   window.setResizable(true)
 
   const currentBounds = readWindowRect(window)
@@ -90,8 +84,20 @@ interface SetupTrayParams {
 const setupTrayOnce = once((params: SetupTrayParams): void => {
   const mainWindowAnimator = new Animator(params.mainWindow)
 
-  function animateMainWindowTo(workArea: Rectangle, position: Parameters<typeof resolveAlignedWindowBounds>[2]) {
+  /** Ends the glide under way, and returns whether the main window can take a layout that the user pressed. */
+  function beginLayout(): boolean {
     if (isStageWindow(params.mainWindow))
+      return false
+    mainWindowAnimator.stop('superseded')
+    if (!isRendererUnavailable(params.mainWindow))
+      return true
+    // Nothing is asked of the window, so no operation tells window history about it.
+    beginUiAction({ action: 'apply-window-layout', asked: { by: null }, read: () => false }).end('cancelled')
+    return false
+  }
+
+  function animateMainWindowTo(workArea: Rectangle, position: Parameters<typeof resolveAlignedWindowBounds>[2]) {
+    if (!beginLayout())
       return
     const bounds = resolveAlignedWindowBounds(params.mainWindow, workArea, position)
     mainWindowAnimator.windowBoundsAnimateTo(bounds, { action: 'tray-layout' })
@@ -99,9 +105,8 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
   }
 
   function applyMainWindowSize(width: number, height: number, x?: number, y?: number) {
-    if (isStageWindow(params.mainWindow))
+    if (!beginLayout())
       return
-    mainWindowAnimator.stop('superseded')
     applyWindowSize(params.mainWindow, width, height, x, y)
   }
 
