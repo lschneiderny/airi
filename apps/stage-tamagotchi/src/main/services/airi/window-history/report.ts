@@ -1,6 +1,6 @@
 import type { WindowHistoryLoss, WindowReportRequest } from '../../../../shared/eventa'
 import type { WindowHistoryHeader, WindowHistoryRecord } from '../../../../shared/window-history/recording'
-import type { HistoryError, HistoryNotice } from '../../../diagnostics/reader'
+import type { HistoryError, HistoryEvent, HistoryNotice } from '../../../diagnostics/reader'
 import type { SettledObservations } from './recorder'
 
 import { Buffer } from 'node:buffer'
@@ -14,6 +14,7 @@ import { readWindowHistory } from '../../../diagnostics/reader'
 import { withLoss } from './recorder'
 
 type Marker = Extract<WindowHistoryRecord, { type: 'marker' }>
+type MissingSegments = Extract<HistoryNotice, { code: 'missing-segments' }>
 
 /** The state of the windows at one time, with the header that says what ran then. */
 export interface ReportSnapshot {
@@ -61,6 +62,14 @@ function countOf(problem: HistoryError | HistoryNotice): number {
   if (problem.code === 'missing-segments')
     return problem.last - problem.first + 1
   return 'count' in problem ? problem.count : 1
+}
+
+/** Whether `next`, the event behind the missing first segments of a session, says that the user cleared them. */
+function isCleared({ session, last }: MissingSegments, next: HistoryEvent): boolean {
+  if (next.kind !== 'entry')
+    return false
+  const { entry } = next
+  return entry.session === session && entry.segment === last + 1 && entry.record.type === 'header' && entry.record.startedBy === 'history-cleared'
 }
 
 /** The losses that none of the `gaps` counts, added up by reason. */
@@ -195,6 +204,8 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   const gaps: WindowHistoryLoss[] = []
   let events = 0
   let incomplete = settled.waiting > 0
+  /** The missing first segments of a session, until the event behind them says why. */
+  let missing: MissingSegments | null = null
   let header: WindowHistoryHeader | undefined
   /** The header as an event, or `null` when it and its baseline stay out. */
   let start: WindowHistoryHeader | null = null
@@ -220,9 +231,16 @@ async function build(options: ReportOptions): Promise<WindowReport> {
 
   try {
     for await (const event of readWindowHistory(directory, { retentionAtMs: cutoffMs, range, signal })) {
+      if (missing && !isCleared(missing, event))
+        incomplete = true
+      missing = null
       if (event.kind !== 'entry') {
-        // Expired segments went as the age limit says. Any other notice can stand for lost evidence.
-        incomplete ||= event.kind === 'error' || event.notice.code !== 'expired-segments'
+        // Expired segments went as the age limit says, and cleared ones as the user chose. A clear leaves no segment before
+        // its own. Any other notice can stand for lost evidence.
+        if (event.kind === 'notice' && event.notice.code === 'missing-segments' && event.notice.first === 1)
+          missing = event.notice
+        else
+          incomplete ||= event.kind === 'error' || event.notice.code !== 'expired-segments'
         const problem = event.kind === 'error' ? event.error : event.notice
         problems.set(problem.code, (problems.get(problem.code) ?? 0) + countOf(problem))
         continue
@@ -260,6 +278,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
+  incomplete ||= missing !== null
   const unrecorded = unreportedLosses(settled.losses.filter(loss => lossesInRange(loss, range)), gaps)
   if (settled.waiting)
     problems.set('waiting-observations', settled.waiting)

@@ -736,6 +736,11 @@ describe('window report', () => {
 
   it.each<[string, boolean, () => Promise<unknown>]>([
     ['missing-segments', true, () => writeSegment(history, 2, [headerLine(2), BASELINE_LINE])],
+    // A clear deletes every earlier segment, so one that is still there says that the others went another way.
+    ['missing-segments', true, async () => {
+      await writeSegment(history, 1, [headerLine(1), BASELINE_LINE])
+      await writeSegment(history, 3, [headerLine(3, { startedBy: 'history-cleared' }), BASELINE_LINE])
+    }],
     ['interrupted-segment', true, () => writeSegment(history, 1, [headerLine(1), BASELINE_LINE], { state: 'interrupted' })],
     ['incomplete-segment', true, () => writeSegment(history, 1, [headerLine(1)], { state: 'active' })],
     ['incomplete-tail', true, () => writeSegment(history, 1, [headerLine(1), BASELINE_LINE], { state: 'active', tail: '{"type":"window' })],
@@ -747,6 +752,17 @@ describe('window report', () => {
     const { report, incomplete } = ready(await running.preview(LATEST))
     expect(report.problems).toEqual([{ code, count: 1 }])
     expect(incomplete).toBe(missing)
+  })
+
+  it('does not say that events can be missing because the user cleared the history while recording', async () => {
+    await running.setEnabled({ enabled: true })
+    settings.hide()
+    await running.clear()
+    settings.show()
+    const { report, incomplete } = ready(await running.preview(LATEST))
+    expect(report.sessions[0].events).toMatchObject([{ type: 'header', startedBy: 'history-cleared' }, { type: 'baseline' }, { change: 'shown' }])
+    expect(report.problems).toEqual([{ code: 'missing-segments', count: 1 }])
+    expect(incomplete).toBe(false)
   })
 
   it('names the changes that the disk did not take yet', async () => {
