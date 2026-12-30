@@ -71,11 +71,16 @@ interface Report {
 export class WindowReports {
   #report: Report | null = null
   #saving: { id: string, done: Promise<WindowReportSaved> } | null = null
+  /** The deletions of the history that have not ended. */
+  #deletions = 0
 
   constructor(private readonly options: { directory: string, recorder: Pick<WindowHistoryRecorder, 'current' | 'settled'> }) {}
 
   async preview(input: WindowReportRequest, owner: BrowserWindow): Promise<WindowReportPreview> {
     const request = parse(requestSchema, input)
+    // It could read what is about to be deleted, and could still be saved after that.
+    if (this.#deletions)
+      return { status: 'superseded' }
     // Taken before anything waits, so that it is the state that the user saw.
     const current = this.#freeze()
     this.discard()
@@ -100,6 +105,18 @@ export class WindowReports {
         return { status: 'superseded' }
       this.discard()
       throw error
+    }
+  }
+
+  /** Forgets the report and gives no other one until `deletion` has ended, whether or not it works. */
+  async withhold<T>(deletion: () => Promise<T>): Promise<T> {
+    this.discard()
+    this.#deletions += 1
+    try {
+      return await deletion()
+    }
+    finally {
+      this.#deletions -= 1
     }
   }
 

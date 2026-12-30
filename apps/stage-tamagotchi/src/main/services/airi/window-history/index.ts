@@ -110,9 +110,8 @@ export class WindowHistoryService {
 
   /** Deletes the history and keeps the choice. Never rejects. After a failure, recording is off. */
   async clear(): Promise<void> {
-    this.reports.discard()
     this.#marker = null
-    await this.#control(this.#recorder.clear().catch(() => this.#markers.expectNew()))
+    await this.reports.withhold(() => this.#control(this.#recorder.clear().catch(() => this.#markers.expectNew())))
     this.#reviseMarkers()
   }
 
@@ -149,17 +148,16 @@ export class WindowHistoryService {
 
   /** Stops, saves that recording is off, and deletes the history. Each step runs although another one fails. Never rejects. */
   async erase(): Promise<WindowHistoryErased> {
-    this.reports.discard()
     this.#newest += 1
     this.#startNotSaved = false
     this.#marker = null
-    const [historyDeleted, offSaved] = await this.#control(Promise.all([
+    const [historyDeleted, offSaved] = await this.reports.withhold(() => this.#control(Promise.all([
       this.#recorder.purge().then(() => true, () => {
         this.#markers.expectNew()
         return false
       }),
       this.#save(false),
-    ]))
+    ])))
     this.#reviseMarkers()
     return { historyDeleted, offSaved }
   }
