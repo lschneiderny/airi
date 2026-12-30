@@ -801,7 +801,7 @@ describe('the wait for a window report', () => {
         tick()
       else
         wanted.abort()
-      expect(await settled).toEqual({ waiting: 2, losses: [] })
+      expect(await settled).toMatchObject({ waiting: 2, losses: [] })
     }
     expect(vi.getTimerCount()).toBe(timers)
 
@@ -821,7 +821,7 @@ describe('the wait for a window report', () => {
     expect(await marker.stored).toBe(false)
     recorder.retry()
     const lost = { waiting: 0, losses: [expect.objectContaining({ reason: 'write-failed', dropped: 1 })] }
-    expect(await both).toEqual([lost, lost])
+    expect(await both).toMatchObject([lost, lost])
     expect(recorder.status().lost).toBe(1)
   })
 
@@ -832,7 +832,7 @@ describe('the wait for a window report', () => {
     const ended = recorder.shutdown()
     tick(1000)
     await ended
-    expect(await settled).toEqual({ waiting: 2, losses: [] })
+    expect(await settled).toMatchObject({ waiting: 2, losses: [] })
     expect(await marker.stored).toBe(false)
     expect(vi.getTimerCount()).toBe(timers)
   })

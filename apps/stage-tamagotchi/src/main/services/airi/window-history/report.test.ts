@@ -15,7 +15,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
@@ -101,7 +101,9 @@ function startApp() {
     service,
     setEnabled: defineInvoke(context, windowHistorySetEnabled),
     mark: defineInvoke(context, windowHistoryMark),
+    state: defineInvoke(context, windowHistoryGet),
     markers: defineInvoke(context, windowHistoryMarkers),
+    retry: defineInvoke(context, windowHistoryRetry),
     clear: defineInvoke(context, windowHistoryClear),
     erase: defineInvoke(context, windowHistoryErase),
     save: async (id: string, window = settings) => (await save({ id, files: [] }, messageFrom(window))).status,
@@ -580,6 +582,40 @@ describe('window report', () => {
         ['header', 'baseline', 'focused', 'hidden'],
       ])
       expect(incomplete).toBe(false)
+    })
+
+    it.each(['before', 'during'])('counts the second of two losses from one millisecond when the gap for the first is stored %s the wait of the preview', async (moment) => {
+      await running.setEnabled({ enabled: true })
+      disk.appending = async (content) => {
+        if (content.includes('"type":"window-changed"'))
+          throw new Error('The disk refuses the change.')
+      }
+      /** The recorder counts a loss when it is done with the failed write, so that a retry works from then on. */
+      const lose = async (count: number) => {
+        while ((await running.state()).lost < count)
+          await new Promise(setImmediate)
+      }
+      settings.focus()
+      settings.hide()
+      await lose(1)
+      const storeFirstGap = async () => {
+        await running.retry()
+        await lose(2)
+      }
+      if (moment === 'before')
+        await storeFirstGap()
+      const { settled } = WindowHistoryRecorder.prototype
+      vi.spyOn(WindowHistoryRecorder.prototype, 'settled').mockImplementationOnce(async function (this: WindowHistoryRecorder, limitMs, signal) {
+        const result = settled.call(this, moment === 'before' ? 1 : limitMs, signal)
+        if (moment === 'during')
+          await storeFirstGap()
+        return result
+      })
+      const { report } = ready(await running.preview(LATEST))
+
+      const lost = { reason: 'write-failed', dropped: 1, from: { offsetMs: 600_000 }, to: { offsetMs: 600_000 } }
+      expect(report.sessions[0].events.filter(({ type }: { type: string }) => type === 'gap')).toMatchObject([lost])
+      expect(report.unrecorded).toMatchObject([lost])
     })
 
     it('has what led to a marker from before the change of the clock', async () => {

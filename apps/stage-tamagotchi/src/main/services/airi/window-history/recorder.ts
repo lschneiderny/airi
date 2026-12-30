@@ -51,7 +51,25 @@ interface SettleWait {
   unsettled: number
   /** One entry for each `gap` that can still report it, so at most one for each record and each reason. */
   losses: WindowHistoryLoss[]
+  /** The numbers of the queued `gap` records of the call that were stored since. */
+  storedGaps: Set<number>
   ended: PromiseWithResolvers<void>
+}
+
+/** What {@link WindowHistoryRecorder.settled} found out about the observations from before its call. */
+export interface SettledObservations {
+  /** How many still wait, for example because the disk refuses them. */
+  waiting: number
+  /**
+   * The lost ones that no stored `gap` reported before the call. They are not added up, because a `gap` for one of them
+   * can be stored later.
+   */
+  losses: WindowHistoryLoss[]
+  /**
+   * Whether the stored `gap` with this number can report one of `losses`. One that was stored before the call, or that
+   * already waited then and is stored now, reports others, also when they share their time and reason with these.
+   */
+  mayReport: (seq: number) => boolean
 }
 
 /** A marker while recording is off. It is tried once, because the user can mark the problem again. */
@@ -262,14 +280,13 @@ export class WindowHistoryRecorder {
    * Waits until everything observed before this call is written or lost, for `limitMs` at most, and no longer than until
    * `signal` aborts. Nothing of the wait stays behind then.
    *
-   * `waiting` is how many of these observations still wait at the end, for example because the disk refuses them. `losses`
-   * are those among them that no stored `gap` reported before this call or in the meantime. They are not added up, because
-   * a `gap` for one of them can be stored right after this. A `gap` that is written later can add up losses from before and
-   * after this call, so read neither it nor the status for what was lost before.
+   * A `gap` that is written later can add up losses from before and after this call, so read neither it nor the status for
+   * what was lost before.
    */
-  async settled(limitMs: number, signal: AbortSignal): Promise<{ waiting: number, losses: WindowHistoryLoss[] }> {
+  async settled(limitMs: number, signal: AbortSignal): Promise<SettledObservations> {
+    const { lastSeq } = this.#storage
     const records = this.#queue.filter(item => item.type === 'record')
-    const wait: SettleWait = { open: new Set(records), unsettled: records.length, losses: [...this.#losses], ended: Promise.withResolvers() }
+    const wait: SettleWait = { open: new Set(records), unsettled: records.length, losses: [...this.#losses], storedGaps: new Set(), ended: Promise.withResolvers() }
     if (records.length && !signal.aborted) {
       const end = (): void => wait.ended.resolve()
       const timer = setTimeout(end, limitMs)
@@ -281,7 +298,11 @@ export class WindowHistoryRecorder {
       clearTimeout(timer)
     }
     const gaps = [...wait.open].flatMap(({ event }) => event.type === 'gap' ? [event] : [])
-    return { waiting: wait.open.size - gaps.length, losses: [...wait.losses, ...gaps] }
+    return {
+      waiting: wait.open.size - gaps.length,
+      losses: [...wait.losses, ...gaps],
+      mayReport: seq => seq > lastSeq && !wait.storedGaps.has(seq),
+    }
   }
 
   /** Tries a failed start or write again now, not in a few seconds. */
@@ -568,6 +589,9 @@ export class WindowHistoryRecorder {
         continue
       if (loss)
         wait.losses.push(loss)
+      // A `gap` is always written alone, so the last number is its own.
+      else if (stored && item.event.type === 'gap')
+        wait.storedGaps.add(this.#storage.lastSeq)
       if (stored || loss)
         wait.open.delete(item)
       wait.unsettled -= 1

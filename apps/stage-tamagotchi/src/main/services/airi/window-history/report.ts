@@ -1,6 +1,7 @@
 import type { WindowHistoryLoss, WindowReportRequest } from '../../../../shared/eventa'
 import type { WindowHistoryHeader, WindowHistoryRecord } from '../../../../shared/window-history/recording'
 import type { HistoryError, HistoryNotice } from '../../../diagnostics/reader'
+import type { SettledObservations } from './recorder'
 
 import { Buffer } from 'node:buffer'
 
@@ -29,10 +30,8 @@ interface ReportOptions {
    * report. In its session `elapsedMs` tells, because the system clock can be set back.
    */
   current: ReportSnapshot
-  /** Losses from before `current`, from `settled` of the recorder. A `gap` from before it can report some of them too. */
-  losses: readonly WindowHistoryLoss[]
-  /** Observations from before `current` that the disk does not have yet. */
-  waiting: number
+  /** The observations from before `current`. A stored `gap` can report some of its `losses` too. */
+  settled: SettledObservations
   signal: AbortSignal
 }
 
@@ -64,7 +63,7 @@ function countOf(problem: HistoryError | HistoryNotice): number {
   return 'count' in problem ? problem.count : 1
 }
 
-/** The losses that none of the `gaps` of their session counts, added up by reason. */
+/** The losses that none of the `gaps` counts, added up by reason. */
 function unreportedLosses(losses: readonly WindowHistoryLoss[], gaps: readonly WindowHistoryLoss[]): WindowHistoryLoss[] {
   const counted = gaps.map(gap => ({ gap, left: gap.dropped }))
   let unreported: WindowHistoryLoss[] = []
@@ -163,7 +162,7 @@ class ReportLines {
 }
 
 async function build(options: ReportOptions): Promise<WindowReport> {
-  const { directory, request, current, signal } = options
+  const { directory, request, current, settled, signal } = options
   const cutoffMs = timeOf(current.marker.at)
   const found = 'marker' in request ? await findMarker(options, request.marker) : null
   if ('marker' in request && !found)
@@ -192,10 +191,10 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   report.add(`"snapshot":${JSON.stringify(found ? facts.snapshot(found, 'at-marker') : facts.snapshot(current, 'at-export'))},\n"sessions":[`)
 
   const problems = new Map<string, number>()
-  /** Of the session of the preview, whose losses `options` holds. */
+  /** Those that can report one of the losses in `settled`. */
   const gaps: WindowHistoryLoss[] = []
   let events = 0
-  let incomplete = options.waiting > 0
+  let incomplete = settled.waiting > 0
   let header: WindowHistoryHeader | undefined
   /** The header as an event, or `null` when it and its baseline stay out. */
   let start: WindowHistoryHeader | null = null
@@ -246,7 +245,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       const isLater = isLaterInSession(current, session, record) || (session !== current.header.session && timeOf(record.at) >= cutoffMs)
       if (isLater || !inRange(record, range) || (session === found?.header.session && record.seq === found.marker.seq))
         continue
-      if (record.type === 'gap' && session === current.header.session)
+      if (record.type === 'gap' && session === current.header.session && settled.mayReport(record.seq))
         gaps.push(record)
       // After the clock was set back, that header can be older than the range although the events behind it are not.
       if (record.type !== 'header' && session === openSession && change && !isEqual(change.build, named))
@@ -261,9 +260,9 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
-  const unrecorded = unreportedLosses(options.losses.filter(loss => lossesInRange(loss, range)), gaps)
-  if (options.waiting)
-    problems.set('waiting-observations', options.waiting)
+  const unrecorded = unreportedLosses(settled.losses.filter(loss => lossesInRange(loss, range)), gaps)
+  if (settled.waiting)
+    problems.set('waiting-observations', settled.waiting)
   report.add(`${openSession === undefined ? '' : '\n]}\n'}],\n"unrecorded":${JSON.stringify(unrecorded.map(({ reason, dropped, from, to }) => ({ reason, dropped, from: facts.time(from), to: facts.time(to) })))},\n`)
   report.add(`"problems":${JSON.stringify([...problems].map(([code, count]) => ({ code, count })))}\n}\n`)
   if (report.tooLong)
