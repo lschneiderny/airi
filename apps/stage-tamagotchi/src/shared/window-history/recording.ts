@@ -16,6 +16,9 @@ import { parseClosed } from '../utils/closed-schema'
  * read files that a newer one wrote, so any change to a vocabulary, a shape or a meaning needs a new format number.
  * The lists are written out, not derived from the types they mirror, so that a new host or mode cannot change version 1.
  *
+ * Live inspection protocol 1 (`../window-inspection/protocol.ts`) reuses the exported fact schemas. A format 2 needs its
+ * own copies, so that the protocol keeps its meaning.
+ *
  * The schemas are closed. They are the reason a recording can be shared without a review: no field holds free text, and
  * neither function here repeats a rejected value in its error.
  */

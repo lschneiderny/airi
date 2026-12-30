@@ -1,0 +1,262 @@
+import type { Server, Socket } from 'node:net'
+
+import type { InvokeEventa } from '@moeru/eventa'
+import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
+
+import type { AuthenticateReply, InspectionCall, InspectionCallFailure, InspectionReply, InspectionRequest } from '../../../../shared/window-inspection/protocol'
+import type { WindowHistoryContext } from '../window-history/session'
+
+import { Buffer } from 'node:buffer'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:net'
+
+import { defineInvokeHandler } from '@moeru/eventa'
+import { createContext } from '@moeru/eventa/adapters/unix-socket'
+
+import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
+import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
+import { createSocketDirectory, InspectionStartFailure, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory } from './files'
+
+const MAX_PEERS = 4
+const IDLE_TIMEOUT_MS = 30_000
+
+type WindowsPage = Extract<InspectionReply<'windows'>, { ok: true }>
+export type InspectedWindows = Pick<WindowsPage, 'windows' | 'displays' | 'externalStage'>
+
+/** What an inspection can read. Every answer is checked against the protocol before it leaves AIRI. */
+export interface InspectionSource {
+  /** The app that runs now. An update of the pages changes it without a restart. */
+  app: () => Omit<WindowHistoryContext, 'session'>
+  /** Every window that AIRI has now, in any order. */
+  windows: () => InspectedWindows
+  /**
+   * Measures one page. It has to end by itself in bounded time, because its client is not idle meanwhile. `signal`
+   * aborts when the client or the session is gone, and nobody gets the answer then.
+   */
+  layout: (window: number, signal: AbortSignal) => Promise<InspectionReply<'layout'>>
+}
+
+export interface InspectionEndpointOptions {
+  profileDir: string
+  /** See `inspectionSocketBase`. */
+  socketBase: string
+  expiresAtMs: number
+  source: InspectionSource
+}
+
+interface Peer {
+  connection: UnixSocketConnection
+  socket: Socket
+  /** Ends the connection. It runs whenever AIRI waits for the client. */
+  deadline: NodeJS.Timeout | undefined
+  calling: boolean
+}
+
+/**
+ * The private socket of one authorized session. Opening one is the authorization, so open it only for a user who asked
+ * in AIRI, and close it to revoke the access. It cannot be reopened: a new session has a new socket and a new secret.
+ *
+ * It keeps the secret to itself and logs nothing.
+ */
+export class InspectionEndpoint {
+  readonly session = randomBytes(16).toString('hex')
+  readonly #secret = randomBytes(32).toString('base64url')
+  readonly #server: Server
+  readonly #socketPath: string
+  readonly #peers = new Set<Peer>()
+  readonly #expiry: NodeJS.Timeout
+  #closed = false
+
+  /**
+   * Listens and publishes the discovery file before it returns, so that nothing can revoke a session halfway.
+   *
+   * @throws {InspectionStartFailure} When the socket would not be private. Nothing stays behind then.
+   */
+  static open(options: InspectionEndpointOptions): InspectionEndpoint {
+    return new InspectionEndpoint(options)
+  }
+
+  private constructor(private readonly options: InspectionEndpointOptions) {
+    this.#socketPath = createSocketDirectory(options.socketBase)
+    // `Socket.write` returns false once it holds this much, and Eventa then gives the connection up. One reply always
+    // fits. A client that does not read its replies loses the connection at the third one.
+    this.#server = createServer({ highWaterMark: 2 * MAX_FRAME_BYTES }, socket => this.#accept(socket))
+    this.#expiry = setTimeout(() => this.close(), options.expiresAtMs - Date.now())
+    // Without this listener, a refused socket would end the app.
+    this.#server.on('error', () => this.close())
+    try {
+      this.#server.listen(this.#socketPath)
+      // Node binds a local socket in the call. If that ever changes, no session starts.
+      if (!this.#server.listening)
+        throw new InspectionStartFailure('listen-failed')
+      protectSocket(this.#socketPath)
+      publishDiscovery(options.profileDir, {
+        protocol: INSPECTION_PROTOCOL,
+        session: this.session,
+        secret: this.#secret,
+        socket: this.#socketPath,
+        expiresAt: new Date(options.expiresAtMs).toISOString(),
+      })
+    }
+    catch (error) {
+      this.close()
+      throw error instanceof InspectionStartFailure ? error : new InspectionStartFailure('listen-failed')
+    }
+  }
+
+  /** Revokes the access. When it returns, no client gets another answer, and the files are gone. */
+  close(): void {
+    if (this.#closed)
+      return
+    this.#closed = true
+    clearTimeout(this.#expiry)
+    for (const peer of this.#peers)
+      this.#drop(peer)
+    this.#server.close()
+    removeDiscovery(this.options.profileDir)
+    removeSocketDirectory(this.#socketPath)
+  }
+
+  /** The timer can be late, for example after a suspend. */
+  #isOver(): boolean {
+    if (!this.#closed && Date.now() >= this.options.expiresAtMs)
+      this.close()
+    return this.#closed
+  }
+
+  #accept(socket: Socket): void {
+    if (this.#isOver() || this.#peers.size >= MAX_PEERS) {
+      socket.destroy()
+      return
+    }
+    // Eventa remembers the ID of each frame, and a client chooses how long an ID is.
+    const connection = createContext(socket, { maxFrameBytes: MAX_FRAME_BYTES, context: { routing: { recentDeliveryLimit: 16 } } })
+    const peer: Peer = { connection, socket, deadline: undefined, calling: false }
+    this.#peers.add(peer)
+    socket.once('close', () => {
+      clearTimeout(peer.deadline)
+      this.#peers.delete(peer)
+    })
+    // Eventa gives up a client that does not read its replies, and leaves the socket open.
+    connection.context.signal.addEventListener('abort', () => socket.destroy(), { once: true })
+    this.#expect(peer, AUTHENTICATION_TIMEOUT_MS)
+
+    const removeHandler = this.#handle(peer, inspectionAuthenticate, (request) => {
+      removeHandler()
+      const reply = this.#authenticate(request)
+      if (reply.ok)
+        this.#serve(peer)
+      else
+        this.#dismiss(peer)
+      return reply
+    })
+  }
+
+  #authenticate(request: unknown): AuthenticateReply {
+    if (this.#isOver())
+      return { ok: false, code: 'unauthorized' }
+    const protocol = inspectionProtocolOf(request)
+    if (protocol !== null && protocol !== INSPECTION_PROTOCOL)
+      return { ok: false, code: 'unsupported-protocol', encountered: protocol, supported: [INSPECTION_PROTOCOL] }
+    const credential = parseAuthenticateRequest(request)
+    if (!credential)
+      return { ok: false, code: 'invalid-request' }
+    // The schema fixes the length of a secret, which `timingSafeEqual` needs.
+    const known = timingSafeEqual(Buffer.from(credential.secret), Buffer.from(this.#secret))
+    if (!known || credential.session !== this.session)
+      return { ok: false, code: 'unauthorized' }
+    return { ok: true, protocol: INSPECTION_PROTOCOL, session: this.session }
+  }
+
+  /** Only now does the connection have anything to call. */
+  #serve(peer: Peer): void {
+    const { source, expiresAtMs } = this.options
+    this.#expect(peer, IDLE_TIMEOUT_MS)
+    this.#answer(peer, 'status', () => {
+      const { build, os, displayBackend, stageMode } = source.app()
+      return { ok: true, session: this.session, expiresAt: new Date(expiresAtMs).toISOString(), capture: false, build, os, displayBackend, stageMode }
+    })
+    this.#answer(peer, 'windows', ({ after }) => windowsPage(source.windows(), after))
+    this.#answer(peer, 'layout', ({ window }) => source.layout(window, peer.connection.context.signal))
+    this.#answer(peer, 'requestCapture', () => ({ ok: false, code: 'capture-unsupported' }))
+    this.#answer(peer, 'readCaptureChunk', () => ({ ok: false, code: 'capture-unsupported' }))
+  }
+
+  #answer<Call extends InspectionCall>(peer: Peer, call: Call, read: (request: InspectionRequest<Call>) => InspectionReply<Call> | Promise<InspectionReply<Call>>): void {
+    this.#handle(peer, inspectionCallEvent(call), async (content): Promise<InspectionReply<Call> | InspectionCallFailure> => {
+      const request = parseInspectionRequest(call, content)
+      if (!request) {
+        this.#dismiss(peer)
+        return { ok: false, code: 'invalid-request' }
+      }
+      if (peer.calling)
+        return { ok: false, code: 'busy' }
+      peer.calling = true
+      clearTimeout(peer.deadline)
+      try {
+        // When the session is over, so is the connection, and what this returns reaches nobody.
+        const reply = this.#isOver() ? null : parseInspectionReply(call, await read(request))
+        return !this.#isOver() && reply ? reply : { ok: false, code: 'internal-error' }
+      }
+      catch {
+        // An error of a page or the system can hold private text.
+        return { ok: false, code: 'internal-error' }
+      }
+      finally {
+        peer.calling = false
+        this.#expect(peer, IDLE_TIMEOUT_MS)
+      }
+    })
+  }
+
+  /** Registers an unary call. Without these listeners, a client cannot make Eventa keep streams or cancellations for it. */
+  #handle<Reply>(peer: Peer, event: InvokeEventa<Reply, unknown>, handler: (content: unknown) => Reply | Promise<Reply>): () => void {
+    const { context } = peer.connection
+    const remove = defineInvokeHandler(context, event, handler)
+    for (const unused of [event.sendEventAbort, event.sendEventError, event.sendEventStreamEnd])
+      context.off(unused)
+    return remove
+  }
+
+  /** Ends the connection unless the client does what AIRI waits for within the time. */
+  #expect(peer: Peer, timeoutMs: number): void {
+    clearTimeout(peer.deadline)
+    if (!peer.socket.destroyed)
+      peer.deadline = setTimeout(() => this.#drop(peer), timeoutMs)
+  }
+
+  /** Reads nothing more of the client, and ends the connection once the reply of the running handler is out. */
+  #dismiss(peer: Peer): void {
+    peer.socket.pause()
+    this.#expect(peer, AUTHENTICATION_TIMEOUT_MS)
+    // Eventa sends the reply in the microtasks after the handler.
+    setImmediate(() => peer.socket.destroySoon())
+  }
+
+  #drop(peer: Peer): void {
+    peer.connection.dispose()
+    peer.socket.destroy()
+  }
+}
+
+/** Cuts the page that follows the window `after` so that it fits into one reply. */
+function windowsPage({ windows, displays, externalStage }: InspectedWindows, after: number | null): WindowsPage {
+  const page: WindowsPage = {
+    ok: true,
+    windows: [],
+    displays: displays !== 'unavailable' && displays.length > MAX_DISPLAYS ? 'unavailable' : displays,
+    externalStage,
+    next: null,
+  }
+  let bytes = Buffer.byteLength(JSON.stringify({ ...page, next: Number.MAX_SAFE_INTEGER }))
+  const following = windows.filter(({ id, role }) => role !== 'capture-preview' && id > (after ?? 0)).sort((a, b) => a.id - b.id)
+  for (const window of following) {
+    bytes += Buffer.byteLength(JSON.stringify(window)) + 1
+    if (bytes > MAX_REPLY_CONTENT_BYTES) {
+      page.next = page.windows.at(-1)?.id ?? null
+      break
+    }
+    page.windows.push(window)
+  }
+  return page
+}

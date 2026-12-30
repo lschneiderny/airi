@@ -1,0 +1,481 @@
+import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
+
+import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
+import type { InspectedWindows, InspectionSource } from './endpoint'
+
+import process from 'node:process'
+
+import { once } from 'node:events'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createConnection, createServer, Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { inspect } from 'node:util'
+
+import { defineInvoke } from '@moeru/eventa'
+import { createContext } from '@moeru/eventa/adapters/unix-socket'
+import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
+import { MAX_FRAME_BYTES } from '../../../../shared/window-inspection/protocol'
+import { connectInspection } from '../../../diagnostics/inspection/client'
+import { WindowHistorySession } from '../window-history/session'
+import { InspectionEndpoint } from './endpoint'
+import { inspectionSocketBase, removeInspectionLeftovers } from './files'
+
+vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+vi.mock('~build/git', () => ({ sha: '03b70720d603b70720d603b70720d603b70720d6' }))
+vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland') }))
+
+type InspectedWindow = InspectedWindows['windows'][number]
+
+const SESSION_MS = 15 * 60_000
+
+let root: string
+let profileDir: string
+let runtimeDir: string
+let discoveryPath: string
+const endpoints: InspectionEndpoint[] = []
+const connections: UnixSocketConnection[] = []
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'airi-inspection-'))
+  profileDir = join(root, 'profile')
+  runtimeDir = join(root, 'run')
+  discoveryPath = join(profileDir, 'window-inspection.json')
+  mkdirSync(profileDir, { mode: 0o700 })
+  mkdirSync(runtimeDir, { mode: 0o700 })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  for (const endpoint of endpoints.splice(0))
+    endpoint.close()
+  for (const connection of connections.splice(0))
+    connection.dispose()
+  rmSync(root, { recursive: true, force: true })
+})
+
+/** Timers and the clock stand still. The sockets are real. */
+const holdTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+
+function windowOf(id: number, changes: Partial<InspectedWindow> = {}): InspectedWindow {
+  return {
+    id,
+    role: 'settings',
+    visible: true,
+    focused: false,
+    minimized: false,
+    maximized: false,
+    fullscreen: false,
+    alwaysOnTop: 'unavailable',
+    responsive: true,
+    load: 'loaded',
+    size: { width: 800, height: 600 },
+    position: 'unavailable',
+    destination: 'developers',
+    dialogs: [],
+    ...changes,
+  }
+}
+
+function open(source: Partial<InspectionSource> = {}, options: { socketBase?: string, profileDir?: string } = {}): InspectionEndpoint {
+  const app = new WindowHistorySession({ stageMode: 'window' })
+  const endpoint = InspectionEndpoint.open({
+    profileDir,
+    socketBase: runtimeDir,
+    expiresAtMs: Date.now() + SESSION_MS,
+    source: {
+      app: () => app.context(),
+      windows: () => ({ windows: [], displays: 'unavailable', externalStage: 'stopped' }),
+      layout: async () => ({ ok: false, code: 'layout-unavailable' }),
+      ...source,
+    },
+    ...options,
+  })
+  endpoints.push(endpoint)
+  return endpoint
+}
+
+const readDiscovery = () => JSON.parse(readFileSync(discoveryPath, 'utf8')) as { protocol: number, session: string, secret: string, socket: string, expiresAt: string }
+
+/** A client that sends what the test says, and not what `airi-diagnostics` would. */
+async function connectRaw() {
+  const { session, secret, socket: path } = readDiscovery()
+  const socket = createConnection({ path })
+  const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
+  socket.on('error', () => {})
+  await once(socket, 'connect')
+  const connection = createContext(socket)
+  connections.push(connection)
+  const authenticate = defineInvoke(connection.context, inspectionAuthenticate)
+  return { socket, closed, context: connection.context, credential: { protocol: 1, session, secret }, authenticate }
+}
+
+async function connectAuthenticated() {
+  const client = await connectRaw()
+  await expect(client.authenticate(client.credential)).resolves.toMatchObject({ ok: true })
+  return client
+}
+
+/** The frame of an unary Eventa request. */
+function frame(invokeId: string, event: { id: string }, content: unknown): string {
+  return `${JSON.stringify({ deliveryId: `d-${invokeId}`, hopsRemaining: 1, eventa: { id: event.id, type: 'event', body: { invokeId, content } } })}\n`
+}
+
+describe('an authorized session', () => {
+  it('answers a client of the same user with the running build, and nobody before and after it', async () => {
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'no-session' })
+
+    const endpoint = open()
+    const { expiresAt } = readDiscovery()
+    const client = await connectInspection(profileDir)
+    await expect(client.call('status', {})).resolves.toEqual({
+      ok: true,
+      session: endpoint.session,
+      expiresAt,
+      capture: false,
+      build: { version: '2026.12.0', releaseId: 7, commit: '03b70720d603b70720d603b70720d603b70720d6', electron: expect.any(String) },
+      os: 'linux',
+      displayBackend: 'linux-wayland',
+      stageMode: 'window',
+    })
+
+    endpoint.close()
+    await expect(client.call('status', {})).rejects.toMatchObject({ code: 'connection-lost' })
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'no-session' })
+  })
+
+  it('listens on a private socket only, and leaves no file behind', () => {
+    const endpoint = open()
+    const { secret, socket } = readDiscovery()
+    expect(lstatSync(discoveryPath).mode & 0o777).toBe(0o600)
+    expect(dirname(dirname(socket))).toBe(runtimeDir)
+    expect(lstatSync(dirname(socket)).mode & 0o777).toBe(0o700)
+    expect(lstatSync(socket).mode & 0o777).toBe(0o600)
+    expect(readdirSync(profileDir)).toEqual(['window-inspection.json'])
+    expect(process.getActiveResourcesInfo()).toContain('PipeWrap')
+    expect(process.getActiveResourcesInfo()).not.toContain('TCPServerWrap')
+    expect(inspect(endpoint, { depth: 9, showHidden: true })).not.toContain(secret)
+
+    endpoint.close()
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('ends at its deadline, also for a client that is connected', async () => {
+    holdTime()
+    open()
+    const { closed } = await connectAuthenticated()
+
+    vi.advanceTimersByTime(29_000)
+    vi.setSystemTime(Date.now() + SESSION_MS)
+    // The timer of the session has not run yet, as after a suspend.
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'session-expired' })
+    createConnection({ path: readDiscovery().socket }).on('error', () => {})
+    await closed
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('closes by itself when nobody asks', () => {
+    holdTime()
+    open()
+    vi.advanceTimersByTime(SESSION_MS)
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+})
+
+describe('authentication', () => {
+  it.each([
+    { name: 'a wrong secret', change: { secret: 'A'.repeat(43) }, reply: { ok: false, code: 'unauthorized' } },
+    { name: 'another session', change: { session: '0'.repeat(32) }, reply: { ok: false, code: 'unauthorized' } },
+    { name: 'no secret', change: { secret: undefined }, reply: { ok: false, code: 'invalid-request' } },
+    { name: 'a secret of another length', change: { secret: 'A' }, reply: { ok: false, code: 'invalid-request' } },
+    { name: 'an unknown member', change: { path: '/etc' }, reply: { ok: false, code: 'invalid-request' } },
+    { name: 'another protocol, before it reads the rest', change: { protocol: 2, session: 5, more: true }, reply: { ok: false, code: 'unsupported-protocol', encountered: 2, supported: [1] } },
+  ])('refuses $name and ends the connection', async ({ change, reply }) => {
+    open()
+    const { authenticate, closed, credential } = await connectRaw()
+    await expect(authenticate({ ...credential, ...change })).resolves.toEqual(reply)
+    await closed
+  })
+
+  it('refuses the credential of an earlier session', async () => {
+    open().close()
+    open()
+    const earlier = readDiscovery()
+    endpoints.at(-1)!.close()
+    open()
+    const { authenticate } = await connectRaw()
+    await expect(authenticate({ protocol: 1, session: earlier.session, secret: earlier.secret })).resolves.toEqual({ ok: false, code: 'unauthorized' })
+  })
+
+  it('answers no call before it, and gives a client three seconds', async () => {
+    holdTime()
+    open()
+    const { closed, context } = await connectRaw()
+    const early = defineInvoke(context, inspectionCallEvent('status'))({})
+    const outcome = expect(early).rejects.toThrow()
+    // A second client proves that AIRI has read what the first one sent.
+    await connectAuthenticated()
+    vi.advanceTimersByTime(2_999)
+    await connectAuthenticated()
+    vi.advanceTimersByTime(1)
+    await closed
+    await outcome
+  })
+})
+
+describe('the limits of a connection', () => {
+  it('serves four clients and takes a new one when one leaves', async () => {
+    open()
+    const clients = await Promise.all(Array.from({ length: 4 }, connectAuthenticated))
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'connection-lost' })
+
+    clients[0]!.socket.destroy()
+    await vi.waitFor(async () => (await connectInspection(profileDir)).close())
+  })
+
+  it('ends after 30 seconds without a call, but not during one', async () => {
+    holdTime()
+    let answer = (_reply: InspectionReply<'layout'>) => {}
+    const asked = vi.fn(() => new Promise<InspectionReply<'layout'>>(resolve => answer = resolve))
+    open({ layout: asked })
+    const { closed, context } = await connectAuthenticated()
+
+    const layout = defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 })
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+    vi.advanceTimersByTime(60_000)
+    answer({ ok: false, code: 'layout-timeout' })
+    await expect(layout).resolves.toEqual({ ok: false, code: 'layout-timeout' })
+
+    vi.advanceTimersByTime(29_999)
+    await expect(defineInvoke(context, inspectionCallEvent('status'))({})).resolves.toMatchObject({ ok: true })
+    vi.advanceTimersByTime(30_000)
+    await closed
+  })
+
+  it('refuses a second call while one is under way', async () => {
+    const asked = vi.fn(() => new Promise<InspectionReply<'layout'>>(() => {}))
+    open({ layout: asked })
+    const { context } = await connectAuthenticated()
+    defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 }).catch(() => {})
+    await expect(defineInvoke(context, inspectionCallEvent('status'))({})).resolves.toEqual({ ok: false, code: 'busy' })
+    expect(asked).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { name: 'a frame that is too long', bytes: () => 'x'.repeat(2 * MAX_FRAME_BYTES + 1) },
+    { name: 'a frame that is no JSON', bytes: () => '{\n' },
+    { name: 'a request with an unknown member', bytes: () => frame('a', inspectionCallEvent('layout').sendEvent, { window: 1, selector: 'body' }) },
+    { name: 'a streamed request', bytes: () => frame('a', inspectionCallEvent('status').sendEvent, {}).replace('"content"', '"isReqStream":true,"content"') },
+  ])('ends after $name', async ({ bytes }) => {
+    const layout = vi.fn<InspectionSource['layout']>()
+    open({ layout })
+    const { closed, socket } = await connectAuthenticated()
+    socket.write(bytes())
+    await closed
+    expect(layout).not.toHaveBeenCalled()
+  })
+
+  it('gives up a client that does not read its replies, and still answers others', async () => {
+    const windows = Array.from({ length: 200 }, (_, index) => windowOf(index + 1))
+    open({ windows: () => ({ windows, displays: 'unavailable', externalStage: 'stopped' }) })
+    const { credential } = await connectRaw()
+    const slow = new Socket()
+    slow.on('error', () => {})
+    slow.connect({ path: readDiscovery().socket })
+    await once(slow, 'connect')
+    slow.pause()
+    slow.write(frame('auth', inspectionAuthenticate.sendEvent, credential))
+    for (let count = 0; count < 5_000 && !slow.destroyed; count++) {
+      slow.write(frame(String(count), inspectionCallEvent('windows').sendEvent, { after: null }))
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    expect(slow.destroyed).toBe(true)
+    const client = await connectInspection(profileDir)
+    await expect(client.windows()).resolves.toMatchObject({ ok: true })
+    client.close()
+  })
+})
+
+describe('reads', () => {
+  it('sends a long window list in pages that fit in a frame, without the preview of a screenshot', async () => {
+    const position = { x: -123456.78901234567, y: -123456.78901234567 }
+    const windows = Array.from({ length: 300 }, (_, index) => windowOf(index + 1, { position }))
+    const preview = windowOf(301, { role: 'capture-preview', destination: 'unavailable', dialogs: 'unavailable' })
+    const rectangle = { ...position, width: 123456.78901234567, height: 123456.78901234567 }
+    const displays = Array.from({ length: 16 }, (_, index) => ({ id: index + 1, bounds: rectangle, workArea: rectangle, scale: 1.3333333333333333 }))
+    open({ windows: () => ({ windows: [preview, ...windows.toReversed()], displays, externalStage: 'running' }) })
+
+    const client = await connectInspection(profileDir)
+    await expect(client.windows()).resolves.toEqual({ ok: true, windows, displays, externalStage: 'running', next: null })
+    client.close()
+
+    const { context, socket } = await connectAuthenticated()
+    let received = ''
+    socket.on('data', (chunk) => {
+      received += chunk.toString()
+    })
+    await expect(defineInvoke(context, inspectionCallEvent('windows'))({ after: null })).resolves.toMatchObject({ next: expect.any(Number) })
+    expect(received.length).toBeGreaterThan(MAX_FRAME_BYTES / 2)
+    expect(received.length).toBeLessThanOrEqual(MAX_FRAME_BYTES)
+  })
+
+  it('reserves the capture calls and says that this release has none', async () => {
+    open()
+    const client = await connectInspection(profileDir)
+    await expect(client.call('requestCapture', { window: 1 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
+    await expect(client.call('readCaptureChunk', { capture: '0'.repeat(32), offset: 0 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
+    client.close()
+  })
+
+  it('sends neither an error nor a fact outside the protocol', async () => {
+    open({
+      windows: () => ({ windows: [{ ...windowOf(1), title: 'violet-heron' } as InspectedWindow], displays: 'unavailable', externalStage: 'stopped' }),
+      layout: async () => { throw new Error('violet-heron') },
+    })
+    const { context, socket } = await connectAuthenticated()
+    let received = ''
+    socket.on('data', (chunk) => {
+      received += chunk.toString()
+    })
+    await expect(defineInvoke(context, inspectionCallEvent('windows'))({ after: null })).resolves.toEqual({ ok: false, code: 'internal-error' })
+    await expect(defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 })).resolves.toEqual({ ok: false, code: 'internal-error' })
+    expect(received).toContain('internal-error')
+    expect(received).not.toContain('violet-heron')
+  })
+
+  it('aborts a read under way in the call that ends the session, and its late answer reaches nobody', async () => {
+    let signal: AbortSignal | undefined
+    let answer = (_reply: InspectionReply<'layout'>) => {}
+    const endpoint = open({
+      layout: (_window, aborted) => {
+        signal = aborted
+        return new Promise(resolve => answer = resolve)
+      },
+    })
+    const client = await connectInspection(profileDir)
+    const outcome = expect(client.call('layout', { window: 1 })).rejects.toMatchObject({ code: 'connection-lost' })
+    await vi.waitFor(() => expect(signal).toBeDefined())
+    expect(signal!.aborted).toBe(false)
+    endpoint.close()
+    expect(signal!.aborted).toBe(true)
+    answer({ ok: false, code: 'layout-timeout' })
+    await outcome
+  })
+})
+
+describe('a start that would not be private', () => {
+  const expectNoSession = () => {
+    expect(existsSync(discoveryPath)).toBe(false)
+    expect(existsSync(runtimeDir) ? readdirSync(runtimeDir) : []).toEqual([])
+  }
+
+  it('refuses a runtime directory that is missing, shared, a link, or too deep', () => {
+    expect(() => open({}, { socketBase: join(root, 'missing') })).toThrow('no-runtime-directory')
+    symlinkSync(runtimeDir, join(root, 'link'))
+    expect(() => open({}, { socketBase: join(root, 'link') })).toThrow('runtime-directory-not-private')
+    const deep = join(root, 'd'.repeat(100))
+    mkdirSync(deep, { mode: 0o700 })
+    expect(() => open({}, { socketBase: deep })).toThrow('socket-path-too-long')
+    expect(readdirSync(deep)).toEqual([])
+    chmodSync(runtimeDir, 0o750)
+    expect(() => open()).toThrow('runtime-directory-not-private')
+    expectNoSession()
+  })
+
+  it('closes the socket again when the discovery file cannot be written', () => {
+    expect(() => open({}, { profileDir: join(root, 'missing') })).toThrow('profile-not-private')
+    expectNoSession()
+  })
+
+  it('uses the runtime directory on Linux and the temporary folder on macOS', () => {
+    const host = { env: { XDG_RUNTIME_DIR: '/run/user/1000' }, temporaryDir: '/private/tmp-of-user' }
+    expect(inspectionSocketBase({ ...host, platform: 'linux' })).toBe('/run/user/1000')
+    expect(inspectionSocketBase({ ...host, platform: 'darwin' })).toBe('/private/tmp-of-user')
+    expect(() => inspectionSocketBase({ ...host, platform: 'linux', env: {} })).toThrow('no-runtime-directory')
+    expect(() => inspectionSocketBase({ ...host, platform: 'linux', env: { XDG_RUNTIME_DIR: 'run' } })).toThrow('no-runtime-directory')
+    expect(() => inspectionSocketBase({ ...host, platform: 'win32' })).toThrow('unsupported-platform')
+  })
+})
+
+describe('discovery', () => {
+  const rewrite = (changes: object) => writeFileSync(discoveryPath, JSON.stringify({ ...readDiscovery(), ...changes }))
+
+  it.each([
+    { name: 'others can read the file', change: () => chmodSync(discoveryPath, 0o644), code: 'unsafe-discovery' },
+    { name: 'the file is a link', change: () => {
+      renameSync(discoveryPath, join(root, 'moved.json'))
+      symlinkSync(join(root, 'moved.json'), discoveryPath)
+    }, code: 'unsafe-discovery' },
+    { name: 'others can enter the socket folder', change: () => chmodSync(dirname(readDiscovery().socket), 0o755), code: 'unsafe-discovery' },
+    { name: 'the socket is in a folder of another name', change: () => {
+      renameSync(dirname(readDiscovery().socket), join(runtimeDir, 'other'))
+      rewrite({ socket: join(runtimeDir, 'other', 's') })
+    }, code: 'unsafe-discovery' },
+    { name: 'the file is damaged', change: () => writeFileSync(discoveryPath, '{'), code: 'unsafe-discovery' },
+    { name: 'the file has an unknown member', change: () => rewrite({ sockets: [] }), code: 'unsafe-discovery' },
+    { name: 'the file is of another protocol', change: () => rewrite({ protocol: 2, socket: 5 }), code: 'unsupported-protocol' },
+    { name: 'the session is over', change: () => rewrite({ expiresAt: '2026-12-28T09:00:00.000Z' }), code: 'session-expired' },
+    { name: 'the socket is gone', change: () => rmSync(dirname(readDiscovery().socket), { recursive: true }), code: 'no-session' },
+  ])('is refused by the client when $name', async ({ change, code }) => {
+    open()
+    change()
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code })
+  })
+
+  /** Leaves a socket without a process, as a crash does. Node removes one only under the name that it bound. */
+  async function leaveSocket(directory: string) {
+    mkdirSync(directory, { mode: 0o700 })
+    const server = createServer().listen(join(directory, 'bound'))
+    await once(server, 'listening')
+    chmodSync(join(directory, 'bound'), 0o600)
+    renameSync(join(directory, 'bound'), join(directory, 's'))
+    await new Promise(resolve => server.close(resolve))
+    return join(directory, 's')
+  }
+
+  const leaveDiscovery = (socket: string) => writeFileSync(discoveryPath, JSON.stringify({
+    protocol: 1,
+    session: '0'.repeat(32),
+    secret: 'A'.repeat(43),
+    socket,
+    expiresAt: new Date(Date.now() + SESSION_MS).toISOString(),
+  }), { mode: 0o600 })
+
+  it('finds no session in what a crash left, and the next start removes it', async () => {
+    leaveDiscovery(await leaveSocket(join(runtimeDir, 'airi-inspect-abc123')))
+    const temporary = `${discoveryPath}.0123456789ab.tmp`
+    writeFileSync(temporary, '', { mode: 0o600 })
+    writeFileSync(join(profileDir, 'options.json'), '{}', { mode: 0o600 })
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'no-session' })
+    expect(existsSync(discoveryPath)).toBe(true)
+
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(profileDir)).toEqual(['options.json'])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('removes nothing that AIRI did not make', async () => {
+    const foreign = await leaveSocket(join(runtimeDir, 'another-app'))
+    leaveDiscovery(foreign)
+    removeInspectionLeftovers(profileDir)
+    expect(existsSync(foreign)).toBe(true)
+
+    const target = await leaveSocket(join(runtimeDir, 'target'))
+    symlinkSync(dirname(target), join(runtimeDir, 'airi-inspect-abc123'))
+    leaveDiscovery(join(runtimeDir, 'airi-inspect-abc123', 's'))
+    removeInspectionLeftovers(profileDir)
+    expect(existsSync(target)).toBe(true)
+
+    const shared = join(runtimeDir, 'airi-inspect-def456')
+    leaveDiscovery(await leaveSocket(shared))
+    writeFileSync(join(shared, 'notes.txt'), 'kept')
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(shared)).toEqual(['notes.txt'])
+  })
+})
