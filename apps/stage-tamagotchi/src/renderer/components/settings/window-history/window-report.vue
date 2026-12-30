@@ -80,7 +80,7 @@ async function saveReport(): Promise<void> {
   for (const outcome of lateOutcomes.value) {
     const { tone, title, lines } = lateOutcomeText(outcome)
     const show = { success: toast.success, warning: toast.warning, danger: toast.error }[tone]
-    show(title, { description: lines.join('\n'), descriptionClass: 'whitespace-pre-line', duration: Number.POSITIVE_INFINITY, closeButton: true })
+    show(title, { description: lines.join('\n'), classes: { description: 'max-h-[40dvh] overflow-y-auto whitespace-pre-line' }, duration: Number.POSITIVE_INFINITY, closeButton: true })
     dismiss(outcome)
   }
 }

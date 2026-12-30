@@ -16,6 +16,10 @@ import Developer from './developer.vue'
 
 import { perfTraceState, windowHistoryChanged, windowReportRevoked } from '../../../../shared/eventa'
 
+// The layout of the notification that outlives the page depends on both, in the order of `main.ts`.
+import 'vue-sonner/style.css'
+import 'uno.css'
+
 const invokeMocks = vi.hoisted(() => ({
   perfRecordingGet: vi.fn(),
   perfRecordingSetEnabled: vi.fn(),
@@ -372,41 +376,58 @@ describe('developer settings page: window report', () => {
     const toasts = await render(Toaster)
     onTestFinished(() => toasts.unmount())
     const { report, button } = await openFiles()
-    const lines = [
-      `${numbered('label', 1)} (${text('files.kind.log')}): Saved as airi-window-report-log.txt`,
-      `${numbered('label', 2)} (${text('files.kind.log')}): ${text('late.file-result.gone')}`,
-    ]
-    async function startSave() {
+    /** Approves this many files and starts to save them. Main then writes the first and drops the others. */
+    async function startSave(count: number) {
       const written = Promise.withResolvers<unknown>()
       invokeMocks.windowReportSave.mockReturnValueOnce(written.promise)
-      for (const id of ['first', 'second']) {
+      const files = Array.from({ length: count }, (_, index) => index === 0
+        ? { id: 'file-1', status: 'saved', name: 'airi-window-report-log.txt' }
+        : { id: `file-${index + 1}`, status: 'gone' })
+      for (const { id } of files) {
         invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'review', id, kind: 'log', bytes: new TextEncoder().encode('canary'), hidden: [] })
         await button('files.add').click()
         await button('files.approve').click()
       }
       await button('save').click()
-      return () => written.resolve({ status: 'saved', files: [{ id: 'first', status: 'saved', name: 'airi-window-report-log.txt' }, { id: 'second', status: 'gone' }] })
+      return {
+        finish: () => written.resolve({ status: 'saved', files }),
+        lines: files.map(({ name }, index) => `${numbered('label', index + 1)} (${text('files.kind.log')}): ${name ? `Saved as ${name}` : text('late.file-result.gone')}`),
+      }
     }
 
-    const finishFirst = await startSave()
+    const first = await startSave(2)
     await userEvent.keyboard('{Escape}')
     await expect.element(report).not.toBeInTheDocument()
-    finishFirst()
+    first.finish()
     const section = page.getByTestId('window-history-section')
     await expect.element(section).toHaveTextContent(text('late.result.partial'))
-    for (const line of lines)
+    for (const line of first.lines)
       await expect.element(section).toHaveTextContent(line)
     await section.getByRole('button', { name: text('late.dismiss') }).click()
     await expect.element(section).not.toHaveTextContent(text('late.result.partial'))
 
     await section.getByRole('button', { name: /^Report on the marker/ }).click()
     await button('preview').click()
-    const finishSecond = await startSave()
+    // More results than fit in the window at once.
+    const second = await startSave(12)
+    const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
+    await page.viewport(innerWidth, 240)
     closePage()
-    finishSecond()
+    second.finish()
     const toast = page.getByRole('listitem').filter({ hasText: text('late.result.partial') })
-    for (const line of lines)
-      await expect.element(toast).toHaveTextContent(line)
+    const results = toast.getByText(second.lines[0])
+    await expect.element(results).toBeVisible()
+    // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- Only `innerText` has a line break where the page shows one.
+    expect((results.element() as HTMLElement).innerText.split('\n')).toEqual(second.lines)
+    await results.wheel({ delta: { y: 10_000 } })
+    await expect.poll(() => {
+      const { scrollTop, clientHeight, scrollHeight } = results.element()
+      return scrollTop > 0 && scrollHeight - clientHeight - scrollTop < 1
+    }).toBe(true)
+    // The click fails while the button is outside the window.
+    await toast.getByRole('button', { name: 'Close toast' }).click({ timeout: 3000 })
+    await expect.element(toast).not.toBeInTheDocument()
   })
 
   it('shows nothing of a report and its private files after main revokes it', async () => {
