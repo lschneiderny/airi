@@ -157,7 +157,7 @@ airi-diagnostics history --recording ./copied-history --session 0123456789abcdef
 - Every JSON document has a `selection`: the release and version of the AIRI bundle that the command came from, `fromInstaller`, the updates that AIRI would not run in `rejected`, and `uncertain` when AIRI may still be running one of them. It describes the files on disk. Only the running app knows what it runs. A `version` that could hold a branch name is `unavailable`, by the same [rules as in a recording](../../docs/ai/context/window-history-format.md#build-versions). `selection` is `null` when the wrapper refuses to start the command. The document then has `command: null`, exit code 3, and a code from `src/diagnostics-wrapper/refusal.ts` in `errors`.
 - The command opens files for reading only. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
 
-A notice, such as a missing segment, an incomplete last line, a segment without its baseline, or an expired segment, limits the evidence and keeps exit code 0. Errors set the exit code. With several errors, the highest code wins.
+A notice, such as a missing segment, an interrupted segment, an incomplete last line, a segment without its baseline, or an expired segment, limits the evidence and keeps exit code 0. Errors set the exit code. With several errors, the highest code wins.
 
 | Exit code | Meaning |
 | --- | --- |

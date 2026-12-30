@@ -319,7 +319,7 @@ describe('window history under load', () => {
     await recorder.stop()
 
     const { code, notices, errors, records, types } = await readBack()
-    expect({ code, notices, errors }).toEqual({ code: 0, notices: [], errors: [] })
+    expect({ code, notices, errors }).toMatchObject({ code: 0, notices: [{ code: 'interrupted-segment', segment: 1 }], errors: [] })
     expect(types).toEqual(['header', 'baseline', 'header', 'baseline', 'gap', 'window-changed', 'window-changed', 'recording-stopped'])
     expect(records[2]).toMatchObject({ startedBy: 'storage-recovered', at: '2026-12-28T09:00:00.001Z' })
     expect(records[4]).toMatchObject({ reason: 'write-failed', dropped: 1, seq: 6 })
@@ -392,6 +392,15 @@ describe('window history under load', () => {
     expect(status.unreported.reduce((sum, { dropped }) => sum + dropped, 0)).toBe(1100)
     expect((await readBack()).types).toEqual(['header', 'baseline'])
     expect(await readdir(history)).toEqual([expect.stringMatching(/\.interrupted\.jsonl$/)])
+    // Every line that is left is sound, so only the notice says that evidence can be missing.
+    for (const command of ['history', 'summary']) {
+      const json = await runCommand([command, '--profile', profile, '--json'], { nowMs: Date.now() })
+      expect(json.code).toBe(0)
+      expect(JSON.parse(json.stdout)).toMatchObject({ errors: [], notices: [{ code: 'interrupted-segment', segment: 1 }] })
+      const text = await runCommand([command, '--profile', profile], { nowMs: Date.now() })
+      expect(text.code).toBe(0)
+      expect(text.stderr).toMatch(/^notice interrupted-segment: Segment 1 of session [0-9a-f]{16} was interrupted, so records after its last one can be missing\.$/m)
+    }
 
     await recorder.start('recording-enabled')
     await recorder.stop()
@@ -794,7 +803,7 @@ describe('window history controls', () => {
 
     const { code, errors, notices, records, types } = await readBack()
     expect({ code, errors }).toEqual({ code: 0, errors: [] })
-    expect(notices).toMatchObject([{ code: 'incomplete-tail' }])
+    expect(notices).toMatchObject([{ code: 'interrupted-segment' }, { code: 'incomplete-tail' }])
     // One record went alone before the quit, and five of the run are whole.
     expect(types).toEqual(['header', 'baseline', ...Array.from({ length: 6 }).fill('window-changed'), 'header', 'baseline', 'gap', 'recording-stopped'])
     expect(records.at(-2)).toMatchObject({ reason: 'write-failed', dropped: 35, from: { at: '2026-12-28T09:00:00.007Z' }, to: { at: '2026-12-28T09:00:00.041Z' } })
