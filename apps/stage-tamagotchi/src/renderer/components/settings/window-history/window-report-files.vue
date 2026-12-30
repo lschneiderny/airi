@@ -42,8 +42,9 @@ const outcomes: Record<WindowReportFileCopy['status'], { textKey: string }> = {
   failed: { textKey: 'tamagotchi.settings.devtools.pages.window-history.report.files.result.failed' },
   gone: { textKey: 'tamagotchi.settings.devtools.pages.window-history.report.files.result.gone' },
 }
-const rows = computed(() => files.value.map(({ id, kind, sizeBytes, copy }) => ({
+const rows = computed(() => files.value.map(({ id, number, kind, sizeBytes, copy }) => ({
   id,
+  number,
   kind: t(fileKinds[kind].labelKey),
   size: formatBytes(sizeBytes),
   saved: copy?.status === 'saved',
@@ -81,14 +82,20 @@ const rows = computed(() => files.value.map(({ id, kind, sizeBytes, copy }) => (
     <ul v-if="rows.length" :class="['flex flex-col gap-1', 'text-sm']">
       <li v-for="row in rows" :key="row.id" :class="['flex items-center justify-between gap-4', 'min-h-7']">
         <span>
-          {{ row.kind }}
-          <span :class="['ml-1', 'text-xs text-neutral-500 dark:text-neutral-400']">{{ row.size }}</span>
+          {{ t('tamagotchi.settings.devtools.pages.window-history.report.files.label', { number: row.number }) }}
+          <span :class="['ml-1', 'text-xs text-neutral-500 dark:text-neutral-400']">{{ row.kind }}, {{ row.size }}</span>
           <span
             role="status"
             :class="['block', 'text-xs', row.failed ? 'text-amber-700 dark:text-amber-300' : 'text-neutral-500 dark:text-neutral-400']"
           >{{ row.text }}</span>
         </span>
-        <GhostButton v-if="!row.saved" size="sm" :disabled="saving" @click="remove(row.id)">
+        <GhostButton
+          v-if="!row.saved"
+          size="sm"
+          :aria-label="t('tamagotchi.settings.devtools.pages.window-history.report.files.remove-label', { number: row.number })"
+          :disabled="saving"
+          @click="remove(row.id)"
+        >
           {{ t('tamagotchi.settings.devtools.pages.window-history.report.files.remove') }}
         </GhostButton>
       </li>

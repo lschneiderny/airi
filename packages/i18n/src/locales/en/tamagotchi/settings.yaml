@@ -1532,6 +1532,7 @@ devtools:
           title: Private files
           description: You can add PNG images, text logs and JSON Lines traces of up to 16 MB each. AIRI saves each one that you approve as a separate copy beside the report.
           add: Add a file…
+          label: File {number}
           kind:
             image: Image
             log: Log
@@ -1549,6 +1550,7 @@ devtools:
           approve: Approve
           approved: Approved. AIRI saves a copy with the report.
           remove: Remove
+          remove-label: Remove file {number}
           result:
             saved: Saved as {name}
             changed: Not saved, because the file changed after your review. Add it again to review it.

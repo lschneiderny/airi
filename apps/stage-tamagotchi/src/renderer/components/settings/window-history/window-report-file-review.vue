@@ -32,8 +32,8 @@ const canApprove = computed(() => props.file.kind !== 'image' || pictureState.va
     data-testid="window-report-file-review"
   >
     <p :class="['text-sm']">
-      {{ t(fileKinds[file.kind].labelKey) }}
-      <span :class="['ml-1', 'text-xs text-neutral-500 dark:text-neutral-400']">{{ formatBytes(file.bytes.length) }}</span>
+      {{ t('tamagotchi.settings.devtools.pages.window-history.report.files.label', { number: file.number }) }}
+      <span :class="['ml-1', 'text-xs text-neutral-500 dark:text-neutral-400']">{{ t(fileKinds[file.kind].labelKey) }}, {{ formatBytes(file.bytes.length) }}</span>
     </p>
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
       {{ t('tamagotchi.settings.devtools.pages.window-history.report.files.review') }}
