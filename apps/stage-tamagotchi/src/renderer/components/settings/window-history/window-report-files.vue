@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { WindowReportFileCopy } from '../../../../shared/eventa'
+import type { ApprovedFile } from './use-window-report'
 
 import { formatBytes } from '@proj-airi/stage-ui/libs/inference/format-bytes'
 import { Alert, Button, GhostButton } from '@proj-airi/ui'
@@ -19,7 +20,7 @@ const props = defineProps<{
   copies: WindowReportFileCopy[]
 }>()
 /** The files that a save copies, or `null` while one waits for the dialog or for a decision. */
-const approved = defineModel<string[] | null>('approved', { required: true })
+const approved = defineModel<ApprovedFile[] | null>('approved', { required: true })
 
 const { t } = useI18n()
 const { reviewed, files, approved: shownAsApproved, refusal, waiting, choose, decide, remove, settle } = useReportFiles(() => props.report)

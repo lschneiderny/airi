@@ -1521,6 +1521,20 @@ devtools:
           cancelled: Not saved. The report is still here.
           failed: AIRI could not save the report. Try again, or choose another folder.
           source: Not saved, because this is a private file that you added. Choose another name for the report.
+        late:
+          result:
+            saved: The earlier report was saved
+            partial: The earlier report was saved, but not every private file
+            failed: AIRI could not save the earlier report
+            source: The earlier report was not saved, because you chose the place of a private file that you added
+            gone: The earlier report was not saved, because AIRI no longer held it
+          file: 'File {number} ({kind}): {result}'
+          file-result:
+            changed: Not saved, because the file changed after your review.
+            unreadable: Not saved, because AIRI could not read the file.
+            failed: Not saved, because AIRI could not write the copy.
+            gone: Not saved, because AIRI no longer held it.
+          dismiss: Dismiss
         refused:
           marker-gone: AIRI cannot find this marker. It was deleted, it is too old, or its file is damaged.
           too-large: This time has too many events for one report. Choose a shorter time.

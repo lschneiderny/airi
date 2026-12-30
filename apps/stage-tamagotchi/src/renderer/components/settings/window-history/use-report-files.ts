@@ -39,7 +39,7 @@ export function useReportFiles(report: () => string) {
    */
   const approved = computed(() => waiting.value || reviewed.value
     ? null
-    : files.value.filter(({ copy }) => !copy || copy.status === 'unreadable' || copy.status === 'failed').map(({ id }) => id))
+    : files.value.filter(({ copy }) => !copy || copy.status === 'unreadable' || copy.status === 'failed'))
 
   async function choose(): Promise<void> {
     if (waiting.value || reviewed.value)

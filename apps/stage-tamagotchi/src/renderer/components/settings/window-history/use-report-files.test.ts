@@ -54,14 +54,15 @@ it('leaves a file out when the answer to its approval is lost, and takes the app
 
 it('leaves a removed file out of the next save, also when main does not answer', async () => {
   const { choose, decide, remove, approved, files } = useReportFiles(() => 'report')
+  const approvedIds = () => approved.value?.map(({ id }) => id)
   for (let count = 0; count < 2; count += 1) {
     await choose()
     await decide(true)
   }
-  expect(approved.value).toEqual(['file-1', 'file-2'])
+  expect(approvedIds()).toEqual(['file-1', 'file-2'])
   answer = lose
   remove('file-1')
-  expect(approved.value).toEqual(['file-2'])
+  expect(approvedIds()).toEqual(['file-2'])
   expect(files.value.map(({ id }) => id)).toEqual(['file-2'])
   await vi.waitFor(() => expect(decisions.at(-1)).toEqual({ id: 'file-1', approved: false }))
 })
@@ -92,5 +93,5 @@ it('names the files that a save could not copy again, and no used or dropped app
     { id: 'file-4', status: 'failed' },
     { id: 'file-5', status: 'gone' },
   ])
-  expect(approved.value).toEqual(['file-3', 'file-4'])
+  expect(approved.value?.map(({ id }) => id)).toEqual(['file-3', 'file-4'])
 })
