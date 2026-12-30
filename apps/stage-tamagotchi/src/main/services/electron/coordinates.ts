@@ -3,6 +3,7 @@ import type { BrowserWindow, Display, Point, Rectangle, Size } from 'electron'
 
 import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from '../linux-desktop'
 import type { KeepAboveEntry } from '../linux-desktop/geometry/actuators'
+import type { OwnWindowProof } from '../linux-desktop/geometry/binding'
 import type { PointerSample } from '../linux-desktop/geometry/verification'
 
 import { useLogg } from '@guiiai/logg'
@@ -118,7 +119,8 @@ class LinuxCoordinates {
   constructor(readonly bridge: LinuxCoordinateBridge) {
     this.binder = new OwnWindowBinder<BrowserWindow, OwnWindowEntry>({
       source: bridge,
-      onUnbound: (window) => {
+      onUnbound: (window, id) => {
+        this.keepAbove.forget(id)
         this.keepAboveWanted.get(window)?.listener?.withdrawn?.()
         this.acceptedPlacements.delete(window)
         this.placementListeners.get(window)?.withdrawn?.()
@@ -238,20 +240,20 @@ class LinuxCoordinates {
   }
 
   /**
-   * The compositor id of a bound AIRI window that KWin actuators may write, or
+   * The compositor window of a bound AIRI window that KWin actuators may write, or
    * `undefined`. Actuators run only on kwin in a native Wayland session, where
    * Electron cannot apply keep-above or a position itself.
    */
-  private kwinTarget(window: object): string | undefined {
-    return this.kwinRoute(window) ? this.binder.entryFor(window as BrowserWindow)?.id : undefined
+  private kwinTarget(window: object): OwnWindowProof | undefined {
+    return this.kwinRoute(window) ? this.binder.proofFor(window as BrowserWindow) : undefined
   }
 
   /**
    * Like {@link kwinTarget}, but `undefined` for a hidden window, whose pin waits for its next compositor window. An
-   * answer about any other compositor window says nothing about this one.
+   * answer that belongs to any other proof says nothing about this one, also when KWin gave it for the same id.
    */
-  private currentTarget(window: object): string | undefined {
-    return this.kwinRoute(window) ? this.currentEntryFor(window)?.id : undefined
+  private currentTarget(window: object): OwnWindowProof | undefined {
+    return this.kwinRoute(window) ? this.binder.currentProofFor(window as BrowserWindow) : undefined
   }
 
   /** Whether the app places this window through KWin. It does not wait for the window to prove its compositor identity. */
@@ -284,22 +286,25 @@ class LinuxCoordinates {
 
   private async applyKeepAbove(window: BrowserWindow, { on, listener }: KeepAboveRequest) {
     // The binding may have ended while this request waited behind another one.
-    const id = this.currentTarget(window)
-    if (!id)
+    const target = this.currentTarget(window)
+    if (!target)
       return
+    const { id } = target
     this.keepAbove.expect(id, on)
     try {
       await this.bridge.setKeepAbove(id, on)
     }
     catch (error) {
-      this.keepAbove.failed(id, on)
-      if (this.currentTarget(window) === id)
+      if (this.currentTarget(window) === target) {
+        this.keepAbove.failed(id, on)
         listener?.failed()
+      }
       throw error
     }
+    if (this.currentTarget(window) !== target)
+      return
     this.keepAbove.applied(id, on, this.bridge.ownWindows())
-    if (this.currentTarget(window) === id)
-      listener?.applied()
+    listener?.applied()
   }
 
   /** Whether KWin accepted this request already and still shows the window at its whole rectangle. */
@@ -313,9 +318,9 @@ class LinuxCoordinates {
 
   private async applyPlacement(window: BrowserWindow, request: PlacementRequest) {
     const { rect, listener } = request
-    const id = this.kwinTarget(window)
+    const target = this.kwinTarget(window)
     // Asked here and not when the request came, because it can have waited for the answer that confirms it.
-    if (!id || this.isConfirmed(window, request))
+    if (!target || this.isConfirmed(window, request))
       return
     this.acceptedPlacements.delete(window)
     for (const onSent of sentPlacementListeners)
@@ -327,14 +332,14 @@ class LinuxCoordinates {
         if (width !== rect.width || height !== rect.height)
           window.setBounds({ width: rect.width, height: rect.height })
       }
-      await this.bridge.placeWindow(id, rect)
+      await this.bridge.placeWindow(target.id, rect)
     }
     catch (error) {
-      if (this.currentTarget(window) === id)
+      if (this.currentTarget(window) === target)
         listener?.failed()
       throw error
     }
-    if (this.currentTarget(window) !== id)
+    if (this.currentTarget(window) !== target)
       return
     this.acceptedPlacements.set(window, request)
     listener?.applied()
@@ -403,9 +408,6 @@ class LinuxCoordinates {
   private expire(window: BrowserWindow) {
     if (getCurrentHostCapabilities().host !== 'linux-wayland')
       return
-    const entry = this.binder.entryFor(window)
-    if (entry)
-      this.keepAbove.forget(entry.id)
     this.binder.expire(window)
     notifyCoordinates()
   }
