@@ -810,12 +810,26 @@ function pngText(type: string, head: string, ...parts: Uint8Array[]): Buffer {
 /** The packed pixels of the smallest grey PNG. */
 const GREY = deflateSync(Buffer.alloc(2))
 
-/** A grey PNG with `extra` chunks before its `pixels`. */
-function png({ width = 1, height = 1, extra = [], pixels = [pngChunk('IDAT', GREY)], end = Buffer.alloc(0) }: { width?: number, height?: number, extra?: Buffer[], pixels?: Buffer[], end?: Buffer } = {}): Buffer {
+interface PngParts {
+  width?: number
+  height?: number
+  /** The bits of one channel. */
+  depth?: number
+  color?: number
+  compression?: number
+  filter?: number
+  interlaced?: number
+  extra?: Buffer[]
+  pixels?: Buffer[]
+  end?: Buffer
+}
+
+/** A PNG with `extra` chunks before its `pixels`, grey with a byte for each pixel by default. */
+function png({ width = 1, height = 1, depth = 8, color = 0, compression = 0, filter = 0, interlaced = 0, extra = [], pixels = [pngChunk('IDAT', GREY)], end = Buffer.alloc(0) }: PngParts = {}): Buffer {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width)
   header.writeUInt32BE(height, 4)
-  header[8] = 8
+  header.set([depth, color, compression, filter, interlaced], 8)
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
     pngChunk('IHDR', header),
@@ -1002,7 +1016,7 @@ describe('private files of a window report', () => {
     expect(await choose('image.png', png({ end: Buffer.from('canary') }))).toEqual({ status: 'unsupported' })
   })
 
-  it.each<[string, Parameters<typeof png>[0]]>([
+  it.each<[string, PngParts]>([
     ['a second size of its pixels', { extra: [pngChunk('pHYs', Buffer.alloc(9)), pngText('pHYs', 'of canary')] }],
     ['a second palette behind other parts', { extra: [pngText('PLTE', 'abc'), pngText('tEXt', 'a\0b'), pngText('PLTE', 'abc')] }],
     ['pixels on both sides of another part', { pixels: [pngChunk('IDAT', GREY.subarray(0, 4)), pngText('tEXt', 'a\0b'), pngChunk('IDAT', GREY.subarray(4))] }],
@@ -1022,12 +1036,40 @@ describe('private files of a window report', () => {
     expect(await choose('image.png', png({ pixels: parts.map(part => pngChunk('IDAT', part)) }))).toEqual({ status: 'unsupported' })
   })
 
-  it('takes as many bytes of pixels as the widest format needs, and refuses an image that unpacks to more', async () => {
-    // One byte for the filter of each row, and eight for a pixel with four channels of 16 bits.
-    const tall = (unpackedBytes: number) => png({ height: 1000, pixels: [pngChunk('IDAT', deflateSync(Buffer.alloc(unpackedBytes)))] })
-    await review('tall.png', tall(9000))
-    expect(await choose('longer.png', tall(9001))).toEqual({ status: 'unsupported' })
-    expect(await choose('bomb.png', tall(64 * 1024 * 1024))).toEqual({ status: 'unsupported' })
+  const pixelsOf = (bytes: number) => [pngChunk('IDAT', deflateSync(Buffer.alloc(bytes)))]
+  // ImageMagick packs the first five of these images into as many bytes.
+  it.each<[string, PngParts, number]>([
+    ['of grey pixels that share bytes', { width: 9, height: 2, depth: 1 }, 6],
+    ['of palette colors that share bytes', { width: 3, height: 2, depth: 4, color: 3 }, 6],
+    ['in seven passes', { width: 8, height: 8, interlaced: 1 }, 79],
+    ['in passes of pixels that share bytes, one of them without a row', { width: 5, height: 3, depth: 2, interlaced: 1 }, 15],
+    ['in passes, three of them without a column', { height: 5, color: 2, interlaced: 1 }, 20],
+    ['of one grey byte for each pixel', { width: 1000 }, 1001],
+    ['of grey pixels with transparency', { width: 3, height: 2, color: 4 }, 14],
+    ['of the widest pixels in the narrowest rows', { height: 1000, depth: 16, color: 6 }, 9000],
+  ])('takes an image %s, and refuses it with a byte more or less than its picture has', async (_, format, bytes) => {
+    await review('exact.png', png({ ...format, pixels: pixelsOf(bytes) }))
+    for (const wrong of [bytes - 1, bytes + 1])
+      expect(await choose('wrong.png', png({ ...format, pixels: pixelsOf(wrong) })), `${wrong} bytes`).toEqual({ status: 'unsupported' })
+  })
+
+  it.each<[string, PngParts]>([
+    ['depth for its colors', { depth: 4, color: 2 }],
+    ['kind of colors', { color: 1 }],
+    ['compression', { compression: 1 }],
+    ['filter', { filter: 1 }],
+    ['order of its rows', { interlaced: 2 }],
+  ])('refuses an image with an unknown %s', async (_, format) => {
+    expect(await choose('image.png', png(format))).toEqual({ status: 'unsupported' })
+  })
+
+  it('stops unpacking an image as soon as it has more bytes than its picture', async () => {
+    const inflate = createInflate()
+    vi.mocked(createInflate).mockReturnValueOnce(inflate)
+    const pixels = pixelsOf(64 * 1024 * 1024)
+    expect(await choose('bomb.png', png({ pixels }))).toEqual({ status: 'unsupported' })
+    expect(inflate.destroyed).toBe(true)
+    expect(inflate.bytesWritten).toBeLessThan(pixels[0]!.length)
   })
 
   it('stops the check of an image when the report goes in the meantime', async () => {

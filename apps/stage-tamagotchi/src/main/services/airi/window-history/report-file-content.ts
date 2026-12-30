@@ -8,14 +8,11 @@ import { crc32, createInflate, inflateSync } from 'node:zlib'
 /** The largest private file, and the most bytes that all the hidden data of one image can have, unpacked. */
 export const MAX_FILE_BYTES = 16 * 1024 * 1024
 
-/** A picture of 8192 × 8192 takes 256 MiB to draw. A small file can claim a much larger one. */
-const MAX_IMAGE_PIXELS = 8192 * 8192
-
 /**
- * The most bytes that one pixel takes unpacked: four channels of 16 bits, and the filter byte of its row when the row has
- * no other pixel. With {@link MAX_IMAGE_PIXELS}, no image unpacks to more than 576 MiB.
+ * A picture of 8192 × 8192 takes 256 MiB to draw. A small file can claim a much larger one. No picture of this size unpacks
+ * to more than 576 MiB: a pixel has at most four channels of 16 bits, and the filter byte of its row when it is alone there.
  */
-const MAX_PIXEL_BYTES = 9
+const MAX_IMAGE_PIXELS = 8192 * 8192
 
 /**
  * The most parts of one PNG. Encoders write parts of a few KiB, so an image of 16 MiB has some thousands. Without a limit,
@@ -30,7 +27,7 @@ type Content = { status: 'ok', kind: WindowReportFileKind, hidden: HiddenData } 
 
 /**
  * Checks that `bytes` are what the extension of `path` says, and collects what a review of an image has to show beside the
- * picture. It unpacks the pixels only to find where they end, and does not decode them, so it does not notice what is wrong
+ * picture. It unpacks the pixels only to count their bytes, and does not decode them, so it does not notice what is wrong
  * or hidden in them. An abort of `signal` ends the check early, and its result then means nothing.
  */
 export async function inspectReportFile(path: string, bytes: Buffer, signal: AbortSignal): Promise<Content> {
@@ -97,6 +94,37 @@ const PICTURE_CHUNKS = new Map<string, [min: number, max: number]>([
 /** The frames of an animation. A review could miss one of them. */
 const ANIMATION_CHUNKS = new Set(['acTL', 'fcTL', 'fdAT'])
 
+/** The channels of a pixel for each color type of the PNG format, and the bits that a channel can have there. */
+const COLOR_TYPES = new Map<number, { channels: number, depths: number[] }>([
+  [0, { channels: 1, depths: [1, 2, 4, 8, 16] }],
+  [2, { channels: 3, depths: [8, 16] }],
+  [3, { channels: 1, depths: [1, 2, 4, 8] }],
+  [4, { channels: 2, depths: [8, 16] }],
+  [6, { channels: 4, depths: [8, 16] }],
+])
+/** The passes of a picture, each with its first column and row and the steps to the next ones. */
+const ONE_PASS = [[0, 0, 1, 1]] as const
+const ADAM7_PASSES = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as const
+
+/** How many bytes the rows of a picture with this IHDR have unpacked, or `null` when the PNG format has no such picture. */
+function pictureBytesOf(header: Buffer): number | null {
+  const width = header.readUInt32BE(0)
+  const height = header.readUInt32BE(4)
+  const [depth, color, compression, filter, interlaced] = header.subarray(8)
+  const { channels, depths } = COLOR_TYPES.get(color!) ?? { channels: 0, depths: [] }
+  if (!width || !height || !depths.includes(depth!) || compression !== 0 || filter !== 0 || interlaced! > 1)
+    return null
+  let bytes = 0
+  for (const [left, top, stepX, stepY] of interlaced ? ADAM7_PASSES : ONE_PASS) {
+    const columns = Math.ceil((width - left) / stepX)
+    const rows = Math.ceil((height - top) / stepY)
+    // A pass without columns has no rows either, so it has no filter bytes.
+    if (columns > 0 && rows > 0)
+      bytes += rows * (1 + Math.ceil(columns * channels * depth! / 8))
+  }
+  return bytes
+}
+
 /** Accepts one still PNG with nothing before or after it, and collects what the picture does not show. */
 async function inspectPng(bytes: Buffer, signal: AbortSignal): Promise<Content> {
   if (!bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE))
@@ -107,7 +135,7 @@ async function inspectPng(bytes: Buffer, signal: AbortSignal): Promise<Content> 
   let chunks = 0
   const pictureTypes = new Set<string>()
   const packedPixels: Buffer[] = []
-  let pixels = 0
+  let unpackedBytes = 0
   let type = ''
   let offset = PNG_SIGNATURE.length
   while (type !== 'IEND') {
@@ -130,11 +158,12 @@ async function inspectPng(bytes: Buffer, signal: AbortSignal): Promise<Content> 
     if (pictureTypes.has(type) && (type !== 'IDAT' || previous !== 'IDAT'))
       return { status: 'unsupported' }
     if (type === 'IHDR') {
-      pixels = data.readUInt32BE(0) * data.readUInt32BE(4)
-      if (!pixels)
+      const expectedBytes = pictureBytesOf(data)
+      if (expectedBytes === null)
         return { status: 'unsupported' }
-      if (pixels > MAX_IMAGE_PIXELS)
+      if (data.readUInt32BE(0) * data.readUInt32BE(4) > MAX_IMAGE_PIXELS)
         return { status: 'too-large' }
+      unpackedBytes = expectedBytes
     }
     if (type === 'IDAT')
       packedPixels.push(data)
@@ -150,24 +179,27 @@ async function inspectPng(bytes: Buffer, signal: AbortSignal): Promise<Content> 
   }
   if (offset !== bytes.length)
     return { status: 'unsupported' }
-  await checkPixels(packedPixels, pixels * MAX_PIXEL_BYTES, signal)
+  await checkPixels(packedPixels, unpackedBytes, signal)
   return { status: 'ok', kind: 'image', hidden }
 }
 
 /**
- * Throws unless `parts` together are exactly one zlib stream of at most `maxBytes` unpacked. It drops what it unpacks, so
- * it needs little memory, and zlib works outside the main thread.
+ * Throws unless `parts` together are exactly one zlib stream of `expectedBytes` unpacked. A viewer can ignore more bytes
+ * than its picture has, so those could hide text. It drops what it unpacks, so it needs little memory, and zlib works
+ * outside the main thread.
  */
-async function checkPixels(parts: Buffer[], maxBytes: number, signal: AbortSignal): Promise<void> {
+async function checkPixels(parts: Buffer[], expectedBytes: number, signal: AbortSignal): Promise<void> {
   const inflate = createInflate()
   let unpackedBytes = 0
   await pipeline(parts, inflate, async (unpacked) => {
     for await (const { length } of unpacked) {
       unpackedBytes += length
-      if (unpackedBytes > maxBytes)
-        throw new RangeError('The image has more data than its pixels can take.')
+      if (unpackedBytes > expectedBytes)
+        throw new RangeError('The image has more data than its picture.')
     }
   }, { signal })
+  if (unpackedBytes !== expectedBytes)
+    throw new RangeError('The image has less data than its picture.')
   // zlib stops at the end of the stream. When more follows, the pipeline throws or this count is short.
   if (inflate.bytesWritten !== parts.reduce((sum, { length }) => sum + length, 0))
     throw new Error('The image has data after its pixels.')
