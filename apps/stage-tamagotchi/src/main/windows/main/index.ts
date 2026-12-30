@@ -405,11 +405,14 @@ export async function setupMainWindow(params: {
   }
 
   /** Leaves fullscreen mode. Each caller names its reason, so the log tells why it closed. */
-  function leaveFullscreen(reason: string) {
+  function leaveFullscreen(reason: string, openingFailed = false) {
     stopFullscreenGlide()
     fullscreenSurface = undefined
     fullscreenMounted = []
-    fullscreenRequest?.end('cancelled')
+    if (openingFailed)
+      fullscreenRequest?.failed()
+    else
+      fullscreenRequest?.end('cancelled')
     if (!boundsBeforeFullscreen || window.isDestroyed())
       return
     fullscreenLog.log(`Leaving fullscreen mode: ${reason}`)
@@ -516,7 +519,7 @@ export async function setupMainWindow(params: {
     fullscreenMounted = boundsBeforeFullscreen ? payload?.mounted ?? [] : []
     fullscreenRequest?.check()
   })
-  defineInvokeHandler(fullscreenContext, electronFullscreenExit, payload => leaveFullscreen(payload?.reason ?? 'the page gave no reason'))
+  defineInvokeHandler(fullscreenContext, electronFullscreenExit, payload => leaveFullscreen(payload?.reason ?? 'the page gave no reason', payload?.openingFailed === true))
   defineInvokeHandler(fullscreenContext, electronMainWindowGetFullscreenState, () => boundsBeforeFullscreen
     ? { home: boundsBeforeFullscreen, workArea: screen.getDisplayMatching(boundsBeforeFullscreen).workArea, surface: fullscreenSurface }
     : undefined)

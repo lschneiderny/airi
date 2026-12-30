@@ -167,6 +167,16 @@ describe('the fullscreen mode in window history', () => {
     await open()
     exit()
     expect(outcomes().slice(1)).toEqual(['timed-out after 1000', 'cancelled after 0'])
+
+    // The page ends the mode the same way after a step into it that the host refused, and that is no cancellation.
+    await open()
+    enter()
+    vi.advanceTimersByTime(200)
+    window.setBounds.mockImplementationOnce(refuse)
+    expect(() => setBounds({ bounds: workArea })).toThrow('canary-refusal')
+    mocks.handlers.get(electronFullscreenExit)!({ reason: 'opening failed: canary-refusal', openingFailed: true })
+    expect(outcomes().slice(3)).toEqual(['failed after 200'])
+    expect(JSON.stringify(history.records())).not.toContain('canary')
   })
 
   it('begins the way out before the first step back, and ends it only with the mode', () => {
