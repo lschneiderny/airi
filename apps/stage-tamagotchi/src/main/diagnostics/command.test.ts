@@ -139,10 +139,14 @@ describe('airi-diagnostics on imperfect recordings', () => {
     expect(json.code).toBe(0)
     expect(output.errors).toEqual([])
     expect(output.notices.map(({ code, segment }: { code: string, segment: number }) => [segment, code])).toEqual([
+      [1, 'interrupted-segment'],
       [1, 'incomplete-segment'],
+      [2, 'interrupted-segment'],
       [2, 'incomplete-segment'],
+      [3, 'interrupted-segment'],
       [3, 'incomplete-segment'],
       [3, 'incomplete-tail'],
+      [4, 'interrupted-segment'],
       [4, 'incomplete-segment'],
       [5, 'incomplete-segment'],
     ])
@@ -201,6 +205,7 @@ describe('airi-diagnostics on imperfect recordings', () => {
     expect(output.errors).toEqual([])
     expect(output.notices).toEqual([
       { code: 'missing-segments', session: FIXTURE_SESSION, first: 1, last: 2 },
+      { code: 'interrupted-segment', session: FIXTURE_SESSION, segment: 3 },
       { code: 'incomplete-tail', session: FIXTURE_SESSION, segment: 3 },
       { code: 'missing-segments', session: FIXTURE_SESSION, first: 4, last: 5 },
       { code: 'incomplete-tail', session: FIXTURE_SESSION, segment: 6 },

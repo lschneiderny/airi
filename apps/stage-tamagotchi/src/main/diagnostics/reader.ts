@@ -21,6 +21,8 @@ export interface HistoryEntry {
 export type HistoryNotice
   = | { code: 'missing-segments', session: string, first: number, last: number }
     | { code: 'incomplete-tail', session: string, segment: number }
+  /** The recorder could not finish it. What it lost then can be recorded nowhere, also when every line is sound. */
+    | { code: 'interrupted-segment', session: string, segment: number }
   /** It is open or was interrupted, and its baseline or marker is not there. */
     | { code: 'incomplete-segment', session: string, segment: number }
   /** Local segments that reached their age limit while no recorder ran to delete them. */
@@ -253,6 +255,8 @@ async function* readSegment(handle: FileHandle, { session, segment, state }: Seg
     else if (order && !order.explained && !malformed.has('missing-baseline'))
       report('missing-baseline', lastLine)
   }
+  if (state === 'interrupted')
+    yield { kind: 'notice', notice: { code: 'interrupted-segment', session, segment } }
   if (state !== 'completed' && readable && !order?.explained)
     yield { kind: 'notice', notice: { code: 'incomplete-segment', session, segment } }
   if (state !== 'completed' && torn)

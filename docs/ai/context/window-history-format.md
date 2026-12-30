@@ -20,7 +20,7 @@ The app keeps segments in the `window-history` folder of its profile:
 | --- | --- |
 | `<session>-<segment>.active.jsonl` | The recorder appends to it. The last line can be incomplete. |
 | `<session>-<segment>.jsonl` | Completed. It ends with a whole line and never changes again, so a tool can archive it. |
-| `<session>-<segment>.interrupted.jsonl` | Recovered after a crash or a failed write. The last line can be incomplete. |
+| `<session>-<segment>.interrupted.jsonl` | Recovered after a crash or a failed write. The last line can be incomplete, and later records can be missing although every line is whole. A reader reports each one. |
 
 - `<session>` is 16 random lowercase hexadecimal characters, new for each app session.
 - `<segment>` has six digits. It counts from 1 in each session and never restarts, also after a clear. A missing number means that a segment was cleared, expired, or not copied.
@@ -223,7 +223,7 @@ A window never waits for the disk. The recorder queues at most 1,024 records or 
 
 - `dropped` is exact, also when writing the `gap` fails, with one exception at quit, described below. Each reason has its own count and range, so the ranges of two gaps can overlap.
 - After a `gap`, the full state of the windows is known again only at the next `baseline`.
-- A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` is missing.
+- A quit gives the queue one second. Losses that no `gap` could report by then leave no trace, except that `recording-stopped` is missing and the segment becomes `.interrupted.jsonl`.
 - Before each write, the recorder looks at every segment. At quit, one write therefore takes up to 16 waiting records, each still on its own line with its own `seq` and time. It ends before a `gap`, a record that needs a new segment, and a record that an older segment has to go for. If such a write fails halfway, its whole lines stay, and the `gap` counts only the others. The write under way when the second is over can still reach the file.
 - If a write of several records fails and the recorder cannot read the length of the file afterwards, it does not know which lines are whole. It counts every record of that write as lost, so `dropped` can include up to 15 records that are still in the file. The numbers of the whole write stay reserved, and the `gap` skips `dropped` more, so `seq` jumps by more than the loss.
 - Clearing the history also forgets the losses from before it.

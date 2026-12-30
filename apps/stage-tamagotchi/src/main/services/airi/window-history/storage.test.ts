@@ -211,7 +211,7 @@ describe('window history storage', () => {
     expect(failure).toMatchObject({ reason: 'write-failed' })
     expect(JSON.stringify(failure, Object.getOwnPropertyNames(failure))).not.toContain('canary')
     expect(whileBroken).toEqual([`${FIXTURE_SESSION}-000001.interrupted.jsonl`])
-    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'incomplete-tail', segment: 1 }] })
+    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'interrupted-segment', segment: 1 }, { code: 'incomplete-tail', segment: 1 }] })
     expect(headersOf(result)).toEqual([[1, 'recording-enabled'], [2, 'storage-recovered']])
     // Six records and the four lost ones make ten numbers.
     expect(result.entries.map(({ record }) => record.seq)).toEqual([1, 2, 3, 4, 5, 10])
@@ -515,7 +515,7 @@ describe('window history whose files are replaced while it records', () => {
     const result = await readBack()
     expect(result.entries.filter(({ record }) => record.type === 'window-changed')).toMatchObject([{ segment: 2, record: { seq: 6 } }])
     expect(await readFile(join(history, `${FIXTURE_SESSION}-000001.interrupted.jsonl`), 'utf8')).toBe(restored)
-    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'incomplete-tail', segment: 1 }] })
+    expect(result).toMatchObject({ code: 0, errors: [], notices: [{ code: 'interrupted-segment', segment: 1 }, { code: 'incomplete-tail', segment: 1 }] })
     expect(headersOf(result)).toEqual([[1, 'recording-enabled'], [2, 'storage-recovered']])
   })
 })
