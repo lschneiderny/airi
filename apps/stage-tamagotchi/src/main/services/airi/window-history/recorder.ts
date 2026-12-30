@@ -49,6 +49,7 @@ interface SettleWait {
   open: Set<QueuedRecord>
   /** How many of the records can still get a result. */
   unsettled: number
+  /** One entry for each `gap` that can still report it, so at most one for each record and each reason. */
   losses: WindowHistoryLoss[]
   ended: PromiseWithResolvers<void>
 }
@@ -262,12 +263,13 @@ export class WindowHistoryRecorder {
    * `signal` aborts. Nothing of the wait stays behind then.
    *
    * `waiting` is how many of these observations still wait at the end, for example because the disk refuses them. `losses`
-   * are those among them that no stored `gap` reported before this call or in the meantime. A `gap` that is written later
-   * can add up losses from before and after this call, so read neither it nor the status for what was lost before.
+   * are those among them that no stored `gap` reported before this call or in the meantime. They are not added up, because
+   * a `gap` for one of them can be stored right after this. A `gap` that is written later can add up losses from before and
+   * after this call, so read neither it nor the status for what was lost before.
    */
   async settled(limitMs: number, signal: AbortSignal): Promise<{ waiting: number, losses: WindowHistoryLoss[] }> {
     const records = this.#queue.filter(item => item.type === 'record')
-    const wait: SettleWait = { open: new Set(records), unsettled: records.length, losses: this.#losses, ended: Promise.withResolvers() }
+    const wait: SettleWait = { open: new Set(records), unsettled: records.length, losses: [...this.#losses], ended: Promise.withResolvers() }
     if (records.length && !signal.aborted) {
       const end = (): void => wait.ended.resolve()
       const timer = setTimeout(end, limitMs)
@@ -278,15 +280,8 @@ export class WindowHistoryRecorder {
       signal.removeEventListener('abort', end)
       clearTimeout(timer)
     }
-    let { losses } = wait
-    let waiting = 0
-    for (const { event } of wait.open) {
-      if (event.type === 'gap')
-        losses = withLoss(losses, event)
-      else
-        waiting += 1
-    }
-    return { waiting, losses }
+    const gaps = [...wait.open].flatMap(({ event }) => event.type === 'gap' ? [event] : [])
+    return { waiting: wait.open.size - gaps.length, losses: [...wait.losses, ...gaps] }
   }
 
   /** Tries a failed start or write again now, not in a few seconds. */
@@ -572,7 +567,7 @@ export class WindowHistoryRecorder {
       if (!wait.open.has(item))
         continue
       if (loss)
-        wait.losses = withLoss(wait.losses, loss)
+        wait.losses.push(loss)
       if (stored || loss)
         wait.open.delete(item)
       wait.unsettled -= 1
@@ -839,7 +834,7 @@ function asStorageFailure(error: unknown): WindowHistoryStorageFailure {
 }
 
 /** Adds `loss` to the entry with its reason. A `gap` has one reason, so losses of two kinds stay apart. */
-function withLoss(losses: WindowHistoryLoss[], { reason, dropped, from, to }: WindowHistoryLoss): WindowHistoryLoss[] {
+export function withLoss(losses: WindowHistoryLoss[], { reason, dropped, from, to }: WindowHistoryLoss): WindowHistoryLoss[] {
   const known = losses.find(loss => loss.reason === reason)
   if (!known)
     return [...losses, { reason, dropped, from, to }]

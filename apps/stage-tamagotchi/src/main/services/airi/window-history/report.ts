@@ -10,6 +10,7 @@ import { isEqual } from 'es-toolkit'
 import { DiagnosticsFailure } from '../../../diagnostics/failure'
 import { inRange } from '../../../diagnostics/filter'
 import { readWindowHistory } from '../../../diagnostics/reader'
+import { withLoss } from './recorder'
 
 type Marker = Extract<WindowHistoryRecord, { type: 'marker' }>
 
@@ -28,7 +29,7 @@ interface ReportOptions {
    * report. In its session `elapsedMs` tells, because the system clock can be set back.
    */
   current: ReportSnapshot
-  /** Losses from before `current`. A `gap` from before it can report them too. */
+  /** Losses from before `current`, from `settled` of the recorder. A `gap` from before it can report some of them too. */
   losses: readonly WindowHistoryLoss[]
   /** Observations from before `current` that the disk does not have yet. */
   waiting: number
@@ -61,6 +62,22 @@ function countOf(problem: HistoryError | HistoryNotice): number {
   if (problem.code === 'missing-segments')
     return problem.last - problem.first + 1
   return 'count' in problem ? problem.count : 1
+}
+
+/** The losses that none of the `gaps` of their session counts, added up by reason. */
+function unreportedLosses(losses: readonly WindowHistoryLoss[], gaps: readonly WindowHistoryLoss[]): WindowHistoryLoss[] {
+  const counted = gaps.map(gap => ({ gap, left: gap.dropped }))
+  let unreported: WindowHistoryLoss[] = []
+  for (const loss of losses) {
+    // The recorder can store several losses in one `gap`. Two of them can share their time, so `left` says how many it holds.
+    const match = counted.find(({ gap, left }) => gap.reason === loss.reason && left >= loss.dropped
+      && gap.from.elapsedMs <= loss.from.elapsedMs && gap.to.elapsedMs >= loss.to.elapsedMs)
+    if (match)
+      match.left -= loss.dropped
+    else
+      unreported = withLoss(unreported, loss)
+  }
+  return unreported
 }
 
 function isLaterInSession({ header, marker }: ReportSnapshot, session: string | undefined, { elapsedMs }: WindowHistoryRecord): boolean {
@@ -175,6 +192,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   report.add(`"snapshot":${JSON.stringify(found ? facts.snapshot(found, 'at-marker') : facts.snapshot(current, 'at-export'))},\n"sessions":[`)
 
   const problems = new Map<string, number>()
+  /** Of the session of the preview, whose losses `options` holds. */
   const gaps: WindowHistoryLoss[] = []
   let events = 0
   let incomplete = options.waiting > 0
@@ -213,7 +231,7 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       const isLater = isLaterInSession(current, session, record) || (session !== current.header.session && timeOf(record.at) >= cutoffMs)
       if (isLater || !inRange(record, range) || (session === found?.header.session && record.seq === found.marker.seq))
         continue
-      if (record.type === 'gap')
+      if (record.type === 'gap' && session === current.header.session)
         gaps.push(record)
       addEvent(session, facts.event(shown))
       if (report.tooLong)
@@ -225,8 +243,8 @@ async function build(options: ReportOptions): Promise<WindowReport> {
       throw error
   }
 
-  const unrecorded = options.losses.filter(({ reason, from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < range.untilMs
-    && !gaps.some(gap => gap.reason === reason && isEqual(gap.from, from)))
+  const inTime = options.losses.filter(({ from, to }) => timeOf(to.at) >= sinceMs && timeOf(from.at) < range.untilMs)
+  const unrecorded = unreportedLosses(inTime, gaps)
   if (options.waiting)
     problems.set('waiting-observations', options.waiting)
   report.add(`${openSession === undefined ? '' : '\n]}\n'}],\n"unrecorded":${JSON.stringify(unrecorded.map(({ reason, dropped, from, to }) => ({ reason, dropped, from: facts.time(from), to: facts.time(to) })))},\n`)
