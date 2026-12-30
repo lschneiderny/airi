@@ -290,6 +290,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   context: InvocableEventContext<Extensions, EmitOptions>
   config: WindowHistoryConfig
   stageMode: StageHostMode
+  /** The window that shows the settings pages now, where the fullscreen mode puts them. */
+  settingsShownIn: () => BrowserWindow | undefined
 }) {
   const log = useLogg('window-history').useGlobalConfig()
   const session = new WindowHistorySession({ stageMode: options.stageMode })
@@ -329,11 +331,14 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
     if (window && report)
       windows.receivePageReport(window, report)
   })
-  defineInvokeHandler(options.context, windowReportPreview, (request, options) => service.reports.preview(request, reportWindowOf(options)))
-  defineInvokeHandler(options.context, windowReportSave, (request, options) => service.reports.save(request, reportWindowOf(options)))
-  defineInvokeHandler(options.context, windowReportChooseFile, (request, options) => service.reports.chooseFile(request, reportWindowOf(options)))
-  defineInvokeHandler(options.context, windowReportDecideFile, (request, options) => service.reports.decideFile(request, reportWindowOf(options)))
-  defineInvokeHandler(options.context, windowReportDiscard, (_, options) => service.reports.discard(reportWindowOf(options)))
+  /** The settings pages stay mounted in the main window behind another surface, so both main and the page have to say so. */
+  const showsDevelopers = (window: BrowserWindow): boolean => options.settingsShownIn() === window && windows.destinationOf(window) === 'developers'
+  defineInvokeHandler(options.context, windowReportPreview, (request, emitOptions) => service.reports.preview(request, reportWindowOf(emitOptions, showsDevelopers)))
+  defineInvokeHandler(options.context, windowReportSave, (request, emitOptions) => service.reports.save(request, reportWindowOf(emitOptions, showsDevelopers)))
+  defineInvokeHandler(options.context, windowReportChooseFile, (request, emitOptions) => service.reports.chooseFile(request, reportWindowOf(emitOptions, showsDevelopers)))
+  defineInvokeHandler(options.context, windowReportDecideFile, (request, emitOptions) => service.reports.decideFile(request, reportWindowOf(emitOptions, showsDevelopers)))
+  // Developers unmounts after its page left, and it can drop only its own report.
+  defineInvokeHandler(options.context, windowReportDiscard, (_, emitOptions) => service.reports.discard(reportWindowOf(emitOptions, () => true)))
 
   return {
     restore: () => service.restore(),

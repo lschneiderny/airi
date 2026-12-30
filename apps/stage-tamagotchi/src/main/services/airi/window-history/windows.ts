@@ -5,6 +5,7 @@ import type { PageReport } from '../../../../shared/window-history/page-report'
 import type { WindowHistoryBodyRecord } from '../../../../shared/window-history/recording'
 import type { GodotStageManager } from '../godot-stage'
 import type { WindowGeometry } from './movement'
+import type { PageState } from './pages'
 import type { WindowHistorySession } from './session'
 
 import { app, BrowserWindow as ElectronBrowserWindow } from 'electron'
@@ -105,7 +106,7 @@ export class WindowObservations {
   readonly #pages = new WindowPages()
   readonly #actions = new UiActions({
     now: () => this.#session.now(),
-    destinationOf: window => this.#pages.stateOf(window as BrowserWindow).destination,
+    destinationOf: window => this.destinationOf(window as BrowserWindow),
     report: record => this.#observe?.(record),
   })
 
@@ -217,6 +218,11 @@ export class WindowObservations {
     const { sequence: _, ...facts } = report
     this.#observe?.({ ...this.#session.now(), window: windowIdentityOf(window), ...facts })
     this.#actions.update()
+  }
+
+  /** The page that `window` shows, as it last reported, also while nothing is recorded. */
+  destinationOf(window: BrowserWindow): PageState['destination'] {
+    return this.#pages.stateOf(window).destination
   }
 
   /** The state of every open window now, also while nothing is recorded. */

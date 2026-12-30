@@ -34,7 +34,7 @@ const idSchema = strictObject({ id: string() })
 const saveSchema = strictObject({ id: string(), files: array(string()) })
 const decisionSchema = strictObject({ id: string(), approved: boolean() })
 
-/** The windows that can show Settings > Developers. */
+/** The windows whose page is always a place for Settings > Developers. The main window is one only for a time. */
 const REPORT_ROLES: ReadonlySet<WindowRole> = new Set(['settings', 'workspace'])
 
 /** How long a report waits for observations that are on their way to the disk. */
@@ -43,11 +43,18 @@ const SETTLE_MAX_MS = millisecondsInSecond
 /** The name that the user sees first. It holds no date. */
 const FILE_NAME = 'airi-window-report.json'
 
-/** The window whose page sent the request. Throws when that page is not one that shows the report. */
-export function reportWindowOf(options?: Partial<ElectronMainEmitOptions>): BrowserWindow {
+/**
+ * The window whose page sent the request. Throws when that page is not one that shows the report. `mainMayAsk` decides
+ * for the main window.
+ */
+export function reportWindowOf(options: Partial<ElectronMainEmitOptions> | undefined, mainMayAsk: (main: BrowserWindow) => boolean): BrowserWindow {
   const sender = requireMainFrameSender(options)
   const window = BrowserWindow.getAllWindows().find(open => open.webContents === sender)
-  if (!window || !REPORT_ROLES.has(windowIdentityOf(window).role))
+  const mayAsk = (window: BrowserWindow): boolean => {
+    const { role } = windowIdentityOf(window)
+    return REPORT_ROLES.has(role) || (role === 'main' && mainMayAsk(window))
+  }
+  if (!window || !mayAsk(window))
     throw new Error('This window cannot use window reports.')
   return window
 }
