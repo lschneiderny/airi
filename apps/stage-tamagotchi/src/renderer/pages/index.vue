@@ -382,7 +382,7 @@ async function expandToFullscreen() {
   }
   catch (error) {
     console.error('[Main window fullscreen] Failed to open:', errorMessageFrom(error))
-    await leaveFullscreen(`opening failed: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    await leaveFullscreen({ reason: `opening failed: ${errorMessageFrom(error) ?? 'unknown error'}`, openingFailed: true })
   }
 }
 
@@ -415,7 +415,7 @@ async function collapseFromFullscreen() {
   }
   catch (error) {
     console.error('[Main window fullscreen] Failed to close:', errorMessageFrom(error))
-    await leaveFullscreen(`closing failed: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    await leaveFullscreen({ reason: `closing failed: ${errorMessageFrom(error) ?? 'unknown error'}` })
   }
 }
 
@@ -430,10 +430,10 @@ function clearFullscreenLayout() {
  * The way out after any failed step: the window and the stage return to their state before the mode, and it closes.
  * The main process restores its bounds and always on top, and does nothing when it was never in fullscreen mode.
  */
-async function leaveFullscreen(reason: string) {
+async function leaveFullscreen(exit: Parameters<typeof exitFullscreenWindow>[0]) {
   clearFullscreenLayout()
   try {
-    await exitFullscreenWindow({ reason })
+    await exitFullscreenWindow(exit)
   }
   catch (error) {
     console.error('[Main window fullscreen] Failed to restore the window:', errorMessageFrom(error))
@@ -465,7 +465,7 @@ async function resumeFullscreen() {
   }
   catch (error) {
     console.error('[Main window fullscreen] Failed to show the mode again:', errorMessageFrom(error))
-    await leaveFullscreen(`showing the mode again after a reload failed: ${errorMessageFrom(error) ?? 'unknown error'}`)
+    await leaveFullscreen({ reason: `showing the mode again after a reload failed: ${errorMessageFrom(error) ?? 'unknown error'}`, openingFailed: true })
   }
 }
 onMounted(() => void resumeFullscreen())

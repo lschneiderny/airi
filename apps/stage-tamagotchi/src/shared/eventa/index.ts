@@ -107,8 +107,10 @@ export const electronWorkspaceWindowGetOpenRequest = defineInvokeEventa<Fullscre
 /**
  * Ends the fullscreen mode of the window. The main window returns to the bounds and the always-on-top state that it had
  * before, and the window of the `multi-window` mode closes. The main process logs `reason`.
+ *
+ * `openingFailed` says that the page could not show the mode, so what the user asked for failed and was not cancelled.
  */
-export const electronFullscreenExit = defineInvokeEventa<void, { reason: string }>('eventa:invoke:electron:fullscreen:exit')
+export const electronFullscreenExit = defineInvokeEventa<void, { reason: string, openingFailed?: boolean }>('eventa:invoke:electron:fullscreen:exit')
 /**
  * Where the fullscreen mode shows, as the user chose in the experiments.
  *
