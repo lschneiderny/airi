@@ -17,6 +17,11 @@ export interface VerificationPatch {
 
 export interface CoordinateVerifierOptions {
   readonly report: (patch: VerificationPatch) => void
+  /**
+   * Runs when samples revoke the facts, before `report`. Whoever hears of the report can read a window at once, so the
+   * identities that the samples contradict have to be gone by then.
+   */
+  readonly onRevoke?: () => void
   readonly log: (message: string) => void
   readonly now: () => number
 }
@@ -107,6 +112,7 @@ export class CoordinateVerifier {
     if (this.mismatches.length < 2)
       return 'mismatch'
     this.revokeEvidence()
+    this.options.onRevoke?.()
     this.set(false, false)
     this.options.log(revocationLine)
     return 'revoked'

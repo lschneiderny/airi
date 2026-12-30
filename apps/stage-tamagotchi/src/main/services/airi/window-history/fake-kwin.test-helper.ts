@@ -35,13 +35,15 @@ export class FakeKwin implements LinuxCoordinateBridge {
     { name: KWIN_CANARY, x: 1920, y: 0, width: 1280, height: 720, scale: 1.5 },
   ]
 
+  #cursor: ReturnType<LinuxCoordinateBridge['cursor']> = null
+
   /** How many KWin windows there were. */
   #shown = 0
   readonly #titles = new WeakMap<FakeBrowserWindow, string>()
   readonly #surfaces = new WeakMap<FakeBrowserWindow, string>()
 
   ready = () => this.#state === 'ready'
-  cursor = () => null
+  cursor = () => this.#cursor
   cursorAt = () => null
   ownWindows = () => this.#own
   outputs = () => this.#outputs
@@ -96,6 +98,11 @@ export class FakeKwin implements LinuxCoordinateBridge {
   push(own: OwnWindow[] | null) {
     this.#own = own
     this.#events.emit('own', own)
+  }
+
+  moveCursor(point: NonNullable<ReturnType<LinuxCoordinateBridge['cursor']>>) {
+    this.#cursor = point
+    this.#events.emit('cursor', point)
   }
 
   /** Changes the outputs, in the order of {@link electronDisplays}. */
