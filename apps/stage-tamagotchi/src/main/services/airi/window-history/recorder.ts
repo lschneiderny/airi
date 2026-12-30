@@ -60,7 +60,7 @@ interface QueuedMarker {
 interface QueuedStart {
   type: 'start'
   reason: Extract<ProducerStartReason, 'app-start' | 'recording-enabled'>
-  /** Taken when its turn comes, because nothing is observed before. */
+  /** Taken when its turn comes, because nothing is observed before. `null` says that the recording has not begun. */
   observation: WindowHistoryObservation | null
   bytes: number
   done: PromiseWithResolvers<void>
@@ -368,8 +368,8 @@ export class WindowHistoryRecorder {
     const item: QueuedMarker = { type: 'marker', source, observation, bytes: bytesOf(observation), done: { promise, resolve, reject: () => {} } }
     if (!this.#hasRoom(1, item.bytes))
       return Promise.resolve(false)
-    // The marker is older than a recording that has not started yet.
-    const start = this.#queue.findIndex(queued => queued.type === 'start')
+    // The marker is older than a recording that has not begun. One that has begun comes first, with its stop.
+    const start = this.#queue.findIndex(queued => queued.type === 'start' && !queued.observation)
     this.#queue.splice(start === -1 ? this.#queue.length : start, 0, item)
     this.#runNow()
     return promise
