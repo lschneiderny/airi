@@ -5,8 +5,9 @@ import type { StageHostMode } from '../eventa'
 
 import { UTCDate } from '@date-fns/utc'
 import { addDays, format, isValid, parse, parseISO } from 'date-fns'
-import { isEqual } from 'es-toolkit'
 import { array, boolean, check, finite, integer, literal, maxLength, maxValue, minValue, nullable, number, picklist, pipe, regex, safeParse, strictObject, string, union, variant } from 'valibot'
+
+import { parseClosed } from '../utils/closed-schema'
 
 /**
  * Window history, recording format 1. `docs/ai/context/window-history-format.md` documents it for people who read a copy.
@@ -71,7 +72,7 @@ export const OUTCOMES = ['succeeded', 'failed', 'timed-out', 'superseded', 'canc
 const positiveInteger = pipe(number(), integer(), minValue(1), maxValue(Number.MAX_SAFE_INTEGER))
 const milliseconds = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
 
-const timestamp = pipe(
+export const timestampSchema = pipe(
   string(),
   regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
   check(value => isValid(parseISO(value))),
@@ -99,7 +100,7 @@ const PREVIEW_ROLE = 'capture-preview' satisfies WindowRole
 /** A window that UI records and operations can name. */
 const usableWindowReference = pipe(windowReference, check(({ role }) => role !== PREVIEW_ROLE))
 
-const windowState = pipe(strictObject({
+export const windowStateSchema = pipe(strictObject({
   id: positiveInteger,
   role: picklist(WINDOW_ROLES),
   visible: observedBoolean,
@@ -116,20 +117,22 @@ const windowState = pipe(strictObject({
   dialogs: union([pipe(array(picklist(DIALOGS)), maxLength(DIALOGS.length)), unavailable]),
 }), check(({ role, destination, dialogs }) => role !== PREVIEW_ROLE || (destination === 'unavailable' && dialogs === 'unavailable')))
 
-const display = strictObject({
+export const displaySchema = strictObject({
   id: positiveInteger,
   bounds: rectangle,
   workArea: union([rectangle, unavailable]),
   scale: union([pipe(number(), finite(), minValue(0.1), maxValue(100)), unavailable]),
 })
 
-const displays = union([pipe(array(display), maxLength(64)), unavailable])
+const displays = union([pipe(array(displaySchema), maxLength(64)), unavailable])
+
+export const externalStageSchema = picklist([...EXTERNAL_STAGE_STATES, 'unavailable'])
 
 /** Where every window is. A baseline and a marker carry it, so that each segment explains itself. */
 const snapshot = {
-  windows: pipe(array(windowState), maxLength(1024)),
+  windows: pipe(array(windowStateSchema), maxLength(1024)),
   displays,
-  externalStage: picklist([...EXTERNAL_STAGE_STATES, 'unavailable']),
+  externalStage: externalStageSchema,
 }
 
 /** What an operation asks for, and what a trusted read found afterwards. */
@@ -166,8 +169,8 @@ function canObserve(action: OperationAction, property: OperationProperty, succee
 }
 
 /** `seq` counts the records of a session, `at` is the UTC time, and `elapsedMs` is the monotonic age of the session. */
-const envelope = { seq: positiveInteger, at: timestamp, elapsedMs: milliseconds }
-const instant = strictObject({ at: timestamp, elapsedMs: milliseconds })
+const envelope = { seq: positiveInteger, at: timestampSchema, elapsedMs: milliseconds }
+const instant = strictObject({ at: timestampSchema, elapsedMs: milliseconds })
 
 /** `<year>.<month>.0-nightly.<yyyyMMdd>.<commit>`, as `updateVersion` in `scripts/dev-tools/publish-update-plan.ts` writes it. */
 const NIGHTLY_VERSION = /^(\d{4}\.\d{1,2})\.0-nightly\.(\d{8})\.([0-9a-f]{9,40})$/
@@ -215,6 +218,14 @@ export function windowHistoryBuildOf(build: { version: string, releaseId: number
   return safeParse(windowHistoryBuildSchema, checked).success ? checked : { ...checked, version: 'unavailable' }
 }
 
+/** What runs, and on which kind of host. */
+export const runningAppEntries = {
+  build: windowHistoryBuildSchema,
+  os: picklist(['linux', 'macos', 'windows']),
+  displayBackend: picklist([...DISPLAY_BACKENDS, 'unavailable']),
+  stageMode: picklist(STAGE_MODES),
+}
+
 const header = strictObject({
   format: literal(WINDOW_HISTORY_FORMAT),
   version: literal(WINDOW_HISTORY_VERSION),
@@ -223,10 +234,7 @@ const header = strictObject({
   session: sessionIdSchema,
   segment: pipe(positiveInteger, maxValue(999_999)),
   startedBy: picklist(['app-start', 'recording-enabled', 'size-limit', 'new-day', 'clock-changed', 'build-changed', 'history-cleared', 'storage-recovered', 'marker']),
-  build: windowHistoryBuildSchema,
-  os: picklist(['linux', 'macos', 'windows']),
-  displayBackend: picklist([...DISPLAY_BACKENDS, 'unavailable']),
-  stageMode: picklist(STAGE_MODES),
+  ...runningAppEntries,
 })
 
 const outcome = picklist(OUTCOMES)
@@ -235,7 +243,7 @@ const bodyRecords = variant('type', [
   strictObject({ type: literal('baseline'), ...envelope, ...snapshot }),
   strictObject({ type: literal('marker'), ...envelope, source: picklist(['tray', 'developers']), ...snapshot }),
 
-  strictObject({ type: literal('window-created'), ...envelope, window: windowState }),
+  strictObject({ type: literal('window-created'), ...envelope, window: windowStateSchema }),
   strictObject({
     type: literal('window-changed'),
     ...envelope,
@@ -344,10 +352,7 @@ export function windowHistoryVersionOf(value: unknown): number | null {
 /** Returns the record that `value` holds, or `null` when anything in it is outside format 1. */
 export function parseWindowHistoryRecord(value: unknown): WindowHistoryRecord | null {
   const isHeader = typeof value === 'object' && value !== null && 'type' in value && value.type === 'header'
-  const parsed = safeParse(isHeader ? header : bodyRecords, value)
-  // Valibot looks a key up with `in`, so it takes `constructor` or `__proto__` for a known key and drops it. A closed
-  // format rejects the record instead.
-  return parsed.success && isEqual(parsed.output, value) ? parsed.output : null
+  return parseClosed<WindowHistoryRecord>(isHeader ? header : bodyRecords, value)
 }
 
 /** The line of a record, with its newline. Throws a fixed message when the record is outside format 1. */
