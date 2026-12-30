@@ -1,18 +1,21 @@
 import type { WindowMarkerList, WindowReportFileCopy, WindowReportPreview, WindowReportRequest, WindowReportSaved } from '../../../../shared/eventa'
 import type { ReportFile } from './use-report-files'
 
-import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { onScopeDispose, shallowRef } from 'vue'
 
-import { windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 
 export type WindowReportSubject = { marker: WindowMarkerList['markers'][number] } | 'range'
 
 export type WindowReportView
   = | { state: 'empty' }
     | { state: 'reading' }
-  /** `saved` is what the last save did, and `copies` what it did with the private files. */
-    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved['status'], 'gone'> | null, copies: WindowReportFileCopy[] }
+  /**
+   * `saved` is what the last save did, and `copies` what it did with the private files. `written` has the result of each
+   * save that wrote this report.
+   */
+    | Omit<Extract<WindowReportPreview, { status: 'ready' }>, 'status'> & { state: 'ready', saving: boolean, saved: Exclude<WindowReportSaved['status'], 'gone'> | null, copies: WindowReportFileCopy[], written: WindowReportOutcome[] }
   /** `failed`: main did not answer. */
     | { state: 'refused', reason: Exclude<WindowReportPreview['status'], 'ready' | 'superseded'> | 'gone' | 'failed' }
 
@@ -36,10 +39,26 @@ export function useWindowReport() {
 
   const view = shallowRef<WindowReportView>({ state: 'empty' })
   /**
-   * The results that `view` cannot show, because the user left the report before its save ended. The save can have written
-   * files by then. They stay until the user dismisses them or the page goes.
+   * The results that `view` cannot show, because the user left the report before its save ended, or main revoked it. The
+   * save can have written files by then. They stay until the user dismisses them or the page goes.
    */
   const lateOutcomes = shallowRef<WindowReportOutcome[]>([])
+
+  /** The report that main revoked last. It holds one at a time, so an older one cannot arrive any more. */
+  let revokedId: string | undefined
+
+  /** Drops the shown report and its files, because main no longer has it. The user did not choose that, so the results stay. */
+  function lose(): void {
+    if (view.value.state === 'ready')
+      lateOutcomes.value = [...lateOutcomes.value, ...view.value.written]
+    view.value = { state: 'refused', reason: 'gone' }
+  }
+
+  onScopeDispose(useElectronEventaContext().value.on(windowReportRevoked, ({ body }) => {
+    revokedId = body?.id
+    if (view.value.state === 'ready' && view.value.id === revokedId)
+      lose()
+  }))
 
   async function preview(request: WindowReportRequest): Promise<void> {
     const reading: WindowReportView = { state: 'reading' }
@@ -48,15 +67,15 @@ export function useWindowReport() {
     // The user changed the choice, closed the report or asked again.
     if (view.value !== reading)
       return
-    if (answer?.status === 'ready') {
+    if (answer?.status === 'ready' && answer.id !== revokedId) {
       const { id, json, events, incomplete } = answer
-      view.value = { state: 'ready', id, json, events, incomplete, saving: false, saved: null, copies: [] }
+      view.value = { state: 'ready', id, json, events, incomplete, saving: false, saved: null, copies: [], written: [] }
       return
     }
     if (!answer)
       view.value = { state: 'refused', reason: 'failed' }
     else
-      view.value = { state: 'refused', reason: answer.status === 'superseded' ? 'gone' : answer.status }
+      view.value = { state: 'refused', reason: answer.status === 'superseded' || answer.status === 'ready' ? 'gone' : answer.status }
   }
 
   /** `files` are the private files that the user sees as approved. */
@@ -67,12 +86,15 @@ export function useWindowReport() {
     const saving = { ...reviewed, saving: true, saved: null, copies: [] }
     view.value = saving
     const { status: saved, files: copies } = await requestSave({ id: reviewed.id, files: files.map(({ id }) => id) }).catch(() => ({ status: 'failed' as const, files: [] }))
+    const outcomes = saved === 'cancelled' ? [] : [{ status: saved, files: labelCopies(files, copies) }]
     if (view.value !== saving) {
-      if (saved !== 'cancelled')
-        lateOutcomes.value = [...lateOutcomes.value, { status: saved, files: labelCopies(files, copies) }]
+      lateOutcomes.value = [...lateOutcomes.value, ...outcomes]
       return
     }
-    view.value = saved === 'gone' ? { state: 'refused', reason: 'gone' } : { ...reviewed, saved, copies }
+    if (saved === 'gone')
+      lose()
+    else
+      view.value = { ...reviewed, saved, copies, written: saved === 'saved' ? [...reviewed.written, ...outcomes] : reviewed.written }
   }
 
   /** Drops the report, here and in main. */

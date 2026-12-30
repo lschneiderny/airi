@@ -1,7 +1,7 @@
 import type { WindowReportFileCopy, WindowReportFileKind, WindowReportFileReview } from '../../../../shared/eventa'
 
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 
 import { windowReportChooseFile, windowReportDecideFile } from '../../../../shared/eventa'
 
@@ -31,6 +31,8 @@ export function useReportFiles(report: () => string) {
   const files = ref<ReportFile[]>([])
   const refusal = shallowRef<Exclude<WindowReportFileReview['status'], 'review' | 'cancelled'> | null>(null)
   let lastNumber = 0
+  /** The report is gone, so a late answer about a file means nothing. */
+  let closed = false
   /** Main has not answered yet, for example because the file dialog is open. */
   const waiting = ref(false)
   /**
@@ -47,6 +49,8 @@ export function useReportFiles(report: () => string) {
     waiting.value = true
     refusal.value = null
     const answer = await requestFile({ id: report() }).catch(() => ({ status: 'failed' as const }))
+    if (closed)
+      return
     waiting.value = false
     if (answer.status === 'review') {
       lastNumber += 1
@@ -63,6 +67,8 @@ export function useReportFiles(report: () => string) {
       return
     waiting.value = true
     const held = await requestDecision({ id: file.id, approved: isApproved }).catch(() => null)
+    if (closed)
+      return
     waiting.value = false
     reviewed.value = null
     // Main never saves a file without an approval, so a rejection that did not reach it changes nothing.
@@ -94,5 +100,10 @@ export function useReportFiles(report: () => string) {
       file.copy = copies.find(({ id }) => id === file.id) ?? file.copy
   }
 
+  onScopeDispose(() => {
+    closed = true
+    reviewed.value = null
+    files.value = []
+  })
   return { reviewed, files, approved, refusal, waiting, choose, decide, remove, settle }
 }

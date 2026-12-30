@@ -2,9 +2,9 @@ import type { WindowReportPreview, WindowReportSaved } from '../../../../shared/
 
 import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, shallowRef } from 'vue'
 
-import { windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { useWindowReport } from './use-window-report'
 
 const openContext = () => createContext()
@@ -12,6 +12,7 @@ const main = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> 
 
 vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
   ...await importOriginal<typeof import('@proj-airi/electron-vueuse')>(),
+  useElectronEventaContext: () => shallowRef(main.context),
   useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(main.context, event),
 }))
 
@@ -85,4 +86,34 @@ it('shows the result of a save only once while its report is open', async () => 
   expect(report.view.value).toMatchObject({ state: 'ready', saved: 'saved', copies: [LOG_COPY] })
   report.reset()
   expect(report.lateOutcomes.value).toEqual([])
+})
+
+it('drops a report at once when main revokes it, and keeps what its saves wrote', async () => {
+  const report = openReport()
+  await report.preview(REQUEST)
+  saved.resolve({ status: 'saved', files: [LOG_COPY] })
+  await report.save([LOG])
+  saved = Promise.withResolvers()
+  const saving = report.save([TRACE])
+  main.context.emit(windowReportRevoked, { id: 'report-0' })
+  expect(report.view.value.state).toBe('ready')
+
+  main.context.emit(windowReportRevoked, { id: 'report-1' })
+  expect(report.view.value).toEqual({ state: 'refused', reason: 'gone' })
+  const first = { status: 'saved', files: [{ number: 1, kind: 'log', copy: LOG_COPY }] }
+  expect(report.lateOutcomes.value).toEqual([first])
+  saved.resolve({ status: 'saved', files: [{ id: 'file-3', status: 'gone' }] })
+  await saving
+  expect(report.view.value.state).toBe('refused')
+  expect(report.lateOutcomes.value).toEqual([first, { status: 'saved', files: [{ number: 3, kind: 'trace', copy: { id: 'file-3', status: 'gone' } }] }])
+})
+
+it('never shows a report that main revoked before the page got it', async () => {
+  const report = openReport()
+  defineInvokeHandler(main.context, windowReportPreview, () => {
+    main.context.emit(windowReportRevoked, { id: 'report-1' })
+    return ready('report-1')
+  })
+  await report.preview(REQUEST)
+  expect(report.view.value).toEqual({ state: 'refused', reason: 'gone' })
 })

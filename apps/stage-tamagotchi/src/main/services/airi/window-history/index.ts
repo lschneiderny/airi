@@ -1,4 +1,4 @@
-import type { InvocableEventContext } from '@moeru/eventa'
+import type { Eventa, InvocableEventContext } from '@moeru/eventa'
 import type { ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
 import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowMarkerList } from '../../../../shared/eventa'
@@ -16,7 +16,7 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { WindowMarkers } from './markers'
@@ -35,6 +35,8 @@ interface WindowHistoryServiceOptions {
   createRecorder: (options: Pick<WindowHistoryRecorderOptions, 'directory' | 'onStatus' | 'onRemoved' | 'onCleared'>) => WindowHistoryRecorder
   /** Receives the latest state after a change, never inside the window event that caused it. */
   onChange: (state: WindowHistoryState) => void
+  /** See {@link windowReportRevoked}. It must not throw. */
+  onReportRevoked: (owner: BrowserWindow, id: string) => void
 }
 
 /**
@@ -81,7 +83,7 @@ export class WindowHistoryService {
           this.#countRemoval()
       },
     })
-    this.reports = new WindowReports({ directory: options.directory, recorder: this.#recorder })
+    this.reports = new WindowReports({ directory: options.directory, recorder: this.#recorder, onRevoked: options.onReportRevoked })
   }
 
   /** Observes the windows from this call on if the user chose so. Call it once, before any window exists. */
@@ -293,21 +295,23 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   const session = new WindowHistorySession({ stageMode: options.stageMode })
   const windows = new WindowObservations(session)
   const reportUnsent = (): void => {
-    log.warn('A window did not get the state of window history')
+    log.warn('A window did not get a change of window history')
   }
   const broadcast = createWindowBroadcast(reportUnsent)
+  const send = <T>(windows: BrowserWindow[], event: Eventa<T>, body: T): void => {
+    try {
+      broadcast(windows, event, body)
+    }
+    catch {
+      reportUnsent()
+    }
+  }
   const service = new WindowHistoryService({
     config: options.config,
     directory: join(app.getPath('userData'), 'window-history'),
     createRecorder: recorder => new WindowHistoryRecorder({ ...recorder, session, windows }),
-    onChange: (state) => {
-      try {
-        broadcast(BrowserWindow.getAllWindows(), windowHistoryChanged, state)
-      }
-      catch {
-        reportUnsent()
-      }
-    },
+    onChange: state => send(BrowserWindow.getAllWindows(), windowHistoryChanged, state),
+    onReportRevoked: (owner, id) => send([owner], windowReportRevoked, { id }),
   })
 
   defineInvokeHandler(options.context, windowHistoryGet, () => service.state())

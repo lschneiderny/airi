@@ -1,7 +1,8 @@
 import type { WindowReportFileReview } from '../../../../shared/eventa'
 
 import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { effectScope } from 'vue'
 
 import { windowReportChooseFile, windowReportDecideFile } from '../../../../shared/eventa'
 import { useReportFiles } from './use-report-files'
@@ -33,12 +34,18 @@ beforeEach(() => {
   })
 })
 
+function openFiles() {
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  return { ...scope.run(() => useReportFiles(() => 'report'))!, close: () => scope.stop() }
+}
+
 function lose(): never {
   throw new Error('no answer')
 }
 
 it('leaves a file out when the answer to its approval is lost, and takes the approval back', async () => {
-  const { choose, decide, approved, files, reviewed, refusal } = useReportFiles(() => 'report')
+  const { choose, decide, approved, files, reviewed, refusal } = openFiles()
   expect(approved.value).toEqual([])
   await choose()
   expect(approved.value).toBeNull()
@@ -53,7 +60,7 @@ it('leaves a file out when the answer to its approval is lost, and takes the app
 })
 
 it('leaves a removed file out of the next save, also when main does not answer', async () => {
-  const { choose, decide, remove, approved, files } = useReportFiles(() => 'report')
+  const { choose, decide, remove, approved, files } = openFiles()
   const approvedIds = () => approved.value?.map(({ id }) => id)
   for (let count = 0; count < 2; count += 1) {
     await choose()
@@ -68,7 +75,7 @@ it('leaves a removed file out of the next save, also when main does not answer',
 })
 
 it('names each file by the number that its review had, and gives the number of a rejected or removed one to no other', async () => {
-  const { choose, decide, remove, settle, reviewed, files } = useReportFiles(() => 'report')
+  const { choose, decide, remove, settle, reviewed, files } = openFiles()
   for (const [number, isApproved] of [[1, true], [2, false], [3, true], [4, true]] as const) {
     await choose()
     expect(reviewed.value?.number).toBe(number)
@@ -81,7 +88,7 @@ it('names each file by the number that its review had, and gives the number of a
 })
 
 it('names the files that a save could not copy again, and no used or dropped approval', async () => {
-  const { choose, decide, settle, approved } = useReportFiles(() => 'report')
+  const { choose, decide, settle, approved } = openFiles()
   for (let count = 0; count < 5; count += 1) {
     await choose()
     await decide(true)
@@ -94,4 +101,23 @@ it('names the files that a save could not copy again, and no used or dropped app
     { id: 'file-5', status: 'gone' },
   ])
   expect(approved.value?.map(({ id }) => id)).toEqual(['file-3', 'file-4'])
+})
+
+it('holds no file after its report is gone, also when the answer about one comes later', async () => {
+  const { choose, decide, close, reviewed, files } = openFiles()
+  await choose()
+  await decide(true)
+  await choose()
+  expect(reviewed.value).not.toBeNull()
+  const deciding = decide(true)
+  close()
+  expect(reviewed.value).toBeNull()
+  await deciding
+  expect(files.value).toEqual([])
+
+  const other = openFiles()
+  const choosing = other.choose()
+  other.close()
+  await choosing
+  expect(other.reviewed.value).toBeNull()
 })

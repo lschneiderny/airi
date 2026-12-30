@@ -15,7 +15,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
@@ -33,7 +33,11 @@ const disk = vi.hoisted(() => ({
   removing: undefined as (() => Promise<void>) | undefined,
 }))
 /** Gets each state that main sends to the windows. */
-const broadcast = vi.hoisted(() => ({ onState: undefined as ((state: WindowHistoryState) => void) | undefined }))
+const broadcast = vi.hoisted(() => ({
+  onState: undefined as ((state: WindowHistoryState) => void) | undefined,
+  /** Each report that main revoked, with the windows that it told. */
+  revoked: [] as { windows: unknown, body: unknown }[],
+}))
 vi.mock('node:crypto', async (importOriginal) => {
   const crypto = await importOriginal<typeof import('node:crypto')>()
   return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) }
@@ -78,7 +82,12 @@ vi.mock('../../electron/host-capabilities', () => ({
 }))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 1766916000000 } }))
 vi.mock('../../../libs/electron/window-broadcast', () => ({
-  createWindowBroadcast: () => (_windows: unknown, _event: unknown, state: WindowHistoryState) => broadcast.onState?.(state),
+  createWindowBroadcast: () => (windows: unknown, event: { id: string }, body: unknown) => {
+    if (event.id === windowReportRevoked.id)
+      broadcast.revoked.push({ windows, body })
+    else
+      broadcast.onState?.(body as WindowHistoryState)
+  },
 }))
 
 const NOW = '2026-12-20T10:10:00.000Z'
@@ -133,6 +142,7 @@ beforeEach(async () => {
   showSaveDialog.mockReset()
   showOpenDialog.mockReset()
   disk.written = undefined
+  broadcast.revoked = []
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
   running = startApp()
@@ -412,6 +422,27 @@ describe('window report', () => {
     await Promise.all([first, second])
     const { report } = ready(await running.preview({ ...LATEST, sinceMs: Date.parse('2026-12-20T09:58:00.000Z') }, other))
     expect(report.sessions).toHaveLength(sessions)
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['the history is cleared', () => running.clear()],
+    ['all data is deleted', () => running.erase()],
+    ['another window previews a report', () => {
+      const other = new FakeBrowserWindow()
+      registerWindowRole(other, 'workspace')
+      return running.preview(LATEST, other)
+    }],
+  ])('tells only the page with the report that it is gone, and before the deletion ends, when %s', async (_, change) => {
+    await writeTwoSessions()
+    const { id } = ready(await running.preview(LATEST))
+    const held = Promise.withResolvers<void>()
+    disk.removing = () => held.promise
+    const changing = change()
+    await vi.waitFor(() => expect(broadcast.revoked).toEqual([{ windows: [settings], body: { id } }]))
+    held.resolve()
+    await changing
+    await running.clear()
+    expect(broadcast.revoked.filter(({ body }) => (body as { id: string }).id === id)).toHaveLength(1)
   })
 
   it('gives only the newest of two requests, and only to the window that asked', async () => {

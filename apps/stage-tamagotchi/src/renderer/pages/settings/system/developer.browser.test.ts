@@ -14,7 +14,7 @@ import { Toaster } from 'vue-sonner'
 
 import Developer from './developer.vue'
 
-import { perfTraceState, windowHistoryChanged } from '../../../../shared/eventa'
+import { perfTraceState, windowHistoryChanged, windowReportRevoked } from '../../../../shared/eventa'
 
 const invokeMocks = vi.hoisted(() => ({
   perfRecordingGet: vi.fn(),
@@ -407,6 +407,19 @@ describe('developer settings page: window report', () => {
     const toast = page.getByRole('listitem').filter({ hasText: text('late.result.partial') })
     for (const line of lines)
       await expect.element(toast).toHaveTextContent(line)
+  })
+
+  it('shows nothing of a report and its private files after main revokes it', async () => {
+    const { report, button, content } = await openFiles()
+    invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'review', id: 'first', kind: 'log', bytes: new TextEncoder().encode('canary'), hidden: [] })
+    await button('files.add').click()
+    await expect.element(content).toHaveTextContent('canary')
+    for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowReportRevoked))
+      handler({ body: { id: 'report' } })
+    await expect.element(report).toHaveTextContent(text('refused.gone'))
+    await expect.element(report).not.toHaveTextContent('canary')
+    await expect.element(button('files.approve')).not.toBeInTheDocument()
+    await expect.element(button('save')).toBeDisabled()
   })
 
   it('lets the user approve an image only once it shows, with its hidden data', async () => {
