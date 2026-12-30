@@ -259,7 +259,7 @@ The time is 1 second after AIRI did its part, so the load of a new window does n
 
 The chat button of the main window shows the chat or folds it, and only a press that shows it is an action. A click on a notification counts for the window that it comes from: `spotlight` for a result, `main` for an approval. The chat in its own window or in the fullscreen mode is not recorded, and neither is a chat that opens because the user chose another chat mode.
 
-A layout is also an [operation](#operations-and-outcomes) with the action `tray-layout`, and the action follows its end with the same outcome and `durationMs` and with its number in `operation`. There is one exception: when nobody can read where the window is, AIRI asks only for the size. For a layout that has a place too, the operation can then succeed while the action is `unverifiable`. When the page of the main window is gone, AIRI does not resize the window. The action is then `cancelled`, and its `operation` is `null`. `operation` is also `null` for the other two actions.
+A layout is also an [operation](#operations-and-outcomes) with the action `tray-layout`, and the action follows its end with the same outcome and `durationMs` and with its number in `operation`. There is one exception: when nobody can read where the window is, AIRI asks only for the size. For a layout that has a place too, the operation can then succeed while the action is `unverifiable`. When the page of the main window is gone, AIRI does not move or resize the window. The action is then `cancelled`, and its `operation` is `null`. `operation` is also `null` for the other two actions.
 
 ## Limits of the evidence
 

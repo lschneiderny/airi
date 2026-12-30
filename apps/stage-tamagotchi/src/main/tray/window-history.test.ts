@@ -135,10 +135,20 @@ it('records an alignment as one layout until the last frame, and a size that cut
     { ...layout, outcome: 'succeeded', durationMs: 0, operation: 3 },
   ])
 
-  // A crashed page takes no size, so there is no operation, and the press still leaves a record.
+  // A window whose page crashed takes no layout, so there is no operation, and each press still leaves one record.
   window.webContents.isCrashed.mockReturnValue(true)
+  const before = history.operations().length
+  const asks = [window.setBounds, window.setSize, window.setPosition, window.show]
+  for (const ask of asks)
+    ask.mockClear()
+  press('align_to', 'center')
   press('adjust_sizes', 'full_screen')
-  expect(actions().slice(3)).toEqual([{ ...layout, outcome: 'cancelled', durationMs: 0, operation: null }])
+  mocks.finishGlide()
+  const cancelled = { ...layout, outcome: 'cancelled', durationMs: 0, operation: null }
+  expect(actions().slice(3)).toEqual([cancelled, cancelled])
+  expect(history.operations()).toHaveLength(before)
+  for (const ask of asks)
+    expect(ask).not.toHaveBeenCalled()
 
   mocks.menu.find(({ label }) => label === 'settings')?.click?.({} as never, {} as never, {} as never)
   expect(openSettings).toHaveBeenCalledExactlyOnceWith('/settings', { by: null })
