@@ -454,10 +454,37 @@ describe('window markers', () => {
     expect(await removalAfter(before)).toEqual({ markers: [], total: 0, incomplete: false })
   })
 
-  it.each(['clear', 'erase'] as const)('takes back what a %s deletes, and keeps what it cannot delete', async (control) => {
+  // ROOT CAUSE:
+  // The list lost only the segments that storage deleted. It kept the ones that the user had moved away before, for example
+  // to archive them, because no deletion named them.
+  it.each([
+    ['clear', 'goes on'],
+    ['clear', 'cannot go on'],
+    ['erase', 'ends'],
+  ] as const)('forgets the markers of a moved history after a %s when the recording %s', async (control, recording) => {
+    await running.setEnabled({ enabled: true })
     await running.mark()
     expect(await running.markers()).toMatchObject({ total: 1 })
     const before = await running.get()
+    await rename(history, `${history}-moved`)
+    if (recording === 'cannot go on')
+      await refuseSettings()
+    await running[control]()
+    expect((await running.get()).failure?.during).toBe(recording === 'cannot go on' ? 'restart' : undefined)
+    expect(await removalAfter(before)).toEqual({ markers: [], total: 0, incomplete: false })
+
+    await acceptSettings()
+    await running.mark()
+    expect(await running.markers({ ifChanged: true })).toMatchObject({ markers: [{ source: 'developers' }], total: 1 })
+  })
+
+  it.each(['clear', 'erase'] as const)('takes back what a %s deletes, and keeps what it cannot delete', async (control) => {
+    await running.mark()
+    await running.mark()
+    expect(await running.markers()).toMatchObject({ total: 2 })
+    const before = await running.get()
+    const [moved] = await readdir(history)
+    await rename(join(history, moved!), join(profile, moved!))
     await chmod(history, 0o500)
     await running[control]()
     expect((await running.get()).markerRemovals).toBe(before.markerRemovals)

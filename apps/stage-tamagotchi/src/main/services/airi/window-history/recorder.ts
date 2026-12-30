@@ -26,6 +26,11 @@ export interface WindowHistoryRecorderOptions {
   onStatus: (status: WindowHistoryStatus) => void
   /** Hears of each segment that is deleted, also while recording is off. It must not block or throw. */
   onRemoved?: (segment: SegmentFile) => void
+  /**
+   * Hears that a clear has deleted the history, before anything new is stored and also when the recording cannot go on.
+   * It must not block or throw.
+   */
+  onCleared?: () => void
   fs?: WindowHistoryFs
 }
 
@@ -686,6 +691,7 @@ export class WindowHistoryRecorder {
       case 'clear':
         await this.#storage.clear()
         item.deleted = true
+        this.options.onCleared?.()
         // A later clear or the end of the shutdown removed it meanwhile, so nothing may start for it.
         if (item.observation && this.#queue[0] === item)
           await this.#storage.start('history-cleared', item.observation)

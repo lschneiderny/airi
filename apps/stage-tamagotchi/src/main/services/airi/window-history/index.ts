@@ -32,7 +32,7 @@ interface WindowHistoryServiceOptions {
   config: WindowHistoryConfig
   /** The `window-history` folder of the profile. */
   directory: string
-  createRecorder: (options: Pick<WindowHistoryRecorderOptions, 'directory' | 'onStatus' | 'onRemoved'>) => WindowHistoryRecorder
+  createRecorder: (options: Pick<WindowHistoryRecorderOptions, 'directory' | 'onStatus' | 'onRemoved' | 'onCleared'>) => WindowHistoryRecorder
   /** Receives the latest state after a change, never inside the window event that caused it. */
   onChange: (state: WindowHistoryState) => void
 }
@@ -76,6 +76,10 @@ export class WindowHistoryService {
         if (this.#markers.remove(segment))
           this.#countRemoval()
       },
+      onCleared: () => {
+        if (this.#markers.removeAll())
+          this.#countRemoval()
+      },
     })
     this.reports = new WindowReports({ directory: options.directory, recorder: this.#recorder })
   }
@@ -108,7 +112,7 @@ export class WindowHistoryService {
   async clear(): Promise<void> {
     this.reports.discard()
     this.#marker = null
-    await this.#control(this.#recorder.clear().catch(() => {}))
+    await this.#control(this.#recorder.clear().catch(() => this.#markers.expectNew()))
     this.#reviseMarkers()
   }
 
@@ -150,7 +154,10 @@ export class WindowHistoryService {
     this.#startNotSaved = false
     this.#marker = null
     const [historyDeleted, offSaved] = await this.#control(Promise.all([
-      this.#recorder.purge().then(() => true, () => false),
+      this.#recorder.purge().then(() => true, () => {
+        this.#markers.expectNew()
+        return false
+      }),
       this.#save(false),
     ]))
     this.#reviseMarkers()
