@@ -344,6 +344,56 @@ describe('window report', () => {
     expect(report.range).toEqual({ fromMs: -300_000, toMs: 30_000 })
   })
 
+  describe('while a control waits for the disk', () => {
+    /** Runs `control`, whose write the disk holds, and then previews. `release` runs only if the preview waits for the write. */
+    async function previewDuring(control: () => Promise<unknown>, release: (answer: PromiseWithResolvers<void>) => void, limitMs?: number) {
+      const writing = Promise.withResolvers<void>()
+      const answer = Promise.withResolvers<void>()
+      disk.appending = async () => {
+        writing.resolve()
+        await answer.promise
+      }
+      const { settled } = WindowHistoryRecorder.prototype
+      vi.spyOn(WindowHistoryRecorder.prototype, 'settled').mockImplementationOnce(function (this: WindowHistoryRecorder, givenMs, signal) {
+        let ended = false
+        const waited = settled.call(this, limitMs ?? givenMs, signal).finally(() => ended = true)
+        setImmediate(() => {
+          if (!ended)
+            release(answer)
+        })
+        return waited
+      })
+      vi.setSystemTime('2026-12-20T10:10:01.000Z')
+      const controlled = control()
+      await writing.promise
+      vi.setSystemTime('2026-12-20T10:10:02.000Z')
+      const { report, incomplete } = ready(await running.preview(LATEST))
+      answer.resolve()
+      await controlled
+      const types = report.sessions.flatMap(({ events }: { events: { type: string }[] }) => events.map(({ type }) => type))
+      return { types, problems: report.problems, incomplete }
+    }
+
+    it.each<[string, boolean, () => Promise<unknown>, string[]]>([
+      ['a marker while recording is off', false, () => running.mark(), ['header', 'marker']],
+      ['the start of a recording', false, () => running.setEnabled({ enabled: true }), ['header', 'baseline']],
+      ['the end of a recording', true, () => running.setEnabled({ enabled: false }), ['header', 'baseline', 'recording-stopped']],
+    ])('has %s', async (_, enabled, control, types) => {
+      await running.setEnabled({ enabled })
+      expect(await previewDuring(control, answer => answer.resolve())).toEqual({ types, problems: [], incomplete: false })
+    })
+
+    it.each<[string, (answer: PromiseWithResolvers<void>) => void, number | undefined]>([
+      ['the disk refuses it', answer => answer.reject(new Error('ENOSPC')), undefined],
+      ['the time for the wait is over', () => {}, 1],
+    ])('says that a marker is missing when %s', async (_, release, limitMs) => {
+      const { types, problems, incomplete } = await previewDuring(() => running.mark(), release, limitMs)
+      expect(types).toEqual([])
+      expect(problems).toContainEqual({ code: 'waiting-observations', count: 1 })
+      expect(incomplete).toBe(true)
+    })
+  })
+
   it('keeps the report after a cancelled and a failed save, and leaves the old file until a save works', async () => {
     const folder = join(profile, 'reports')
     await mkdir(folder)
