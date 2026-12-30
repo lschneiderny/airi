@@ -190,6 +190,13 @@ describe('airi-diagnostics on imperfect recordings', () => {
     expect(text.stderr).toContain('notice missing-segments: 3 more are not listed.\n')
     expect(text.stderr).toContain('error malformed-record: 2 more are not listed.\n')
     expect(text.stderr).toContain('uses recording format 2. This command supports 1.\n')
+
+    const lookup = await runCommand(['history', '--recording', directory, '--marker', `${FIXTURE_SESSION}-9`, '--json'])
+    const { errors, omitted } = JSON.parse(lookup.stdout)
+    expect(lookup.code).toBe(5)
+    expect(errors).toHaveLength(1026)
+    expect(errors.at(-1)).toEqual({ code: 'marker-not-found' })
+    expect(omitted.errors).toEqual({ 'malformed-record': 2 })
   })
 
   it('reports missing segments and accepts the incomplete last line of an open or interrupted segment', async () => {
@@ -596,6 +603,10 @@ describe('airi-diagnostics markers', () => {
     // The evidence that is damaged can be the marker itself.
     await writeSegment(directory, 2, [headerLine(2), BASELINE_LINE, '{"type":"marker"}'])
     expect(await failure('history', '--marker', `${FIXTURE_SESSION}-9`)).toEqual([4, ['malformed-record', 'marker-not-found']])
+
+    // The damage comes before the marker, and both the lookup and the read after it find it.
+    await writeSegment(directory, 3, [headerLine(3), BASELINE_LINE, marker(9, '2026-12-20T10:20:00.000Z')])
+    expect(await failure('history', '--marker', `${FIXTURE_SESSION}-9`)).toEqual([4, ['malformed-record']])
   })
 })
 
