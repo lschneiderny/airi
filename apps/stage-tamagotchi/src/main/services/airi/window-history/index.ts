@@ -2,6 +2,7 @@ import type { InvocableEventContext } from '@moeru/eventa'
 
 import type { StageHostMode, WindowHistoryErased, WindowHistoryState, WindowHistoryStatus } from '../../../../shared/eventa'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
+import type { RestartPreparation } from '../../electron/auto-updater'
 import type { ExternalStageSource } from './windows'
 
 import { join } from 'node:path'
@@ -10,10 +11,11 @@ import { useLogg } from '@guiiai/logg'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
+import { delay } from 'es-toolkit'
 
 import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryRetry, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
-import { WindowHistoryRecorder } from './recorder'
+import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
 import { WindowHistorySession } from './session'
 import { WindowObservations } from './windows'
 
@@ -45,6 +47,8 @@ export class WindowHistoryService {
   /** The number of the newest call that turned recording on or off. */
   #newest = 0
   #startNotSaved = false
+  /** The calls that turn recording on or off or delete the history: all of them, and the ones that have not ended. */
+  #controls = { asked: 0, underWay: 0 }
   #announcing: NodeJS.Immediate | undefined
 
   constructor(private readonly options: WindowHistoryServiceOptions) {
@@ -73,12 +77,12 @@ export class WindowHistoryService {
   setEnabled(enabled: boolean): Promise<void> {
     this.#newest += 1
     this.#startNotSaved = false
-    return enabled ? this.#turnOn(this.#newest) : this.#turnOff()
+    return this.#control(enabled ? this.#turnOn(this.#newest) : this.#turnOff())
   }
 
   /** Deletes the history and keeps the choice. Never rejects. After a failure, recording is off. */
   async clear(): Promise<void> {
-    await this.#recorder.clear().catch(() => {})
+    await this.#control(this.#recorder.clear().catch(() => {}))
   }
 
   retry(): void {
@@ -89,11 +93,39 @@ export class WindowHistoryService {
   async erase(): Promise<WindowHistoryErased> {
     this.#newest += 1
     this.#startNotSaved = false
-    const [historyDeleted, offSaved] = await Promise.all([
+    const [historyDeleted, offSaved] = await this.#control(Promise.all([
       this.#recorder.purge().then(() => true, () => false),
       this.#save(false),
-    ])
+    ]))
     return { historyDeleted, offSaved }
+  }
+
+  /**
+   * Ends the recording before the process ends without a quit, within the one second of a quit. The saved choice stays.
+   * Never rejects.
+   *
+   * The process may not end while the user turns recording on or off or deletes the history, or when that happened since
+   * this call. The end would cut the change short, or hide that it failed. If one is under way already, nothing is ended.
+   */
+  async suspend(): Promise<RestartPreparation> {
+    if (this.#controls.underWay)
+      return { mayRestart: () => false, undo: () => {} }
+
+    const { asked } = this.#controls
+    const call = this.#newest
+    const { enabled } = this.#recorder.status()
+    const suspended = this.#recorder.suspend()
+    await Promise.race([suspended, delay(SHUTDOWN_MAX_MS)])
+
+    const mayRestart = (): boolean => asked === this.#controls.asked
+    const resume = (): void => {
+      // A clear that failed leaves recording off, and a start would remove its warning. As at an app start, nobody is there
+      // to repeat a start that fails, so the recorder has to go on trying.
+      if (enabled && call === this.#newest && this.#recorder.status().failure?.during !== 'clear')
+        void this.#recorder.start('app-start')
+    }
+    // A clear can still be under way, and its result decides.
+    return { mayRestart, undo: () => mayRestart() ? resume() : void suspended.then(resume) }
   }
 
   async shutdown(): Promise<void> {
@@ -101,6 +133,17 @@ export class WindowHistoryService {
     // Takes its turn only now, because the user can still turn recording off or delete the history until here.
     await this.#saves.runExclusive(() => {})
     clearImmediate(this.#announcing)
+  }
+
+  async #control<T>(change: Promise<T>): Promise<T> {
+    this.#controls.asked += 1
+    this.#controls.underWay += 1
+    try {
+      return await change
+    }
+    finally {
+      this.#controls.underWay -= 1
+    }
   }
 
   async #turnOn(call: number): Promise<void> {
@@ -204,6 +247,7 @@ export function setupWindowHistory<Extensions, EmitOptions extends { raw?: unkno
 
   return {
     restore: () => service.restore(),
+    suspend: () => service.suspend(),
     shutdown: () => service.shutdown(),
     /** Follows the Godot stage, whose windows AIRI does not own. */
     attachExternalStage: (stage: ExternalStageSource) => windows.attachExternalStage(stage),

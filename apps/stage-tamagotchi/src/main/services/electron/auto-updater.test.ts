@@ -1,4 +1,4 @@
-import type { LauncherEvent, Updater, UpdaterStatus } from '@ergosphere-it/electron/main'
+import type { UpdaterStatus } from '@ergosphere-it/electron/main'
 
 import { defineInvoke } from '@moeru/eventa'
 import { autoUpdater as autoUpdaterEventa } from '@proj-airi/electron-eventa/electron-updater'
@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createWindowIpc } from '../../libs/electron/testing/window-ipc'
 import { createWindowContext } from '../../libs/electron/window-context'
+import { createFakeUpdater, update } from './auto-updater.test-helper'
 
 const bundleState = vi.hoisted(() => ({
   version: '0.9.0-beta.4',
@@ -53,70 +54,6 @@ vi.mock('@guiiai/logg', () => ({
     }),
   }),
 }))
-
-const update = { fromInstaller: false, releaseId: 1776000000000, requires: 'restart', version: '0.9.0-beta.6' } as const
-
-/** An ergosphere-it updater that a test drives with `setStatus`. */
-function createFakeUpdater(initial: UpdaterStatus = { status: 'idle' }) {
-  let status = initial
-  let channel = 'stable'
-  let autoDownload = true
-  const statusListeners = new Set<(status: UpdaterStatus) => void>()
-  const eventListeners = new Set<(event: LauncherEvent) => void>()
-  const setChannel = vi.fn((next: string) => {
-    channel = next
-  })
-  const setAutoDownload = vi.fn((next: boolean) => {
-    autoDownload = next
-  })
-
-  const updater = {
-    applyUpdate: vi.fn().mockResolvedValue(undefined),
-    get autoDownload() {
-      return autoDownload
-    },
-    set autoDownload(next) {
-      setAutoDownload(next)
-    },
-    cancelDownload: vi.fn(async () => status),
-    get channel() {
-      return channel
-    },
-    set channel(next) {
-      setChannel(next)
-    },
-    checkForUpdates: vi.fn().mockResolvedValue(undefined),
-    cohorts: [],
-    delayHealthCheck: vi.fn(),
-    dismissRollback: vi.fn().mockResolvedValue(undefined),
-    downloadUpdate: vi.fn(async () => status),
-    markBundleHealthy: vi.fn(),
-    onBundleChange: vi.fn(() => () => {}),
-    onEvent: vi.fn((listener: (event: LauncherEvent) => void) => {
-      eventListeners.add(listener)
-      return () => eventListeners.delete(listener)
-    }),
-    onStatus: vi.fn((listener: (status: UpdaterStatus) => void) => {
-      statusListeners.add(listener)
-      listener(status)
-      return () => statusListeners.delete(listener)
-    }),
-    get status() {
-      return status
-    },
-  } satisfies Updater
-
-  return {
-    updater,
-    setAutoDownload,
-    setChannel,
-    setStatus(next: UpdaterStatus) {
-      status = next
-      for (const listener of statusListeners)
-        listener(next)
-    },
-  }
-}
 
 describe('setupAutoUpdater', () => {
   beforeEach(() => {
@@ -358,10 +295,12 @@ describe('setupAutoUpdater', () => {
   it('applies a ready update once while two clicks arrive at once', async () => {
     const fake = createFakeUpdater({ status: 'ready', update })
     const { setupAutoUpdater } = await import('./auto-updater')
-    const service = setupAutoUpdater({ updater: fake.updater })
+    const beforeRestart = vi.fn(async () => ({ mayRestart: () => true, undo: () => {} }))
+    const service = setupAutoUpdater({ updater: fake.updater, beforeRestart })
 
     await Promise.all([service.quitAndInstall(), service.quitAndInstall()])
 
+    expect(beforeRestart).toHaveBeenCalledTimes(1)
     expect(fake.updater.applyUpdate).toHaveBeenCalledTimes(1)
   })
 
@@ -370,12 +309,15 @@ describe('setupAutoUpdater', () => {
   it('applies the next update after an update reloaded the windows in place', async () => {
     const fake = createFakeUpdater({ status: 'ready', update: { ...update, requires: 'reload' } })
     const { setupAutoUpdater } = await import('./auto-updater')
-    const service = setupAutoUpdater({ updater: fake.updater })
+    const beforeRestart = vi.fn(async () => ({ mayRestart: () => true, undo: () => {} }))
+    const service = setupAutoUpdater({ updater: fake.updater, beforeRestart })
 
     await service.quitAndInstall()
+    expect(beforeRestart).not.toHaveBeenCalled()
     fake.setStatus({ status: 'ready', update })
     await service.quitAndInstall()
 
+    expect(beforeRestart).toHaveBeenCalledTimes(1)
     expect(fake.updater.applyUpdate).toHaveBeenCalledTimes(2)
   })
 

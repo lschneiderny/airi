@@ -200,7 +200,7 @@ Later releases write these. Every reader of format 1 accepts them already.
 ## Limits of the evidence
 
 - `gap` reports lost records: `reason` (`queue-full`, `write-failed`, `storage-limit`), the number `dropped`, and the first and last loss in `from` and `to`. [Lost records](#lost-records) says when each one is written.
-- `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). Without it, the app crashed, or the recorder could not store the end or a loss from before it.
+- `recording-stopped` ends a recording: `reason` (`disabled`, `app-quit`). AIRI also writes `app-quit` before a restart for an update. If that update then cannot restart AIRI, the recording goes on in the next segment of the same session, with `startedBy` `app-start`. Without it, the app crashed, or the recorder could not store the end or a loss from before it.
 - A reader cannot tell that segments are missing after the last one it has.
 - The times show when AIRI was in use.
 - `responsive` is `unavailable` until the window stops responding or responds again, and `load` can be `unavailable` until the next load. Electron reports both only as they change.
