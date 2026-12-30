@@ -227,6 +227,7 @@ class LinuxCoordinates {
       // A disagreeing sample means the window identities or spaces are wrong; prove them again.
       this.binder.clear()
       this.rebindAll = true
+      notifyCoordinates()
     }
   }
 
