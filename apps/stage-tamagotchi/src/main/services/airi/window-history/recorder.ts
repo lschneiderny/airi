@@ -240,8 +240,9 @@ export class WindowHistoryRecorder {
    * Saves the state of the windows as they are in this call. While recording, the marker is one of its records, and a
    * lost one counts as every lost record does. While recording is off, it stays off.
    *
-   * `stored` never rejects. It is `false` when the marker is not in the history, also because a clear deleted it. A
-   * marker whose write has not begun after 10 seconds is lost. Once it has begun, only its result or a quit ends the wait.
+   * `stored` never rejects. It is `false` when the marker was not saved. A marker whose write has not begun after 10
+   * seconds is lost. Once it has begun, its result, a quit, {@link clear} or {@link purge} ends the wait. Those two end
+   * it with `false` in their call, before the deletion. The write goes on, so a failed deletion can leave the marker.
    */
   mark(source: WindowMarkerSource): { at: string, stored: Promise<boolean> } {
     const observation = this.#observation()
