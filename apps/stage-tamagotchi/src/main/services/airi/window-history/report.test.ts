@@ -698,6 +698,21 @@ describe('window report', () => {
     expect(report.sessions[0].events.at(-1)).toEqual({ type: 'gap', offsetMs: 9000, elapsedMs: 11000, reason: 'queue-full', dropped: 3, from: { offsetMs: 8100, elapsedMs: 10100 }, to: { offsetMs: 8900, elapsedMs: 10900 } })
   })
 
+  it.each<[string, boolean, () => Promise<unknown>]>([
+    ['missing-segments', true, () => writeSegment(history, 2, [headerLine(2), BASELINE_LINE])],
+    ['interrupted-segment', true, () => writeSegment(history, 1, [headerLine(1), BASELINE_LINE], { state: 'interrupted' })],
+    ['incomplete-segment', true, () => writeSegment(history, 1, [headerLine(1)], { state: 'active' })],
+    ['incomplete-tail', true, () => writeSegment(history, 1, [headerLine(1), BASELINE_LINE], { state: 'active', tail: '{"type":"window' })],
+    ['expired-segments', false, () => writeSegment(history, 1, [headerLine(1, { at: '2026-12-01T10:00:00.000Z' }), BASELINE_LINE])],
+  ])('with the notice %s, says that events can be missing: %s', async (code, missing, write) => {
+    // The app start recovers active files, and a clear waits for that. Nothing touches the files after it.
+    await running.clear()
+    await write()
+    const { report, incomplete } = ready(await running.preview(LATEST))
+    expect(report.problems).toEqual([{ code, count: 1 }])
+    expect(incomplete).toBe(missing)
+  })
+
   it('names the changes that the disk did not take yet', async () => {
     await running.setEnabled({ enabled: true })
     await rm(history, { recursive: true })

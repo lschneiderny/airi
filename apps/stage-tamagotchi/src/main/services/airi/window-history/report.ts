@@ -222,7 +222,8 @@ async function build(options: ReportOptions): Promise<WindowReport> {
   try {
     for await (const event of readWindowHistory(directory, { retentionAtMs: cutoffMs, range, signal })) {
       if (event.kind !== 'entry') {
-        incomplete ||= event.kind === 'error'
+        // Expired segments went as the age limit says. Any other notice can stand for lost evidence.
+        incomplete ||= event.kind === 'error' || event.notice.code !== 'expired-segments'
         const problem = event.kind === 'error' ? event.error : event.notice
         problems.set(problem.code, (problems.get(problem.code) ?? 0) + countOf(problem))
         continue
