@@ -88,7 +88,7 @@ export type WindowReportPreview
     /** The exact content of the file that a save writes. */
     json: string
     events: number
-    /** A part of the history cannot be read or is not written yet, so events can be missing. */
+    /** A part of the history cannot be read, is not there or is not written yet, so events can be missing. */
     incomplete: boolean
   }
   /** Nothing that can be read holds the marker any longer. */
