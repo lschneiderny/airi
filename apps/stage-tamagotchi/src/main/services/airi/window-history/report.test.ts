@@ -25,7 +25,11 @@ import { WindowHistoryRecorder } from './recorder'
 
 const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
 /** Runs when a save wrote the whole `content` of the report or of a copy, before that file has its name. */
-const disk = vi.hoisted(() => ({ written: undefined as ((content: unknown) => Promise<void>) | undefined }))
+const disk = vi.hoisted(() => ({
+  written: undefined as ((content: unknown) => Promise<void>) | undefined,
+  /** Runs before a file is deleted, and can hold or refuse that. */
+  removing: undefined as (() => Promise<void>) | undefined,
+}))
 vi.mock('node:crypto', async (importOriginal) => {
   const crypto = await importOriginal<typeof import('node:crypto')>()
   return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) }
@@ -35,6 +39,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...files,
     link: vi.fn(files.link),
+    rm: async (...args: Parameters<typeof files.rm>) => {
+      await disk.removing?.()
+      await files.rm(...args)
+    },
     writeFile: async (...args: Parameters<typeof files.writeFile>) => {
       await files.writeFile(...args)
       // Only a save writes through a handle.
@@ -115,6 +123,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  disk.removing = undefined
   await running.service.shutdown()
   for (const window of BrowserWindow.getAllWindows())
     window.close()
@@ -334,6 +343,35 @@ describe('window report', () => {
     const asked = running.preview(LATEST)
     await running[control]()
     expect(await asked).toEqual({ status: 'superseded' })
+  })
+
+  it.each<['clear' | 'erase', string, number]>([
+    ['clear', 'works', 0],
+    ['clear', 'fails', 2],
+    ['erase', 'works', 0],
+    ['erase', 'fails', 2],
+  ])('gives no report to any window until a %s and the clear after it have ended, also when that %s', async (control, result, sessions) => {
+    await writeTwoSessions()
+    const other = new FakeBrowserWindow()
+    registerWindowRole(other, 'workspace')
+    const deleting = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<void>()
+    disk.removing = async () => {
+      deleting.resolve()
+      await answer.promise
+      if (result === 'fails')
+        throw new Error('EPERM')
+    }
+    const first = running[control]()
+    await deleting.promise
+    expect(await running.preview(LATEST, other)).toEqual({ status: 'superseded' })
+    const second = running.clear()
+    expect(await running.preview(LATEST, other)).toEqual({ status: 'superseded' })
+
+    answer.resolve()
+    await Promise.all([first, second])
+    const { report } = ready(await running.preview({ ...LATEST, sinceMs: Date.parse('2026-12-20T09:58:00.000Z') }, other))
+    expect(report.sessions).toHaveLength(sessions)
   })
 
   it('gives only the newest of two requests, and only to the window that asked', async () => {
