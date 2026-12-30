@@ -74,7 +74,12 @@ export class WindowReports {
   /** The deletions of the history that have not ended. */
   #deletions = 0
 
-  constructor(private readonly options: { directory: string, recorder: Pick<WindowHistoryRecorder, 'current' | 'settled'> }) {}
+  constructor(private readonly options: {
+    directory: string
+    recorder: Pick<WindowHistoryRecorder, 'current' | 'settled'>
+    /** Runs when a report that `owner` got is gone although its page did not end it. It must not throw. */
+    onRevoked: (owner: BrowserWindow, id: string) => void
+  }) {}
 
   async preview(input: WindowReportRequest, owner: BrowserWindow): Promise<WindowReportPreview> {
     const request = parse(requestSchema, input)
@@ -83,7 +88,7 @@ export class WindowReports {
       return { status: 'superseded' }
     // Taken before anything waits, so that it is the state that the user saw.
     const current = this.#freeze()
-    this.discard()
+    this.#revoke()
     const report: Report = { owner, lifetime: new AbortController(), ready: null, unfollow: this.#followPage(owner) }
     this.#report = report
     const { signal } = report.lifetime
@@ -110,7 +115,7 @@ export class WindowReports {
 
   /** Forgets the report and gives no other one until `deletion` has ended, whether or not it works. */
   async withhold<T>(deletion: () => Promise<T>): Promise<T> {
-    this.discard()
+    this.#revoke()
     this.#deletions += 1
     try {
       return await deletion()
@@ -128,6 +133,14 @@ export class WindowReports {
     this.#report = null
     report.unfollow()
     report.lifetime.abort()
+  }
+
+  /** Forgets the report and tells its page, which still shows it. A page that waits for its report gets that as the answer. */
+  #revoke(): void {
+    const report = this.#report
+    this.discard()
+    if (report?.ready)
+      this.options.onRevoked(report.owner, report.ready.id)
   }
 
   /** A second press while the dialog is open gets the result of the first one, with the files of the first one. */

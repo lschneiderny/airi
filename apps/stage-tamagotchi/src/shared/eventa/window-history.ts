@@ -188,3 +188,8 @@ export const windowReportChooseFile = defineInvokeEventa<WindowReportFileReview,
 export const windowReportDecideFile = defineInvokeEventa<boolean, { id: string, approved: boolean }>('eventa:invoke:electron:window-history:report-decide-file')
 /** Ends a preview or its reading, and drops its private files. */
 export const windowReportDiscard = defineInvokeEventa<void>('eventa:invoke:electron:window-history:report-discard')
+/**
+ * Goes to the window that got the report with this ID when main drops it for another reason than that window: the history
+ * is being deleted, or a newer preview took its place. The page can no longer save it or decide about its files.
+ */
+export const windowReportRevoked = defineEventa<{ id: string }>('eventa:event:electron:window-history:report-revoked')
