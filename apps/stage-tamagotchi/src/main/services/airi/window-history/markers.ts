@@ -37,10 +37,12 @@ export class WindowMarkers {
   #stale = true
   /** The segments that went while a read is under way, because it can have seen them before. */
   #removedMeanwhile: Set<string> | null = null
+  /** The whole history went while a read is under way. */
+  #clearedMeanwhile = false
 
   constructor(private readonly directory: string) {}
 
-  /** The next list needs a read, because a marker was saved. */
+  /** The next list needs a read, because a marker was saved, or because a failed deletion does not say what is left. */
   expectNew(): void {
     this.#stale = true
   }
@@ -50,6 +52,17 @@ export class WindowMarkers {
     const key = keyOf(segment)
     this.#removedMeanwhile?.add(key)
     return this.#segments?.delete(key) ?? false
+  }
+
+  /**
+   * Call it when the history is deleted. {@link remove} hears only of the segments that were still in the folder, and
+   * not of ones that the user moved away before. Returns whether the list changed.
+   */
+  removeAll(): boolean {
+    this.#clearedMeanwhile = true
+    const listed = this.#segments?.size ?? 0
+    this.#segments?.clear()
+    return listed > 0
   }
 
   /** Takes out what no read shows any longer, also when the file cannot be deleted. Returns whether the list changed. */
@@ -88,6 +101,7 @@ export class WindowMarkers {
     const removed = this.#removedMeanwhile = new Set<string>()
     // A marker that is saved from now on can be missed, so it asks for another read.
     this.#stale = false
+    this.#clearedMeanwhile = false
     let header: { key: string, expiresAtMs: number } | undefined
     const listed = (name: SegmentName): ListedSegment => {
       const key = keyOf(name)
@@ -122,6 +136,9 @@ export class WindowMarkers {
     }
     for (const key of removed)
       segments.delete(key)
+    // A marker that was saved after the clear asks for another read.
+    if (this.#clearedMeanwhile)
+      segments.clear()
     this.#segments = segments
     return true
   }

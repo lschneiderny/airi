@@ -71,6 +71,23 @@ it('keeps the markers that are still there when a later read fails, and says tha
   expect(await markers.list({ ifChanged: true })).toMatchObject({ total: 2, incomplete: false })
 })
 
+it('lists nothing from before a clear, also when a read is under way or the next one fails', async () => {
+  await marked(1)
+  const reading = markers.list()
+  await begun()
+  // The files stay, as they do when the read opened them before they were moved away.
+  expect(markers.removeAll()).toBe(false)
+  expect(await reading).toEqual({ markers: [], total: 0, incomplete: false })
+
+  expect(await markers.list()).toMatchObject({ total: 1 })
+  expect(markers.removeAll()).toBe(true)
+  await rename(directory, `${directory}-away`)
+  onTestFinished(() => rm(`${directory}-away`, { recursive: true, force: true }))
+  await mkdir(directory, { mode: 0o000 })
+  markers.expectNew()
+  expect(await markers.list({ ifChanged: true })).toEqual({ markers: [], total: 0, incomplete: true })
+})
+
 it('takes the warning back when the damaged segment goes', async () => {
   await marked(1)
   await writeSegment(directory, 2, ['damaged'])

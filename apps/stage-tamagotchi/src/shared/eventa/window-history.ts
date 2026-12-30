@@ -159,7 +159,7 @@ export const windowHistoryClear = defineInvokeEventa<void>('eventa:invoke:electr
 export const windowHistoryMark = defineInvokeEventa<void>('eventa:invoke:electron:window-history:mark')
 /**
  * Reads the saved markers, or `null` when nothing of the history can be read. With `ifChanged`, main reads the disk only
- * if a marker was saved since the last read. It takes removed ones out of that read without another one.
+ * if a marker was saved or a deletion failed since the last read. It takes removed ones out of that read without another one.
  */
 export const windowHistoryMarkers = defineInvokeEventa<WindowMarkerList | null, void | { ifChanged: true }>('eventa:invoke:electron:window-history:markers')
 /** Tries a failed start or write again now. */
