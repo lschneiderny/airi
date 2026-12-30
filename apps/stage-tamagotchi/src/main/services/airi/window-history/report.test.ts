@@ -1,6 +1,6 @@
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 
-import type { WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
+import type { WindowHistoryState, WindowReportFileReview, WindowReportPreview, WindowReportRequest } from '../../../../shared/eventa'
 
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +15,7 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryClear, windowHistoryErase, windowHistoryMark, windowHistoryMarkers, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportSave } from '../../../../shared/eventa'
 import { BASELINE_LINE, FIXTURE_SESSION, HISTORY_LINES, LATER_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
@@ -32,6 +32,8 @@ const disk = vi.hoisted(() => ({
   /** Runs before a file is deleted, and can hold or refuse that. */
   removing: undefined as (() => Promise<void>) | undefined,
 }))
+/** Gets each state that main sends to the windows. */
+const broadcast = vi.hoisted(() => ({ onState: undefined as ((state: WindowHistoryState) => void) | undefined }))
 vi.mock('node:crypto', async (importOriginal) => {
   const crypto = await importOriginal<typeof import('node:crypto')>()
   return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) }
@@ -75,7 +77,9 @@ vi.mock('../../electron/host-capabilities', () => ({
   onHostCapabilitiesChange: () => () => {},
 }))
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 1766916000000 } }))
-vi.mock('../../../libs/electron/window-broadcast', () => ({ createWindowBroadcast: () => () => {} }))
+vi.mock('../../../libs/electron/window-broadcast', () => ({
+  createWindowBroadcast: () => (_windows: unknown, _event: unknown, state: WindowHistoryState) => broadcast.onState?.(state),
+}))
 
 const NOW = '2026-12-20T10:10:00.000Z'
 const EARLIER_SESSION = 'fedcba9876543210'
@@ -101,7 +105,6 @@ function startApp() {
     service,
     setEnabled: defineInvoke(context, windowHistorySetEnabled),
     mark: defineInvoke(context, windowHistoryMark),
-    state: defineInvoke(context, windowHistoryGet),
     markers: defineInvoke(context, windowHistoryMarkers),
     retry: defineInvoke(context, windowHistoryRetry),
     clear: defineInvoke(context, windowHistoryClear),
@@ -590,18 +593,30 @@ describe('window report', () => {
         if (content.includes('"type":"window-changed"'))
           throw new Error('The disk refuses the change.')
       }
-      /** The recorder counts a loss when it is done with the failed write, so that a retry works from then on. */
-      const lose = async (count: number) => {
-        while ((await running.state()).lost < count)
-          await new Promise(setImmediate)
+      /**
+       * Runs `action` and waits until main announces `count` losses in all. The recorder counts a loss when it is done with
+       * the failed write, so that a retry works from then on.
+       */
+      const lose = async (count: number, action: () => Promise<unknown> | void) => {
+        const announced = Promise.withResolvers<void>()
+        broadcast.onState = ({ lost }) => {
+          if (lost === count)
+            announced.resolve()
+        }
+        const timeout = setTimeout(() => announced.reject(new Error(`Main did not announce ${count} losses.`)), 2000)
+        try {
+          await Promise.all([action(), announced.promise])
+        }
+        finally {
+          clearTimeout(timeout)
+          broadcast.onState = undefined
+        }
       }
-      settings.focus()
-      settings.hide()
-      await lose(1)
-      const storeFirstGap = async () => {
-        await running.retry()
-        await lose(2)
-      }
+      await lose(1, () => {
+        settings.focus()
+        settings.hide()
+      })
+      const storeFirstGap = () => lose(2, () => running.retry())
       if (moment === 'before')
         await storeFirstGap()
       const { settled } = WindowHistoryRecorder.prototype
