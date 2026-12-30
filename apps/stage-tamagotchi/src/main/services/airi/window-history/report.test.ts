@@ -27,6 +27,8 @@ const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: v
 /** Runs when a save wrote the whole `content` of the report or of a copy, before that file has its name. */
 const disk = vi.hoisted(() => ({
   written: undefined as ((content: unknown) => Promise<void>) | undefined,
+  /** Runs before the recorder appends `content`, and can hold that. */
+  appending: undefined as ((content: string) => Promise<void>) | undefined,
   /** Runs before a file is deleted, and can hold or refuse that. */
   removing: undefined as (() => Promise<void>) | undefined,
 }))
@@ -39,6 +41,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...files,
     link: vi.fn(files.link),
+    open: async (...args: Parameters<typeof files.open>) => {
+      const handle = await files.open(...args)
+      const append = handle.appendFile.bind(handle)
+      handle.appendFile = async (data, options) => {
+        await disk.appending?.(String(data))
+        await append(data, options)
+      }
+      return handle
+    },
     rm: async (...args: Parameters<typeof files.rm>) => {
       await disk.removing?.()
       await files.rm(...args)
@@ -123,6 +134,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  disk.appending = undefined
   disk.removing = undefined
   await running.service.shutdown()
   for (const window of BrowserWindow.getAllWindows())
@@ -580,6 +592,57 @@ describe('window report', () => {
     expect(dropped).toBe(601_101 - from.offsetMs)
     expect(to.offsetMs).toBeLessThan(601_101)
     expect(report.sessions[0].events.every(({ type, offsetMs }: { type: string, offsetMs: number }) => type !== 'gap' && offsetMs < 601_101)).toBe(true)
+  })
+
+  it('keeps the newer losses when the gap for the older ones reaches the disk after the wait', async () => {
+    await running.setEnabled({ enabled: true })
+    const overflow = (startMs: number, count: number) => {
+      vi.setSystemTime(startMs)
+      for (let index = 0; index < count; index += 1)
+        settings.emit('focus')
+    }
+    const gapWaits = Promise.withResolvers<void>()
+    const disks = Promise.withResolvers<void>()
+    const gapStored = Promise.withResolvers<void>()
+    const quit = Promise.withResolvers<void>()
+    let held = false
+    disk.appending = async (content) => {
+      if (content.startsWith('{"type":"gap"')) {
+        held = true
+        gapWaits.resolve()
+        await disks.promise
+      }
+      else if (held) {
+        // The recorder writes one record at a time, so the gap is on the disk now.
+        gapStored.resolve()
+        await quit.promise
+      }
+    }
+    // The queue takes 1024 records at most, and fewer when they are long.
+    overflow(Date.parse(NOW) + 1000, 1100)
+    await gapWaits.promise
+    overflow(Date.parse(NOW) + 2000, 1200)
+    vi.setSystemTime(Date.parse(NOW) + 3000)
+    const { settled } = WindowHistoryRecorder.prototype
+    vi.spyOn(WindowHistoryRecorder.prototype, 'settled').mockImplementationOnce(async function (this: WindowHistoryRecorder, _, signal) {
+      const result = await settled.call(this, 1, signal)
+      disks.resolve()
+      await gapStored.promise
+      return result
+    })
+    const { report, incomplete } = ready(await running.preview(LATEST))
+    quit.resolve()
+
+    const gaps = report.sessions[0].events.filter(({ type }: { type: string }) => type === 'gap')
+    const older = { reason: 'queue-full', from: { offsetMs: 601_000 }, to: { offsetMs: 601_000 } }
+    const newer = { reason: 'queue-full', from: { offsetMs: 602_000 }, to: { offsetMs: 602_000 } }
+    expect(gaps).toMatchObject([older])
+    expect(report.unrecorded).toMatchObject([newer])
+    // Every change is on the disk, waits for it, or is counted once as lost.
+    const stored = report.sessions[0].events.filter(({ change }: { change?: string }) => change === 'focused').length
+    const [{ count: waiting }] = report.problems.filter(({ code }: { code: string }) => code === 'waiting-observations')
+    expect(stored + waiting + gaps[0].dropped + report.unrecorded[0].dropped).toBe(2300)
+    expect(incomplete).toBe(true)
   })
 
   it('says that events can be missing, and repeats nothing of a damaged line', async () => {
