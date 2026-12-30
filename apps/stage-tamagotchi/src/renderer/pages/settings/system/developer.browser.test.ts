@@ -6,10 +6,11 @@ import { MotionPlugin } from '@vueuse/motion'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { defineComponent, nextTick, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { Toaster } from 'vue-sonner'
 
 import Developer from './developer.vue'
 
@@ -79,6 +80,9 @@ const recording: PerfRecordingState = {
   source: 'default',
 }
 
+/** Leaves the page that {@link renderPage} opened. */
+let closePage: () => void
+
 async function renderPage() {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -89,6 +93,7 @@ async function renderPage() {
   const screen = await render(Developer, {
     global: { plugins: [pinia, i18n, router, MotionPlugin] },
   })
+  closePage = () => screen.unmount()
   onTestFinished(() => screen.unmount())
   return screen
 }
@@ -361,6 +366,47 @@ describe('developer settings page: window report', () => {
     await button('preview').click()
     await expect.element(button('save')).toBeEnabled()
     await expect.element(report).not.toHaveTextContent('airi-window-report-trace.jsonl')
+  })
+
+  it('says what a save wrote, also when the user closes the report or leaves the page before it ends', async () => {
+    const toasts = await render(Toaster)
+    onTestFinished(() => toasts.unmount())
+    const { report, button } = await openFiles()
+    const lines = [
+      `${numbered('label', 1)} (${text('files.kind.log')}): Saved as airi-window-report-log.txt`,
+      `${numbered('label', 2)} (${text('files.kind.log')}): ${text('late.file-result.gone')}`,
+    ]
+    async function startSave() {
+      const written = Promise.withResolvers<unknown>()
+      invokeMocks.windowReportSave.mockReturnValueOnce(written.promise)
+      for (const id of ['first', 'second']) {
+        invokeMocks.windowReportChooseFile.mockResolvedValueOnce({ status: 'review', id, kind: 'log', bytes: new TextEncoder().encode('canary'), hidden: [] })
+        await button('files.add').click()
+        await button('files.approve').click()
+      }
+      await button('save').click()
+      return () => written.resolve({ status: 'saved', files: [{ id: 'first', status: 'saved', name: 'airi-window-report-log.txt' }, { id: 'second', status: 'gone' }] })
+    }
+
+    const finishFirst = await startSave()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(report).not.toBeInTheDocument()
+    finishFirst()
+    const section = page.getByTestId('window-history-section')
+    await expect.element(section).toHaveTextContent(text('late.result.partial'))
+    for (const line of lines)
+      await expect.element(section).toHaveTextContent(line)
+    await section.getByRole('button', { name: text('late.dismiss') }).click()
+    await expect.element(section).not.toHaveTextContent(text('late.result.partial'))
+
+    await section.getByRole('button', { name: /^Report on the marker/ }).click()
+    await button('preview').click()
+    const finishSecond = await startSave()
+    closePage()
+    finishSecond()
+    const toast = page.getByRole('listitem').filter({ hasText: text('late.result.partial') })
+    for (const line of lines)
+      await expect.element(toast).toHaveTextContent(line)
   })
 
   it('lets the user approve an image only once it shows, with its hidden data', async () => {
