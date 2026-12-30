@@ -491,6 +491,19 @@ describe('window report', () => {
     expect(await typesUntil('09.500')).toEqual(['geometry-changed', 'displays-changed', 'gap'])
   })
 
+  it.each([
+    ['has a gap whose losses are in the range', '10:16:00.000', '10:10', '10:20', 1],
+    ['has a gap whose losses span the change of the clock', '10:00:08.000', '10:10', '10:20', 1],
+    ['leaves out a gap whose losses are older', '10:16:00.000', '10:17', '10:20', 0],
+    ['leaves out a gap whose losses are later', '10:16:00.000', '10:05', '10:15', 0],
+  ])('%s, although it was written with an earlier time after the clock was set back', async (_, to, since, until, count) => {
+    vi.setSystemTime('2026-12-20T10:30:00.000Z')
+    const gap = GAP_LINE.replace('10:00:09.100', '10:15:00.000').replace('10:00:09.900', to)
+    await writeSegment(history, 1, [headerLine(1), BASELINE_LINE, gap])
+    const { report } = ready(await running.preview({ sinceMs: Date.parse(`2026-12-20T${since}:00.000Z`), untilMs: Date.parse(`2026-12-20T${until}:00.000Z`), utc: false }))
+    expect(report.sessions.flatMap(({ events }: { events: { type: string }[] }) => events.map(({ type }) => type))).toEqual(Array.from({ length: count }).fill('gap'))
+  })
+
   it('leaves out what was observed at the preview or later, although it began before', async () => {
     const at = (time: string) => `"at":"2026-12-20T10:${time}Z"`
     const action = (seq: number, time: string) => LATER_LINES[2]!.replace('"seq":5', `"seq":${seq}`).replace(at('00:03.000'), at(time)).replace('"durationMs":120', '"durationMs":5000')
