@@ -1661,12 +1661,14 @@ devtools:
         failed:
           not-sent: The last screenshot was not sent
           not-made: AIRI could not make the last screenshot
+          not-completed: AIRI did not finish sending the last screenshot
           timeout: You did not answer within 60 seconds.
           window-changed: The window closed, reloaded, crashed, or went to another page. AIRI cleared it from the selection.
           window-hidden: The window was hidden or minimized. Show it, then let the program ask again.
           requester-left: The program that asked for it ended its connection.
           too-large: The image was larger than 16 MB. Make the window smaller, then let the program ask again.
           failed: AIRI could not take the picture or open its review. Let the program ask again.
+          interrupted: You approved it, but the transfer stopped early. The program can have a part of the image.
         review:
           window-title: Screenshot review
           title: Send this screenshot?

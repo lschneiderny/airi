@@ -64,4 +64,5 @@ export const captureFailures: Record<CaptureFailure, { tone: 'info' | 'warning',
   'requester-left': { tone: 'info', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-sent', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.requester-left' },
   'too-large': { tone: 'warning', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-made', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.too-large' },
   'failed': { tone: 'warning', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-made', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.failed' },
+  'interrupted': { tone: 'warning', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-completed', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.interrupted' },
 }

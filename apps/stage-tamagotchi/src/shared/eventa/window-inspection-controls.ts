@@ -41,13 +41,14 @@ export interface CaptureSelection {
 }
 
 /**
- * Why a request for a screenshot brought no image. It has no code for what the user did, such as a rejection.
+ * Why a request for a screenshot brought no whole image. It has no code for what the user did, such as a rejection.
  *
  * - `window-changed`: the window closed, or its page changed, reloaded or crashed.
  * - `requester-left`: the program that asked ended its connection.
  * - `failed`: the system took no picture, or the review could not show it.
+ * - `interrupted`: the user approved the image, and its transfer ended early. The program can have a part of it.
  */
-export type CaptureFailure = 'timeout' | 'window-changed' | 'window-hidden' | 'requester-left' | 'too-large' | 'failed'
+export type CaptureFailure = 'timeout' | 'window-changed' | 'window-hidden' | 'requester-left' | 'too-large' | 'failed' | 'interrupted'
 
 /** What the user can still do about the last request for a screenshot, or has to know about it. */
 export type CaptureRequestState
