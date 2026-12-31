@@ -390,6 +390,21 @@ describe('the decision about a screenshot', () => {
     await expect(code).resolves.toBe('approved')
   })
 
+  it('is no approval of a page that reloaded and did not get the image again', async () => {
+    const { code, review } = await startWithReview()
+    review.window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    await expect(review.approve()).rejects.toThrow()
+    // The old page can still ask until the new one takes its place.
+    await review.get()
+    review.window.webContents.emit('did-navigate')
+    await expect(review.approve()).rejects.toThrow()
+    expect(review.window.destroyed).toBe(false)
+
+    await review.get()
+    void review.approve()
+    await expect(code).resolves.toBe('approved')
+  })
+
   it.each<{ late: string, afterMs: number, code: string }>([
     { late: 'the minute of the review', afterMs: 60_000, code: 'capture-timeout' },
     { late: 'the time of the session', afterMs: 15 * 60_000, code: 'capture-not-selected' },
