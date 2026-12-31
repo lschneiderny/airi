@@ -37,22 +37,17 @@ export function lstatOrNull(path: string): Stats | null {
  * How the names of the socket folders of one profile start. Eight random hexadecimal digits follow. The name holds the
  * profile, so that a copy of its discovery file in another profile leads to nothing.
  *
- * @throws When the profile does not exist. The system error names its path.
+ * @param profile The real path of the profile.
  */
-export function socketDirectoryPrefix(profileDir: string): string {
-  return `airi-inspect-${createHash('sha256').update(realpathSync.native(profileDir)).digest('hex').slice(0, 16)}-`
+export function socketDirectoryPrefix(profile: string): string {
+  return `airi-inspect-${createHash('sha256').update(profile).digest('hex').slice(0, 16)}-`
 }
 
-/** Whether AIRI gives this path to a socket of this profile. It does not look at what is there. */
-export function isSocketPathOf(profileDir: string, socket: string): boolean {
-  try {
-    const prefix = socketDirectoryPrefix(profileDir)
-    const directory = basename(dirname(socket))
-    return basename(socket) === SOCKET_NAME && directory.startsWith(prefix) && /^[0-9a-f]{8}$/.test(directory.slice(prefix.length))
-  }
-  catch {
-    return false
-  }
+/** Whether AIRI gives this path to a socket of the profile with this real path. It does not look at what is there. */
+export function isSocketPathOf(profile: string, socket: string): boolean {
+  const prefix = socketDirectoryPrefix(profile)
+  const directory = basename(dirname(socket))
+  return basename(socket) === SOCKET_NAME && directory.startsWith(prefix) && /^[0-9a-f]{8}$/.test(directory.slice(prefix.length))
 }
 
 /**

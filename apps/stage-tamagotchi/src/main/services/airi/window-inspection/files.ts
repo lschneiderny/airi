@@ -60,22 +60,23 @@ const trustedDirectory = (path: string) => trustedByMode(path, directory => macV
 /** The bytes that `sun_path` of the system holds, without the zero at its end. */
 const maxSocketPathBytes = (): number => process.platform === 'darwin' ? 103 : 107
 
+/** The real path of the profile. Everything of a session has to use it, because a link in `profileDir` can change. */
+export function resolveProfile(profileDir: string): string {
+  const profile = trustedDirectory(profileDir)
+  if (!profile)
+    throw new InspectionStartFailure('profile-not-private')
+  return profile
+}
+
 /** Picks the real path for a new socket of this profile, in a folder with a random name in `base`. It makes nothing. */
-export function chooseSocketPath(base: string, profileDir: string): string {
+export function chooseSocketPath(base: string, profile: string): string {
   const found = lstatOrNull(base)
   if (!found)
     throw new InspectionStartFailure('no-runtime-directory')
   const directory = trustedDirectory(base)
   if (!found.isDirectory() || !isPrivate(found) || !directory)
     throw new InspectionStartFailure('runtime-directory-not-private')
-  let prefix: string
-  try {
-    prefix = socketDirectoryPrefix(profileDir)
-  }
-  catch {
-    throw new InspectionStartFailure('profile-not-private')
-  }
-  const socket = join(directory, `${prefix}${randomBytes(4).toString('hex')}`, SOCKET_NAME)
+  const socket = join(directory, `${socketDirectoryPrefix(profile)}${randomBytes(4).toString('hex')}`, SOCKET_NAME)
   if (Buffer.byteLength(socket) > maxSocketPathBytes())
     throw new InspectionStartFailure('socket-path-too-long')
   return socket
@@ -130,12 +131,13 @@ export function removeSocketDirectory(socket: string): void {
 }
 
 /**
- * Writes the discovery file under a temporary name, which no client reads, and returns its real path. A cleanup finds
- * the socket through it from then on.
+ * Writes the discovery file under a temporary name, which no client reads, and returns its path. A cleanup finds the
+ * socket through it from then on.
+ *
+ * @param profile The path that `resolveProfile` gave. The folder there still has to be safe.
  */
-export function prepareDiscovery(profileDir: string, discovery: InspectionDiscovery): string {
-  const profile = trustedDirectory(profileDir)
-  if (!profile)
+export function prepareDiscovery(profile: string, discovery: InspectionDiscovery): string {
+  if (trustedDirectory(profile) !== profile)
     throw new InspectionStartFailure('profile-not-private')
   const temporary = join(profile, `${DISCOVERY_FILE}.${randomBytes(6).toString('hex')}.tmp`)
   try {
