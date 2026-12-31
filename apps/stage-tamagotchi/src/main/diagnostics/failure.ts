@@ -13,6 +13,7 @@ export type UsageCode
     | 'invalid-marker'
     | 'invalid-minutes'
     | 'conflicting-ranges'
+    | 'invalid-window'
 
 /** Why a command could not do its work. */
 export type FailureCode = UsageCode | 'recording-not-found' | 'recording-unreadable' | 'session-not-found' | 'marker-not-found' | 'internal-error'

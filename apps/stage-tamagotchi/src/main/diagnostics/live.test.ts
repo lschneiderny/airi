@@ -1,10 +1,10 @@
 import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
 
-import type { AuthenticateReply } from '../../shared/window-inspection/protocol'
-import type { InspectionSource } from '../services/airi/window-inspection/endpoint'
+import type { AuthenticateReply, InspectionReply } from '../../shared/window-inspection/protocol'
+import type { InspectedWindows, InspectionSource } from '../services/airi/window-inspection/endpoint'
 
 import { once } from 'node:events'
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -131,6 +131,120 @@ describe('airi-diagnostics status', () => {
   })
 })
 
+function windowOf(id: number, changes: Partial<InspectedWindows['windows'][number]> = {}): InspectedWindows['windows'][number] {
+  return {
+    id,
+    role: 'settings',
+    visible: true,
+    focused: false,
+    minimized: false,
+    maximized: false,
+    fullscreen: false,
+    alwaysOnTop: 'unavailable',
+    responsive: true,
+    load: 'loaded',
+    size: { width: 960, height: 720 },
+    position: 'unavailable',
+    destination: 'developers',
+    dialogs: [],
+    ...changes,
+  }
+}
+
+describe('airi-diagnostics windows', () => {
+  it('lists the windows, the displays and the external stage of the build that answered', async () => {
+    const windows = [windowOf(1, { role: 'main', destination: 'stage', alwaysOnTop: true, focused: true, position: { x: -1200.5, y: 80 } }), windowOf(3)]
+    const displays = [{ id: 1, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: { x: 0, y: 0, width: 2560, height: 1400 }, scale: 1.25 }]
+    authorize({ windows: () => ({ windows, displays, externalStage: 'stopped' }) })
+
+    expect(await liveJson('windows')).toMatchObject({ code: 0, command: 'windows', running: { protocol: 1, ...app }, windows, displays, externalStage: 'stopped', errors: [] })
+    expect(await live('windows')).toEqual({
+      code: 0,
+      stderr: SELECTION_LINE,
+      stdout: `${APP_LINE}main #1: visible, focused, size 960x720 at -1200.5,80, loaded, always on top, showing stage
+settings #3: visible, not focused, size 960x720, position unavailable, loaded, always on top unavailable, showing developers
+display #1: 2560x1440 at 0,0, work area 2560x1400 at 0,0, scale 1.25
+external stage stopped
+`,
+    })
+  })
+
+  it('reads every page of a long list, and lists nothing when a page fails', async () => {
+    const windows = Array.from({ length: 300 }, (_, index) => windowOf(index + 1))
+    const read = vi.fn((): InspectedWindows => ({ windows, displays: 'unavailable', externalStage: 'stopped' }))
+    authorize({ windows: read })
+
+    const listed = await liveJson('windows')
+    expect(listed.windows).toEqual(windows)
+    expect(listed).not.toHaveProperty('next')
+    expect(read.mock.calls.length).toBeGreaterThan(1)
+
+    let pages = 0
+    read.mockImplementation(() => {
+      if (pages++)
+        throw new Error('canary-error')
+      return { windows, displays: 'unavailable', externalStage: 'stopped' }
+    })
+    expect(await liveJson('windows')).toMatchObject({ code: 3, running: app, windows: null, displays: null, externalStage: null, errors: [{ code: 'answer-failed' }] })
+  })
+})
+
+describe('airi-diagnostics layout', () => {
+  const layout: Extract<InspectionReply<'layout'>, { ok: true }> = {
+    ok: true,
+    window: 3,
+    viewport: { width: 420, height: 640.5 },
+    regions: [
+      { region: 'panel', state: 'measured', bounds: { x: 0, y: 48, width: 420, height: 500 }, visibility: 'clipped', overflow: { x: false, y: true }, scrollable: { x: false, y: true }, stacking: 'on-top', interaction: 'not-interactive' },
+      { region: 'toolbar', state: 'unmeasured' },
+      { region: 'composer', state: 'measured', bounds: { x: 8, y: 560, width: 404, height: 72 }, visibility: 'visible', overflow: { x: true, y: true }, scrollable: { x: false, y: false }, stacking: 'unmeasured', interaction: 'unmeasured' },
+      { region: 'send', state: 'absent' },
+    ],
+  }
+
+  it('measures the window with the ID, and says which parts are absent or unmeasured', async () => {
+    const read = vi.fn(async () => layout)
+    authorize({ layout: read })
+
+    const { ok: _, ...measured } = layout
+    expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 0, command: 'layout', running: app, layout: measured, errors: [] })
+    expect(read).toHaveBeenCalledExactlyOnceWith(3, expect.any(AbortSignal))
+    expect(await live('layout', '--window', '3')).toEqual({
+      code: 0,
+      stderr: SELECTION_LINE,
+      stdout: `${APP_LINE}window #3, viewport 420x640.5
+  panel: 420x500 at 0,48, clipped, overflows y, scrolls y, stacking on-top, interaction not-interactive
+  toolbar: unmeasured
+  composer: 404x72 at 8,560, visible, overflows x and y, stacking unmeasured, interaction unmeasured
+  send: absent
+`,
+    })
+  })
+
+  it.each([
+    ['window-not-found', 'The windows command lists them.'],
+    ['window-closed', 'closed'],
+    ['window-changed', 'Run the command again.'],
+    ['layout-unavailable', 'does not measure'],
+    ['layout-busy', 'another program'],
+    ['layout-timeout', 'in time'],
+  ] as const)('says %s and still names the build', async (code, text) => {
+    authorize({ layout: async () => ({ ok: false, code }) })
+    expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 3, running: app, layout: null, errors: [{ code }] })
+    const shown = await live('layout', '--window', '3')
+    expect(shown).toMatchObject({ code: 3, stdout: APP_LINE })
+    expect(shown.stderr).toContain(text)
+  })
+
+  it('keeps the build when the session ends during the read', async () => {
+    authorize({ layout: () => {
+      endpoint!.close()
+      return new Promise(() => {})
+    } })
+    expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 3, running: app, layout: null, errors: [{ code: 'connection-lost' }] })
+  })
+})
+
 describe('a live command without an answer', () => {
   it.each<{ name: string, arrange: () => unknown, error: object, code: number, text: string }>([
     { name: 'nobody authorized a session', arrange: () => {}, error: { code: 'no-session' }, code: 3, text: 'No live inspection runs in this profile.' },
@@ -181,4 +295,17 @@ describe('a live command without an answer', () => {
     })
     expect(await liveJson('status')).toMatchObject({ code: 3, running: null, errors: [{ code: 'timeout' }] })
   })
+})
+
+it('only reads: it changes no file of the profile, and has no command that controls AIRI', async () => {
+  const { session } = authorize()
+  const before = { content: readFileSync(discoveryPath(), 'utf8'), files: readdirSync(profile), mtimeMs: lstatSync(discoveryPath()).mtimeMs }
+  for (const command of [['status'], ['windows'], ['layout', '--window', '1']])
+    await live(...command)
+  for (const command of ['start', 'renew', 'stop', 'capture', 'eval', 'requestCapture'])
+    expect(await liveJson(command)).toMatchObject({ code: 2, errors: [{ code: 'unknown-command' }] })
+  for (const option of ['--secret', '--socket', '--selector'])
+    expect(await liveJson('status', option, 'canary')).toMatchObject({ code: 2, errors: [{ code: 'unknown-option' }] })
+  expect({ content: readFileSync(discoveryPath(), 'utf8'), files: readdirSync(profile), mtimeMs: lstatSync(discoveryPath()).mtimeMs }).toEqual(before)
+  expect(await liveJson('status')).toMatchObject({ code: 0, running: { session } })
 })

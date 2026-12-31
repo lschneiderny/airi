@@ -46,6 +46,7 @@ export function errorText(error: CommandError): string {
     case 'invalid-marker': return 'A marker ID is a session ID, a dash and a number. The markers command lists them.'
     case 'invalid-minutes': return 'Use --minutes with --marker, and give it a whole number from 1 to 9999.'
     case 'conflicting-ranges': return 'Use either --marker or --since and --until.'
+    case 'invalid-window': return 'Name one window with --window and its ID, a whole number. The windows command lists the IDs.'
     case 'marker-not-found': return 'The selected window history does not hold this marker.'
     case 'session-not-found': return 'The selected window history does not hold this session.'
     case 'internal-error': return 'The command failed unexpectedly.'
@@ -72,6 +73,12 @@ export function errorText(error: CommandError): string {
     case 'invalid-request': return 'AIRI refused the request as invalid.'
     case 'busy': return 'AIRI still works on an earlier request of this command.'
     case 'answer-failed': return 'AIRI could not answer.'
+    case 'window-not-found': return 'AIRI has no window with this ID. The windows command lists them.'
+    case 'window-closed': return 'This window is closed.'
+    case 'window-changed': return 'The page of the window changed during the read. Run the command again.'
+    case 'layout-unavailable': return 'AIRI does not measure the page that this window shows, or the page has not loaded.'
+    case 'layout-busy': return 'AIRI measures this window for another program. Run the command again.'
+    case 'layout-timeout': return 'The page of the window did not answer in time.'
   }
 }
 
@@ -93,6 +100,12 @@ function exitCodeOf(error: CommandError): number {
     case 'invalid-request':
     case 'busy':
     case 'answer-failed':
+    case 'window-not-found':
+    case 'window-closed':
+    case 'window-changed':
+    case 'layout-unavailable':
+    case 'layout-busy':
+    case 'layout-timeout':
       return EXIT_CODES.unavailable
     case 'malformed-record': return EXIT_CODES.malformed
     case 'unsupported-recording-version':
