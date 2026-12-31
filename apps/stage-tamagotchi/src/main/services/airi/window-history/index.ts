@@ -19,12 +19,16 @@ import { delay } from 'es-toolkit'
 import { windowHistoryBeforeErase, windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
+import { showsRoute } from '../../../windows/settings/open-settings'
 import { WindowMarkers } from './markers'
 import { reportingWindowOf } from './pages'
 import { SHUTDOWN_MAX_MS, WindowHistoryRecorder } from './recorder'
 import { reportWindowOf, WindowReports } from './reports'
 import { WindowHistorySession } from './session'
-import { WindowObservations } from './windows'
+import { isShown, WindowObservations } from './windows'
+
+/** The page with "Delete all data". */
+const DATA_ROUTE = '/settings/data'
 
 type WindowHistoryConfig = Pick<ReturnType<typeof createWindowHistoryConfig>, 'get' | 'getDiagnostics' | 'store'>
 
@@ -292,6 +296,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   stageMode: StageHostMode
   /** The window that shows the settings pages now, where the fullscreen mode puts them. */
   settingsShownIn: () => BrowserWindow | undefined
+  /** The window of the stage while main allows its motion QA bridge, which deletes all data without the settings. */
+  motionQaStage?: () => BrowserWindow | undefined
   /**
    * Ends what must not survive "Delete all data". Called when the deletion begins in a window, and again before the history
    * goes. Nothing waits before it in either call. It must not throw.
@@ -329,11 +335,39 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   })
   defineInvokeHandler(options.context, windowHistoryMarkers, options => service.markers(options ?? undefined))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
-  defineInvokeHandler(options.context, windowHistoryBeforeErase, () => options.beforeErase())
-  defineInvokeHandler(options.context, windowHistoryErase, () => {
+
+  /** Whether the user can confirm "Delete all data" in `window` now, or motion QA runs it there. */
+  function mayDelete(window: BrowserWindow): boolean {
+    if (options.motionQaStage?.() === window)
+      return true
+    return isShown(window) && options.settingsShownIn() === window && windows.destinationOf(window) === 'settings' && showsRoute(window, DATA_ROUTE) === true
+  }
+  /**
+   * The documents where a deletion began that has not asked for the history yet. The window deletes its own data in
+   * between, and the user can leave the page meanwhile, so such a document may finish from anywhere, once.
+   */
+  const deleting = new WeakSet<object>()
+  /** Throws before a step of "Delete all data" has any effect, unless the page that asks for it may. */
+  function requireDeletion(emitOptions: unknown, step: 'begin' | 'finish'): void {
+    const window = reportingWindowOf(emitOptions)
+    const document = window && windows.documentOf(window)
+    const began = step === 'finish' && !!document && deleting.delete(document)
+    const allowed = began || (window !== null && mayDelete(window))
+    if (!allowed)
+      throw new Error('Only Settings > Data can delete all data.')
+    if (step === 'begin' && document)
+      deleting.add(document)
+  }
+  defineInvokeHandler(options.context, windowHistoryBeforeErase, (_, emitOptions) => {
+    requireDeletion(emitOptions, 'begin')
+    options.beforeErase()
+  })
+  defineInvokeHandler(options.context, windowHistoryErase, (_, emitOptions) => {
+    requireDeletion(emitOptions, 'finish')
     options.beforeErase()
     return service.erase()
   })
+
   options.context.on(windowHistoryPageReport, ({ body }, emitOptions) => {
     const window = reportingWindowOf(emitOptions)
     const report = parsePageReport(body)

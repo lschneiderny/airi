@@ -21,6 +21,7 @@ import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
 import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
+import { arriveAt } from './data-settings.test-helper'
 import { WindowHistoryRecorder } from './recorder'
 
 const { showOpenDialog, showSaveDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
@@ -111,6 +112,7 @@ function startApp() {
   const discard = defineInvoke(context, windowReportDiscard)
   const chooseFile = defineInvoke(context, windowReportChooseFile)
   const decideFile = defineInvoke(context, windowReportDecideFile)
+  const erase = defineInvoke(context, windowHistoryErase)
   return {
     context,
     service,
@@ -119,7 +121,11 @@ function startApp() {
     markers: defineInvoke(context, windowHistoryMarkers),
     retry: defineInvoke(context, windowHistoryRetry),
     clear: defineInvoke(context, windowHistoryClear),
-    erase: defineInvoke(context, windowHistoryErase),
+    erase: () => {
+      settingsShownIn = settings
+      arriveAt(context, settings)
+      return erase(undefined, messageFrom(settings))
+    },
     save: async (id: string, window = settings) => (await save({ id, files: [] }, messageFrom(window))).status,
     saveWithFiles: (id: string, files: string[] = []) => save({ id, files }, messageFrom(settings)),
     chooseFile: (id: string, window = settings) => chooseFile({ id }, messageFrom(window)),

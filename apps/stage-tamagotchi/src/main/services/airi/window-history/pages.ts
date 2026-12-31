@@ -75,6 +75,11 @@ export class WindowPages {
     return this.#pages.get(window) ?? UNKNOWN
   }
 
+  /** Stands for the document that shows in `window` and reported there. The next document gets another object. */
+  documentOf(window: BrowserWindow): object | null {
+    return this.#pages.get(window) ?? null
+  }
+
   /** The listeners stay for the life of the window, which owns them. */
   #followDocument(window: BrowserWindow): void {
     const forget = (): void => {
