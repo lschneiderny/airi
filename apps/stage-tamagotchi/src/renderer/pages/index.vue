@@ -33,6 +33,7 @@ import ResourceStatusIsland from '../components/stage-islands/resource-status-is
 import WindowResizeBorder from '../components/window-resize-border.vue'
 
 import { defaultFullscreenSurface, electronFullscreenExit, electronFullscreenSetMode, electronMainPageMounted, electronMainWindowEnterFullscreen, electronMainWindowGetFullscreenState, electronMainWindowSetFullscreenBounds, electronOpenSettings } from '../../shared/eventa'
+import { useInspectedSurface } from '../bridges/window-layout'
 import { fullscreenHostPages, fullscreenSurfaceOf } from '../components/fullscreen/surfaces'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
@@ -327,6 +328,11 @@ function homeStageLayout(plan: ReturnType<typeof planFor>): StageLayout {
 }
 
 const stageFrameElement = ref<HTMLElement>()
+useInspectedSurface('stage', () => ({
+  panel: stageFrameElement.value,
+  toolbar: controlsIslandRef.value?.element,
+  recording: controlsIslandRef.value?.microphoneButton,
+}))
 const fullscreenAreaElement = ref<HTMLElement>()
 
 /** Starts the next transition from the layout that the stage and the area have now, by making the browser commit it first. */

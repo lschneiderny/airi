@@ -24,6 +24,7 @@ import App from './App.vue'
 import { electronAppGetLegacyArtistryConfig, electronWindowBackdropUpdate } from '../shared/eventa'
 import { installGoNetwork } from './bridges/opencode-go'
 import { installPageReports } from './bridges/window-history'
+import { installLayoutPulls } from './bridges/window-layout'
 import { openClientData } from './client-data'
 import { nestFullscreenSurfaces } from './components/fullscreen/surfaces'
 import { createMainProcessDataDeletion } from './composables/main-process-data-deletion'
@@ -96,6 +97,7 @@ const router = createRouter({
 
 // Before the first navigation, so that window history knows the page of every window.
 const dialogLifecycle = installPageReports(getElectronEventaContext(), router)
+installLayoutPulls(getElectronEventaContext())
 
 if (import.meta.hot) {
   handleHotUpdate(router, (updatedRoutes) => {

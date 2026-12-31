@@ -1,5 +1,6 @@
 import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
 
+import { createContext, defineInvoke } from '@moeru/eventa'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useSettings } from '@proj-airi/stage-ui/stores/settings'
@@ -9,6 +10,8 @@ import { render } from 'vitest-browser-vue'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
+import { windowLayoutPull } from '../../shared/eventa/window-layout'
+import { installLayoutPulls } from '../bridges/window-layout'
 import { boundsAvailable, boundsHeight, boundsWidth, boundsX, boundsY, createPageRouter, cursorAvailable, display, MainPage, outsideWindow, setIgnoreMouseEvents, stageFrame, StagePage, windowBounds } from './host-screen-placement.fixtures'
 
 describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s screen placement', (_name, component) => {
@@ -46,6 +49,20 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
 
     expect(view.getByTestId('stage-placement').element().textContent).toBe(JSON.stringify({ displays: [display.bounds], windowBounds }))
     expect(view.getByTestId('stage-cursor').element().textContent).toBe('{"x":20,"y":30}')
+  })
+
+  it('offers its stage to a live inspection until it leaves', async () => {
+    const context = createContext()
+    installLayoutPulls(context)
+    const pull = defineInvoke(context, windowLayoutPull)
+    const pinia = pagePinia()
+    useHostCapabilitiesStore(pinia).set(capabilitiesForHost('windows'))
+    cursorAvailable.value = true
+    const view = await render(component, { global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en' }), createPageRouter()] } })
+    await expect.element(view.getByTestId('stage-placement')).toBeInTheDocument()
+    await expect(pull({ surface: 'stage' })).resolves.toMatchObject({ regions: [{ region: 'panel', state: 'measured' }, {}, { region: 'composer', state: 'absent' }, { region: 'send', state: 'absent' }, {}] })
+    await view.unmount()
+    await expect(pull({ surface: 'stage' })).resolves.toBeNull()
   })
 
   it('defers hidden Wayland origin and cursor inputs until the snapshot resolves', async () => {

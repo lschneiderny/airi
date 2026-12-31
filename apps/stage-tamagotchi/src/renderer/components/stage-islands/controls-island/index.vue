@@ -213,6 +213,7 @@ const concealed = computed(() => isControlsIslandConcealed({
 // The stage page observes this element for cursor hit testing.
 defineExpose({
   get element() { return islandElement.value },
+  get microphoneButton() { return islandElement.value?.querySelector('[data-testid="controls-island-microphone"]') },
   get isOutside() { return isOutside.value },
   get overlayActive() { return blockingOverlays.size > 0 || pressed.value },
   get hearingDialogOpen() { return blockingOverlays.has('hearing') },
