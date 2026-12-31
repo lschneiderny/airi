@@ -611,6 +611,7 @@ describe('a start that would not be private', () => {
 describe('on macOS', () => {
   // The rights of `sys/acl.h`.
   const READ_DATA = 1 << 1
+  const WRITE_DATA = 1 << 2
   const SEARCH = 1 << 3
   const DELETE = 1 << 4
   const DELETE_CHILD = 1 << 6
@@ -663,9 +664,13 @@ describe('on macOS', () => {
     expect(readdirSync(runtimeDir)).toEqual([])
   })
 
-  it('reads no ACL at a start of the app that finds nothing to clean, and keeps what others can replace', () => {
+  it('reads no ACL at a start of the app that finds nothing to clean, and keeps what others can replace or write', () => {
     const endpoint = open()
     const { socket } = readDiscovery()
+    // Another user could have changed which folder the file names.
+    mac.acls.set(discoveryPath, [{ kind: 'allow', rights: WRITE_DATA }])
+    removeInspectionLeftovers(profileDir)
+    mac.acls.clear()
     mac.acls.set(profileDir, [{ kind: 'allow', rights: DELETE_CHILD }])
     removeInspectionLeftovers(profileDir)
     mac.acls.clear()
