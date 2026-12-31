@@ -320,12 +320,8 @@ describe('the limits of a connection', () => {
   })
 
   it('answers nothing after it refused a request, neither the call under way nor one that it had already read', async () => {
-    const layout = vi.fn(async (): Promise<InspectionReply<'layout'>> => {
-      // Ends in the same turn as the refusal, before the connection closes.
-      for (let step = 0; step < 50; step++)
-        null
-      return { ok: false, code: 'layout-timeout' }
-    })
+    // It ends in the same turn as the refusal, before the connection closes.
+    const layout = vi.fn(async (): Promise<InspectionReply<'layout'>> => ({ ok: false, code: 'layout-timeout' }))
     const windows = vi.fn((): InspectedWindows => ({ windows: [], displays: 'unavailable', externalStage: 'stopped' }))
     open({ layout, windows })
     const { closed, socket } = await connectAuthenticated()
