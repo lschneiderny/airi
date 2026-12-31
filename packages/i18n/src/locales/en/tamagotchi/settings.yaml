@@ -1623,6 +1623,17 @@ devtools:
         unreachable:
           title: AIRI could not read the recording state
           description: Recording may be on.
+    window-inspection:
+      refusal:
+        unsupported-platform: It works only on Linux and macOS.
+        no-runtime-directory: AIRI could not make a folder for its private connection. On Linux, sign in to a desktop session that sets XDG_RUNTIME_DIR to a folder that you can write to, then start AIRI again. On macOS, check that you can write to your temporary folder.
+        runtime-directory-not-private: The folder for AIRI's private connection is not safe from other users, or its drive ignores file owners. Allow only your user to use the folder that XDG_RUNTIME_DIR names, or your temporary folder on macOS.
+        socket-path-too-long: The path for AIRI's private connection is too long. On Linux, set XDG_RUNTIME_DIR to a shorter path, then start AIRI again.
+        listen-failed: The system refused AIRI's private connection. Try again, or restart AIRI.
+        profile-not-private: AIRI could not keep the access private in AIRI's data folder. Check that you can write to it, that no other user can change it or a folder above it, and that its drive does not ignore file owners.
+        screen-locked: The screen is locked. Unlock it, then start again.
+        quitting: AIRI is closing.
+        no-session: The session was already over. Start a new one.
     performance-recording:
       title: Record performance
       description: Saves CPU, memory and frame timing every 5 seconds for pnpm perf. On by default in development builds.

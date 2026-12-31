@@ -71,6 +71,7 @@ it('runs tray size commands without reading Wayland bounds and restores Windows 
   setupTray({
     mainWindow: window,
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => vi.fn() },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
     terminalApproval: { restore: vi.fn() },
   } as never)

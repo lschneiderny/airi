@@ -92,6 +92,7 @@ it('marks a problem from the tray although the main renderer is gone, and says w
     mainWindow: main,
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
     windowMarkers: history.markers,
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never)
   await vi.waitFor(() => expect(mocks.menus).not.toEqual([]))

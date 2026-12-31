@@ -40,3 +40,14 @@ window_marker:
   mark: Mark window problem
   saved: Window marker saved. You can find it in Settings > System > Developers.
   failed: AIRI could not save the window marker. Try again, or see Settings > System > Developers.
+live_inspection:
+  start: Start live inspection (15 minutes)
+  until: Live inspection until {time}
+  renew: Renew live inspection
+  stop: Stop live inspection
+  no_lock_detection: AIRI cannot tell when the screen locks
+  'on': Live inspection is on until {time}. Programs of your user account on this device can read the state of AIRI's windows.
+  on_without_lock_detection: Live inspection is on until {time}, also while the screen is locked. Programs of your user account on this device can read the state of AIRI's windows.
+  'off': Live inspection is off.
+  not_started: 'Live inspection did not start. {reason}'
+  not_renewed: 'Live inspection was not renewed. {reason}'
