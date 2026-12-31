@@ -13,16 +13,15 @@ export const COMMANDS = [
   { name: 'summary', description: 'Print each session with its builds, windows, outcomes, lost records and markers.' },
   { name: 'markers', description: 'Print the window problems that the user marked, each with its ID.' },
   { name: 'status', description: 'Ask the running AIRI which build it is and when the live inspection ends.' },
+  { name: 'windows', description: 'List the windows that the running AIRI has now, each with its ID, and the displays.' },
+  { name: 'layout', description: 'Measure the main parts of one window of the running AIRI. It needs --window.' },
   { name: 'version', description: 'Print the version of this command, the recording formats it reads and the live inspection protocol it speaks.' },
   { name: 'help', description: 'Print this help.' },
 ] as const
 type CommandName = typeof COMMANDS[number]['name']
 
-/** The commands that ask the running app. They take none of {@link HISTORY_OPTIONS}. */
-export type LiveCommand = Extract<CommandName, 'status'>
-const LIVE_COMMANDS: readonly CommandName[] = ['status'] satisfies LiveCommand[]
-
-export const isLiveCommand = (command: CommandName): command is LiveCommand => LIVE_COMMANDS.includes(command)
+/** What to ask the running app. `window` is an ID that the windows command lists. */
+export type LiveQuery = { command: 'status' } | { command: 'windows' } | { command: 'layout', window: number }
 
 /** They choose what to read of a recording, so they mean nothing for the state of now. */
 const HISTORY_OPTIONS = ['recording', 'since', 'until', 'session', 'role', 'marker', 'minutes'] as const
@@ -39,6 +38,7 @@ export const OPTIONS = [
   { name: '--session', value: '<id>', description: 'Read one session. The summary lists the IDs.' },
   { name: '--marker', value: '<id>', description: 'Read only what happened around this marker, in every session. The markers command lists the IDs.' },
   { name: '--minutes', value: '<count>', description: `How far to read before and after the marker. The default is ${DEFAULT_MARKER_MINUTES}.` },
+  { name: '--window', value: '<id>', description: 'Measure this window. The windows command lists the IDs, which last until AIRI closes.' },
   { name: '--json', value: null, description: 'Print one JSON document, also for errors.' },
   { name: '--help', value: null, description: 'Print this help.' },
 ] as const
@@ -57,8 +57,8 @@ export interface MarkerRange {
   minutes: number
 }
 
-export interface DiagnosticsArguments {
-  command: CommandName
+interface HistoryArguments {
+  command: Exclude<CommandName, LiveQuery['command']>
   profile: string | undefined
   recording: string | undefined
   session: string | undefined
@@ -67,13 +67,15 @@ export interface DiagnosticsArguments {
   around: MarkerRange | null
 }
 
+export type DiagnosticsArguments = HistoryArguments | LiveQuery
+
 export function helpText(): string {
   const table = (rows: [string, string][]): string => rows.map(([name, description]) => `  ${name.padEnd(22)}${description}\n`).join('')
   return `Usage: airi-diagnostics <command> [options]
 
 Reads the window history that AIRI saved on this machine or in a copied folder. AIRI can be open or closed.
-The status command asks the running AIRI instead. It works only during a live inspection, which the user starts in
-AIRI, in Settings > System > Developers or from the tray.
+The commands status, windows and layout ask the running AIRI instead. They work only during a live inspection, which
+the user starts in AIRI, in Settings > System > Developers or from the tray.
 
 Commands:
 ${table(COMMANDS.map(({ name, description }) => [name, description]))}
@@ -88,7 +90,7 @@ function parseOptions(args: string[]) {
     return parseArgs({
       args,
       allowPositionals: true,
-      options: { profile: text, recording: text, since: text, until: text, session: text, role: { type: 'string', multiple: true }, marker: text, minutes: text, json: flag, help: { ...flag, short: 'h' } },
+      options: { profile: text, recording: text, since: text, until: text, session: text, role: { type: 'string', multiple: true }, marker: text, minutes: text, window: text, json: flag, help: { ...flag, short: 'h' } },
     })
   }
   catch (error) {
@@ -129,6 +131,12 @@ function parseMarkerRange(marker: string | undefined, minutes: string | undefine
   return { session, seq: Number(seq), minutes: minutes === undefined ? DEFAULT_MARKER_MINUTES : Number(minutes) }
 }
 
+function parseWindow(value: string | undefined): number {
+  if (value === undefined || !/^[1-9]\d{0,14}$/.test(value))
+    throw new DiagnosticsFailure('invalid-window')
+  return Number(value)
+}
+
 export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments {
   const { values, positionals } = parseOptions(args)
   const named = COMMANDS.find(({ name }) => name === (positionals[0] ?? 'help'))?.name
@@ -137,10 +145,15 @@ export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments 
   if (positionals.length > 1)
     throw new DiagnosticsFailure('unexpected-argument')
   const command = values.help ? 'help' : named
-  if (isLiveCommand(command) && HISTORY_OPTIONS.some(option => values[option] !== undefined))
+  if (values.window !== undefined && command !== 'layout' && command !== 'help')
     throw new DiagnosticsFailure('unsupported-option')
   if (values.profile === '' || values.recording === '')
     throw new DiagnosticsFailure('invalid-option-value')
+  if (command === 'status' || command === 'windows' || command === 'layout') {
+    if (HISTORY_OPTIONS.some(option => values[option] !== undefined))
+      throw new DiagnosticsFailure('unsupported-option')
+    return command === 'layout' ? { command, window: parseWindow(values.window) } : { command }
+  }
   if (values.profile !== undefined && values.recording !== undefined)
     throw new DiagnosticsFailure('conflicting-sources')
   if (values.session !== undefined && !safeParse(sessionIdSchema, values.session).success)

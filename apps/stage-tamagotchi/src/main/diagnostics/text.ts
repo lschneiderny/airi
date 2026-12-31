@@ -1,5 +1,5 @@
 import type { WindowHistoryBodyRecord, WindowHistoryRecord } from '../../shared/window-history/recording'
-import type { RunningApp } from './live'
+import type { LiveLayout, LiveWindows, RunningApp } from './live'
 import type { HistoryEntry } from './reader'
 import type { SessionSummary } from './summary'
 
@@ -142,4 +142,29 @@ export const runningText = (running: RunningApp): string => `${runText(running)}
 
 export function statusText({ session, expiresAt, protocol, capture }: RunningApp): string {
   return `session ${session} until ${expiresAt}, live inspection protocol ${protocol}, screenshots ${capture ? 'available' : 'unavailable'}\n`
+}
+
+export function windowsText({ windows, displays, externalStage }: LiveWindows): string {
+  return [...windows.map(windowText), ...displayLines(displays), `external stage ${externalStage}`].map(line => `${line}\n`).join('')
+}
+
+function regionText(region: LiveLayout['regions'][number]): string {
+  if (region.state !== 'measured')
+    return `${region.region}: ${region.state}`
+  const { bounds, visibility, overflow, scrollable, stacking, interaction } = region
+  const axes = (verb: string, { x, y }: typeof overflow): string[] => x || y ? [`${verb} ${[x && 'x', y && 'y'].filter(Boolean).join(' and ')}`] : []
+  const facts = [
+    `${bounds.width}x${bounds.height} at ${bounds.x},${bounds.y}`,
+    visibility,
+    ...axes('overflows', overflow),
+    ...axes('scrolls', scrollable),
+    `stacking ${stacking}`,
+    `interaction ${interaction}`,
+  ]
+  return `${region.region}: ${facts.join(', ')}`
+}
+
+/** The parts of one window. Their positions are in CSS pixels of its viewport. */
+export function layoutText({ window, viewport, regions }: LiveLayout): string {
+  return [`window #${window}, viewport ${viewport.width}x${viewport.height}`, ...regions.map(region => `  ${regionText(region)}`)].map(line => `${line}\n`).join('')
 }

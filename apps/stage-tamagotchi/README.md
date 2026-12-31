@@ -165,6 +165,8 @@ An AIRI installed before this command existed needs a new installer once. A bund
 | `summary` | Each session with its builds, windows, outcomes, lost records, and markers |
 | `markers` | The window problems that the user marked, each with its time, ID, and source |
 | `status` | The running AIRI and the end of its live inspection |
+| `windows` | The windows that the running AIRI has now, each with its ID, and the displays |
+| `layout` | The main parts of one window of the running AIRI |
 | `version` | The build of the command, the recording formats it reads, and the live inspection protocol it speaks |
 | `help` | The options and the window roles |
 
@@ -200,16 +202,21 @@ A notice, such as a missing segment, an interrupted segment, an incomplete last 
 
 ### Live commands
 
-`status` reads what the running AIRI is now. Start a live inspection in AIRI first. It works while window history is off, also over SSH: run the command on the machine of AIRI, as the same user.
+`status`, `windows`, and `layout` read what the running AIRI shows now. Start a live inspection in AIRI first. It works while window history is off, also over SSH: run the command on the machine of AIRI, as the same user.
 
 ```sh
 airi-diagnostics status
-airi-diagnostics status --profile ./other-profile --json
+airi-diagnostics windows
+airi-diagnostics layout --window 3
+airi-diagnostics windows --profile ./other-profile --json
 ```
 
 - `--profile` selects the AIRI to ask, by the same rules as for history. The options that select history are refused.
 - The command finds the credential in the profile, and never prints it or takes it as an argument. It cannot start, renew, or stop a live inspection, or change anything in AIRI. It loads no code from AIRI.
 - `running` in the JSON document names the `build` that answered, its `protocol`, and the `session` with its end. That build can differ from the one in `selection`, for example after an update of the pages. A difference is no error, because only the protocol has to match. Without an answer, `running` is `null` and `errors` has the reason.
+- `windows` prints `windows`, `displays`, and `externalStage`, with the fields of a [window state in a recording](../../docs/ai/context/window-history-format.md#snapshots). It reads a long list in pages. When one page fails, it lists nothing.
+- `layout` needs `--window` with an ID that `windows` lists. An ID lasts until AIRI closes. The JSON document has `layout` with the `window`, its `viewport`, and its `regions`. The [protocol](../../docs/ai/context/window-inspection-protocol.md#layout) says which windows AIRI measures and what each value means.
+- When AIRI answered and a window has no layout, `running` still names the build, and the text output prints it too.
 - A refusal by a wrong protocol is `unsupported-protocol`. `encountered` is the refused protocol, `supported` lists those of the side that refused it, and `refusedBy` is `command` or `airi`.
 
 | Error | Meaning |
@@ -220,6 +227,11 @@ airi-diagnostics status --profile ./other-profile --json
 | `unauthorized` | AIRI refused the credential, or another session answered |
 | `connection-lost` | AIRI ended the connection, because the session is over or four other programs are connected |
 | `timeout` | No answer in 3 seconds to the credential, or in 5 seconds to a request |
+| `window-not-found`, `window-closed` | AIRI has no window with this ID, or not any more |
+| `window-changed` | The page navigated, reloaded, or crashed during the read. Run the command again. |
+| `layout-unavailable` | AIRI does not measure the page in this window, or the page has not loaded |
+| `layout-busy` | AIRI measures the window for another program |
+| `layout-timeout` | The page did not answer AIRI in one second |
 | `invalid-reply`, `invalid-request`, `busy`, `answer-failed` | A fault on one of the two sides |
 
 ## Foreground window sensor

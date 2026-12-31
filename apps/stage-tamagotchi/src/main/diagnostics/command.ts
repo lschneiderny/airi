@@ -1,7 +1,7 @@
 import type { Writable } from 'node:stream'
 
 import type { CommandInvocation, CommandSelection } from '../../shared/diagnostics-command'
-import type { DiagnosticsArguments, HistoryFilter, LiveCommand, MarkerRange } from './arguments'
+import type { DiagnosticsArguments, HistoryFilter, LiveQuery, MarkerRange } from './arguments'
 import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
 import type { SessionSummary } from './summary'
@@ -14,7 +14,7 @@ import { addMinutes, subMinutes } from 'date-fns'
 import { wantsJson } from '../../shared/diagnostics-command'
 import { WINDOW_HISTORY_DIRECTORY, WINDOW_HISTORY_VERSION, windowHistoryBuildOf } from '../../shared/window-history/recording'
 import { INSPECTION_PROTOCOL } from '../../shared/window-inspection/protocol'
-import { COMMANDS, helpText, isLiveCommand, OPTIONS, parseDiagnosticsArguments } from './arguments'
+import { COMMANDS, helpText, OPTIONS, parseDiagnosticsArguments } from './arguments'
 import { DiagnosticsFailure } from './failure'
 import { EntrySelector } from './filter'
 import { readLive } from './live'
@@ -22,7 +22,7 @@ import { Output, OutputFailure } from './output'
 import { errorText, EXIT_CODES, exitCodeFor, noticeText, ProblemList } from './problems'
 import { readWindowHistory } from './reader'
 import { HistorySummary } from './summary'
-import { entryText, markerOf, markerText, runningText, sessionText, statusText } from './text'
+import { entryText, layoutText, markerOf, markerText, runningText, sessionText, statusText, windowsText } from './text'
 
 export interface DiagnosticsCommandOptions extends CommandInvocation {
   cwd: string
@@ -63,7 +63,8 @@ async function writeProblems<Problem extends { code: string }>(stderr: Output, k
     await stderr.write(`${kind} ${code}: ${count} more ${count === 1 ? 'is' : 'are'} not listed.\n`)
 }
 
-type HistoryCommand = Exclude<DiagnosticsArguments['command'], LiveCommand | 'help' | 'version'>
+type HistoryArguments = Exclude<DiagnosticsArguments, LiveQuery>
+type HistoryCommand = Exclude<HistoryArguments['command'], 'help' | 'version'>
 
 /** The member of the JSON document that holds the result of each command. */
 const RESULT_MEMBERS: Record<HistoryCommand, string> = { history: 'entries', summary: 'sessions', markers: 'markers' }
@@ -91,7 +92,7 @@ async function filterAround(directory: string, { session, seq, minutes }: Marker
 }
 
 /** Reads the chosen history, prints or counts it, and adds what limits the result to `problems`. */
-async function printHistory(command: HistoryCommand, parsed: DiagnosticsArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
+async function printHistory(command: HistoryCommand, parsed: HistoryArguments, options: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
   // The wrapper already resolved `--profile`, and this code comes from the bundle of that profile.
   const directory = parsed.recording === undefined ? join(options.profileDir, WINDOW_HISTORY_DIRECTORY) : resolve(options.cwd, parsed.recording)
   const retentionAtMs = parsed.recording === undefined ? options.nowMs : null
@@ -148,18 +149,27 @@ async function printHistory(command: HistoryCommand, parsed: DiagnosticsArgument
     await stdout.write(`],${problemMembers(problems)}}\n`)
 }
 
-/** Asks the running app and prints its answer. An answer that lacks a part has the reason in `problems`. */
-async function printLive(command: LiveCommand, { profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
-  const { error, running } = await readLive(profileDir)
+/** Asks the running app and prints its answer. When a part is missing, `problems` has the reason. */
+async function printLive(query: LiveQuery, { profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
+  const { command } = query
+  const { error, layout, running, windows } = await readLive(profileDir, query)
   if (error)
     problems.errors.add(error)
   if (json) {
-    const document = JSON.stringify({ command, selection, source: { kind: 'profile', selection: profileSource }, running })
+    const result = {
+      ...command === 'windows' && (windows ?? { windows: null, displays: null, externalStage: null }),
+      ...command === 'layout' && { layout },
+    }
+    const document = JSON.stringify({ command, selection, source: { kind: 'profile', selection: profileSource }, running, ...result })
     await stdout.write(`${document.slice(0, -1)},${problemMembers(problems)}}\n`)
     return
   }
   if (running)
-    await stdout.write(runningText(running) + statusText(running))
+    await stdout.write(runningText(running) + (command === 'status' ? statusText(running) : ''))
+  if (windows)
+    await stdout.write(windowsText(windows))
+  if (layout)
+    await stdout.write(layoutText(layout))
 }
 
 async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: Output): Promise<number> {
@@ -189,8 +199,8 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
           // must not cost the user the records.
           await stderr.flush().catch(() => {})
         }
-        if (isLiveCommand(parsed.command))
-          await printLive(parsed.command, options, json, stdout, problems)
+        if (parsed.command === 'status' || parsed.command === 'windows' || parsed.command === 'layout')
+          await printLive(parsed, options, json, stdout, problems)
         else
           await printHistory(parsed.command, parsed, options, json, stdout, problems)
     }
