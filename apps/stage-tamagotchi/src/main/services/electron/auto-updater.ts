@@ -183,6 +183,13 @@ export interface AutoUpdaterOptions {
   /** Persists a release-channel change requested through updater IPC. */
   setStoredUpdateLane?: (lane: UpdateLane | undefined) => void
   /**
+   * Ends what must not outlive the running bundle. Called in the task in which the app or the launcher begins to leave
+   * it: for a restart, which can come unasked and without a quit, an installer, new pages or a rollback. It is called again
+   * when the pages have changed, because the app runs meanwhile. An update that then fails also called it. It must not
+   * throw.
+   */
+  onLeaveBundle?: () => void
+  /**
    * Stores what a quit would store. The launcher restarts the app with `app.exit()`, which emits no `before-quit`. It must
    * not reject, and the update waits for it.
    */
@@ -191,6 +198,20 @@ export interface AutoUpdaterOptions {
   updater?: Updater
   /** Reads the release notes of a version. Tests pass their own. */
   fetchReleaseNotes?: (version: string) => Promise<string | undefined>
+}
+
+/** Whether the launcher begins to leave the running bundle with this event. Withdrawn bundles and rollbacks skip `applying`. */
+function leavesBundle(event: LauncherEvent): boolean {
+  switch (event.type) {
+    case 'status':
+      return event.status.status === 'applying'
+    case 'restart':
+    case 'reload':
+    case 'rollback':
+      return true
+    default:
+      return false
+  }
 }
 
 /** After a failed request for release notes, the service asks again only after this time. */
@@ -316,7 +337,12 @@ export function setupAutoUpdater(options: AutoUpdaterOptions = {}): AutoUpdater 
       follow(lane)
   }
 
+  updater.onBundleChange(() => options.onLeaveBundle?.())
   updater.onEvent((event: LauncherEvent) => {
+    // First, because the launcher ends the process in the same task as a restart.
+    if (leavesBundle(event))
+      options.onLeaveBundle?.()
+
     // A download reports progress many times a second. Its start and its end are statuses of their own.
     if (event.type === 'status' && event.status.status === 'downloading')
       return
@@ -342,6 +368,7 @@ export function setupAutoUpdater(options: AutoUpdaterOptions = {}): AutoUpdater 
   let applying: Promise<void> | undefined
 
   async function applyReadyUpdate() {
+    options.onLeaveBundle?.()
     const { status } = updater
     // An installer quits the app the normal way, and a reload keeps it.
     if (status.status !== 'ready' || status.update.requires !== 'restart') {

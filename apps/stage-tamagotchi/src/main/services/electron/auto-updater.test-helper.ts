@@ -1,4 +1,4 @@
-import type { LauncherEvent, Updater, UpdaterStatus } from '@ergosphere-it/electron/main'
+import type { BundleInfo, LauncherEvent, Updater, UpdaterStatus } from '@ergosphere-it/electron/main'
 
 import { vi } from 'vitest'
 
@@ -11,6 +11,11 @@ export function createFakeUpdater(initial: UpdaterStatus = { status: 'idle' }) {
   let autoDownload = true
   const statusListeners = new Set<(status: UpdaterStatus) => void>()
   const eventListeners = new Set<(event: LauncherEvent) => void>()
+  const bundleListeners = new Set<(bundle: BundleInfo) => void>()
+  const emit = (event: LauncherEvent) => {
+    for (const listener of eventListeners)
+      listener(event)
+  }
   const setChannel = vi.fn((next: string) => {
     channel = next
   })
@@ -39,7 +44,10 @@ export function createFakeUpdater(initial: UpdaterStatus = { status: 'idle' }) {
     dismissRollback: vi.fn().mockResolvedValue(undefined),
     downloadUpdate: vi.fn(async () => status),
     markBundleHealthy: vi.fn(),
-    onBundleChange: vi.fn(() => () => {}),
+    onBundleChange: vi.fn((listener: (bundle: BundleInfo) => void) => {
+      bundleListeners.add(listener)
+      return () => bundleListeners.delete(listener)
+    }),
     onEvent: vi.fn((listener: (event: LauncherEvent) => void) => {
       eventListeners.add(listener)
       return () => eventListeners.delete(listener)
@@ -58,8 +66,16 @@ export function createFakeUpdater(initial: UpdaterStatus = { status: 'idle' }) {
     updater,
     setAutoDownload,
     setChannel,
+    emit,
+    /** The launcher has moved the windows to the pages of another bundle. */
+    changeBundle() {
+      for (const listener of bundleListeners)
+        listener(update)
+    },
+    /** Announces a status as the launcher does: first as an event. */
     setStatus(next: UpdaterStatus) {
       status = next
+      emit({ type: 'status', status: next })
       for (const listener of statusListeners)
         listener(next)
     },
