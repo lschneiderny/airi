@@ -22,12 +22,12 @@ import { registerWindowRole, windowIdentityOf } from '../../../windows/shared/id
 import { InspectionSession } from './session'
 import { makeSocketTestRoot } from './socket-root.test-helper'
 
-const page = vi.hoisted(() => ({ load: async () => {} }))
+const page = vi.hoisted(() => ({ load: async (_url: string) => {} }))
 vi.mock('electron', async () => {
   const { createElectronHost, FakeBrowserWindow } = await import('../../../libs/electron/testing/electron-host')
   /** Has the members that only the review window uses. As in Electron, a second `destroy` throws. */
   class ReviewableWindow extends FakeBrowserWindow {
-    loadURL = vi.fn(() => page.load())
+    loadURL = vi.fn((url: string) => page.load(url))
     setContentProtection = vi.fn()
     destroy = vi.fn(() => {
       if (this.destroyed)
@@ -92,6 +92,14 @@ function openReview() {
 function request(id: number, client = new AbortController()) {
   const answer = session.captures!.request(id, client.signal)
   return { client, answer, code: answer.then(reply => reply.ok ? 'approved' : reply.code) }
+}
+
+/** Makes the system refuse once to close `window`, and watches what its page loads from now on. */
+function failToClose(window: FakeBrowserWindow) {
+  page.load = vi.fn(async () => {})
+  window.destroy.mockImplementationOnce(() => {
+    throw new Error('unavailable')
+  })
 }
 
 const waiting = () => session.state().captureRequest
@@ -617,12 +625,29 @@ describe('a request for a screenshot', () => {
     { decide: 'reject', code: 'capture-rejected' },
   ])('ends with $code when the system cannot close the review', async ({ decide, code: decided }) => {
     const { code, review } = await startWithReview()
-    review.window.destroy.mockImplementationOnce(() => {
-      throw new Error('unavailable')
-    })
+    failToClose(review.window)
     void review[decide]()
     await expect(code).resolves.toBe(decided)
     expect(waiting()).toBeNull()
+
+    // The window is still there, without the image and out of sight.
+    expect(review.window.visible).toBe(false)
+    expect(page.load).toHaveBeenLastCalledWith('about:blank')
+    for (const ask of [review.get, review.approve, review.reject])
+      await expect(ask()).rejects.toThrow()
+  })
+
+  it('hands over and shows nothing when the system cannot close a review that is still opening', async () => {
+    const { id } = startWithWindow()
+    const { client, code } = request(id)
+    const review = await vi.waitFor(() => openReview() ?? expect.fail('No review is open'))
+    failToClose(review.window)
+    const underWay = review.get()
+    client.abort()
+    await expect(code).resolves.toBe('capture-failed')
+    expect((await underWay).image).toHaveLength(0)
+    review.window.emit('ready-to-show')
+    expect(review.window.visible).toBe(false)
   })
 
   it('ends when the page of the review does not load', async () => {
