@@ -88,7 +88,7 @@ Every reply has `ok`. With `false`, it has a `code` and nothing else. Every call
 | `readCaptureChunk` | `capture`, `offset` | `offset`, `data`, `next` |
 
 - `build` is what runs now. After an update of the pages without a restart, it differs from the build of the installed command.
-- `windows` come in the order of their IDs, which count up during a run of the app. Each has the fields of a [window state](window-history-format.md#snapshots). A window that opens or closes between two pages can be missing or stay listed. `displays` and `externalStage` are on every page. With more than 16 displays, `displays` is `unavailable`. The preview of a screenshot is in no list.
+- `windows` come in the order of their IDs, which count up during a run of the app. Each has the fields of a [window state](window-history-format.md#snapshots). A window that opens or closes between two pages can be missing or stay listed. `displays` and `externalStage` are on every page. With more than 16 displays, `displays` is `unavailable`. The preview of a screenshot is in no list. When a window of the page does not fit the schema, or not even one window fits into the reply, the call fails with `internal-error`.
 - A `region` is `panel`, `toolbar`, `composer`, `send`, or `recording`. It is `absent`, `unmeasured`, or `measured`. A measured one has `bounds` in CSS pixels of the viewport, `visibility`, `overflow`, `scrollable`, `stacking`, and `interaction`.
 - `layout` can also fail with `window-not-found`, `window-closed`, `window-changed` when the page was replaced or crashed during the call, `layout-unavailable` for a page that AIRI does not measure, `layout-busy`, and `layout-timeout`.
 
