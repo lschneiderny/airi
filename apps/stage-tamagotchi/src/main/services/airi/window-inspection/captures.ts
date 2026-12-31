@@ -44,9 +44,14 @@ function captureVisibilityOf(window: BrowserWindow): CaptureWindow['visibility']
   }
 }
 
+/** Counts the pages of all sessions, so that a row of an older list names no page of this one. */
+let nextPage = 1
+
 interface FollowedWindow {
   id: number
   role: CapturableRole
+  /** See `CaptureWindow`. */
+  page: number
   unfollow: () => void
 }
 
@@ -85,14 +90,15 @@ export class InspectionCaptures {
     return [...this.#followed]
       // A page that crashed has nothing to show.
       .filter(([window]) => !window.isDestroyed() && !window.webContents.isCrashed())
-      .map(([window, { id, role }]) => ({ id, role, visibility: captureVisibilityOf(window), selected: this.#selected.has(window) }))
+      .map(([window, { id, role, page }]) => ({ id, role, page, visibility: captureVisibilityOf(window), selected: this.#selected.has(window) }))
       .sort((a, b) => a.id - b.id)
   }
 
-  /** Selects a window that shows. It does nothing for any other number. */
-  select(id: number): void {
+  /** Selects a window that shows and still has the page that the user saw in the list. It does nothing for any other. */
+  select(id: number, page: number): void {
     const window = this.#windowOf(id)
-    if (window && this.windows().find(listed => listed.id === id)?.visibility === 'shown')
+    const listed = this.windows().find(open => open.id === id)
+    if (window && listed?.page === page && listed.visibility === 'shown')
       this.#selected.add(window)
     this.options.onChange()
   }
@@ -218,9 +224,13 @@ export class InspectionCaptures {
     const offPage = followPage(window, (code) => {
       this.#selected.delete(window)
       this.#endFor(window, code)
+      const followed = this.#followed.get(window)
       if (code === 'window-closed') {
-        this.#followed.get(window)?.unfollow()
+        followed?.unfollow()
         this.#followed.delete(window)
+      }
+      else if (followed) {
+        followed.page = nextPage++
       }
       onChange()
     })
@@ -236,6 +246,7 @@ export class InspectionCaptures {
     this.#followed.set(window, {
       id,
       role,
+      page: nextPage++,
       unfollow: () => {
         offPage()
         window.off('show', onVisibility)

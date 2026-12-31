@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CaptureWindow } from '../../../../shared/eventa'
+import type { CaptureSelection, CaptureWindow } from '../../../../shared/eventa'
 
 import { Button, Checkbox } from '@proj-airi/ui'
 import { computed } from 'vue'
@@ -13,7 +13,7 @@ const props = defineProps<{
   thisWindow: number | null
 }>()
 const emit = defineEmits<{
-  select: [window: number, selected: boolean]
+  select: [selection: CaptureSelection]
   clear: []
 }>()
 
@@ -35,8 +35,9 @@ const visibilities: Record<CaptureWindow['visibility'], { textKey: string, selec
   },
 }
 
-const rows = computed(() => props.windows.map(({ id, role, visibility, selected }) => ({
+const rows = computed(() => props.windows.map(({ id, role, page, visibility, selected }) => ({
   id,
+  page,
   selected,
   // A window that hid after its selection can still be removed.
   disabled: !selected && visibility !== 'shown',
@@ -90,7 +91,7 @@ const rows = computed(() => props.windows.map(({ id, role, visibility, selected 
             :disabled="row.disabled"
             :aria-label="`${row.role}. ${row.text}`"
             :class="['shrink-0', 'ring-1 ring-inset ring-neutral-400/50 dark:ring-neutral-500/50']"
-            @update:model-value="selected => emit('select', row.id, selected)"
+            @update:model-value="selected => emit('select', { window: row.id, page: row.page, selected })"
           />
         </label>
       </li>

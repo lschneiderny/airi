@@ -63,6 +63,7 @@ function startApp() {
   const stop = defineInvoke(context, windowInspectionStop)
   const select = defineInvoke(context, windowInspectionSelect)
   const clearSelection = defineInvoke(context, windowInspectionClearSelection)
+  const pageOf = (target: FakeBrowserWindow) => session.state().captureWindows.find(({ id }) => id === windowIdentityOf(target).id)?.page ?? 0
   return {
     context,
     history,
@@ -72,7 +73,8 @@ function startApp() {
     start: (window = settings, frame?: unknown) => start(undefined, messageFrom(window, frame)),
     renew: (window = settings, frame?: unknown) => renew(undefined, messageFrom(window, frame)),
     stop: (window = settings, frame?: unknown) => stop(undefined, messageFrom(window, frame)),
-    select: (target: FakeBrowserWindow, selected: boolean, window = settings, frame?: unknown) => select({ window: windowIdentityOf(target).id, selected }, messageFrom(window, frame)),
+    pageOf,
+    select: (target: FakeBrowserWindow, selected: boolean, window = settings, frame?: unknown, page = pageOf(target)) => select({ window: windowIdentityOf(target).id, page, selected }, messageFrom(window, frame)),
     clearSelection: (window = settings, frame?: unknown) => clearSelection(undefined, messageFrom(window, frame)),
   }
 }
@@ -180,6 +182,12 @@ describe('the controls of a live inspection', () => {
     await running.select(settings, true)
     await running.clearSelection()
     expect(await selected()).toEqual([])
+
+    // The page changes after the press, and before main hears of it.
+    const page = running.pageOf(chat)
+    chat.webContents.emit('did-navigate')
+    await running.select(chat, true, settings, undefined, page)
+    expect(await selected()).toEqual([])
   })
 })
 
@@ -255,7 +263,7 @@ describe('a request to control a live inspection', () => {
     const isSelected = () => running.session.state().captureWindows.find(({ id }) => id === windowIdentityOf(shown).id)?.selected
     await expect(running.select(shown, true, window, frame)).rejects.toThrow()
     expect(isSelected()).toBe(false)
-    running.session.captures?.select(windowIdentityOf(shown).id)
+    running.session.captures?.select(windowIdentityOf(shown).id, running.pageOf(shown))
     await expect(running.select(shown, false, window, frame)).rejects.toThrow()
     await expect(running.clearSelection(window, frame)).rejects.toThrow()
     expect(isSelected()).toBe(true)
@@ -298,7 +306,7 @@ describe('a request to control a live inspection', () => {
     void defineInvoke(context, windowInspectionStart)().catch(() => {})
     void defineInvoke(context, windowInspectionRenew)().catch(() => {})
     void defineInvoke(context, windowInspectionStop)().catch(() => {})
-    void defineInvoke(context, windowInspectionSelect)({ window: windowIdentityOf(settings).id, selected: true }).catch(() => {})
+    void defineInvoke(context, windowInspectionSelect)({ window: windowIdentityOf(settings).id, page: running.pageOf(settings), selected: true }).catch(() => {})
     // The socket keeps the order, so this answer comes after AIRI has read the others.
     await expect(defineInvoke(context, inspectionCallEvent('status'))({})).resolves.toMatchObject({ ok: true, expiresAt: new Date(before.expiresAtMs!).toISOString() })
     expect(running.session.state()).toEqual(before)

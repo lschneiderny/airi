@@ -55,10 +55,10 @@ export function setupInspectionControls<Extensions, EmitOptions extends Electron
     requireDevelopers(emitOptions)
     session.end('stopped')
   })
-  defineInvokeHandler(context, windowInspectionSelect, ({ window, selected }, emitOptions) => {
+  defineInvokeHandler(context, windowInspectionSelect, ({ window, page, selected }, emitOptions) => {
     requireDevelopers(emitOptions)
     if (selected)
-      session.captures?.select(window)
+      session.captures?.select(window, page)
     else
       session.captures?.deselect(window)
   })

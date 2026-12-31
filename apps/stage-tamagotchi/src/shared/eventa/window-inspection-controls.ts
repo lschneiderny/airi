@@ -25,8 +25,18 @@ export interface CaptureWindow {
   /** The number that window history and the live inspection use. A window that opens again gets a new one. */
   id: number
   role: CapturableRole
+  /** Main gives each page of the window a new number, and so does each session. A selection names the page that it is for. */
+  page: number
   /** Only a window that shows can be selected. A selected one can hide, and a request for it is refused meanwhile. */
   visibility: 'shown' | 'hidden' | 'minimized'
+  selected: boolean
+}
+
+/** What a press on the row of a window asks for. */
+export interface CaptureSelection {
+  window: number
+  /** The `page` of the row. */
+  page: number
   selected: boolean
 }
 
@@ -83,7 +93,8 @@ export const windowInspectionStop = defineInvokeEventa<void>('eventa:invoke:elec
 
 /**
  * Selects windows for screenshots, or removes them, for the session that runs. Main takes these from Developers too. A
- * removal always works. A window that cannot be selected stays out, and the next state says so.
+ * removal always works. A window that cannot be selected, or whose page is no longer the one of the row, stays out, and
+ * the next state says so.
  */
-export const windowInspectionSelect = defineInvokeEventa<void, { window: number, selected: boolean }>('eventa:invoke:electron:window-inspection:select')
+export const windowInspectionSelect = defineInvokeEventa<void, CaptureSelection>('eventa:invoke:electron:window-inspection:select')
 export const windowInspectionClearSelection = defineInvokeEventa<void>('eventa:invoke:electron:window-inspection:clear-selection')
