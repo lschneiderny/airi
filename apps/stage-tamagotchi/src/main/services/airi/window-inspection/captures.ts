@@ -23,19 +23,49 @@ type CaptureRefusal = Extract<InspectionReply<'requestCapture'>, { ok: false }>
 type CaptureEnd = CaptureRefusal['code']
 
 /**
- * Shows `review` to the user, calls `end` when the user refuses it or it cannot show, and returns a function that takes
- * it away at once.
+ * Shows `review` to the user, calls `decide` with the answer or when it cannot show, and returns a function that takes it
+ * away at once. Only the first call of `decide` counts, so a window that closes after an answer can call it again.
  */
-export type OpenCapturePreview = (review: CaptureReview, end: (code: CaptureEnd) => void) => () => void
+export type OpenCapturePreview = (review: CaptureReview, decide: (decision: 'approved' | CaptureEnd) => void) => () => void
+
+/**
+ * One image that the user approved. Only the program that asked gets this, so keep it with the connection of that program.
+ * It holds the image no longer than the approval stands.
+ */
+export interface ApprovedCapture {
+  ok: true
+  window: number
+  width: number
+  height: number
+  /** The size of the whole image. */
+  bytes: number
+  /**
+   * Hands over the next bytes, at most `maxBytes`, after a check that the approval still stands. It answers `null` when
+   * the approval ended, and after the last byte.
+   */
+  read: (maxBytes: number) => Buffer | null
+}
+
+/** The one capture, review or transfer of a session. */
+interface CaptureRequest {
+  window: BrowserWindow
+  id: number
+  /** The approved image, until the program has all of it. */
+  image?: Buffer
+  /** Lets go of everything, without an answer. */
+  release: () => void
+  /** Does the same, and refuses the request unless the user approved it before. */
+  end: (code: CaptureEnd) => void
+}
 
 const refuse = (code: CaptureEnd): CaptureRefusal => ({ ok: false, code })
 
 /**
- * Whether a screenshot can show what the user has in front of them. It needs a clear yes from Electron, on Wayland too,
- * where window history and Developers ignore what Electron says about a minimized window. Without an answer, the window
- * counts as hidden.
+ * Whether the user can have `window` in front of them, for a screenshot of it and for the review of one. It needs a clear
+ * yes from Electron, on Wayland too, where window history and Developers ignore what Electron says about a minimized
+ * window. Without an answer, the window counts as hidden.
  */
-function captureVisibilityOf(window: BrowserWindow): CaptureWindow['visibility'] {
+export function captureVisibilityOf(window: BrowserWindow): CaptureWindow['visibility'] {
   try {
     if (window.isMinimized())
       return 'minimized'
@@ -62,15 +92,14 @@ interface FollowedWindow {
  * session starts with none.
  *
  * A selection is for the page that the user saw. It goes when that page navigates, reloads or crashes, and when the
- * window closes. A request that waits ends with it, and nothing keeps the picture then.
+ * window closes. A request ends with it, also during the transfer of an approved image, and nothing keeps the picture then.
  */
 export class InspectionCaptures {
   readonly #selected = new Set<BrowserWindow>()
   /** Every open window that can be captured, with the function that stops listening to it. */
   readonly #followed = new Map<BrowserWindow, FollowedWindow>()
   readonly #offRegistered: () => void
-  /** The one request that waits for its picture or for the user. `end` does everything at once. */
-  #pending: { window: BrowserWindow, end: (code: CaptureEnd) => void } | undefined
+  #pending: CaptureRequest | undefined
   /** Whether Electron still takes a picture. It cannot be cancelled, so it can outlast its request. */
   #capturing = false
 
@@ -123,12 +152,12 @@ export class InspectionCaptures {
   }
 
   /**
-   * Takes one picture of the page of a selected window and shows it to the user. It never rejects, and ends within
-   * `PICTURE_TIMEOUT_MS` and `REVIEW_TIMEOUT_MS`. After `signal` aborted, its answer means nothing.
+   * Takes one picture of the page of a selected window, shows it to the user, and answers with the decision. It never
+   * rejects, and answers within `PICTURE_TIMEOUT_MS` and `REVIEW_TIMEOUT_MS`.
    *
-   * Nothing can approve a picture yet, so every answer is a refusal, and the picture leaves main only for the preview.
+   * `signal` is the connection of the program that asked. The request and an approved image end with it.
    */
-  async request(id: number, signal: AbortSignal): Promise<CaptureRefusal> {
+  async request(id: number, signal: AbortSignal): Promise<CaptureRefusal | ApprovedCapture> {
     // A signal that aborted before tells no listener.
     if (signal.aborted)
       return refuse('capture-failed')
@@ -137,27 +166,37 @@ export class InspectionCaptures {
       return refuse(target)
     const { window, role } = target
 
-    const { promise, resolve } = Promise.withResolvers<CaptureEnd>()
+    const { promise, resolve } = Promise.withResolvers<CaptureRefusal | ApprovedCapture>()
     let timeout: NodeJS.Timeout | undefined
     let closePreview: (() => void) | undefined
-    // The listener goes with the request, so the one that waits is this one.
+    const dismiss = (): void => {
+      clearTimeout(timeout)
+      const close = closePreview
+      closePreview = undefined
+      try {
+        close?.()
+      }
+      catch {
+        // The answer stands all the same. The error can hold private text.
+        useLogg('window-inspection').useGlobalConfig().warn('The review of a screenshot did not close')
+      }
+    }
+    // The listener goes with the request, so the one under way is this one.
     const onAbort = (): void => this.#pending?.end('capture-failed')
-    const pending = {
+    const pending: CaptureRequest = {
       window,
-      end: (code: CaptureEnd): void => {
+      id,
+      release: () => {
+        this.#pending = undefined
+        pending.image = undefined
+        signal.removeEventListener('abort', onAbort)
+        dismiss()
+      },
+      end: (code) => {
         if (this.#pending !== pending)
           return
-        this.#pending = undefined
-        clearTimeout(timeout)
-        signal.removeEventListener('abort', onAbort)
-        try {
-          closePreview?.()
-        }
-        catch {
-          // The request ends all the same. The error can hold private text.
-          useLogg('window-inspection').useGlobalConfig().warn('The review of a screenshot did not close')
-        }
-        resolve(code)
+        pending.release()
+        resolve(refuse(code))
       },
     }
     timeout = setTimeout(pending.end, PICTURE_TIMEOUT_MS, 'capture-failed')
@@ -177,25 +216,42 @@ export class InspectionCaptures {
 
     const review = async (): Promise<void> => {
       const picture = await capture()
-      if (this.options.isOver() || this.#pending !== pending)
+      // Wayland can minimize a window without an event, so this looks again.
+      if (!this.#stands(pending))
         return
-      // Wayland can minimize a window without an event.
-      if (captureVisibilityOf(window) !== 'shown') {
-        pending.end('capture-unavailable')
-        return
-      }
       const image = picture.toPNG()
       if (image.length === 0 || image.length > MAX_IMAGE_BYTES) {
         pending.end(image.length === 0 ? 'capture-failed' : 'capture-too-large')
         return
       }
+      const size = sizeOfPng(image)
+      const expiresAtMs = Date.now() + REVIEW_TIMEOUT_MS
       clearTimeout(timeout)
       timeout = setTimeout(pending.end, REVIEW_TIMEOUT_MS, 'capture-timeout')
-      closePreview = this.options.openPreview({ image, ...sizeOfPng(image), window: id, role, expiresAtMs: Date.now() + REVIEW_TIMEOUT_MS }, pending.end)
+      let decided = false
+      closePreview = this.options.openPreview({ image, ...size, window: id, role, expiresAtMs }, (decision) => {
+        if (decided)
+          return
+        decided = true
+        if (decision !== 'approved') {
+          pending.end(decision)
+          return
+        }
+        if (!this.#stands(pending))
+          return
+        // The timer can be late.
+        if (Date.now() >= expiresAtMs) {
+          pending.end('capture-timeout')
+          return
+        }
+        pending.image = image
+        resolve(this.#approve(pending, image.length, size))
+        dismiss()
+      })
     }
     // A picture can come late or never, so the answer does not wait for it. Its error can hold private text.
     review().catch(() => pending.end('capture-failed'))
-    return refuse(await promise)
+    return promise
   }
 
   /** Forgets the selection for good, because the session ended. */
@@ -221,6 +277,40 @@ export class InspectionCaptures {
     if (!this.#selected.has(window))
       return 'capture-not-selected'
     return captureVisibilityOf(window) === 'shown' ? { window, role } : 'capture-unavailable'
+  }
+
+  /**
+   * Whether the session, the selection and the window still allow `pending`. If not, it is over when this returns. An
+   * event ends most requests at once, and this is for a timer or an event that comes late.
+   */
+  #stands(pending: CaptureRequest): boolean {
+    // `isOver` can end the session, and with it the request.
+    if (this.options.isOver() || this.#pending !== pending)
+      return false
+    const target = this.#targetOf(pending.id)
+    if (typeof target === 'string')
+      pending.end(target)
+    return typeof target !== 'string'
+  }
+
+  /** Apart from `request`, so that what the program keeps holds the image through `pending` alone. */
+  #approve(pending: CaptureRequest, bytes: number, size: { width: number, height: number }): ApprovedCapture {
+    let sent = 0
+    return {
+      ok: true,
+      window: pending.id,
+      ...size,
+      bytes,
+      read: (maxBytes) => {
+        const chunk = this.#stands(pending) && pending.image?.subarray(sent, sent + maxBytes)
+        if (!chunk)
+          return null
+        sent += chunk.length
+        if (sent === bytes)
+          pending.release()
+        return chunk
+      },
+    }
   }
 
   #endFor(window: BrowserWindow, code: CaptureEnd): void {

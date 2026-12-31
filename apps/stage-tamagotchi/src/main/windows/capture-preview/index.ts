@@ -5,10 +5,11 @@ import { BrowserWindow } from 'electron'
 
 import icon from '../../../../resources/icon.png?asset'
 
-import { capturePreviewGet, capturePreviewReject } from '../../../shared/eventa'
+import { capturePreviewApprove, capturePreviewGet, capturePreviewReject } from '../../../shared/eventa'
 import { baseUrl, getPreloadPath, getRendererRoot, load } from '../../libs/electron/location'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext, requireMainFrameSender } from '../../libs/electron/window-context'
+import { captureVisibilityOf } from '../../services/airi/window-inspection/captures'
 import { createWindowControlsService } from '../../services/electron/window-controls'
 import { registerWindowRole } from '../shared/identity'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared/window'
@@ -18,10 +19,10 @@ import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '.
  * records. It opens without taking the focus where the desktop allows that, so that no key press meant for another
  * window answers the review.
  *
- * `end` hears of a rejection, which a closed window is too, and of a page that cannot show the image. Main alone keeps
- * the time. The returned function closes the window at once, and `end` can then be called again.
+ * `decide` hears the answer of the user, and of a page that cannot show the image. A closed window is a rejection. Main
+ * alone keeps the time. The returned function closes the window at once, and `decide` can then be called again.
  */
-export function openCapturePreview(review: CaptureReview, end: (code: 'capture-rejected' | 'capture-failed') => void): () => void {
+export function openCapturePreview(review: CaptureReview, decide: (decision: 'approved' | 'capture-rejected' | 'capture-failed') => void): () => void {
   const window = new BrowserWindow({
     title: 'AIRI',
     width: 460,
@@ -46,21 +47,29 @@ export function openCapturePreview(review: CaptureReview, end: (code: 'capture-r
   protectPrivilegedWindowNavigation(window)
   const { context } = createWindowContext(window)
   createWindowControlsService({ context, window })
+  let pageHasImage = false
   defineInvokeHandler(context, capturePreviewGet, (_, options) => {
     requireMainFrameSender(options)
+    pageHasImage = true
     return review
+  })
+  defineInvokeHandler(context, capturePreviewApprove, (_, options) => {
+    requireMainFrameSender(options)
+    if (!pageHasImage || captureVisibilityOf(window) !== 'shown')
+      throw new Error('Only a review that shows its image can approve it.')
+    decide('approved')
   })
   defineInvokeHandler(context, capturePreviewReject, (_, options) => {
     requireMainFrameSender(options)
-    end('capture-rejected')
+    decide('capture-rejected')
   })
 
   window.once('ready-to-show', () => window.showInactive())
-  window.webContents.on('render-process-gone', () => end('capture-failed'))
-  onWindowClosed(window, () => end('capture-rejected'))
-  load(window, baseUrl(getRendererRoot(), 'capture-preview.html')).catch(() => end('capture-failed'))
+  window.webContents.on('render-process-gone', () => decide('capture-failed'))
+  onWindowClosed(window, () => decide('capture-rejected'))
+  load(window, baseUrl(getRendererRoot(), 'capture-preview.html')).catch(() => decide('capture-failed'))
   return () => {
-    // `end` also runs after the user closed the window, and Electron throws at a second destroy.
+    // This also runs after the user closed the window, and Electron throws at a second destroy.
     if (!window.isDestroyed())
       window.destroy()
   }
