@@ -23,23 +23,35 @@ import { InspectionEndpoint } from '../services/airi/window-inspection/endpoint'
 import { makeSocketTestRoot } from '../services/airi/window-inspection/socket-root.test-helper'
 import { runCommand } from './command.test-helper'
 
-/** Steps in after a part of the image is in the file, and before the rest. */
-const disk = vi.hoisted(() => ({ duringWrite: undefined as (() => void) | undefined }))
+/** Steps in while the command saves an image. `duringWrite` runs when a part of the image is on the disk. */
+const disk = vi.hoisted(() => ({
+  duringOpen: undefined as (() => void) | undefined,
+  duringWrite: undefined as (() => void) | undefined,
+  beforeLink: undefined as (() => void) | undefined,
+  afterLink: undefined as (() => void) | undefined,
+}))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const files = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...files,
     open: async (...args: Parameters<typeof files.open>) => {
       const file = await files.open(...args)
-      const writeFile = file.writeFile.bind(file)
-      file.writeFile = async (content, options) => {
-        if (disk.duringWrite && content instanceof Uint8Array) {
-          await file.write(content.subarray(0, 100))
-          disk.duringWrite()
-        }
-        return writeFile(content, options)
-      }
+      if (args[1] === 'wx')
+        disk.duringOpen?.()
       return file
+    },
+    writeFile: async (...args: Parameters<typeof files.writeFile>) => {
+      const [file, content, options] = args
+      if (!disk.duringWrite || typeof file !== 'object' || !('fd' in file) || !(content instanceof Uint8Array))
+        return files.writeFile(...args)
+      await file.write(content.subarray(0, 100))
+      disk.duringWrite()
+      return files.writeFile(file, content.subarray(100), options)
+    },
+    link: async (...args: Parameters<typeof files.link>) => {
+      disk.beforeLink?.()
+      await files.link(...args)
+      disk.afterLink?.()
     },
   }
 })
@@ -67,7 +79,7 @@ const stops: (() => void)[] = []
 
 beforeEach(() => {
   secret = 'canary-secret'
-  disk.duringWrite = undefined
+  Object.assign(disk, { duringOpen: undefined, duringWrite: undefined, beforeLink: undefined, afterLink: undefined })
   root = makeSocketTestRoot()
   profile = join(root, 'canary-profile')
   runtime = join(root, 'run')
@@ -409,33 +421,58 @@ describe('airi-diagnostics capture', () => {
     expect(readFileSync(output, 'utf8')).toBe('mine')
   })
 
-  it.each<{ event: string, during: () => void }>([
-    { event: 'the disk is full', during: () => {
-      throw Object.assign(new Error(`ENOSPC: no space left on device, write '${output}'`), { code: 'ENOSPC' })
-    } },
-    { event: 'the user presses Ctrl+C', during: () => process.emit('SIGINT') },
-  ])('removes the part that it wrote when $event', async ({ during }) => {
+  /** Another program puts its file at the name, also over a file that is there. */
+  function takeName(): void {
+    const other = join(root, 'other')
+    writeFileSync(other, 'mine')
+    renameSync(other, output)
+  }
+  const fail = (code: string) => {
+    throw Object.assign(new Error(`${code}: failed at '${output}'`), { code })
+  }
+
+  it('does not report a file as saved that took the name during the write', async () => {
     authorize({}, approve())
-    let written = 0
-    disk.duringWrite = () => {
-      written = lstatSync(output).size
-      during()
-    }
-    expect(await capture()).toMatchObject({ code: 3, capture: null, errors: [{ code: 'output-not-writable' }] })
-    expect(written).toBe(100)
-    expect(readdirSync(root)).not.toContain('canary-shot.png')
+    disk.duringWrite = takeName
+    const files = readdirSync(root)
+    expect(await capture()).toMatchObject({ code: 2, capture: null, errors: [{ code: 'output-exists' }] })
+    expect(readFileSync(output, 'utf8')).toBe('mine')
+    expect(readdirSync(root).sort()).toEqual([...files, 'canary-shot.png'].sort())
   })
 
-  it('does not remove a file that replaced its own during the write', async () => {
+  it.each<{ event: string, step: 'duringOpen' | 'duringWrite' | 'beforeLink', stop: () => void }>([
+    { event: 'the user presses Ctrl+C while the file opens', step: 'duringOpen', stop: () => process.emit('SIGINT') },
+    { event: 'the user presses Ctrl+C during the write', step: 'duringWrite', stop: () => process.emit('SIGINT') },
+    { event: 'the disk is full', step: 'duringWrite', stop: () => fail('ENOSPC') },
+    { event: 'the drive has no hard links', step: 'beforeLink', stop: () => fail('EPERM') },
+  ])('leaves no part of the image, and the file of another program, when $event', async ({ step, stop }) => {
     authorize({}, approve())
-    disk.duringWrite = () => {
-      const other = join(root, 'other')
-      writeFileSync(other, 'mine')
-      renameSync(other, output)
-      throw new Error('EIO')
+    const files = readdirSync(root)
+    let shown = true
+    disk[step] = () => {
+      shown = readdirSync(root).includes('canary-shot.png')
+      stop()
     }
-    expect(await capture()).toMatchObject({ code: 3, errors: [{ code: 'output-not-writable' }] })
+    expect(await capture()).toMatchObject({ code: 3, capture: null, errors: [{ code: 'output-not-writable' }] })
+    expect(shown).toBe(false)
+    expect(readdirSync(root)).toEqual(files)
+
+    disk[step] = () => {
+      takeName()
+      stop()
+    }
+    expect(await capture()).toMatchObject({ code: 3, capture: null, errors: [{ code: 'output-not-writable' }] })
     expect(readFileSync(output, 'utf8')).toBe('mine')
+    expect(readdirSync(root).sort()).toEqual([...files, 'canary-shot.png'].sort())
+  })
+
+  it('keeps the whole file when the user presses Ctrl+C after it has its name', async () => {
+    authorize({}, approve())
+    const files = readdirSync(root)
+    disk.afterLink = () => process.emit('SIGINT')
+    expect(await capture()).toMatchObject({ code: 0, errors: [] })
+    expect(readFileSync(output).equals(image)).toBe(true)
+    expect(readdirSync(root).sort()).toEqual([...files, 'canary-shot.png'].sort())
   })
 })
 
