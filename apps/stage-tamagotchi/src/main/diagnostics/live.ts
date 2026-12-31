@@ -51,7 +51,7 @@ const refusalOf = (code: RefusalCode): LiveError => ({ code: code === 'internal-
 /**
  * Asks the AIRI that runs in this profile, over one connection, during a session that the user authorized there. It can
  * neither start nor extend a session, and changes nothing in AIRI or in the profile. The one thing that it writes is the
- * new file of an approved screenshot. `output` of that query is an absolute path.
+ * new file of an approved screenshot. `output` of that query is an absolute path that nothing shortened.
  */
 export async function readLive(profileDir: string, query: LiveQuery): Promise<LiveAnswer> {
   const answer: LiveAnswer = { running: null, windows: null, layout: null, capture: null, error: null }
@@ -82,12 +82,12 @@ export async function readLive(profileDir: string, query: LiveQuery): Promise<Li
       // An AIRI without screenshots gets no request for one.
       if (!running.capture)
         return { ...answer, error: { code: 'capture-unsupported' } }
-      await requireNewFile(query.output)
+      const output = await requireNewFile(query.output)
       const reply = await client.capture(query.window)
       if (!reply.ok)
         return { ...answer, error: refusalOf(reply.code) }
       const { window, width, height, image } = reply
-      await writeNewFile(query.output, image)
+      await writeNewFile(output, image)
       answer.capture = { window, width, height, bytes: image.length }
     }
     return answer

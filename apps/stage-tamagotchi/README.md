@@ -240,7 +240,7 @@ airi-diagnostics windows --profile ./other-profile --json
 
 `capture` saves one screenshot of the page in one window. The user decides twice: in Settings > System > Developers, they select the window under **Screenshots**, and in the review that AIRI then opens, they approve or reject the exact image. The selection lasts until the window closes, reloads, or shows another page. Each image needs its own approval.
 
-- `--window` takes an ID that `windows` lists, and `--output` a new file. The command refuses a file or a link that already exists before it asks the user, and never replaces a file. A relative path starts at the current folder.
+- `--window` takes an ID that `windows` lists, and `--output` a new file. The command refuses a file or a link that already exists before it asks the user, and never replaces a file. A relative path starts at the current folder. The command follows the links in the path before the review, so a link that changes later does not move the file.
 - The command waits for the user, who has 60 seconds. When it ends early, for example by Ctrl+C, the review closes.
 - It writes only after it has the whole image, so a failed transfer leaves nothing. It writes to a hidden file in the folder of `--output`, and gives that file its name when it is whole. Only the user can read it. When the write fails or Ctrl+C stops it, the command removes the hidden file.
 - A command that is killed during the write, or a crash of the computer, can leave a hidden `.airi-window-report-….tmp` file in that folder. It can hold a part of the image or all of it, and nothing removes it later.
