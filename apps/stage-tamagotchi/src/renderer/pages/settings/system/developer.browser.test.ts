@@ -1,4 +1,4 @@
-import type { PerfRecordingState, WindowHistoryState } from '../../../../shared/eventa'
+import type { InspectionState, PerfRecordingState, WindowHistoryState } from '../../../../shared/eventa'
 
 import en from '@proj-airi/i18n/locales/en'
 
@@ -14,7 +14,7 @@ import { Toaster } from 'vue-sonner'
 
 import Developer from './developer.vue'
 
-import { perfTraceState, windowHistoryChanged, windowReportRevoked } from '../../../../shared/eventa'
+import { perfTraceState, windowHistoryChanged, windowInspectionChanged, windowReportRevoked } from '../../../../shared/eventa'
 
 // The layout of the notification that outlives the page depends on both, in the order of `main.ts`.
 import 'vue-sonner/style.css'
@@ -32,6 +32,10 @@ const invokeMocks = vi.hoisted(() => ({
   windowReportDiscard: vi.fn(async () => undefined),
   windowReportChooseFile: vi.fn(),
   windowReportDecideFile: vi.fn(),
+  windowInspectionGet: vi.fn(),
+  windowInspectionStart: vi.fn(),
+  windowInspectionRenew: vi.fn(),
+  windowInspectionStop: vi.fn(),
   other: vi.fn(async () => undefined),
   listeners: [] as Array<{ event: unknown, handler: (event: { body: unknown }) => void }>,
 }))
@@ -67,6 +71,14 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
       return invokeMocks.windowReportChooseFile
     if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-history:report-decide-file-receive')
       return invokeMocks.windowReportDecideFile
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-inspection:get-receive')
+      return invokeMocks.windowInspectionGet
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-inspection:start-receive')
+      return invokeMocks.windowInspectionStart
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-inspection:renew-receive')
+      return invokeMocks.windowInspectionRenew
+    if (event?.receiveEvent?.id === 'eventa:invoke:electron:window-inspection:stop-receive')
+      return invokeMocks.windowInspectionStop
     return invokeMocks.other
   },
 }))
@@ -115,6 +127,10 @@ beforeEach(() => {
   invokeMocks.windowReportDiscard.mockClear()
   invokeMocks.windowReportChooseFile.mockReset()
   invokeMocks.windowReportDecideFile.mockReset().mockResolvedValue(true)
+  invokeMocks.windowInspectionGet.mockReset().mockResolvedValue({ expiresAtMs: null, ended: null, lockDetection: 'available' })
+  invokeMocks.windowInspectionStart.mockReset()
+  invokeMocks.windowInspectionRenew.mockReset()
+  invokeMocks.windowInspectionStop.mockReset()
   invokeMocks.listeners.length = 0
 })
 
@@ -466,5 +482,79 @@ describe('developer settings page: window report', () => {
     await button('files.approve').click()
     await expect.element(report).toHaveTextContent(text('refused.gone'))
     await expect.element(report).not.toHaveTextContent(text('files.approved'))
+  })
+})
+
+describe('developer settings page: live inspection', () => {
+  const off: InspectionState = { expiresAtMs: null, ended: null, lockDetection: 'available' }
+  const text = (key: string, params: Record<string, string> = {}) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-inspection.${key}`, params)
+
+  /** A main that has one session of `minutes`, and tells the page of each change. */
+  function answerAsMain(minutes: number) {
+    const publish = (state: InspectionState) => {
+      for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowInspectionChanged))
+        handler({ body: state })
+      return null
+    }
+    // Half a second more, so that a check just after the press reads the full minutes.
+    const session = async () => publish({ ...off, expiresAtMs: Date.now() + minutes * 60_000 + 500 })
+    invokeMocks.windowInspectionStart.mockImplementation(session)
+    invokeMocks.windowInspectionRenew.mockImplementation(session)
+    invokeMocks.windowInspectionStop.mockImplementation(async () => publish({ ...off, ended: 'stopped' }))
+    return { publish, setMinutes: (next: number) => minutes = next }
+  }
+
+  it('starts, counts down, renews and stops on the press of a button, with recording off', async () => {
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    const main = answerAsMain(10)
+    const screen = await renderPage()
+    const section = screen.getByTestId('window-inspection-section')
+    const button = (key: string) => section.getByRole('button', { name: text(key), exact: true })
+    await expect.element(section.getByRole('status')).toHaveTextContent(text('state.off'))
+    await expect.element(section).toHaveTextContent(text('trust'))
+    await expect.element(section).not.toHaveTextContent(text('no-lock-detection'))
+
+    // The text is no button, because a press starts a permission.
+    await section.getByText(text('description')).click()
+    expect(invokeMocks.windowInspectionStart).not.toHaveBeenCalled()
+    await button('action.start').click()
+    const countdown = section.getByRole('timer')
+    await expect.element(countdown).toHaveTextContent(/\b(10:00|9:5\d)\b/)
+    await expect.element(section.getByRole('status')).toHaveTextContent(text('state.on'))
+    await expect.element(button('action.start')).not.toBeInTheDocument()
+    await expect.element(countdown).toHaveTextContent(/\b9:5\d\b/)
+
+    main.setMinutes(15)
+    await button('action.renew').click()
+    await expect.element(countdown).toHaveTextContent(/\b(15:00|14:5\d)\b/)
+    await button('action.stop').click()
+    await expect.element(countdown).not.toBeInTheDocument()
+    await expect.element(button('action.start')).toBeEnabled()
+    expect(invokeMocks.windowHistoryMark).not.toHaveBeenCalled()
+    expect(invokeMocks.perfRecordingSetEnabled).not.toHaveBeenCalled()
+  })
+
+  it('says what stands in the way of a session, and what can keep one open', async () => {
+    invokeMocks.perfRecordingGet.mockResolvedValue(recording)
+    invokeMocks.windowInspectionGet.mockResolvedValue({ ...off, lockDetection: 'unavailable' })
+    invokeMocks.windowInspectionStart.mockResolvedValue('profile-not-private')
+    const screen = await renderPage()
+    const section = screen.getByTestId('window-inspection-section')
+    const button = (key: string) => section.getByRole('button', { name: text(key), exact: true })
+    await expect.element(section).toHaveTextContent(text('no-lock-detection'))
+
+    await button('action.start').click()
+    await expect.element(section.getByRole('status').filter({ hasText: text('not-started') })).toHaveTextContent(text('refusal.profile-not-private'))
+    await expect.element(section.getByRole('timer')).not.toBeInTheDocument()
+
+    // Main refuses the page, for example because settings show elsewhere now. A session can be on all the same.
+    invokeMocks.windowInspectionStart.mockRejectedValue(new Error('canary'))
+    await button('action.start').click()
+    await expect.element(section).toHaveTextContent(text('unreachable.title'))
+    await expect.element(section).not.toHaveTextContent('canary')
+    invokeMocks.windowInspectionStop.mockResolvedValue(undefined)
+    await button('action.stop').click()
+    expect(invokeMocks.windowInspectionStop).toHaveBeenCalledOnce()
+    await expect.element(section).not.toHaveTextContent(text('unreachable.title'))
   })
 })

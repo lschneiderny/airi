@@ -500,7 +500,7 @@ The mouth writer during speech. On Live2D a final-stage plugin writes `ParamMout
 
 Information AIRI keeps on the device to help explain how the app behaved, including IO traces and performance recordings. Each recorder has its own controls, independent of consent to send usage analytics and error reports.
 
-**Code:** `apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/index.ts` `IOTraceRecordingService`; `apps/stage-tamagotchi/src/main/services/airi/perf-recording/index.ts` `PerfRecordingService`; `apps/stage-tamagotchi/src/main/services/airi/window-history/index.ts` `WindowHistoryService`.
+**Code:** `apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/index.ts` `IOTraceRecordingService`; `apps/stage-tamagotchi/src/main/services/airi/perf-recording/index.ts` `PerfRecordingService`; `apps/stage-tamagotchi/src/main/services/airi/window-history/index.ts` `WindowHistoryService`; `apps/stage-tamagotchi/src/main/services/airi/window-inspection/session.ts` `InspectionSession`.
 
 The [window diagnostics design](../adr/2026-12-28-window-diagnostics.md#two-independent-permissions) distinguishes **window history**, a record of earlier changes to AIRI windows, from **live inspection**, a read of their current state during a [session the user authorizes](../adr/2026-12-28-window-diagnostics-access.md#live-inspection). A [window marker](../adr/2026-12-28-window-diagnostic-reports.md#what-a-marker-preserves) is a timestamped snapshot of AIRI windows that the user saves when they notice a problem, even with recording off. The [live inspection protocol](window-inspection-protocol.md) defines what such a session can read.
 
