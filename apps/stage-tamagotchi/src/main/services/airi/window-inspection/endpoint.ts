@@ -47,9 +47,13 @@ export interface InspectionEndpointOptions {
 interface Peer {
   connection: UnixSocketConnection
   socket: Socket
-  /** Ends the connection. It runs whenever AIRI waits for the client. */
+  /** Ends the connection of a quiet client. It runs whenever AIRI waits for the client. */
   deadline: NodeJS.Timeout | undefined
+  /** When `deadline` is due. It can run late, so each request is checked against this. */
+  deadlineMs: number
   calling: boolean
+  /** AIRI refused a request, and the connection ends once that reply is out. */
+  refused: boolean
 }
 
 /**
@@ -135,7 +139,7 @@ export class InspectionEndpoint {
     }
     // Eventa remembers the ID of each frame, and a client chooses how long an ID is.
     const connection = createContext(socket, { maxFrameBytes: MAX_FRAME_BYTES, context: { routing: { recentDeliveryLimit: 16 } } })
-    const peer: Peer = { connection, socket, deadline: undefined, calling: false }
+    const peer: Peer = { connection, socket, deadline: undefined, deadlineMs: Infinity, calling: false, refused: false }
     this.#peers.add(peer)
     socket.once('close', () => {
       clearTimeout(peer.deadline)
@@ -157,8 +161,6 @@ export class InspectionEndpoint {
   }
 
   #authenticate(request: unknown): AuthenticateReply {
-    if (this.#isOver())
-      return { ok: false, code: 'unauthorized' }
     const protocol = inspectionProtocolOf(request)
     if (protocol !== null && protocol !== INSPECTION_PROTOCOL)
       return { ok: false, code: 'unsupported-protocol', encountered: protocol, supported: [INSPECTION_PROTOCOL] }
@@ -187,7 +189,7 @@ export class InspectionEndpoint {
   }
 
   #answer<Call extends InspectionCall>(peer: Peer, call: Call, read: (request: InspectionRequest<Call>) => InspectionReply<Call> | Promise<InspectionReply<Call>>): void {
-    this.#handle(peer, inspectionCallEvent(call), async (content): Promise<InspectionReply<Call> | InspectionCallFailure> => {
+    this.#handle(peer, inspectionCallEvent(call), async (content): Promise<InspectionReply<Call> | InspectionCallFailure | null> => {
       const request = parseInspectionRequest(call, content)
       if (!request) {
         this.#dismiss(peer)
@@ -197,40 +199,60 @@ export class InspectionEndpoint {
         return { ok: false, code: 'busy' }
       peer.calling = true
       clearTimeout(peer.deadline)
+      peer.deadlineMs = Infinity
+      let reply: InspectionReply<Call> | null = null
       try {
-        // When the session is over, so is the connection, and what this returns reaches nobody.
-        const reply = this.#isOver() ? null : parseInspectionReply(call, await read(request))
-        return !this.#isOver() && reply ? reply : { ok: false, code: 'internal-error' }
+        reply = parseInspectionReply(call, await read(request))
       }
       catch {
         // An error of a page or the system can hold private text.
-        return { ok: false, code: 'internal-error' }
       }
-      finally {
-        peer.calling = false
-        this.#expect(peer, IDLE_TIMEOUT_MS)
-      }
+      peer.calling = false
+      if (this.#isOver() || peer.refused)
+        return null
+      this.#expect(peer, IDLE_TIMEOUT_MS)
+      return reply ?? { ok: false, code: 'internal-error' }
     })
   }
 
-  /** Registers an unary call. Without these listeners, a client cannot make Eventa keep streams or cancellations for it. */
-  #handle<Reply>(peer: Peer, event: InvokeEventa<Reply, unknown>, handler: (content: unknown) => Reply | Promise<Reply>): () => void {
+  /**
+   * Registers an unary call. A handler that returns `null` answers nothing.
+   *
+   * Without the listeners that this removes, a client cannot make Eventa keep streams or cancellations for it.
+   */
+  #handle<Reply>(peer: Peer, event: InvokeEventa<Reply, unknown>, handler: (content: unknown) => Reply | null | Promise<Reply | null>): () => void {
     const { context } = peer.connection
-    const remove = defineInvokeHandler(context, event, handler)
+    const remove = defineInvokeHandler(context, event, async (content) => {
+      const reply = this.#isEnded(peer) ? null : await handler(content)
+      // Eventa sends a reply or an error once the handler settles. This one never does, and goes with the connection.
+      return reply ?? new Promise<never>(() => {})
+    })
     for (const unused of [event.sendEventAbort, event.sendEventError, event.sendEventStreamEnd])
       context.off(unused)
     return remove
   }
 
+  /** Whether a request came too late. Eventa hands over every request that it has read, also after the connection ended. */
+  #isEnded(peer: Peer): boolean {
+    if (this.#isOver() || peer.refused || peer.socket.destroyed)
+      return true
+    if (Date.now() < peer.deadlineMs)
+      return false
+    this.#drop(peer)
+    return true
+  }
+
   /** Ends the connection unless the client does what AIRI waits for within the time. */
   #expect(peer: Peer, timeoutMs: number): void {
     clearTimeout(peer.deadline)
+    peer.deadlineMs = Date.now() + timeoutMs
     if (!peer.socket.destroyed)
       peer.deadline = setTimeout(() => this.#drop(peer), timeoutMs)
   }
 
-  /** Reads nothing more of the client, and ends the connection once the reply of the running handler is out. */
+  /** Takes nothing more from the client, and ends the connection once the reply of the running handler is out. */
   #dismiss(peer: Peer): void {
+    peer.refused = true
     peer.socket.pause()
     this.#expect(peer, AUTHENTICATION_TIMEOUT_MS)
     // Eventa sends the reply in the microtasks after the handler.

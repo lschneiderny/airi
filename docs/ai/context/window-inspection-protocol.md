@@ -71,7 +71,7 @@ Each call is an Eventa invoke in newline-delimited JSON, as `@moeru/eventa/adapt
 | Calls under way on one connection | 1. A second one gets `busy`. |
 | Frame, in either direction | 32 KiB. Eventa writes the content twice, so the JSON of a reply has at most 15 KiB. |
 
-AIRI answers nothing before the authentication, and allows one attempt for each connection. It ends the connection after a refused authentication, an `invalid-request`, a frame that is too long or no JSON, and when the client does not read its replies. When a session ends, every connection ends at once without a reply, also during a call.
+AIRI answers nothing before the authentication, and allows one attempt for each connection. It ends the connection after a refused authentication, an `invalid-request`, a frame that is too long or no JSON, and when the client does not read its replies. After a refusal, it answers no other request of that connection, also not one that it had already received or a call under way. A request that arrives after a time in the table gets no answer. When a session ends, every connection ends at once without a reply, also during a call.
 
 The reply to the authentication is `{ "ok": true, "protocol": 1, "session": "…" }`. The client compares `session` with the discovery file. A refusal is `unsupported-protocol`, `invalid-request` for a missing or malformed member, or `unauthorized` for a wrong secret or session.
 
