@@ -49,11 +49,39 @@ function askMac(program: string, args: string[], cwd: string): string {
 }
 
 /**
+ * Whether `listing`, which `ls -lden` printed for one file, shows a file of mode 0600 whose ACL allows nothing.
+ *
+ * `+` after the mode stands for an ACL. `@` stands for extended attributes and hides the `+`, so an ACL whose entries `ls`
+ * leaves out goes unnoticed there. Such a file still has to pass, because macOS itself puts attributes on new files.
+ */
+function showsPrivateMode(listing: string): boolean {
+  const [file = '', ...entries] = listing.split('\n')
+  const mark = /^-rw-{7}([ @+]) /.exec(file)?.[1]
+  // Each line ends with a line break, so nothing follows the last one.
+  if (!mark || entries.pop() !== '')
+    return false
+  if (mark !== '@' && (mark === '+') !== (entries.length > 0))
+    return false
+  // `ls` numbers the entries from 0, so a gap is an entry that it could not show. One that only denies something is fine.
+  return entries.every((entry, index) => /^ (\d+): .+ deny [\w,]+$/.exec(entry)?.[1] === String(index))
+}
+
+/**
+ * Whether `volume`, a line of `mount`, shows a local APFS volume that keeps the owner of each file. The server of a
+ * network share decides who can read a file there, and other file systems can make up its owner and mode.
+ */
+function showsOwnedVolume(volume: string): boolean {
+  const [type, ...options] = / \(([^()]+)\)$/.exec(volume)?.[1].split(', ') ?? []
+  return type === 'apfs' && options.includes('local') && !options.includes('noowners')
+}
+
+/**
  * Whether only this user can open the new file at `path`. A drive can ignore the mode that the file asked for. On macOS,
  * the mode also does not show an ACL that the file inherited, or that the volume ignores owners, as external ones often do.
  *
  * AIRI asks the system library for both in `mac-acl.ts`. This command can load no native module, so it asks the programs
- * of macOS. A file counts as not private when one of them fails or prints something unknown.
+ * of macOS. A file counts as not private when one of them fails or prints something unknown. That includes each volume
+ * other than a local APFS one, also when it would keep the file private.
  */
 function isPrivateFile(stats: Stats, path: string): boolean {
   if (!isPrivate(stats))
@@ -63,12 +91,11 @@ function isPrivateFile(stats: Stats, path: string): boolean {
   const folder = dirname(path)
   const name = basename(path)
   try {
-    // One line for the file, and one for each entry of its ACL. An entry that only denies something is fine.
-    if (!/^.+\n(?: \d+: (?!.* allow ).* deny .*\n)*$/.test(askMac('/bin/ls', ['-lden', name], folder)))
+    if (!showsPrivateMode(askMac('/bin/ls', ['-lden', name], folder)))
       return false
     const [, device] = /^.*\n(\S+) /.exec(askMac('/bin/df', ['-P', name], folder)) ?? []
     const volumes = askMac('/sbin/mount', [], folder).split('\n').filter(line => line.startsWith(`${device} on `))
-    return volumes.length > 0 && volumes.every(line => line.endsWith(')') && !line.includes('noowners'))
+    return volumes.length > 0 && volumes.every(showsOwnedVolume)
   }
   catch {
     return false
