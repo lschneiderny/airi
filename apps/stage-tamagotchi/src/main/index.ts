@@ -93,6 +93,7 @@ import { setupTray } from './tray'
 import { setupAboutWindowReusable } from './windows/about'
 import { setupBeatSync } from './windows/beat-sync'
 import { setupCaptionWindowManager } from './windows/caption'
+import { openCapturePreview } from './windows/capture-preview'
 import { setupChatWindowManager } from './windows/chat'
 import { setupControlsMenuWindowManager } from './windows/controls-menu'
 import { isDesktopOverlayEnabled, setupDesktopOverlayWindow } from './windows/desktop-overlay'
@@ -676,6 +677,7 @@ app.whenReady().then(async () => {
     socketBase: () => inspectionSocketBase({ platform, env, temporaryDir: app.getPath('temp') }),
     source: { ...history.inspected, layout: (window, signal) => layouts.measure(window, signal) },
     screenLock: watchScreenLock(linuxBridge),
+    openPreview: openCapturePreview,
   })
   inspection = liveInspection
   setupInspectionControls({ context: appContext, session: liveInspection, showsDevelopers: history.showsDevelopers })

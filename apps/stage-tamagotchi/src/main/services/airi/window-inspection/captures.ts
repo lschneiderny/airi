@@ -1,12 +1,32 @@
-import type { CaptureWindow } from '../../../../shared/eventa'
-import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
+import type { Buffer } from 'node:buffer'
 
+import type { CaptureReview, CaptureWindow } from '../../../../shared/eventa'
+import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
+import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
+
+import { minutesToMilliseconds, secondsToMilliseconds } from 'date-fns'
 import { BrowserWindow } from 'electron'
 
 import { isCapturableRole } from '../../../../shared/window-inspection/capturable-roles'
-import { onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
+import { MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
+import { isKnownWindowId, onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
 import { visibilityOf } from '../window-history/windows'
 import { followPage } from './follow-page'
+
+/** How long the system may take for the picture. */
+const PICTURE_TIMEOUT_MS = secondsToMilliseconds(10)
+const REVIEW_TIMEOUT_MS = minutesToMilliseconds(1)
+
+type CaptureRefusal = Extract<InspectionReply<'requestCapture'>, { ok: false }>
+type CaptureEnd = CaptureRefusal['code']
+
+/**
+ * Shows `review` to the user, calls `end` when the user refuses it or it cannot show, and returns a function that takes
+ * it away at once.
+ */
+export type OpenCapturePreview = (review: CaptureReview, end: (code: CaptureEnd) => void) => () => void
+
+const refuse = (code: CaptureEnd): CaptureRefusal => ({ ok: false, code })
 
 interface FollowedWindow {
   id: number
@@ -19,17 +39,22 @@ interface FollowedWindow {
  * session starts with none.
  *
  * A selection is for the page that the user saw. It goes when that page navigates, reloads or crashes, and when the
- * window closes.
+ * window closes. A request that waits ends with it, and nothing keeps the picture then.
  */
 export class InspectionCaptures {
   readonly #selected = new Set<BrowserWindow>()
   /** Every open window that can be captured, with the function that stops listening to it. */
   readonly #followed = new Map<BrowserWindow, FollowedWindow>()
   readonly #offRegistered: () => void
+  /** The one request that waits for its picture or for the user. `end` does everything at once. */
+  #pending: { window: BrowserWindow, end: (code: CaptureEnd) => void } | undefined
 
   constructor(private readonly options: {
     /** Called after `windows` can have another answer. */
     onChange: () => void
+    /** Whether the time of the session is over. Its timer can be late. */
+    isOver: () => boolean
+    openPreview: OpenCapturePreview
   }) {
     for (const window of BrowserWindow.getAllWindows())
       this.#follow(window)
@@ -58,14 +83,69 @@ export class InspectionCaptures {
 
   deselect(id: number): void {
     const window = this.#windowOf(id)
-    if (window)
+    if (window) {
       this.#selected.delete(window)
+      this.#endFor(window, 'capture-not-selected')
+    }
     this.options.onChange()
   }
 
   clear(): void {
     this.#selected.clear()
+    this.#pending?.end('capture-not-selected')
     this.options.onChange()
+  }
+
+  /**
+   * Takes one picture of the page of a selected window and shows it to the user. It never rejects, and ends within
+   * `PICTURE_TIMEOUT_MS` and `REVIEW_TIMEOUT_MS`. After `signal` aborted, its answer means nothing.
+   *
+   * Nothing can approve a picture yet, so every answer is a refusal, and the picture leaves main only for the preview.
+   */
+  async request(id: number, signal: AbortSignal): Promise<CaptureRefusal> {
+    const target = this.#pending ? 'capture-busy' : this.#targetOf(id)
+    if (typeof target === 'string')
+      return refuse(target)
+    const { window, role } = target
+
+    const { promise, resolve } = Promise.withResolvers<CaptureEnd>()
+    let timeout: NodeJS.Timeout | undefined
+    let closePreview: (() => void) | undefined
+    // The listener goes with the request, so the one that waits is this one.
+    const onAbort = (): void => this.#pending?.end('capture-failed')
+    const pending = {
+      window,
+      end: (code: CaptureEnd): void => {
+        if (this.#pending !== pending)
+          return
+        this.#pending = undefined
+        clearTimeout(timeout)
+        signal.removeEventListener('abort', onAbort)
+        closePreview?.()
+        resolve(code)
+      },
+    }
+    timeout = setTimeout(pending.end, PICTURE_TIMEOUT_MS, 'capture-failed')
+    this.#pending = pending
+    signal.addEventListener('abort', onAbort)
+
+    const review = async (): Promise<void> => {
+      // An empty rectangle stands for the whole page. The window stays as it is, also when it hides meanwhile.
+      const picture = await window.webContents.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true })
+      if (this.options.isOver() || this.#pending !== pending)
+        return
+      const image = picture.toPNG()
+      if (image.length === 0 || image.length > MAX_IMAGE_BYTES) {
+        pending.end(image.length === 0 ? 'capture-failed' : 'capture-too-large')
+        return
+      }
+      clearTimeout(timeout)
+      timeout = setTimeout(pending.end, REVIEW_TIMEOUT_MS, 'capture-timeout')
+      closePreview = this.options.openPreview({ image, ...sizeOfPng(image), window: id, role, expiresAtMs: Date.now() + REVIEW_TIMEOUT_MS }, pending.end)
+    }
+    // A picture can come late or never, so the answer does not wait for it. Its error can hold private text.
+    review().catch(() => pending.end('capture-failed'))
+    return refuse(await promise)
   }
 
   /** Forgets the selection for good, because the session ended. */
@@ -75,6 +155,28 @@ export class InspectionCaptures {
       unfollow()
     this.#followed.clear()
     this.#selected.clear()
+    this.#pending?.end('capture-not-selected')
+  }
+
+  /** The window that a request can have a picture of now, or why it can have none. */
+  #targetOf(id: number): { window: BrowserWindow, role: CapturableRole } | CaptureEnd {
+    const window = BrowserWindow.getAllWindows().find(open => !open.isDestroyed() && windowIdentityOf(open).id === id)
+    if (!window)
+      return isKnownWindowId(id) ? 'window-closed' : 'window-not-found'
+    const { role } = windowIdentityOf(window)
+    // The review of a screenshot is no subject of an inspection.
+    if (role === 'capture-preview')
+      return 'window-not-found'
+    if (!isCapturableRole(role))
+      return 'capture-unavailable'
+    if (!this.#selected.has(window))
+      return 'capture-not-selected'
+    return visibilityOf(window) === 'shown' ? { window, role } : 'capture-unavailable'
+  }
+
+  #endFor(window: BrowserWindow, code: CaptureEnd): void {
+    if (this.#pending?.window === window)
+      this.#pending.end(code)
   }
 
   #windowOf(id: number): BrowserWindow | undefined {
@@ -88,26 +190,37 @@ export class InspectionCaptures {
     const { onChange } = this.options
     const offPage = followPage(window, (code) => {
       this.#selected.delete(window)
+      this.#endFor(window, code)
       if (code === 'window-closed') {
         this.#followed.get(window)?.unfollow()
         this.#followed.delete(window)
       }
       onChange()
     })
-    window.on('show', onChange)
-    window.on('hide', onChange)
-    window.on('minimize', onChange)
-    window.on('restore', onChange)
+    const onVisibility = (): void => {
+      if (visibilityOf(window) !== 'shown')
+        this.#endFor(window, 'capture-unavailable')
+      onChange()
+    }
+    window.on('show', onVisibility)
+    window.on('hide', onVisibility)
+    window.on('minimize', onVisibility)
+    window.on('restore', onVisibility)
     this.#followed.set(window, {
       id,
       role,
       unfollow: () => {
         offPage()
-        window.off('show', onChange)
-        window.off('hide', onChange)
-        window.off('minimize', onChange)
-        window.off('restore', onChange)
+        window.off('show', onVisibility)
+        window.off('hide', onVisibility)
+        window.off('minimize', onVisibility)
+        window.off('restore', onVisibility)
       },
     })
   }
+}
+
+/** The size in image pixels, from the header that every PNG begins with. A `NativeImage` tells its size in points. */
+function sizeOfPng(image: Buffer): { width: number, height: number } {
+  return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) }
 }

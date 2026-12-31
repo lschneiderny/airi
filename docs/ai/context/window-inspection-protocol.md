@@ -190,7 +190,17 @@ The user selects windows in Settings > Developers while a session is on. `Inspec
 - A selection is for the page that the user saw. It goes when that page moves to another page of the app, reloads, or crashes, and when the window closes. A window that opens again has a new ID.
 - The end of the session, for any reason, removes the whole selection.
 
+`InspectionCaptures.request` takes one screenshot for one waiting program, and only main can call it. No call of the protocol reaches it in this release, and the user cannot approve an image yet, so no image leaves AIRI.
+
+- A session has one request at a time. Main checks the selection and the visibility of the window, then takes the picture with `webContents.capturePage`. It does not show, focus, or move the window, and never lists or captures the screen or other apps.
+- Main encodes the picture once, as a PNG in memory. An image over 16 MiB ends the request with `capture-too-large`. The picture itself may take 10 seconds.
+- The user then has 60 seconds, by the clock of main, to look at the exact PNG in a window with the role `capture-preview` (`src/main/windows/capture-preview/index.ts`). It opens without taking the focus where the desktop allows that. Its page has no store, no router, and no database, and main answers only the main frame of this window.
+- The review shows the whole image, scaled to fit or in its actual size, with the kind and the number of its window. It says that the program can keep its copy, and that the image has no window frame and no other windows. The page of a window is all that it shows: what the desktop adds, such as the frame, a shadow, or a blur, is not part of it.
+- AIRI asks the system to keep the review out of recordings. No system promises it, and Linux has no such protection.
+- These end the request at once, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session.
+- AIRI writes the image nowhere. The window history records the review as it records other windows, such as its opening and closing, and nothing about the image or the decision.
+
 The codes of both calls:
 
-- `requestCapture` can fail with the three window codes of `layout`, `capture-not-selected`, `capture-unavailable` for a window that is hidden, minimized, or never captured, `capture-busy`, `capture-rejected`, `capture-timeout`, `capture-too-large`, and `capture-failed`.
+- `requestCapture` can fail with the three window codes of `layout`, `capture-not-selected`, `capture-unavailable` for a window that is hidden, minimized, or never captured, `capture-busy`, `capture-rejected` for a rejection or a closed review, `capture-timeout`, `capture-too-large`, and `capture-failed`.
 - `readCaptureChunk` can fail with `capture-ended` when AIRI holds no such image for this connection, and `capture-out-of-order`.

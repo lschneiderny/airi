@@ -1653,6 +1653,19 @@ devtools:
         this-window: this window
         cleared: AIRI clears a window when it closes, reloads, or goes to another page, and clears all at the end of the session.
         clear: Clear selection
+        review:
+          window-title: Screenshot review
+          title: Send this screenshot?
+          facts: '{role}, window {id}. {width} × {height} pixels, {size}.'
+          image: The screenshot
+          broken: AIRI cannot show this image, so you cannot approve it.
+          whole: All of the image shows above.
+          scroll: Scroll to see all of the image.
+          actual-size: Actual size
+          text: A program on this device asked for it. Check everything that it shows. If you approve, AIRI sends this one image to that program, and the program can keep or share its copy. AIRI keeps no copy. The image shows the page alone, without the frame of the window and without other windows.
+          timer: AIRI rejects it in {remaining} if you do not answer
+          reject: Reject
+          approve: Approve this image
         role:
           about: About AIRI
           caption: Captions

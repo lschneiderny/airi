@@ -208,6 +208,7 @@ export default defineConfig(({ command }) => ({
         input: {
           'main': resolve(join(import.meta.dirname, 'src', 'renderer', 'index.html')),
           'beat-sync': resolve(join(import.meta.dirname, 'src', 'renderer', 'beat-sync.html')),
+          'capture-preview': resolve(join(import.meta.dirname, 'src', 'renderer', 'capture-preview.html')),
         },
         output: {
           // `~build/git` and `~build/time` change with each commit. An update downloads each file whose hash changed.

@@ -35,6 +35,7 @@ it('registers a fixed role in the statement after every window constructor', asy
     'windows/about/index.ts': 'about',
     'windows/beat-sync/index.ts': 'beat-sync',
     'windows/caption/index.ts': 'caption',
+    'windows/capture-preview/index.ts': 'capture-preview',
     'windows/chat/floating.ts': 'floating-chat',
     'windows/chat/index.ts': 'chat',
     'windows/controls-menu/index.ts': 'controls-menu',

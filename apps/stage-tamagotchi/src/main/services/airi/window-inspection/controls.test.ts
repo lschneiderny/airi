@@ -54,6 +54,7 @@ function startApp() {
     profileDir,
     socketBase: () => runtimeDir,
     source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
+    openPreview: () => () => {},
     screenLock: { locked: () => locked, onChange: () => () => {} },
   })
   setupInspectionControls({ context, session, showsDevelopers: history.showsDevelopers })

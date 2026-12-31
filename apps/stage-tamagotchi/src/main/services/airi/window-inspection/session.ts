@@ -1,5 +1,6 @@
 import type { InspectionEnd, InspectionRenewRefusal, InspectionStartFailureCode, InspectionStartRefusal, InspectionState } from '../../../../shared/eventa'
 import type { ScreenLock } from '../../electron/screen-lock'
+import type { OpenCapturePreview } from './captures'
 import type { InspectionSource } from './endpoint'
 
 import { minutesToMilliseconds } from 'date-fns'
@@ -36,6 +37,7 @@ export class InspectionSession {
     socketBase: () => string
     source: InspectionSource
     screenLock: ScreenLock
+    openPreview: OpenCapturePreview
   }) {
     removeInspectionLeftovers(options.profileDir)
     const onSuspend = (): void => this.end('suspended')
@@ -72,16 +74,17 @@ export class InspectionSession {
       return null
     if (this.options.screenLock.locked())
       return 'screen-locked'
-    const { profileDir, socketBase, source } = this.options
+    const { profileDir, socketBase, source, openPreview } = this.options
     return this.#attempt(() => {
-      this.#endpoint = InspectionEndpoint.open({
+      const endpoint = InspectionEndpoint.open({
         profileDir,
         socketBase: socketBase(),
         expiresAtMs: Date.now() + SESSION_MS,
         source,
         onEnd: reason => this.end(reason),
       })
-      this.#captures = new InspectionCaptures({ onChange: () => this.#announce() })
+      this.#endpoint = endpoint
+      this.#captures = new InspectionCaptures({ onChange: () => this.#announce(), isOver: () => endpoint.isOver(), openPreview })
       this.#ended = null
     })
   }
