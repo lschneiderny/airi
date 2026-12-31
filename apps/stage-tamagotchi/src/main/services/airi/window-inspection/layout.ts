@@ -39,12 +39,11 @@ export class WindowLayouts {
 
   /** Answers within one second and never rejects. After `signal` aborted, its answer means nothing. */
   async measure(id: number, signal: AbortSignal): Promise<InspectionReply<'layout'>> {
+    if (!isKnownWindowId(id))
+      return failure('window-not-found')
     const window = BrowserWindow.getAllWindows().find(open => !open.isDestroyed() && windowIdentityOf(open).id === id)
     if (!window)
-      return failure(isKnownWindowId(id) ? 'window-closed' : 'window-not-found')
-    // The review of a screenshot is no subject of an inspection.
-    if (windowIdentityOf(window).role === 'capture-preview')
-      return failure('window-not-found')
+      return failure('window-closed')
     const surface = this.#surfaceOf(window)
     if (!surface)
       return failure('layout-unavailable')

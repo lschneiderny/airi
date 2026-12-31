@@ -316,6 +316,11 @@ describe('a request for a screenshot', () => {
     } },
     { target: 'a window that is never captured', code: 'capture-unavailable', ask: () => openWindow('desktop-overlay').id },
     { target: 'the review of a screenshot', code: 'window-not-found', ask: () => openWindow('capture-preview').id },
+    { target: 'the review of a screenshot after it closed', code: 'window-not-found', ask: () => {
+      const { window, id } = openWindow('capture-preview')
+      window.close()
+      return id
+    } },
     { target: 'a closed window', code: 'window-closed', ask: () => {
       const { window, id } = openWindow('stage')
       select(id)
