@@ -1,10 +1,10 @@
-import type { Buffer } from 'node:buffer'
-
 import type { NativeImage } from 'electron'
 
 import type { CaptureFailure, CaptureRequestState, CaptureReview, CaptureWindow } from '../../../../shared/eventa'
 import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
+
+import { Buffer } from 'node:buffer'
 
 import { useLogg } from '@guiiai/logg'
 import { minutesToMilliseconds, secondsToMilliseconds } from 'date-fns'
@@ -57,8 +57,8 @@ export interface ApprovedCapture {
   /** The size of the whole image. */
   bytes: number
   /**
-   * Hands over the next bytes, at most `maxBytes`, after a check that the approval still stands. It answers `null` when
-   * the approval ended, and after the last byte.
+   * Hands over a copy of the next bytes, at most `maxBytes`, after a check that the approval still stands. It answers
+   * `null` when the approval ended, and after the last byte.
    */
   read: (maxBytes: number) => Buffer | null
 }
@@ -342,9 +342,12 @@ export class InspectionCaptures {
       ...size,
       bytes,
       read: (maxBytes) => {
-        const chunk = this.#stands(pending) && pending.image?.subarray(sent, sent + maxBytes)
-        if (!chunk)
+        const part = this.#stands(pending) && pending.image?.subarray(sent, sent + maxBytes)
+        if (!part)
           return null
+        // `part` shares the memory of the image, and `Buffer.from` can share a pool. `alloc` never does.
+        const chunk = Buffer.alloc(part.length)
+        part.copy(chunk)
         sent += chunk.length
         if (sent === bytes)
           pending.release()
