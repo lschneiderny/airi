@@ -37,14 +37,14 @@ export class LockSource {
     if (this.starting)
       return this.starting
     const { systemBus, sessionBus } = this.options
-    this.watchers.push(sessionBus.onNameOwnerChanged(screenSaver, () => this.reconnect()))
+    this.watchers.push(sessionBus.onNameOwnerChanged(screenSaver, () => this.reconnect('screensaver')))
     if (systemBus)
-      this.watchers.push(systemBus.onNameOwnerChanged(login, () => this.reconnect()))
+      this.watchers.push(systemBus.onNameOwnerChanged(login, () => this.reconnect('logind')))
     this.starting = this.connect(this.generation)
-    for (const bus of new Set([sessionBus, systemBus])) {
-      if (bus)
-        this.watchers.push(bus.onFailure(() => this.reconnect()))
-    }
+    // One bus can carry both services, and its end is then the end of both.
+    this.watchers.push(sessionBus.onFailure(() => this.reconnect('screensaver')))
+    if (systemBus)
+      this.watchers.push(systemBus.onFailure(() => this.reconnect('logind')))
     return this.starting
   }
 
@@ -59,8 +59,9 @@ export class LockSource {
     this.verify(null)
   }
 
-  private reconnect(): void {
-    if (!this.starting)
+  /** Looks for a source again after a change of `changed`. A verified reading of the other source stays as it is. */
+  private reconnect(changed: Exclude<Source, null>): void {
+    if (!this.starting || (this.source !== null && this.source !== changed))
       return
     ++this.generation
     this.unsubscribe?.()

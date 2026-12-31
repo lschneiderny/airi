@@ -55,6 +55,10 @@ export class PrivateBus {
       throw new Error(`Private service failed to own ${name}`)
   }
 
+  async release(name: string): Promise<void> {
+    await this.service.call({ destination: 'org.freedesktop.DBus', path: '/org/freedesktop/DBus', interface: 'org.freedesktop.DBus', member: 'ReleaseName', signature: 's', body: [name] })
+  }
+
   method(path: string, iface: string, member: string, signature: string, outSignature: string, handler: (...args: unknown[]) => unknown): void {
     this.service.exportObject(path, {
       name: iface,
