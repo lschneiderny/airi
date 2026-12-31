@@ -11,6 +11,7 @@ import { windowInspectionChanged, windowInspectionGet, windowInspectionRenew, wi
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { showsRoute } from '../../../windows/settings/open-settings'
 import { reportingWindowOf } from '../window-history/pages'
+import { isShown } from '../window-history/windows'
 
 /** The page with the controls. Window history also counts the devtools pages as Developers, and they have none. */
 const DEVELOPERS_ROUTE = '/settings/system/developer'
@@ -19,7 +20,8 @@ const DEVELOPERS_ROUTE = '/settings/system/developer'
  * Lets the page of Settings > Developers control the live inspection, and tells every window its state.
  *
  * Each request to change the session is an authorization by the user, so main checks for itself where it comes from: the
- * main frame of a window with a role, while settings show in that window and its page is Developers.
+ * main frame of a window with a role, while the window shows, settings show in it, and its page is Developers. The main
+ * window only hides when the user closes it, so its page can still say Developers.
  */
 export function setupInspectionControls<Extensions, EmitOptions extends ElectronMainEmitOptions>(options: {
   context: InvocableEventContext<Extensions, EmitOptions>
@@ -32,7 +34,7 @@ export function setupInspectionControls<Extensions, EmitOptions extends Electron
 
   function requireDevelopers(emitOptions: unknown): void {
     const window = reportingWindowOf(emitOptions)
-    if (!window || !showsDevelopers(window) || !showsRoute(window, DEVELOPERS_ROUTE))
+    if (!window || !isShown(window) || !showsDevelopers(window) || !showsRoute(window, DEVELOPERS_ROUTE))
       throw new Error('Only Settings > Developers can control the live inspection.')
   }
 
