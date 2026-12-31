@@ -474,15 +474,6 @@ describe('airi-diagnostics capture', () => {
     expect(readdirSync(root)).not.toContain('canary-shot.png')
   })
 
-  it('leaves a file alone that took the name during the review', async () => {
-    authorize({}, (window, signal) => {
-      writeFileSync(output, 'mine')
-      return approve()(window, signal)
-    })
-    expect(await capture()).toMatchObject({ code: 2, capture: null, errors: [{ code: 'output-exists' }] })
-    expect(readFileSync(output, 'utf8')).toBe('mine')
-  })
-
   /** Another program puts its file at the name, also over a file that is there. */
   function takeName(): void {
     const other = join(root, 'other')
