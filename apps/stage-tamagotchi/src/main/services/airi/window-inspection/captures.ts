@@ -1,5 +1,7 @@
 import type { Buffer } from 'node:buffer'
 
+import type { NativeImage } from 'electron'
+
 import type { CaptureReview, CaptureWindow } from '../../../../shared/eventa'
 import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
@@ -69,6 +71,8 @@ export class InspectionCaptures {
   readonly #offRegistered: () => void
   /** The one request that waits for its picture or for the user. `end` does everything at once. */
   #pending: { window: BrowserWindow, end: (code: CaptureEnd) => void } | undefined
+  /** Whether Electron still takes a picture. It cannot be cancelled, so it can outlast its request. */
+  #capturing = false
 
   constructor(private readonly options: {
     /** Called after `windows` can have another answer. */
@@ -125,7 +129,7 @@ export class InspectionCaptures {
    * Nothing can approve a picture yet, so every answer is a refusal, and the picture leaves main only for the preview.
    */
   async request(id: number, signal: AbortSignal): Promise<CaptureRefusal> {
-    const target = this.#pending ? 'capture-busy' : this.#targetOf(id)
+    const target = this.#pending || this.#capturing ? 'capture-busy' : this.#targetOf(id)
     if (typeof target === 'string')
       return refuse(target)
     const { window, role } = target
@@ -157,9 +161,19 @@ export class InspectionCaptures {
     this.#pending = pending
     signal.addEventListener('abort', onAbort)
 
+    const capture = async (): Promise<NativeImage> => {
+      this.#capturing = true
+      try {
+        // An empty rectangle stands for the whole page. The window stays as it is, also when it hides meanwhile.
+        return await window.webContents.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true })
+      }
+      finally {
+        this.#capturing = false
+      }
+    }
+
     const review = async (): Promise<void> => {
-      // An empty rectangle stands for the whole page. The window stays as it is, also when it hides meanwhile.
-      const picture = await window.webContents.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true })
+      const picture = await capture()
       if (this.options.isOver() || this.#pending !== pending)
         return
       // Wayland can minimize a window without an event.

@@ -432,6 +432,35 @@ describe('a request for a screenshot', () => {
     await expect(code).resolves.toBe('capture-failed')
   })
 
+  it.each<{ event: string, end: (client: AbortController) => void, settle: 'resolve' | 'reject' }>([
+    { event: 'its time is over', end: () => vi.advanceTimersByTime(10_000), settle: 'resolve' },
+    { event: 'its client left', end: client => client.abort(), settle: 'reject' },
+  ])('ends when $event, and the next one waits until the system is done with the picture', async ({ end, settle }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const target = startWithWindow()
+    const picture = pictureOf(png(1200, 900))
+    const taken = Promise.withResolvers<typeof picture>()
+    target.capturePage.mockReturnValueOnce(taken.promise)
+    const { client, code } = request(target.id)
+    end(client)
+    await expect(code).resolves.toBe('capture-failed')
+    await expect(request(target.id).code).resolves.toBe('capture-busy')
+    expect(target.capturePage).toHaveBeenCalledOnce()
+
+    if (settle === 'resolve')
+      taken.resolve(picture)
+    else
+      taken.reject(new Error('Current display surface not available for capture'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(picture.toPNG).not.toHaveBeenCalled()
+    expect(openReview()).toBeUndefined()
+
+    void request(target.id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(target.capturePage).toHaveBeenCalledTimes(2)
+    expect(openReview()).toBeDefined()
+  })
+
   it.each<{ picture: string, take: () => Promise<ReturnType<typeof pictureOf>>, code: string }>([
     { picture: 'the system refuses it', take: () => Promise.reject(new Error('Current display surface not available for capture')), code: 'capture-failed' },
     { picture: 'it is empty', take: async () => pictureOf(Buffer.alloc(0)), code: 'capture-failed' },
