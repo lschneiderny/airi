@@ -236,6 +236,7 @@ describe('a pull under way', () => {
     { name: 'a reload or another document', code: 'window-changed', end: ({ window }) => window.webContents.emit('did-start-navigation', navigation(true, false)) },
     { name: 'another page of the app', code: 'window-changed', end: ({ window }) => window.webContents.emit('did-start-navigation', navigation(true, true)) },
     { name: 'the arrival of a document that was on its way', code: 'window-changed', end: ({ window }) => window.webContents.emit('did-navigate') },
+    { name: 'the arrival of a page of the app that was on its way', code: 'window-changed', end: ({ window }) => window.webContents.emit('did-navigate-in-page', {}, 'https://example.com/#/', true, 1, 1) },
     { name: 'a crash', code: 'window-changed', end: ({ window }) => window.webContents.emit('render-process-gone', {}, { reason: 'crashed' }) },
     { name: 'a close', code: 'window-closed', end: ({ window }) => window.close() },
   ])('ends at once with $name, also when the answer has just arrived', async ({ code, end }) => {
@@ -257,6 +258,7 @@ describe('a pull under way', () => {
   it('goes on through the navigation of a frame in the page', async () => {
     const { window, reply, answer, client } = await pullUnderWay()
     window.webContents.emit('did-start-navigation', navigation(false, false))
+    window.webContents.emit('did-navigate-in-page', {}, 'https://example.com/#frame', false, 1, 1)
     answer()
     await expect(reply).resolves.toMatchObject({ ok: true })
     client.close()
@@ -281,7 +283,8 @@ describe('a pull under way', () => {
   ])('stops when $name, and leaves the window free', async ({ end }) => {
     const { id, client, reply, answer, window } = await pullUnderWay()
     const outcome = expect(reply).rejects.toMatchObject({ code: 'connection-lost' })
-    const listeners = window.webContents.listenerCount('did-start-navigation')
+    const listenersOf = () => ['did-start-navigation', 'did-navigate-in-page'].map(event => window.webContents.listenerCount(event))
+    const [started, committed] = listenersOf()
     end(client)
     await outcome
     // The page never answered, and the second of the pull is not over.
@@ -289,7 +292,7 @@ describe('a pull under way', () => {
     const next = await connectInspection(profileDir)
     await vi.waitFor(async () => expect(await next.call('layout', { window: id })).toMatchObject({ ok: true, viewport: layout.viewport }), { timeout: 500 })
     answer()
-    expect(window.webContents.listenerCount('did-start-navigation')).toBeLessThan(listeners)
+    expect(listenersOf()).toEqual([started! - 1, committed! - 1])
     next.close()
   })
 })
