@@ -15,7 +15,7 @@ import { createContext, defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
-import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
+import { useVoiceprintStore } from '@proj-airi/stage-ui/stores/voiceprint'
 import { app, powerMonitor } from 'electron'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -277,7 +277,8 @@ describe('"Delete all data" in a window', () => {
     } })
     await renderToString(page.use(pinia).use(PiniaColada).use(createI18n({ legacy: false })))
     const deleting = Promise.withResolvers<void>()
-    vi.spyOn(useDisplayModelsStore(pinia), 'resetDisplayModels').mockImplementation(() => {
+    // The voiceprints are the first entry of the state registry.
+    vi.spyOn(useVoiceprintStore(pinia), 'removeAll').mockImplementation(() => {
       deleting.resolve()
       return new Promise(() => {})
     })
