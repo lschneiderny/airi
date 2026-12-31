@@ -53,10 +53,13 @@ export function liveInspectionMenuItems(params: {
   }
 
   const { expiresAtMs, lockDetection } = session.state()
+  // The user has to see whom a start or a renewal gives access before the press.
+  const trust: MenuItemConstructorOptions = { label: t('tamagotchi.electron.tray.live_inspection.trust'), enabled: false }
   const items: MenuItemConstructorOptions[] = expiresAtMs === null
-    ? [{ label: t('tamagotchi.electron.tray.live_inspection.start'), click: start }]
+    ? [trust, { label: t('tamagotchi.electron.tray.live_inspection.start'), click: start }]
     : [
         { label: t('tamagotchi.electron.tray.live_inspection.until', { time: time(expiresAtMs) }), enabled: false },
+        trust,
         { label: t('tamagotchi.electron.tray.live_inspection.renew'), click: renew },
         { label: t('tamagotchi.electron.tray.live_inspection.stop'), click: stop },
       ]
