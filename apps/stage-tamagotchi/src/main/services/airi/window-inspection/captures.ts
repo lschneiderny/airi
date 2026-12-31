@@ -4,6 +4,7 @@ import type { CaptureReview, CaptureWindow } from '../../../../shared/eventa'
 import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
 
+import { useLogg } from '@guiiai/logg'
 import { minutesToMilliseconds, secondsToMilliseconds } from 'date-fns'
 import { BrowserWindow } from 'electron'
 
@@ -136,7 +137,13 @@ export class InspectionCaptures {
         this.#pending = undefined
         clearTimeout(timeout)
         signal.removeEventListener('abort', onAbort)
-        closePreview?.()
+        try {
+          closePreview?.()
+        }
+        catch {
+          // The request ends all the same. The error can hold private text.
+          useLogg('window-inspection').useGlobalConfig().warn('The review of a screenshot did not close')
+        }
         resolve(code)
       },
     }

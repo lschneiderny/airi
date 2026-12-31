@@ -24,10 +24,15 @@ import { makeSocketTestRoot } from './socket-root.test-helper'
 const page = vi.hoisted(() => ({ load: async () => {} }))
 vi.mock('electron', async () => {
   const { createElectronHost, FakeBrowserWindow } = await import('../../../libs/electron/testing/electron-host')
-  /** Has the members that only the review window uses. */
+  /** Has the members that only the review window uses. As in Electron, a second `destroy` throws. */
   class ReviewableWindow extends FakeBrowserWindow {
     loadURL = vi.fn(() => page.load())
     setContentProtection = vi.fn()
+    destroy = vi.fn(() => {
+      if (this.destroyed)
+        throw new TypeError('Object has been destroyed')
+      this.close()
+    })
   }
   return { ...createElectronHost(), BrowserWindow: ReviewableWindow }
 })
@@ -359,6 +364,15 @@ describe('a request for a screenshot', () => {
     end(started.review)
     await expect(started.code).resolves.toBe(code)
     expect(started.review.window.destroyed).toBe(true)
+  })
+
+  it('ends when the system cannot close the review', async () => {
+    const { code, review } = await startWithReview()
+    review.window.destroy.mockImplementationOnce(() => {
+      throw new Error('unavailable')
+    })
+    void review.reject()
+    await expect(code).resolves.toBe('capture-rejected')
   })
 
   it('ends when the page of the review does not load', async () => {
