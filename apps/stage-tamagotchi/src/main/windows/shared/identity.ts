@@ -33,6 +33,11 @@ export function windowIdentityOf(window: object): WindowIdentity {
   return identity
 }
 
+/** Whether a window of this app session has or had the number `id`. */
+export function isKnownWindowId(id: number): boolean {
+  return id < nextId
+}
+
 /** Runs `listener` after each registration, and returns the function that stops it. */
 export function onWindowRoleRegistered(listener: (window: object) => void): () => void {
   registrationListeners.add(listener)
