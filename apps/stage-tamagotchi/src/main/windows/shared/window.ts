@@ -94,7 +94,7 @@ export function protectPrivilegedWindowNavigation(window: BrowserWindow): void {
  * - The window page renders `Window/TitleBar.vue` or `Window/window-controls.vue`
  *
  * Expects:
- * - The window receives `createWindowService`, which serves the window controls
+ * - The window receives `createWindowService` or `createWindowControlsService`, which serve the window controls
  *
  * Returns:
  * - Options that keep the system traffic lights on macOS, and remove all window buttons on Windows and Linux
