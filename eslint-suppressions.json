@@ -39,11 +39,6 @@
       "count": 11
     }
   },
-  "apps/stage-tamagotchi/src/main/tray/index.ts": {
-    "ts/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/stage-tamagotchi/src/main/tray/window-layout.ts": {
     "airi/no-dynamic-i18n-key": {
       "count": 1

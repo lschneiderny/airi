@@ -1,4 +1,3 @@
-import type { LocaleDetector } from '@intlify/core'
 import type { BrowserWindow, Rectangle } from 'electron'
 
 import type { globalAppConfigSchema } from '../configs/global'
@@ -125,7 +124,7 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
 
   /** The language of the menu, which can be unset while the app starts. */
   function readLocale(): string {
-    const locale = (params.i18n.locale as (() => string | LocaleDetector<any[]> | undefined))()
+    const locale = (params.i18n.locale as Extract<I18n['locale'], () => unknown>)()
     return typeof locale === 'string' ? locale : 'en'
   }
 
