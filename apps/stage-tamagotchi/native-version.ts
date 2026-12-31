@@ -3,8 +3,10 @@
  * change that alters {@link installerModules}.
  *
  * 3: requires an installer with Electron 43.8.4 to fix CVE-2026-111497. Bundle updates cannot replace Electron.
+ * 4: requires an installer whose launcher announces a rollback of the pages before it begins, see `patches/README.md`.
+ * A live inspection would go on during the rollback under an older launcher.
  */
-export const nativeVersion = 3
+export const nativeVersion = 4
 
 /**
  * The versions that installers with {@link nativeVersion} hold of Electron and of each registry package that the build
@@ -14,7 +16,7 @@ export const nativeVersion = 3
 export const installerModules: Record<string, string> = {
   '@auv-js/cli': '0.0.43',
   '@auv-js/sdk': '0.0.43',
-  '@ergosphere-it/electron': '0.0.17',
+  '@ergosphere-it/electron': '0.0.17(patch_hash=8a5661f7f47071d247ca4cecd5310df3923dfe98dd4ac3d1efd22621eef9e119)',
   '@node-macos-disclaim/darwin-arm64': '0.0.1',
   '@node-macos-disclaim/darwin-x64': '0.0.1',
   '@xsai-apple-speech/transcription-native': '0.1.3',

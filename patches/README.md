@@ -1,5 +1,21 @@
 # Dependency patches
 
+## @ergosphere-it/electron 0.0.17
+
+The launcher rolls back new pages that do not report healthy in time. It emitted `rollback` only after it had written its state and read the earlier bundle, so a [live inspection](../docs/ai/context/window-inspection-protocol.md#lifetime-of-a-session) could answer meanwhile. The patch adds one call to `rollbackInPlace` in `dist/launcher.mjs`: it emits the existing `health-timeout` event before the first `await`, as the launcher does for a bundle that does not report healthy after a start. `leavesBundle` in `apps/stage-tamagotchi/src/main/services/electron/auto-updater.ts` reads it.
+
+The regression is "comes before the installed launcher begins to take back new pages" in `apps/stage-tamagotchi/src/main/services/airi/window-inspection/session.test.ts`, which runs the installed launcher with a synthetic update.
+
+The launcher is part of the installer, and a bundle cannot replace it. When the patch changes or goes, raise `nativeVersion` and update `installerModules` in `apps/stage-tamagotchi/native-version.ts` in the same commit. Remove the patch when a release emits an event before it begins this rollback and the regression passes without the patch.
+
+To update the patch:
+
+```sh
+pnpm patch @ergosphere-it/electron@0.0.17
+# Edit the directory printed by pnpm.
+pnpm patch-commit <directory>
+```
+
 ## @moeru/three-mmd-physics-ammo 0.2.0-beta.3
 
 This patch reorders one call in the adapter's `initialize()`, which `reset()` runs. The adapter now makes each simulated body kinematic before it writes the body's new transform. Before the patch, it wrote the transform while the body was still dynamic. Bullet then swept the body's bounds from its last place to the new one, and the broadphase paired every body whose sweep crossed another. The desktop stage's return home after a refused crossing is such a teleport: it added thousands of pairs at once, Ammo's fixed 64 MiB heap aborted with `abort(OOM)`, and hair and cloth stopped simulating until the app restarted. A resize that teleports her home ([issue 439](https://github.com/lschneiderny/airi/issues/439)) runs the same reset, but it was not reproduced with this patch.

@@ -1,0 +1,16 @@
+diff --git a/dist/launcher.mjs b/dist/launcher.mjs
+index 8696a8ea4f28035e7503eee891fedb9c6678e54d..2fe41f273bf878f4a97a71b17a1053a116c629db 100644
+--- a/dist/launcher.mjs
++++ b/dist/launcher.mjs
+@@ -613,6 +613,11 @@ var Launcher = class {
+ 	}
+ 	async rollbackInPlace(releaseId) {
+ 		if (!this.client) return;
++		// AIRI: ends access that belongs to the new pages before the first await. See patches/README.md.
++		this.emit({
++			releaseId,
++			type: "health-timeout"
++		});
+ 		const target = await this.client.rollback(releaseId, "not-marked-healthy");
+ 		const previous = await this.client.storedBundle(target);
+ 		this.emit({

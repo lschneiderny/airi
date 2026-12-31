@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import electronBuilderConfig from '../electron-builder.config'
 
+import { nativeVersion } from '../native-version'
 import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE } from '../src/shared/window-history/recording.fixtures'
 import { buildDiagnosticsWrapper } from './build-diagnostics-wrapper'
 
@@ -80,14 +81,14 @@ let C: Release
 /** A release with the command that the app build made. */
 let real: Release
 
-async function release(marker: string, releaseId: number, { files = {}, key = own, nativeVersion = 3, ...rest }: { files?: Record<string, string | undefined>, key?: KeyPair, nativeVersion?: number, platform?: string, product?: string } = {}): Promise<Release> {
+async function release(marker: string, releaseId: number, { files = {}, key = own, nativeVersion: supported = nativeVersion, ...rest }: { files?: Record<string, string | undefined>, key?: KeyPair, nativeVersion?: number, platform?: string, product?: string } = {}): Promise<Release> {
   const contents = { 'main/index.mjs': 'throw new Error("The app must not start.")\n', [command]: commandCode(), [chunk]: `export const marker = '${marker}'\n`, 'renderer/index.html': `<title>${marker}</title>`, ...files }
   const list = Object.entries(contents).flatMap(([path, text]) => text === undefined ? [] : [{ path, bytes: new Uint8Array(new TextEncoder().encode(text)) }])
   const built = await buildBundleRelease({
     components: [{ dir: 'main', entry: 'main/index.mjs', type: 'electron-main' }, { dir: 'renderer', entry: 'renderer/index.html', type: 'web' }],
     files: list,
     host: 'electron',
-    nativeVersion: { min: nativeVersion, max: nativeVersion },
+    nativeVersion: { min: supported, max: supported },
     product,
     releaseId,
     signingKey: key.signingKey,
@@ -137,7 +138,7 @@ async function install({ installed = A, project = projects.on }: { installed?: R
       await mkdir(dirname(join(app, 'out/bundle', path)), { recursive: true })
       await writeFile(join(app, 'out/bundle', path), bytes)
     }
-    await writeFile(join(app, 'out/bundle.json'), JSON.stringify({ ...descriptor, installerReleaseId: id, nativeVersion: 3, product }))
+    await writeFile(join(app, 'out/bundle.json'), JSON.stringify({ ...descriptor, installerReleaseId: id, nativeVersion, product }))
   }
 
   /** The real client of the updater, with a feed in memory. */
@@ -155,7 +156,7 @@ async function install({ installed = A, project = projects.on }: { installed?: R
       host: 'electron',
       installedApp: { formats: ['electron-updater'], packageType: 'deb', releaseId: info.installerReleaseId },
       installerBundle: { components: info.components, dir: join(app, 'out/bundle'), releaseId: info.releaseId, version: info.version },
-      nativeVersion: 3,
+      nativeVersion,
       platform,
       product,
       retries: 0,
@@ -377,7 +378,7 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     artifacts: [{ format: 'electron-updater', packageType: 'deb', platform, sha512: createHash('sha512').update('unused').digest('base64'), size: 6, url: 'https://example.com/unused.deb' }],
     bundleReleaseId,
     host: 'electron',
-    nativeVersion: 3,
+    nativeVersion,
     product,
     releaseId,
     signingKey: own.signingKey,
@@ -398,7 +399,7 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
     } },
     { name: 'the installer while a deferred update could run at the next start', marker: 'A', releaseId: 1000, next: 2000, arrange: async (target) => {
       await target.download(B)
-      await (await target.client({ nativeVersion: 2 })).boot()
+      await (await target.client({ nativeVersion: nativeVersion - 1 })).boot()
       expect(await target.state()).toMatchObject({ deferred: 2000 })
     } },
     { name: 'a started update before it reports that it works', marker: 'B', releaseId: 2000, arrange: async (target) => {
@@ -489,8 +490,8 @@ describe.skipIf(process.platform === 'darwin')('the update state', () => {
       await updater.markHealthy(await updater.boot())
     } },
     { name: 'the installer when the update needs another installer', marker: 'A', releaseId: 1000, rejected: [{ releaseId: 2000, reason: 'incompatible' }], arrange: async (target) => {
-      await target.download(await release('N', 2000, { nativeVersion: 4 }), { nativeVersion: 4 })
-      await (await target.client({ nativeVersion: 4 })).boot()
+      await target.download(await release('N', 2000, { nativeVersion: nativeVersion + 1 }), { nativeVersion: nativeVersion + 1 })
+      await (await target.client({ nativeVersion: nativeVersion + 1 })).boot()
     } },
   ])('selects $name', async ({ arrange, marker, releaseId, rejected = [], uncertain = false, next = releaseId }) => {
     const target = await install()
