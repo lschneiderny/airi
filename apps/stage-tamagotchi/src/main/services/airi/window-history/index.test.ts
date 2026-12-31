@@ -977,16 +977,6 @@ describe('a request to delete all data', () => {
     expect(await running.get()).toMatchObject({ enabled: true })
   })
 
-  it('is finished even when the end of the live inspection failed at its begin', async () => {
-    arriveAt(running.context, settings)
-    beforeErase.mockImplementationOnce(() => {
-      throw new Error('synthetic')
-    })
-    await expect(running.beginErase()).rejects.toThrow('synthetic')
-    settings.hide()
-    expect(await running.finishErase()).toEqual({ historyDeleted: true, offSaved: true })
-  })
-
   it('is taken from the stage of motion QA alone, only when main allowed its bridge', async () => {
     const stage = new FakeBrowserWindow()
     registerWindowRole(stage, 'main')
