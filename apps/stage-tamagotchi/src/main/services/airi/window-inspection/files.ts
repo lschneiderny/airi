@@ -4,8 +4,8 @@ import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { DISCOVERY_FILE } from '../../../../shared/window-inspection/protocol'
 import { isPrivate, isPrivateDirectory, isSocketPathOf, lstatOrNull, readDiscoveryFile, SOCKET_NAME, socketDirectoryPrefix, trustedDirectory as trustedByMode } from '../../../diagnostics/inspection/discovery'
@@ -83,21 +83,22 @@ export function chooseSocketPath(base: string, profile: string): string {
 }
 
 /**
- * Makes the private folder of the socket, or throws and leaves none of its own behind. Prepare the discovery file first,
- * because it leads a cleanup to the folder.
+ * Makes the folder of the socket. Prepare the discovery file first, because it leads a cleanup to the folder. Once this
+ * returns, the folder is the session's to remove. Check it with `requirePrivateSocketDirectory` before using it.
  */
 export function createSocketDirectory(socket: string): void {
-  const directory = dirname(socket)
   try {
-    mkdirSync(directory, { mode: 0o700 })
+    mkdirSync(dirname(socket), { mode: 0o700 })
   }
   catch {
     throw new InspectionStartFailure('no-runtime-directory')
   }
-  if (!isPrivateDirectory(directory) || !macAclGivesOnly(directory, 0)) {
-    attempt(() => rmdirSync(directory))
+}
+
+/** A new folder can inherit an ACL on macOS, and some file systems ignore the mode. */
+export function requirePrivateSocketDirectory(socket: string): void {
+  if (!isPrivateDirectory(dirname(socket)) || !macAclGivesOnly(dirname(socket), 0))
     throw new InspectionStartFailure('runtime-directory-not-private')
-  }
 }
 
 /**
@@ -124,11 +125,29 @@ export function protectSocket(path: string): void {
   }
 }
 
-/** Removes the socket and its folder, and nothing else that is in there. */
-export function removeSocketDirectory(socket: string): void {
+/**
+ * Removes the socket and its folder, and nothing else that is in there.
+ *
+ * @returns Whether the folder is gone. If not, keep the discovery file with `retireDiscovery`.
+ */
+export function removeSocketDirectory(socket: string): boolean {
   attempt(() => unlinkSync(socket))
   attempt(() => rmdirSync(dirname(socket)))
+  return isGone(dirname(socket))
 }
+
+/** Whether nothing has this path. A path that cannot be looked at counts as one that is still there. */
+function isGone(path: string): boolean {
+  try {
+    return !lstatSync(path, { throwIfNoEntry: false })
+  }
+  catch {
+    return false
+  }
+}
+
+/** A new name for a discovery file that no client reads and that the cleanup knows. */
+const temporaryDiscovery = (profile: string) => join(profile, `${DISCOVERY_FILE}.${randomBytes(6).toString('hex')}.tmp`)
 
 /**
  * Writes the discovery file under a temporary name, which no client reads, and returns its path. A cleanup finds the
@@ -139,7 +158,7 @@ export function removeSocketDirectory(socket: string): void {
 export function prepareDiscovery(profile: string, discovery: InspectionDiscovery): string {
   if (trustedDirectory(profile) !== profile)
     throw new InspectionStartFailure('profile-not-private')
-  const temporary = join(profile, `${DISCOVERY_FILE}.${randomBytes(6).toString('hex')}.tmp`)
+  const temporary = temporaryDiscovery(profile)
   try {
     const file = openSync(temporary, 'wx', 0o600)
     try {
@@ -179,6 +198,28 @@ export function removeDiscovery(path: string): void {
   attempt(() => unlinkSync(path))
 }
 
+/**
+ * Hides the discovery file of an ended session from clients, and keeps it, because the folder of its socket is still
+ * there and only this file names it. Each cleanup tries again. When the file cannot be renamed, it stays as it is.
+ */
+export function retireDiscovery(path: string): void {
+  if (basename(path) === DISCOVERY_FILE)
+    attempt(() => renameSync(path, temporaryDiscovery(dirname(path))))
+}
+
+/**
+ * Makes room for the discovery file of a new session. A file that is there belongs to an ended session, and can be the
+ * only one that names the folder of its socket.
+ */
+export function retireLeftoverDiscovery(profile: string): void {
+  const path = join(profile, DISCOVERY_FILE)
+  if (!lstatOrNull(path)?.isFile())
+    return
+  retireDiscovery(path)
+  if (!isGone(path))
+    throw new InspectionStartFailure('profile-not-private')
+}
+
 const TEMPORARY_DISCOVERY = /^window-inspection\.json\.[0-9a-f]{12}\.tmp$/
 
 /**
@@ -187,7 +228,8 @@ const TEMPORARY_DISCOVERY = /^window-inspection\.json\.[0-9a-f]{12}\.tmp$/
  *
  * It touches only private files of this user with the names that AIRI gives them for this profile. The secret in them is
  * worthless, because it ended with the process. When others could replace the profile or the folder of a socket, what is
- * in there stays, because it can lead to files that are not AIRI's.
+ * in there stays, because it can lead to files that are not AIRI's. As long as something has the path of the socket
+ * folder, the discovery file stays too, under a name that no client reads, and the next start tries again.
  */
 export function removeInspectionLeftovers(profileDir: string): void {
   let names: string[] = []
@@ -202,13 +244,19 @@ export function removeInspectionLeftovers(profileDir: string): void {
     if (!stats?.isFile() || !isPrivate(stats) || !macAclGivesOnly(path, 0))
       continue
     const socket = leftoverSocket(path)
-    if (socket && isSocketPathOf(profile, socket) && isPrivateDirectory(dirname(socket)) && trustedDirectory(dirname(socket)) === dirname(socket)) {
-      const found = lstatOrNull(socket)
-      if (!found || (found.isSocket() && isPrivate(found)))
-        removeSocketDirectory(socket)
-    }
-    removeDiscovery(path)
+    if (!socket || !isSocketPathOf(profile, socket) || removeLeftoverSocket(socket))
+      removeDiscovery(path)
+    else
+      retireDiscovery(path)
   }
+}
+
+/** Removes the socket and its folder when both are private, and says whether the folder is gone. */
+function removeLeftoverSocket(socket: string): boolean {
+  const directory = dirname(socket)
+  const found = lstatOrNull(socket)
+  const removable = isPrivateDirectory(directory) && trustedDirectory(directory) === directory && (!found || (found.isSocket() && isPrivate(found)))
+  return removable ? removeSocketDirectory(socket) : isGone(directory)
 }
 
 /** The socket that a leftover discovery file names. The file can be of any protocol, or damaged. */
@@ -222,7 +270,7 @@ function leftoverSocket(path: string): string | null {
   }
 }
 
-/** Each step of a cleanup runs although another one failed. What stays is of no use without the running session. */
+/** Each step of a cleanup runs although another one failed. */
 function attempt(step: () => void): void {
   try {
     step()
