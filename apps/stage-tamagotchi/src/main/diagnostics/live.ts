@@ -28,12 +28,16 @@ export type LiveLayout = Answer<'layout'>
 /** A saved image. The file has the content, and no output has its path. */
 export type LiveCapture = Omit<Answer<'requestCapture'>, 'capture'>
 
+/** The hidden file of a screenshot could not be removed. `saved` says whether the image also has its own file. */
+export interface LiveNotice { code: 'hidden-file-left', saved: boolean }
+
 /** Each part is `null` when the query did not ask for it, or when `error` says why it is missing. */
 export interface LiveAnswer {
   running: RunningApp | null
   windows: LiveWindows | null
   layout: LiveLayout | null
   capture: LiveCapture | null
+  notice: LiveNotice | null
   error: LiveError | null
 }
 
@@ -54,7 +58,7 @@ const refusalOf = (code: RefusalCode): LiveError => ({ code: code === 'internal-
  * new file of an approved screenshot. `output` of that query is an absolute path that nothing shortened.
  */
 export async function readLive(profileDir: string, query: LiveQuery): Promise<LiveAnswer> {
-  const answer: LiveAnswer = { running: null, windows: null, layout: null, capture: null, error: null }
+  const answer: LiveAnswer = { running: null, windows: null, layout: null, capture: null, notice: null, error: null }
   let client: InspectionClient | undefined
   try {
     client = await connectInspection(profileDir)
@@ -87,7 +91,9 @@ export async function readLive(profileDir: string, query: LiveQuery): Promise<Li
       if (!reply.ok)
         return { ...answer, error: refusalOf(reply.code) }
       const { window, width, height, image } = reply
-      await writeNewFile(output, image)
+      await writeNewFile(output, image, (saved) => {
+        answer.notice = { code: 'hidden-file-left', saved }
+      })
       answer.capture = { window, width, height, bytes: image.length }
     }
     return answer

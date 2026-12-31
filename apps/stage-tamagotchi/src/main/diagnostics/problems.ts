@@ -1,9 +1,10 @@
 import type { FailureCode } from './failure'
-import type { LiveError } from './live'
+import type { LiveError, LiveNotice } from './live'
 import type { HistoryError, HistoryNotice } from './reader'
 
 import { WINDOW_ROLES } from '../../shared/window-history/recording'
 
+export type CommandNotice = HistoryNotice | LiveNotice
 export type CommandError = HistoryError | LiveError | { code: FailureCode }
 
 /** The exit codes of the command. Scripts depend on them, so a number never changes its meaning. */
@@ -18,7 +19,7 @@ export const EXIT_CODES = {
 
 const segments = (first: number, last: number): string => first === last ? `Segment ${first}` : `Segments ${first} to ${last}`
 
-export function noticeText(notice: HistoryNotice): string {
+export function noticeText(notice: CommandNotice): string {
   switch (notice.code) {
     case 'missing-segments': {
       return `${segments(notice.first, notice.last)} of session ${notice.session} ${notice.first === notice.last ? 'is' : 'are'} not in this recording.`
@@ -28,6 +29,7 @@ export function noticeText(notice: HistoryNotice): string {
     case 'incomplete-segment': return `Segment ${notice.segment} of session ${notice.session} has no baseline or marker, so it does not show the windows at its start.`
     case 'expired-segments': return `${notice.count === 1 ? '1 segment' : `${notice.count} segments`} of session ${notice.session} passed the retention limit and ${notice.count === 1 ? 'is' : 'are'} left out.`
     case 'removed-segment': return `Segment ${notice.segment} of session ${notice.session} was removed during the read.`
+    case 'hidden-file-left': return `The image was ${notice.saved ? '' : 'not '}saved, but a hidden file could not be removed from the folder of --output. It can hold ${notice.saved ? 'a second copy' : 'a part of the image or all of it'}. Its name starts with .airi-window-report-.`
   }
 }
 

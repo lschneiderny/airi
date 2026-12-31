@@ -77,12 +77,14 @@ function isPrivateFile(stats: Stats, path: string): boolean {
 
 /**
  * Writes `content` to a new file that only this user can read. The file gets its name only when it is whole. After a
- * failure or a Ctrl+C before that, nothing stays. A link takes a name only when it is free, so this neither replaces nor
+ * failure or a Ctrl+C before that, it removes what it wrote. A link takes a name only when it is free, so this neither replaces nor
  * removes a file of someone else. A drive without hard links, such as one with FAT or exFAT, takes no file.
  *
+ * @param onLeftover Runs when the hidden file could not be removed. `saved` says whether the file at `path` is whole.
  * @throws {OutputFileFailure} With any of its codes. `output-not-private` comes before a part of `content` is on the disk.
  */
-export async function writeNewFile(path: string, content: Buffer): Promise<void> {
+export async function writeNewFile(path: string, content: Buffer, onLeftover: (saved: boolean) => void): Promise<void> {
+  let saved = false
   const cancelled = new AbortController()
   const cancel = (): void => cancelled.abort()
   // Before anything is on the disk, because a signal without a listener ends the command and skips the cleanup.
@@ -92,9 +94,13 @@ export async function writeNewFile(path: string, content: Buffer): Promise<void>
     await publishWhole(dirname(path), content, async (written) => {
       cancelled.signal.throwIfAborted()
       await link(written, path)
-    }, async (handle, written) => {
-      if (!isPrivateFile(await handle.stat(), written))
-        throw new OutputFileFailure('output-not-private')
+      saved = true
+    }, {
+      beforeWrite: async (handle, written) => {
+        if (!isPrivateFile(await handle.stat(), written))
+          throw new OutputFileFailure('output-not-private')
+      },
+      onLeftover: () => onLeftover(saved),
     })
   }
   catch (error) {

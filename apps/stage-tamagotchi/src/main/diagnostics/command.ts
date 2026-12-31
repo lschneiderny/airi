@@ -2,8 +2,7 @@ import type { Writable } from 'node:stream'
 
 import type { CommandInvocation, CommandSelection } from '../../shared/diagnostics-command'
 import type { DiagnosticsArguments, HistoryFilter, LiveQuery, MarkerRange } from './arguments'
-import type { CommandError } from './problems'
-import type { HistoryNotice } from './reader'
+import type { CommandError, CommandNotice } from './problems'
 import type { SessionSummary } from './summary'
 
 import { isAbsolute, join, resolve } from 'node:path'
@@ -44,7 +43,7 @@ const sourceText = (selection: CommandSelection): string => selection.fromInstal
 
 /** What limits a result. It is printed after the result, because it is known only then. */
 interface Problems {
-  notices: ProblemList<HistoryNotice>
+  notices: ProblemList<CommandNotice>
   errors: ProblemList<CommandError>
 }
 
@@ -154,7 +153,9 @@ async function printLive(parsed: LiveQuery, { cwd, profileDir, profileSource, se
   const { command } = parsed
   // `resolve` would drop `linked/..` without a look at where the link leads.
   const query = parsed.command === 'capture' && !isAbsolute(parsed.output) ? { ...parsed, output: `${cwd}/${parsed.output}` } : parsed
-  const { capture, error, layout, running, windows } = await readLive(profileDir, query)
+  const { capture, error, layout, notice, running, windows } = await readLive(profileDir, query)
+  if (notice)
+    problems.notices.add(notice)
   if (error)
     problems.errors.add(error)
   if (json) {
