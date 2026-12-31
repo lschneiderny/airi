@@ -58,6 +58,8 @@ export default defineConfig({
           include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
           exclude: ['src/**/*.browser.test.ts', '**/node_modules/**', '**/.git/**'],
           setupFiles: ['../../packages/stage-ui/src/test/setup-client-storage.ts'],
+          // The launcher imports Electron, and a test replaces Electron only for modules that Vitest loads itself.
+          server: { deps: { inline: ['@ergosphere-it/electron'] } },
           fileParallelism: false,
           maxWorkers: 1,
           // Main-process tests read desktop sensors, so they must never reach the user's display or buses.

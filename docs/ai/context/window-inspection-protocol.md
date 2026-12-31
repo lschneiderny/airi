@@ -52,7 +52,7 @@ These events end a session:
 | Screen lock | On Linux, logind or the ScreenSaver service through the desktop bridge. On macOS, the event of Electron. |
 | Lock detection is lost | The Linux source stops answering or leaves the bus after it had answered |
 | Suspend | The event of Electron |
-| Update, page change, rollback, or restart by the updater | `onLeaveBundle` in `src/main/services/electron/auto-updater.ts`. The launcher ends the process without the quit hooks, so this runs in its own events. |
+| Update, page change, rollback, or restart by the updater | `onLeaveBundle` in `src/main/services/electron/auto-updater.ts`. The launcher ends the process without the quit hooks, so this runs in its own events. When new pages do not report healthy in time, the launcher announces it before it begins to roll back. That needs [a patch of the launcher](../../../patches/README.md#ergosphere-itelectron-0017), which only an installer brings. |
 | Quit | The first step of the shutdown. No session starts after it. |
 
 `end` is synchronous. It refuses new answers, aborts reads under way, ends the connections, closes the socket, and removes the files before it returns. When the socket folder cannot be removed, AIRI hides the discovery file from clients instead, as [Discovery](#discovery) says. Nothing that takes time comes before it.

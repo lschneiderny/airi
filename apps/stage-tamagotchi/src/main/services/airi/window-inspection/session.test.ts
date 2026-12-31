@@ -1,3 +1,4 @@
+import type { Updater } from '@ergosphere-it/electron/main'
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { HostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
 
@@ -28,6 +29,7 @@ import { AppExit } from '../../../app/exit'
 import { connectInspection } from '../../../diagnostics/inspection/client'
 import { setupAutoUpdater } from '../../electron/auto-updater'
 import { createFakeUpdater, update } from '../../electron/auto-updater.test-helper'
+import { startLauncherWithNewPages } from '../../electron/launcher.test-helper'
 import { setupWindowHistory } from '../window-history'
 import { InspectionSession } from './session'
 
@@ -53,7 +55,7 @@ let discoveryPath: string
 let running: ReturnType<typeof startApp>
 
 /** One start of the app with the owners that `src/main/index.ts` connects to the session. The lock and the updater are simulated. */
-function startApp(locked: boolean | null = false) {
+function startApp(locked: boolean | null = false, installedUpdater?: Updater) {
   const lockListeners = new Set<(locked: boolean | null) => void>()
   const screenLock: ScreenLock = {
     locked: () => locked,
@@ -80,7 +82,7 @@ function startApp(locked: boolean | null = false) {
   })
   const launcher = createFakeUpdater({ status: 'ready', update })
   const updater = setupAutoUpdater({
-    updater: launcher.updater,
+    updater: installedUpdater ?? launcher.updater,
     onLeaveBundle: () => session.end('updating'),
     // The end of the recording that an update waits for.
     beforeRestart: () => new Promise(() => {}),
@@ -305,6 +307,7 @@ describe('the end of a session', () => {
     { name: 'an update that the launcher applies', ended: 'updating', trigger: applying },
     { name: 'a restart without a quit, as for a withdrawn bundle', ended: 'updating', trigger: () => running.launcher.emit({ type: 'restart', releaseId: 7, reason: 'the running bundle is withdrawn' }) },
     { name: 'new pages', ended: 'updating', trigger: () => running.launcher.emit({ type: 'reload', releaseId: 8 }) },
+    { name: 'a bundle whose main fails, before its rollback', ended: 'updating', trigger: () => running.launcher.emit({ type: 'boot-failed', releaseId: 8, error: 'synthetic' }) },
     { name: 'a rollback', ended: 'updating', trigger: () => running.launcher.emit({ type: 'rollback', from: 8, to: 7, reason: 'not-marked-healthy' }) },
     { name: 'the end of a page change, for a session that began during it', ended: 'updating', trigger: () => running.launcher.changeBundle() },
     { name: 'a quit', ended: 'quitting', trigger: () => running.exit.request() },
@@ -341,6 +344,32 @@ describe('the end of a session', () => {
     expect(next.session).not.toBe(earlier.session)
     expect(next.secret).not.toBe(earlier.secret)
     expect(next.socket).not.toBe(earlier.socket)
+  })
+
+  // The launcher announces a rollback only after it wrote its state and read the earlier bundle.
+  it('comes before the installed launcher begins to take back new pages, and again once it has', async () => {
+    holdTime()
+    const { updater, events } = await startLauncherWithNewPages(join(root, 'app'), MINUTE)
+    running.session.dispose()
+    running = startApp(false, updater)
+    await expect(updater.checkForUpdates()).resolves.toMatchObject({ status: 'ready', update: { requires: 'reload' } })
+    await updater.applyUpdate()
+    running.session.start()
+    const read = await readUnderWay()
+
+    vi.advanceTimersByTime(MINUTE)
+    // Nothing was awaited since the pages failed to report healthy.
+    expect(events.map(({ type }) => type)).not.toContain('rollback')
+    expect(read.signal.aborted).toBe(true)
+    expectNoAccess()
+    expect(running.session.state().ended).toBe('updating')
+    await expect(read.outcome).resolves.toBe('connection-lost')
+
+    expect(running.session.start()).toBeNull()
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'rollback', from: 2, to: 1, reason: 'not-marked-healthy' }))
+    expectNoAccess()
+    // The app dismisses the rollback at the end.
+    await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: 'status', status: { status: 'idle' } }))
   })
 
   it('comes with no other event of the launcher', () => {

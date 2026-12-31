@@ -76,6 +76,7 @@ overrides:
   side-channel: npm:@nolyfill/side-channel@^1.0.44
   string.prototype.matchall: npm:@nolyfill/string.prototype.matchall@^1.0.44
 patchedDependencies:
+  '@ergosphere-it/electron@0.0.17': patches/@ergosphere-it__electron@0.0.17.patch
   '@moeru/three-mmd-physics-ammo@0.2.0-beta.3': patches/@moeru__three-mmd-physics-ammo@0.2.0-beta.3.patch
   mineflayer-pathfinder: patches/mineflayer-pathfinder.patch
   nano-staged@1.0.2: patches/nano-staged@1.0.2.patch

@@ -200,13 +200,20 @@ export interface AutoUpdaterOptions {
   fetchReleaseNotes?: (version: string) => Promise<string | undefined>
 }
 
-/** Whether the launcher begins to leave the running bundle with this event. Withdrawn bundles and rollbacks skip `applying`. */
+/**
+ * Whether the launcher begins to leave the running bundle with this event. Withdrawn bundles and rollbacks skip `applying`.
+ *
+ * `rollback` comes only after the launcher wrote its state. `health-timeout` and `boot-failed` come before that. The
+ * bundle of the installer goes on after them, because nothing is older.
+ */
 function leavesBundle(event: LauncherEvent): boolean {
   switch (event.type) {
     case 'status':
       return event.status.status === 'applying'
     case 'restart':
     case 'reload':
+    case 'health-timeout':
+    case 'boot-failed':
     case 'rollback':
       return true
     default:
