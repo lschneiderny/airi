@@ -230,6 +230,11 @@ export class WindowObservations {
     return this.#pages.stateOf(window).destination
   }
 
+  /** See {@link WindowPages.documentOf}. */
+  documentOf(window: BrowserWindow): object | null {
+    return this.#pages.documentOf(window)
+  }
+
   /** The state of every open window now, also while nothing is recorded. */
   snapshot(): WindowSnapshot {
     return {

@@ -13,16 +13,17 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { setupWindowHistory } from '.'
-import { windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
+import { windowHistoryBeforeErase, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistorySetEnabled } from '../../../../shared/eventa'
 import { storedDataDeleteActivity } from '../../../../shared/eventa/stored-data'
 import { BASELINE_LINE, HISTORY_LINES, LATER_LINES, MARKER_SEGMENT_LINES } from '../../../../shared/window-history/recording.fixtures'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { headerLine, runCommand, temporaryDirectory, writeSegment } from '../../../diagnostics/command.test-helper'
-import { FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
+import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
 import { registerWindowRole } from '../../../windows/shared/identity'
 import { setupAutoUpdater } from '../../electron/auto-updater'
 import { createFakeUpdater, update } from '../../electron/auto-updater.test-helper'
 import { setupStoredData } from '../stored-data'
+import { arriveAt } from './data-settings.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('../../electron/host-capabilities', () => ({
@@ -59,6 +60,12 @@ vi.mock('../../../libs/electron/window-broadcast', () => ({
 let profile: string
 let history: string
 let settings: FakeBrowserWindow
+/** The window that shows settings now, where the fullscreen mode puts them. */
+let settingsShownIn: FakeBrowserWindow | undefined
+/** The window whose motion QA bridge main allowed. */
+let motionQaStage: FakeBrowserWindow | undefined
+/** Ends a live inspection in the app. */
+const beforeErase = vi.fn()
 let running: Awaited<ReturnType<typeof startApp>>
 
 /** Holds each save of the choice until it is resolved. */
@@ -80,15 +87,24 @@ function startApp() {
       await next?.()
     },
   }
-  const service = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => undefined, beforeErase: () => {} })
+  const service = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => settingsShownIn as BrowserWindow | undefined, motionQaStage: () => motionQaStage as BrowserWindow | undefined, beforeErase })
   service.restore()
+  const begin = defineInvoke(context, windowHistoryBeforeErase)
+  const finish = defineInvoke(context, windowHistoryErase)
   return {
     context,
     service,
     get: defineInvoke(context, windowHistoryGet),
     setEnabled: defineInvoke(context, windowHistorySetEnabled),
     clear: defineInvoke(context, windowHistoryClear),
-    erase: defineInvoke(context, windowHistoryErase),
+    /** The first and the last step of "Delete all data", as a page asks for them. */
+    beginErase: (window = settings, frame?: unknown) => begin(undefined, messageFrom(window, frame)),
+    finishErase: (window = settings, frame?: unknown) => finish(undefined, messageFrom(window, frame)),
+    /** The last step while Settings > Data shows. */
+    erase: () => {
+      arriveAt(context, settings)
+      return finish(undefined, messageFrom(settings))
+    },
     mark: defineInvoke(context, windowHistoryMark),
     markers: defineInvoke(context, windowHistoryMarkers),
   }
@@ -128,6 +144,9 @@ beforeEach(async () => {
   afterSave = undefined
   settings = new FakeBrowserWindow()
   registerWindowRole(settings, 'settings')
+  settingsShownIn = settings
+  motionQaStage = undefined
+  beforeErase.mockClear()
   running = startApp()
 })
 
@@ -840,5 +859,147 @@ describe('erasing window history', () => {
     expect(erased.status).toBe('fulfilled')
     expect(await readdir(history)).toEqual([])
     expect(await savedChoice()).toEqual({ enabled: false })
+  })
+})
+
+describe('a request to delete all data', () => {
+  const open = (role: Parameters<typeof registerWindowRole>[1]) => {
+    const window = new FakeBrowserWindow()
+    registerWindowRole(window, role)
+    arriveAt(running.context, window)
+    return window
+  }
+
+  it.each<[string, () => { window?: FakeBrowserWindow, frame?: unknown }]>([
+    ['a frame inside the page', () => ({ frame: {} })],
+    ['a frame that is gone', () => ({ frame: null })],
+    ['a widget that claims to show the page', () => ({ window: open('widget') })],
+    ['the main window while settings show elsewhere', () => ({ window: open('main') })],
+    ['another window of settings', () => ({ window: open('settings') })],
+    ['a window without a role', () => {
+      settingsShownIn = new FakeBrowserWindow()
+      arriveAt(running.context, settingsShownIn)
+      return { window: settingsShownIn }
+    }],
+    ['another page of settings', () => {
+      arriveAt(running.context, settings, '/settings/system')
+      return {}
+    }],
+    ['a page below it', () => {
+      arriveAt(running.context, settings, '/settings/data/migrate')
+      return {}
+    }],
+    ['Developers at the address of the page', () => {
+      arriveAt(running.context, settings, '/settings/data', 'developers')
+      return {}
+    }],
+    ['a new document that has not arrived there', () => {
+      settings.webContents.emit('did-navigate')
+      return {}
+    }],
+    ['a hidden window', () => {
+      settings.hide()
+      return {}
+    }],
+    ['settings behind another surface', () => {
+      settingsShownIn = undefined
+      return {}
+    }],
+    ['a closed window', () => {
+      settings.close()
+      return {}
+    }],
+  ])('is refused from %s, and ends and deletes nothing', async (_, by) => {
+    await running.setEnabled({ enabled: true })
+    arriveAt(running.context, settings)
+    const { window, frame } = by()
+
+    await expect(running.beginErase(window, frame)).rejects.toThrow('Settings > Data')
+    await expect(running.finishErase(window, frame)).rejects.toThrow('Settings > Data')
+    expect(beforeErase).not.toHaveBeenCalled()
+    expect(await running.get()).toMatchObject({ enabled: true, choice: 'saved' })
+    expect(await savedChoice()).toEqual({ enabled: true })
+    expect(await recordedTypes()).toContain('header')
+  })
+
+  it.each(['main', 'workspace'] as const)('is taken from the %s window while Data settings show there', async (role) => {
+    settingsShownIn = open(role)
+    await running.beginErase(settingsShownIn)
+    expect(beforeErase).toHaveBeenCalledOnce()
+    expect(await running.finishErase(settingsShownIn)).toEqual({ historyDeleted: true, offSaved: true })
+    expect(beforeErase).toHaveBeenCalledTimes(2)
+  })
+
+  // The window deletes its own data between the two steps, and the user can go on meanwhile.
+  it.each<[string, () => void]>([
+    ['went to another page', () => arriveAt(running.context, settings, '/settings/system')],
+    ['hid the window', () => settings.hide()],
+    ['showed another surface', () => settingsShownIn = undefined],
+  ])('is finished once after the user %s', async (_, leave) => {
+    await running.setEnabled({ enabled: true })
+    arriveAt(running.context, settings)
+    await running.beginErase()
+    leave()
+
+    expect(await running.finishErase()).toEqual({ historyDeleted: true, offSaved: true })
+    expect(await readdir(history)).toEqual([])
+    expect(beforeErase).toHaveBeenCalledTimes(2)
+    await expect(running.finishErase()).rejects.toThrow('Settings > Data')
+    expect(beforeErase).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives no later deletion a permission that a finished one on the page left', async () => {
+    arriveAt(running.context, settings)
+    await running.beginErase()
+    await running.finishErase()
+    settings.hide()
+    await expect(running.finishErase()).rejects.toThrow('Settings > Data')
+  })
+
+  it.each<[string, () => FakeBrowserWindow]>([
+    ['the next document of the window', () => {
+      settings.webContents.emit('did-navigate')
+      arriveAt(running.context, settings, '/settings/system')
+      return settings
+    }],
+    ['the page after a crash', () => {
+      settings.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+      arriveAt(running.context, settings, '/settings/system')
+      return settings
+    }],
+    ['another window', () => open('main')],
+  ])('is not finished by %s', async (_, next) => {
+    await running.setEnabled({ enabled: true })
+    arriveAt(running.context, settings)
+    await running.beginErase()
+    await expect(running.finishErase(next())).rejects.toThrow('Settings > Data')
+    expect(beforeErase).toHaveBeenCalledOnce()
+    expect(await running.get()).toMatchObject({ enabled: true })
+  })
+
+  it('is finished even when the end of the live inspection failed at its begin', async () => {
+    arriveAt(running.context, settings)
+    beforeErase.mockImplementationOnce(() => {
+      throw new Error('synthetic')
+    })
+    await expect(running.beginErase()).rejects.toThrow('synthetic')
+    settings.hide()
+    expect(await running.finishErase()).toEqual({ historyDeleted: true, offSaved: true })
+  })
+
+  it('is taken from the stage of motion QA alone, only when main allowed its bridge', async () => {
+    const stage = new FakeBrowserWindow()
+    registerWindowRole(stage, 'main')
+    // The page can claim the bridge in its address.
+    stage.webContents.getURL.mockReturnValue('http://localhost/index.html?motion-qa-bridge=true#/')
+    await expect(running.beginErase(stage)).rejects.toThrow('Settings > Data')
+    await expect(running.finishErase(stage)).rejects.toThrow('Settings > Data')
+
+    motionQaStage = stage
+    await expect(running.beginErase(stage, {})).rejects.toThrow('Settings > Data')
+    await expect(running.finishErase(open('widget'))).rejects.toThrow('Settings > Data')
+    expect(beforeErase).not.toHaveBeenCalled()
+    await running.beginErase(stage)
+    expect(await running.finishErase(stage)).toEqual({ historyDeleted: true, offSaved: true })
   })
 })

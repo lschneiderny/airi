@@ -100,6 +100,7 @@ import { setupDevtoolsWindow } from './windows/devtools'
 import { setupEditorWindowManager } from './windows/editor'
 import { setupInlayWindowReusable } from './windows/inlay'
 import { setupMainWindow } from './windows/main'
+import { motionQaBridgeAllowed } from './windows/main/query'
 import { setupNoticeWindowManager } from './windows/notice'
 import { setupOnboardingWindowManager } from './windows/onboarding'
 import { setupSettingsWindowReusableFunc } from './windows/settings'
@@ -659,7 +660,14 @@ app.whenReady().then(async () => {
 
   // `injeca.start` below builds the windows, so a recording that the user left on observes each of them from its creation.
   const settingsShownIn = () => placeOf(fullscreenMode)?.settingsShownIn()
-  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn, beforeErase: () => inspection?.end('data-deleted') })
+  const history = setupWindowHistory({
+    context: appContext,
+    config: createWindowHistoryConfig(),
+    stageMode: hostMode,
+    settingsShownIn,
+    motionQaStage: () => motionQaBridgeAllowed(is.dev, env) ? userFacingMainWindow : undefined,
+    beforeErase: () => inspection?.end('data-deleted'),
+  })
   windowHistory = history
   history.restore()
   const layouts = new WindowLayouts({ destinationOf: history.destinationOf, settingsShownIn })

@@ -1,6 +1,7 @@
 import type { Updater } from '@ergosphere-it/electron/main'
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { HostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
+import type { BrowserWindow } from 'electron'
 
 import type { InspectionEnd } from '../../../../shared/eventa'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
@@ -26,10 +27,13 @@ import { createMainProcessDataDeletion } from '../../../../renderer/composables/
 import { windowHistoryErase } from '../../../../shared/eventa'
 import { AppExit } from '../../../app/exit'
 import { connectInspection } from '../../../diagnostics/inspection/client'
+import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
+import { registerWindowRole } from '../../../windows/shared/identity'
 import { setupAutoUpdater } from '../../electron/auto-updater'
 import { createFakeUpdater, update } from '../../electron/auto-updater.test-helper'
 import { startLauncherWithNewPages } from '../../electron/launcher.test-helper'
 import { setupWindowHistory } from '../window-history'
+import { arriveAt } from '../window-history/data-settings.test-helper'
 import { InspectionSession } from './session'
 import { makeSocketTestRoot } from './socket-root.test-helper'
 
@@ -37,9 +41,12 @@ vi.mock('electron', async () => (await import('../../../libs/electron/testing/el
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 const openContext = () => createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
 /** How a window reaches the main process of the test. */
-const ipc = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> })
+const ipc = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext>, window: FakeBrowserWindow })
 vi.mock('@proj-airi/electron-vueuse', () => ({
-  useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(ipc.context, event),
+  useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => {
+    const invoke = defineInvoke(ipc.context, event)
+    return (payload: unknown) => invoke(payload, messageFrom(ipc.window))
+  },
 }))
 vi.mock('../../electron/host-capabilities', () => ({
   getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland'),
@@ -52,6 +59,8 @@ let root: string
 let profileDir: string
 let runtimeDir: string
 let discoveryPath: string
+/** The window that shows settings now. */
+let settings: FakeBrowserWindow | undefined
 let running: ReturnType<typeof startApp>
 
 /** One start of the app with the owners that `src/main/index.ts` connects to the session. The lock and the updater are simulated. */
@@ -73,7 +82,7 @@ function startApp(locked: boolean | null = false, installedUpdater?: Updater) {
     getDiagnostics: () => undefined,
     store: () => new Promise(() => {}),
   }
-  const history = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => undefined, beforeErase: () => running.session.end('data-deleted') })
+  const history = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => settings as BrowserWindow | undefined, beforeErase: () => running.session.end('data-deleted') })
   const session = new InspectionSession({
     profileDir,
     socketBase: () => runtimeDir,
@@ -96,19 +105,29 @@ function startApp(locked: boolean | null = false, installedUpdater?: Updater) {
     timeoutMs: 5_000,
     setTimeout: () => () => {},
   })
+  const erase = defineInvoke(context, windowHistoryErase)
   return {
     session,
     layout,
     launcher,
     updater,
     exit,
-    erase: defineInvoke(context, windowHistoryErase),
+    erase: () => erase(undefined, messageFrom(openDataSettings())),
     setLocked: (next: boolean | null) => {
       locked = next
       for (const listener of lockListeners)
         listener(next)
     },
   }
+}
+
+/** The user opens Settings > Data, where "Delete all data" is. */
+function openDataSettings(): FakeBrowserWindow {
+  settings = new FakeBrowserWindow()
+  registerWindowRole(settings, 'settings')
+  ipc.window = settings
+  arriveAt(ipc.context, settings)
+  return settings
 }
 
 const readDiscovery = () => JSON.parse(readFileSync(discoveryPath, 'utf8')) as { session: string, secret: string, socket: string, expiresAt: string }
@@ -145,6 +164,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   running.session.dispose()
+  settings?.close()
+  settings = undefined
   chmodSync(profileDir, 0o700)
   rmSync(root, { recursive: true, force: true })
 })
@@ -285,6 +306,7 @@ describe('"Delete all data" in a window', () => {
     running.session.start()
     const read = await readUnderWay()
 
+    openDataSettings()
     void deleteAll(createMainProcessDataDeletion())
     await deleting.promise
     expect(read.signal.aborted).toBe(true)
