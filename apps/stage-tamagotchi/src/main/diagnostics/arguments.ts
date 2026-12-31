@@ -12,16 +12,26 @@ export const COMMANDS = [
   { name: 'history', description: 'Print the recorded events in order.' },
   { name: 'summary', description: 'Print each session with its builds, windows, outcomes, lost records and markers.' },
   { name: 'markers', description: 'Print the window problems that the user marked, each with its ID.' },
-  { name: 'version', description: 'Print the version of this command and the recording formats it reads.' },
+  { name: 'status', description: 'Ask the running AIRI which build it is and when the live inspection ends.' },
+  { name: 'version', description: 'Print the version of this command, the recording formats it reads and the live inspection protocol it speaks.' },
   { name: 'help', description: 'Print this help.' },
 ] as const
 type CommandName = typeof COMMANDS[number]['name']
+
+/** The commands that ask the running app. They take none of {@link HISTORY_OPTIONS}. */
+export type LiveCommand = Extract<CommandName, 'status'>
+const LIVE_COMMANDS: readonly CommandName[] = ['status'] satisfies LiveCommand[]
+
+export const isLiveCommand = (command: CommandName): command is LiveCommand => LIVE_COMMANDS.includes(command)
+
+/** They choose what to read of a recording, so they mean nothing for the state of now. */
+const HISTORY_OPTIONS = ['recording', 'since', 'until', 'session', 'role', 'marker', 'minutes'] as const
 
 /** How much history a marker selects on each side without `--minutes`. */
 const DEFAULT_MARKER_MINUTES = 5
 
 export const OPTIONS = [
-  { name: '--profile', value: '<folder>', description: 'Read the history of this AIRI profile. The default is APP_USER_DATA_PATH, then the profile of the installed app.' },
+  { name: '--profile', value: '<folder>', description: 'Use this AIRI profile. The default is APP_USER_DATA_PATH, then the profile of the installed app.' },
   { name: '--recording', value: '<folder>', description: 'Read copied segments of any age from this folder.' },
   { name: '--since', value: '<time>', description: 'Leave out events that ended before this time, such as 2026-12-28T09:00:00Z. A time needs Z or an offset.' },
   { name: '--until', value: '<time>', description: 'Leave out events that started at or after this time.' },
@@ -62,6 +72,8 @@ export function helpText(): string {
   return `Usage: airi-diagnostics <command> [options]
 
 Reads the window history that AIRI saved on this machine or in a copied folder. AIRI can be open or closed.
+The status command asks the running AIRI instead. It works only during a live inspection, which the user starts in
+AIRI, in Settings > System > Developers or from the tray.
 
 Commands:
 ${table(COMMANDS.map(({ name, description }) => [name, description]))}
@@ -119,11 +131,14 @@ function parseMarkerRange(marker: string | undefined, minutes: string | undefine
 
 export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments {
   const { values, positionals } = parseOptions(args)
-  const command = COMMANDS.find(({ name }) => name === (positionals[0] ?? 'help'))?.name
-  if (!command)
+  const named = COMMANDS.find(({ name }) => name === (positionals[0] ?? 'help'))?.name
+  if (!named)
     throw new DiagnosticsFailure('unknown-command')
   if (positionals.length > 1)
     throw new DiagnosticsFailure('unexpected-argument')
+  const command = values.help ? 'help' : named
+  if (isLiveCommand(command) && HISTORY_OPTIONS.some(option => values[option] !== undefined))
+    throw new DiagnosticsFailure('unsupported-option')
   if (values.profile === '' || values.recording === '')
     throw new DiagnosticsFailure('invalid-option-value')
   if (values.profile !== undefined && values.recording !== undefined)
@@ -137,5 +152,5 @@ export function parseDiagnosticsArguments(args: string[]): DiagnosticsArguments 
   const around = parseMarkerRange(values.marker, values.minutes)
   if (around && (filter.sinceMs !== null || filter.untilMs !== null))
     throw new DiagnosticsFailure('conflicting-ranges')
-  return { command: values.help ? 'help' : command, profile: values.profile, recording: values.recording, session: values.session, filter, around }
+  return { command, profile: values.profile, recording: values.recording, session: values.session, filter, around }
 }

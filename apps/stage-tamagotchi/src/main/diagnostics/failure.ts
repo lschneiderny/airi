@@ -4,6 +4,7 @@ export type UsageCode
     | 'unexpected-argument'
     | 'unknown-option'
     | 'invalid-option-value'
+    | 'unsupported-option'
     | 'conflicting-sources'
     | 'invalid-role'
     | 'invalid-session'

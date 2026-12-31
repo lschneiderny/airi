@@ -2,7 +2,7 @@
 
 Live inspection lets a program of the same OS user read the current state of AIRI's windows during a session that the user authorized in AIRI. This page defines protocol 1. The [access ADR](../adr/2026-12-28-window-diagnostics-access.md#live-inspection) explains the permission, and the [limits ADR](../adr/2026-12-28-window-diagnostics-limits.md#who-can-inspect-a-window) says whom it trusts.
 
-The user starts a session in Settings > Developers or from the tray. The live commands of `airi-diagnostics` are still to come.
+The user starts a session in Settings > Developers or from the tray. The [live commands](../../../apps/stage-tamagotchi/README.md#live-commands) of `airi-diagnostics` read it.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-inspection/protocol.ts` are the exact contract, and `src/shared/eventa/window-inspection.ts` names the calls. `InspectionEndpoint` in `src/main/services/airi/window-inspection/endpoint.ts` answers them. `connectInspection` in `src/main/diagnostics/inspection/client.ts` asks, and needs no Electron.
 

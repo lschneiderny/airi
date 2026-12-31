@@ -1,9 +1,10 @@
 import type { FailureCode } from './failure'
+import type { LiveError } from './live'
 import type { HistoryError, HistoryNotice } from './reader'
 
 import { WINDOW_ROLES } from '../../shared/window-history/recording'
 
-export type CommandError = HistoryError | { code: FailureCode }
+export type CommandError = HistoryError | LiveError | { code: FailureCode }
 
 /** The exit codes of the command. Scripts depend on them, so a number never changes its meaning. */
 export const EXIT_CODES = {
@@ -36,6 +37,7 @@ export function errorText(error: CommandError): string {
     case 'unexpected-argument': return 'Name one command only. Run airi-diagnostics help.'
     case 'unknown-option': return 'An option does not exist. Run airi-diagnostics help.'
     case 'invalid-option-value': return 'An option has no value, or a value that it does not take. Run airi-diagnostics help.'
+    case 'unsupported-option': return 'This command does not take one of the options. Run airi-diagnostics help.'
     case 'conflicting-sources': return 'Use either --profile or --recording.'
     case 'invalid-role': return `Use one of these roles: ${WINDOW_ROLES.join(', ')}.`
     case 'invalid-session': return 'A session ID has 16 characters from 0 to 9 and a to f. The summary lists them.'
@@ -55,6 +57,21 @@ export function errorText(error: CommandError): string {
       return `Segment ${error.segment} of session ${error.session} has ${lines}.`
     }
     case 'unsupported-recording-version': return `Segment ${error.segment} of session ${error.session} uses recording format ${error.encountered}. This command supports ${error.supported.join(', ')}.`
+    case 'no-session': return 'No live inspection runs in this profile. Start one in AIRI, in Settings > System > Developers or from the tray.'
+    case 'session-expired': return 'The time of the live inspection in this profile is over. Start a new one in AIRI.'
+    case 'unsafe-discovery': return 'What AIRI left in this profile to find the live inspection is damaged, belongs to another profile, or can be changed or read by other users. The command did not connect.'
+    case 'unauthorized': return 'AIRI refused the access, or another live inspection answered. Run the command again.'
+    case 'unsupported-protocol': {
+      return error.refusedBy === 'airi'
+        ? `AIRI refused live inspection protocol ${error.encountered}. It supports ${error.supported.join(', ')}.`
+        : `AIRI uses live inspection protocol ${error.encountered}. This command supports ${error.supported.join(', ')}.`
+    }
+    case 'connection-lost': return 'AIRI ended the connection. The live inspection is over, or four other programs use it.'
+    case 'timeout': return 'AIRI did not answer in time.'
+    case 'invalid-reply': return 'The answer does not follow the live inspection protocol.'
+    case 'invalid-request': return 'AIRI refused the request as invalid.'
+    case 'busy': return 'AIRI still works on an earlier request of this command.'
+    case 'answer-failed': return 'AIRI could not answer.'
   }
 }
 
@@ -66,9 +83,21 @@ function exitCodeOf(error: CommandError): number {
     case 'session-not-found':
     case 'marker-not-found':
     case 'segment-unreadable':
+    case 'no-session':
+    case 'session-expired':
+    case 'unsafe-discovery':
+    case 'unauthorized':
+    case 'connection-lost':
+    case 'timeout':
+    case 'invalid-reply':
+    case 'invalid-request':
+    case 'busy':
+    case 'answer-failed':
       return EXIT_CODES.unavailable
     case 'malformed-record': return EXIT_CODES.malformed
-    case 'unsupported-recording-version': return EXIT_CODES.unsupported
+    case 'unsupported-recording-version':
+    case 'unsupported-protocol':
+      return EXIT_CODES.unsupported
     default: return EXIT_CODES.usage
   }
 }
