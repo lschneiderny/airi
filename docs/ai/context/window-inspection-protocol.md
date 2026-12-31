@@ -186,7 +186,8 @@ The user selects windows in Settings > Developers while a session is on. `Inspec
 
 - The list names each window by its role and its ID alone, never by its title.
 - A window without a role, the hidden window of Beat Sync, the desktop overlay, and the review of a screenshot are never captured, so they are not in the list. A window whose page crashed is not in it either.
-- Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. Wayland does not tell whether a window is minimized, so such a window counts as shown there.
+- Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. For a screenshot, main needs Electron to say that the window is visible and not minimized. It checks this at the selection, at the request, and again before the review opens. A window that Electron calls minimized is refused on Wayland too, and so is one that Electron gives no answer about.
+- Wayland does not tell an app when the desktop minimizes, covers, or moves a window to another workspace. AIRI refuses only what Electron reports, so a request can still get the page of a window that the user cannot see there. The user reviews each image either way.
 - A selection is for the page that the user saw. It goes when that page moves to another page of the app, reloads, or crashes, and when the window closes. A window that opens again has a new ID.
 - The end of the session, for any reason, removes the whole selection.
 

@@ -10,7 +10,6 @@ import { BrowserWindow } from 'electron'
 import { isCapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import { MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
 import { isKnownWindowId, onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
-import { visibilityOf } from '../window-history/windows'
 import { followPage } from './follow-page'
 
 /** How long the system may take for the picture. */
@@ -27,6 +26,22 @@ type CaptureEnd = CaptureRefusal['code']
 export type OpenCapturePreview = (review: CaptureReview, end: (code: CaptureEnd) => void) => () => void
 
 const refuse = (code: CaptureEnd): CaptureRefusal => ({ ok: false, code })
+
+/**
+ * Whether a screenshot can show what the user has in front of them. It needs a clear yes from Electron, on Wayland too,
+ * where window history and Developers ignore what Electron says about a minimized window. Without an answer, the window
+ * counts as hidden.
+ */
+function captureVisibilityOf(window: BrowserWindow): CaptureWindow['visibility'] {
+  try {
+    if (window.isMinimized())
+      return 'minimized'
+    return window.isVisible() ? 'shown' : 'hidden'
+  }
+  catch {
+    return 'hidden'
+  }
+}
 
 interface FollowedWindow {
   id: number
@@ -69,7 +84,7 @@ export class InspectionCaptures {
     return [...this.#followed]
       // A page that crashed has nothing to show.
       .filter(([window]) => !window.isDestroyed() && !window.webContents.isCrashed())
-      .map(([window, { id, role }]) => ({ id, role, visibility: visibilityOf(window), selected: this.#selected.has(window) }))
+      .map(([window, { id, role }]) => ({ id, role, visibility: captureVisibilityOf(window), selected: this.#selected.has(window) }))
       .sort((a, b) => a.id - b.id)
   }
 
@@ -134,6 +149,11 @@ export class InspectionCaptures {
       const picture = await window.webContents.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: true })
       if (this.options.isOver() || this.#pending !== pending)
         return
+      // Wayland can minimize a window without an event.
+      if (captureVisibilityOf(window) !== 'shown') {
+        pending.end('capture-unavailable')
+        return
+      }
       const image = picture.toPNG()
       if (image.length === 0 || image.length > MAX_IMAGE_BYTES) {
         pending.end(image.length === 0 ? 'capture-failed' : 'capture-too-large')
@@ -171,7 +191,7 @@ export class InspectionCaptures {
       return 'capture-unavailable'
     if (!this.#selected.has(window))
       return 'capture-not-selected'
-    return visibilityOf(window) === 'shown' ? { window, role } : 'capture-unavailable'
+    return captureVisibilityOf(window) === 'shown' ? { window, role } : 'capture-unavailable'
   }
 
   #endFor(window: BrowserWindow, code: CaptureEnd): void {
@@ -198,7 +218,7 @@ export class InspectionCaptures {
       onChange()
     })
     const onVisibility = (): void => {
-      if (visibilityOf(window) !== 'shown')
+      if (captureVisibilityOf(window) !== 'shown')
         this.#endFor(window, 'capture-unavailable')
       onChange()
     }
