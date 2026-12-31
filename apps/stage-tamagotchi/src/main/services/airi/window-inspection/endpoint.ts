@@ -15,7 +15,7 @@ import { createContext } from '@moeru/eventa/adapters/unix-socket'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
 import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectedWindow, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
-import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory } from './files'
+import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory, resolveProfile } from './files'
 
 const MAX_PEERS = 4
 const IDLE_TIMEOUT_MS = 30_000
@@ -64,6 +64,8 @@ interface Peer {
  */
 export class InspectionEndpoint {
   readonly session = randomBytes(16).toString('hex')
+  /** The real path of the profile. A renewed discovery file belongs here, wherever `profileDir` leads by then. */
+  readonly profile: string
   readonly #secret = randomBytes(32).toString('base64url')
   readonly #server: Server
   readonly #socketPath: string
@@ -85,8 +87,9 @@ export class InspectionEndpoint {
   }
 
   private constructor(private readonly options: InspectionEndpointOptions) {
-    this.#socketPath = chooseSocketPath(options.socketBase, options.profileDir)
-    this.#discovery = prepareDiscovery(options.profileDir, {
+    this.profile = resolveProfile(options.profileDir)
+    this.#socketPath = chooseSocketPath(options.socketBase, this.profile)
+    this.#discovery = prepareDiscovery(this.profile, {
       protocol: INSPECTION_PROTOCOL,
       session: this.session,
       secret: this.#secret,

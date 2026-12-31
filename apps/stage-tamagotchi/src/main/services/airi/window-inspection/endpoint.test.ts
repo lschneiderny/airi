@@ -103,10 +103,11 @@ vi.mock('node:module', async (importOriginal) => {
   const createRequire = (from: string | URL) => (name: string) => name === 'koffi' ? koffi : actual.createRequire(from)(name)
   return { ...actual, createRequire }
 })
-// The real file system, in which a test can step in when AIRI makes or removes a folder.
+// The real file system, in which a test can step in when AIRI resolves, makes, or removes a folder.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
-  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync), writeFileSync: vi.fn(actual.writeFileSync) }
+  const realpathSync = Object.assign(vi.fn(actual.realpathSync), { native: vi.fn(actual.realpathSync.native) })
+  return { ...actual, realpathSync, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync), writeFileSync: vi.fn(actual.writeFileSync) }
 })
 vi.mock('~build/git', () => ({ sha: '03b70720d603b70720d603b70720d603b70720d6' }))
 vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland') }))
@@ -645,7 +646,7 @@ describe('on macOS', () => {
 
   it.each([
     { name: 'an ACL lets others replace the profile', change: () => mac.acls.set(profileDir, [{ kind: 'deny', rights: DELETE }, { kind: 'allow', rights: DELETE_CHILD }]), code: 'profile-not-private', writes: 0 },
-    { name: 'an ACL lets others replace a folder above both', change: () => mac.acls.set(root, [{ kind: 'allow', rights: SEARCH | DELETE_CHILD }]), code: 'runtime-directory-not-private', writes: 0 },
+    { name: 'an ACL lets others replace a folder above both', change: () => mac.acls.set(root, [{ kind: 'allow', rights: SEARCH | DELETE_CHILD }]), code: 'profile-not-private', writes: 0 },
     { name: 'an ACL lets others replace the temporary folder', change: () => mac.acls.set(runtimeDir, [{ kind: 'allow', rights: DELETE }]), code: 'runtime-directory-not-private', writes: 0 },
     { name: 'the discovery file inherits access for others', change: () => mac.made.set('window-inspection.json', [{ kind: 'allow', rights: READ_DATA }]), code: 'profile-not-private', writes: 0 },
     { name: 'the socket folder inherits access for others', change: () => mac.made.set('airi-inspect-', [{ kind: 'allow', rights: SEARCH }]), code: 'runtime-directory-not-private', writes: 1 },
@@ -731,15 +732,24 @@ describe('discovery', () => {
     expect(existsSync(socket)).toBe(true)
   })
 
-  it('removes the files of the profile that it opened, also when the path leads elsewhere by then', () => {
+  it('stays in the profile that it opened, also when the path leads elsewhere from the first look on', async () => {
     const alias = join(root, 'alias')
     symlinkSync(profileDir, alias)
-    const endpoint = open({}, { profileDir: alias })
     const other = join(root, 'other')
     mkdirSync(other, { mode: 0o700 })
     writeFileSync(join(other, 'window-inspection.json'), 'kept')
-    unlinkSync(alias)
-    symlinkSync(other, alias)
+    vi.mocked(realpathSync.native).mockImplementation((path) => {
+      const real = realpathSync(path)
+      if (path === alias) {
+        unlinkSync(alias)
+        symlinkSync(other, alias)
+      }
+      return real
+    })
+    const endpoint = open({}, { profileDir: alias })
+    vi.mocked(realpathSync.native).mockReset()
+    const client = await connectInspection(profileDir)
+    client.close()
     endpoint.close()
     expect(readdirSync(profileDir)).toEqual([])
     expect(readFileSync(join(other, 'window-inspection.json'), 'utf8')).toBe('kept')

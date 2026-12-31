@@ -43,7 +43,7 @@ A session has one Unix socket and no network listener. AIRI makes the socket `s`
 | Linux | `XDG_RUNTIME_DIR` |
 | macOS | The temporary folder of the app |
 
-The folder has mode 0700 and the socket 0600. A session does not start when the place is missing, is not a folder of the user alone, or makes the socket path longer than the system takes (107 bytes on Linux, 103 on macOS). It also does not start when another user could replace the profile, the place of the socket folder, or anything on the way to them. AIRI resolves links first, uses only the real paths from then on, and checks each folder from the root down:
+The folder has mode 0700 and the socket 0600. A session does not start when the place is missing, is not a folder of the user alone, or makes the socket path longer than the system takes (107 bytes on Linux, 103 on macOS). It also does not start when another user could replace the profile, the place of the socket folder, or anything on the way to them. AIRI resolves each of the two paths once, uses only the real paths from then on, also for the name of the socket folder, and checks each folder from the root down:
 
 - The profile and the place of the socket folder belong to the user. A folder above them belongs to the user or to root.
 - The mode of none of them lets the group or others write. Above the two, a sticky folder such as `/tmp` is fine, because only the owner of an entry can replace it there. On Linux, the mode also covers what an ACL allows.
