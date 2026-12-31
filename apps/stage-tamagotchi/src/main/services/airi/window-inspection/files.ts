@@ -196,7 +196,8 @@ export function removeInspectionLeftovers(profileDir: string): void {
   for (const name of names) {
     const path = join(profile, name)
     const stats = lstatOrNull(path)
-    if (!stats?.isFile() || !isPrivate(stats))
+    // Whoever could write the file chose the folder that it names.
+    if (!stats?.isFile() || !isPrivate(stats) || !macAclGivesOnly(path, 0))
       continue
     const socket = leftoverSocket(path)
     if (socket && isSocketPathOf(profile, socket) && isPrivateDirectory(dirname(socket)) && trustedDirectory(dirname(socket)) === dirname(socket)) {
