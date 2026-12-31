@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/unix-socket'
-import { addMinutes } from 'date-fns'
+import { addMinutes, minutesToMilliseconds } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { inspectionAuthenticate } from '../../shared/eventa/window-inspection'
@@ -47,6 +47,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   endpoint?.close()
   endpoint = undefined
@@ -237,19 +238,87 @@ describe('airi-diagnostics layout', () => {
     expect(shown.stderr).toContain(text)
   })
 
-  it('keeps the build when the session ends during the read', async () => {
+  it('keeps the build when the session is stopped during the read, and finds none after it', async () => {
     authorize({ layout: () => {
       endpoint!.close()
       return new Promise(() => {})
     } })
     expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 3, running: app, layout: null, errors: [{ code: 'connection-lost' }] })
+    expect(await liveJson('status')).toMatchObject({ code: 3, running: null, errors: [{ code: 'no-session' }] })
+  })
+})
+
+describe('a connection that ends during the read', () => {
+  /** Timers and the clock stand still. The sockets are real. */
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  })
+
+  const pass = (minutes: number) => vi.advanceTimersByTime(minutesToMilliseconds(minutes))
+  const renew = () => endpoint!.renew(addMinutes(Date.now(), 15).getTime())
+
+  /** Ends the access and leaves the discovery file, as a crash of AIRI does. */
+  function crash(): void {
+    const left = readFileSync(discoveryPath())
+    endpoint!.close()
+    writeFileSync(discoveryPath(), left, { mode: 0o600 })
+  }
+
+  it.each<{ name: string, duringStatus?: () => void, duringLayout: () => void, code: string }>([
+    { name: 'its time is over', duringLayout: () => pass(15), code: 'session-expired' },
+    { name: 'its time is over and the user started another one', duringLayout: () => {
+      pass(15)
+      authorize()
+    }, code: 'session-expired' },
+    { name: 'AIRI crashed after a renewal, before the later end', duringLayout: () => {
+      pass(10)
+      renew()
+      pass(10)
+      crash()
+    }, code: 'connection-lost' },
+    { name: 'AIRI crashed after a renewal, after the later end', duringLayout: () => {
+      pass(10)
+      renew()
+      pass(10)
+      crash()
+      pass(10)
+    }, code: 'session-expired' },
+    { name: 'the user stopped it before the later end that the status named', duringStatus: () => {
+      pass(10)
+      renew()
+    }, duringLayout: () => {
+      pass(10)
+      endpoint!.close()
+    }, code: 'connection-lost' },
+  ])('is $code when $name', async ({ code, duringLayout, duringStatus }) => {
+    authorize({
+      app: () => {
+        duringStatus?.()
+        return app
+      },
+      layout: () => {
+        duringLayout()
+        return new Promise(() => {})
+      },
+    })
+    expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 3, running: app, layout: null, errors: [{ code }] })
+  })
+
+  it('is session-expired also before AIRI named the build, and leaves nothing to find', async () => {
+    authorize({ app: () => {
+      pass(15)
+      return app
+    } })
+    expect(await liveJson('status')).toMatchObject({ code: 3, running: null, errors: [{ code: 'session-expired' }] })
+    expect(readdirSync(profile)).toEqual([])
+    expect(readdirSync(runtime)).toEqual([])
+    expect(await liveJson('status')).toMatchObject({ code: 3, running: null, errors: [{ code: 'no-session' }] })
   })
 })
 
 describe('a live command without an answer', () => {
   it.each<{ name: string, arrange: () => unknown, error: object, code: number, text: string }>([
     { name: 'nobody authorized a session', arrange: () => {}, error: { code: 'no-session' }, code: 3, text: 'No live inspection runs in this profile.' },
-    { name: 'the session was stopped', arrange: () => authorize().close(), error: { code: 'no-session' }, code: 3, text: 'No live inspection runs in this profile.' },
     { name: 'its time is over', arrange: () => {
       authorize()
       rewriteDiscovery({ expiresAt: '2026-12-28T09:00:00.000Z' })

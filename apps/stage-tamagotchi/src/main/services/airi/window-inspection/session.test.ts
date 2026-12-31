@@ -215,7 +215,7 @@ describe('a live inspection session', () => {
     const read = await readUnderWay()
     vi.setSystemTime(Date.now() + 15 * MINUTE)
     read.answer()
-    await expect(read.outcome).resolves.toBe('connection-lost')
+    await expect(read.outcome).resolves.toBe('session-expired')
     expectNoAccess()
 
     running.session.start()
@@ -335,8 +335,9 @@ describe('the end of a session', () => {
     expect(running.session.state()).toMatchObject({ expiresAtMs: null, ended })
 
     read.answer()
-    await expect(read.outcome).resolves.toBe('connection-lost')
-    await expect(read.client.call('status', {})).rejects.toMatchObject({ code: 'connection-lost' })
+    const code = ended === 'expired' ? 'session-expired' : 'connection-lost'
+    await expect(read.outcome).resolves.toBe(code)
+    await expect(read.client.call('status', {})).rejects.toMatchObject({ code })
     await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'no-session' })
     expect(running.session.renew()).toBe('no-session')
 

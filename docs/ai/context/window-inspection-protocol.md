@@ -115,6 +115,13 @@ Each call is an Eventa invoke in newline-delimited JSON, as `@moeru/eventa/adapt
 
 AIRI answers nothing before the authentication, and allows one attempt for each connection. It ends the connection after a refused authentication, an `invalid-request`, a frame that is too long or no JSON, and when the client does not read its replies. After a refusal, it answers no other request of that connection, also not one that it had already received or a call under way. A request that arrives after a time in the table gets no answer. When a session ends, every connection ends at once without a reply, also during a call.
 
+The protocol gives no reason for the end of a connection. `airi-diagnostics` compares the clock with the last end that it knows, from the discovery file or a later `status`:
+
+- Before that end, the failure is `connection-lost`.
+- After it, the command reads the discovery file once more. A later end of the same session is a renewal, and the failure stays `connection-lost` until that end. Otherwise it is `session-expired`. The file of a new session does not extend the earlier one.
+- A renewal that the command did not see before AIRI removed the file is lost. If such a session is stopped after the earlier end, the command reports `session-expired`.
+- A command that starts after AIRI removed the file reports `no-session`, whatever ended the session. It never connects again by itself.
+
 The reply to the authentication is `{ "ok": true, "protocol": 1, "session": "…" }`. The client compares `session` with the discovery file. A refusal is `unsupported-protocol`, `invalid-request` for a missing or malformed member, or `unauthorized` for a wrong secret or session.
 
 ## Calls
