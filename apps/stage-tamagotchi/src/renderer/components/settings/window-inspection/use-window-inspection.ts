@@ -30,7 +30,17 @@ export function useWindowInspection() {
     unreachable.value = false
   })
   let followed = follow()
-  onScopeDispose(() => followed.stop())
+  let closed = false
+  onScopeDispose(() => {
+    closed = true
+    followed.stop()
+  })
+
+  function reload(): Promise<void> {
+    followed.stop()
+    followed = follow()
+    return followed.read(get)
+  }
 
   const actions: Record<WindowInspectionAction, () => Promise<void>> = {
     start: async () => {
@@ -41,12 +51,13 @@ export function useWindowInspection() {
       const reason = await renew()
       refusal.value = reason && { action: 'renew', reason }
     },
-    stop: () => stop(),
-    reload: () => {
-      followed.stop()
-      followed = follow()
-      return followed.read(get)
+    stop: async () => {
+      await stop()
+      // Main announces nothing when no session was on, so a page that lost the state has to ask for it.
+      if (unreachable.value && !closed)
+        await reload()
     },
+    reload,
   }
 
   async function run(action: WindowInspectionAction): Promise<void> {

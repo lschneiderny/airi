@@ -33,6 +33,7 @@ async function openControls() {
   await vi.waitFor(() => expect(controls.state.value ?? controls.unreachable.value).toBeTruthy())
   return {
     ...controls,
+    close: () => scope.stop(),
     read: () => {
       const notice = windowInspectionNotice({ state: controls.state.value, refusal: controls.refusal.value, unreachable: controls.unreachable.value })
       return notice && [notice.titleKey, notice.textKey].map(key => key.replace(KEYS, ''))
@@ -97,4 +98,46 @@ it('says that a session can still be on when main does not take a request, and r
   expect(controls.read()).toBeNull()
   await controls.run('stop')
   expect(controls.read()).toEqual(['unreachable.title', 'unreachable.description'])
+})
+
+it('offers a start again after a stop when main never told the state, unless the page closed meanwhile', async () => {
+  let fails = true
+  defineInvokeHandler(main.context, windowInspectionGet, () => {
+    if (fails)
+      throw new Error('not ready')
+    return off
+  })
+  // Nothing was on, so main announces no change.
+  const stop = vi.fn(async () => {})
+  defineInvokeHandler(main.context, windowInspectionStop, stop)
+  const [controls, closed] = [await openControls(), await openControls()]
+  await controls.run('stop')
+  expect(controls.read()).toEqual(['unreachable.title', 'unreachable.description'])
+
+  fails = false
+  await controls.run('stop')
+  expect(controls.state.value).toEqual(off)
+  expect(controls.read()).toBeNull()
+
+  const stopping = closed.run('stop')
+  closed.close()
+  await stopping
+  main.context.emit(windowInspectionChanged, on)
+  expect(controls.state.value).toEqual(on)
+  expect(closed.state.value).toBeUndefined()
+})
+
+it('keeps a change that main announces while a stop asks for the state', async () => {
+  const answer = Promise.withResolvers<InspectionState>()
+  const get = vi.fn<() => Promise<InspectionState>>().mockRejectedValueOnce(new Error('not ready')).mockReturnValue(answer.promise)
+  defineInvokeHandler(main.context, windowInspectionGet, get)
+  defineInvokeHandler(main.context, windowInspectionStop, () => {})
+  const controls = await openControls()
+  const stopping = controls.run('stop')
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+  main.context.emit(windowInspectionChanged, on)
+  answer.resolve(off)
+  await stopping
+  expect(controls.state.value).toEqual(on)
+  expect(controls.read()).toBeNull()
 })
