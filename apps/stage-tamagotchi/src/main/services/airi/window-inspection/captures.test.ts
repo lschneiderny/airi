@@ -12,7 +12,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { ipcMain, powerMonitor } from 'electron'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { capturePreviewGet, capturePreviewReject, electronWindowClose } from '../../../../shared/eventa'
+import { capturePreviewApprove, capturePreviewGet, capturePreviewReject, electronWindowClose } from '../../../../shared/eventa'
 import { MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { createPageIpc } from '../../../libs/electron/testing/window-ipc'
@@ -47,6 +47,8 @@ vi.mock('../../electron/host-capabilities', () => ({
 type Role = Parameters<typeof registerWindowRole>[1]
 
 let session: InspectionSession
+/** The system reports a locked screen. */
+let lock: () => void
 
 const pictureOf = (image: Buffer) => ({ toPNG: vi.fn(() => image) })
 
@@ -76,13 +78,19 @@ function openReview() {
   const incoming = new EventEmitter()
   window.webContents.send.mockImplementation((channel: string, payload: unknown) => incoming.emit(channel, {}, payload))
   const { context } = createPageIpc(ipcMain, window.webContents, incoming)
-  return { window, get: defineInvoke(context, capturePreviewGet), reject: defineInvoke(context, capturePreviewReject), close: defineInvoke(context, electronWindowClose) }
+  return {
+    window,
+    get: defineInvoke(context, capturePreviewGet),
+    approve: defineInvoke(context, capturePreviewApprove),
+    reject: defineInvoke(context, capturePreviewReject),
+    close: defineInvoke(context, electronWindowClose),
+  }
 }
 
 /** Asks for a screenshot as main itself will do it for a client. */
 function request(id: number, client = new AbortController()) {
   const answer = session.captures!.request(id, client.signal)
-  return { client, code: answer.then(({ code }) => code) }
+  return { client, answer, code: answer.then(reply => reply.ok ? 'approved' : reply.code) }
 }
 
 const listed = () => session.state().captureWindows
@@ -101,14 +109,26 @@ function startWithWindow() {
 /** The same, with the review of its screenshot open. */
 async function startWithReview() {
   const target = startWithWindow()
-  const { client, code } = request(target.id)
-  const review = await vi.waitFor(() => {
-    const open = openReview()
-    if (!open)
-      throw new Error('No review is open')
-    return open
-  })
-  return { target, client, code, review }
+  return { target, ...await reviewOf(target.id) }
+}
+
+/** Asks for a screenshot and waits until its review shows it. */
+async function reviewOf(id: number) {
+  const { client, answer, code } = request(id)
+  const review = await vi.waitFor(() => openReview() ?? expect.fail('No review is open'))
+  review.window.emit('ready-to-show')
+  await review.get()
+  return { client, answer, code, review }
+}
+
+/** The program that asked, with an image that the user approved. It stands for the transfer that a client will ask for. */
+async function startWithApproval() {
+  const { answer, review, ...started } = await startWithReview()
+  void review.approve()
+  const approved = await answer
+  if (!approved.ok)
+    throw new Error(`Not approved: ${approved.code}`)
+  return { ...started, review, approved }
 }
 
 beforeEach(() => {
@@ -123,7 +143,13 @@ beforeEach(() => {
     profileDir: join(root, 'profile'),
     socketBase: () => join(root, 'run'),
     source,
-    screenLock: { locked: () => false, onChange: () => () => {} },
+    screenLock: {
+      locked: () => false,
+      onChange: (listener) => {
+        lock = () => listener(true)
+        return () => {}
+      },
+    },
     openPreview: openCapturePreview,
   })
   onTestFinished(() => {
@@ -255,6 +281,140 @@ describe('the windows for screenshots', () => {
   })
 })
 
+describe('an approved screenshot', () => {
+  it('goes to the program that asked, byte for byte and once', async () => {
+    const target = startWithWindow()
+    const image = png(1200, 900, 40)
+    image.fill('pixel', 24)
+    target.capturePage.mockResolvedValue(pictureOf(image))
+    const { answer, review } = await reviewOf(target.id)
+    expect(Buffer.from((await review.get()).image).equals(image)).toBe(true)
+    void review.approve()
+    const approved = await answer
+    expect(approved).toMatchObject({ ok: true, window: target.id, width: 1200, height: 900, bytes: image.length })
+    expect(review.window.destroyed).toBe(true)
+    if (!approved.ok)
+      return
+
+    // The transfer is not over, so nobody else can ask.
+    const first = approved.read(25)
+    await expect(request(target.id).code).resolves.toBe('capture-busy')
+    const second = approved.read(25)
+    expect(Buffer.concat([first!, second!]).equals(image)).toBe(true)
+    expect(approved.read(25)).toBeNull()
+
+    // The next image needs a decision of its own.
+    const next = await reviewOf(target.id)
+    expect(next.review.window.destroyed).toBe(false)
+    expect(approved.read(25)).toBeNull()
+  })
+
+  it.each<{ event: string, lose: (target: FakeBrowserWindow) => void }>([
+    { event: 'the time of the session is over', lose: () => vi.setSystemTime(Date.now() + 15 * 60_000) },
+    { event: 'its window hides', lose: (window) => {
+      window.visible = false
+    } },
+    { event: 'Electron calls its window minimized', lose: window => window.isMinimized.mockReturnValue(true) },
+  ])('stops when $event, before any event says so', async ({ lose }) => {
+    desktop.host = 'linux-wayland'
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { target, approved } = await startWithApproval()
+    expect(approved.read(16)).toHaveLength(16)
+    lose(target.window)
+    expect(approved.read(16)).toBeNull()
+  })
+})
+
+describe('the decision about a screenshot', () => {
+  it.each<{ first: 'approve' | 'reject', then: 'approve' | 'reject', code: string }>([
+    { first: 'approve', then: 'reject', code: 'approved' },
+    { first: 'reject', then: 'approve', code: 'capture-rejected' },
+    { first: 'approve', then: 'approve', code: 'approved' },
+  ])('is the first answer, when $then follows $first at once', async ({ first, then, code }) => {
+    const { target, review, ...asked } = await startWithReview()
+    void review[first]()
+    void review[then]()
+    await expect(asked.code).resolves.toBe(code)
+    session.captures?.clear()
+
+    // A late answer of the closed review decides nothing about the next image.
+    select(target.id)
+    const next = await reviewOf(target.id)
+    void review.approve()
+    void review.reject()
+    expect(next.review.window.destroyed).toBe(false)
+    void next.review.reject()
+    await expect(next.code).resolves.toBe('capture-rejected')
+  })
+
+  it('comes from the main frame of the open review alone', async () => {
+    const { target, code, review } = await startWithReview()
+    const fromSubframe = { emit: (channel: string, event: object, payload: unknown) => ipcMain.emit(channel, { ...event, senderFrame: {} }, payload) } as EventEmitter
+    const inside = createPageIpc(fromSubframe, review.window.webContents, new EventEmitter())
+    const other = createPageIpc(ipcMain, target.window.webContents, new EventEmitter())
+    for (const { context } of [inside, other]) {
+      for (const call of [capturePreviewApprove, capturePreviewReject])
+        void defineInvoke(context, call)().catch(() => {})
+      void defineInvoke(context, capturePreviewGet)().catch(() => {})
+    }
+    await expect(review.get()).resolves.toMatchObject({ window: target.id })
+    expect(review.window.destroyed).toBe(false)
+    expect(JSON.stringify(target.window.webContents.send.mock.calls)).not.toContain('capture-preview')
+    void review.reject()
+    await expect(code).resolves.toBe('capture-rejected')
+  })
+
+  it('is no approval while the user cannot see the image', async () => {
+    desktop.host = 'linux-wayland'
+    const target = startWithWindow()
+    const { code } = request(target.id)
+    const review = await vi.waitFor(() => openReview() ?? expect.fail('No review is open'))
+    // The page did not get the image, and then its window does not show.
+    review.window.emit('ready-to-show')
+    await expect(review.approve()).rejects.toThrow()
+    await review.get()
+    review.window.hide()
+    await expect(review.approve()).rejects.toThrow()
+    expect(review.window.destroyed).toBe(false)
+
+    review.window.show()
+    review.window.isMinimized.mockReturnValueOnce(true)
+    await expect(review.approve()).rejects.toThrow()
+    void review.approve()
+    await expect(code).resolves.toBe('approved')
+  })
+
+  it.each<{ late: string, afterMs: number, code: string }>([
+    { late: 'the minute of the review', afterMs: 60_000, code: 'capture-timeout' },
+    { late: 'the time of the session', afterMs: 15 * 60_000, code: 'capture-not-selected' },
+  ])('is no approval after $late, also when its timer is late', async ({ afterMs, code }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const target = startWithWindow()
+    const asked = request(target.id)
+    await vi.advanceTimersByTimeAsync(0)
+    const review = openReview()!
+    review.window.emit('ready-to-show')
+    await review.get()
+    vi.setSystemTime(Date.now() + afterMs)
+    void review.approve()
+    await expect(asked.code).resolves.toBe(code)
+    expect(review.window.destroyed).toBe(true)
+  })
+
+  it.each<{ event: string, leave: (window: FakeBrowserWindow) => void }>([
+    { event: 'hid', leave: (window) => {
+      window.visible = false
+    } },
+    { event: 'Electron calls minimized', leave: window => window.isMinimized.mockReturnValue(true) },
+  ])('is no approval of a window that $event before its event arrives', async ({ leave }) => {
+    desktop.host = 'linux-wayland'
+    const { target, code, review } = await startWithReview()
+    leave(target.window)
+    void review.approve()
+    await expect(code).resolves.toBe('capture-unavailable')
+  })
+})
+
 describe('a request for a screenshot', () => {
   it('shows the exact image to the user alone, without a change of either focus', async () => {
     const { target, code, review } = await startWithReview()
@@ -282,22 +442,6 @@ describe('a request for a screenshot', () => {
 
     void request(target.id)
     await vi.waitFor(() => expect(openReview()).toBeDefined())
-  })
-
-  it('takes a decision only from the main frame of the review', async () => {
-    const { target, code, review } = await startWithReview()
-    const fromSubframe = { emit: (channel: string, event: object, payload: unknown) => ipcMain.emit(channel, { ...event, senderFrame: {} }, payload) } as EventEmitter
-    const inside = createPageIpc(fromSubframe, review.window.webContents, new EventEmitter())
-    const other = createPageIpc(ipcMain, target.window.webContents, new EventEmitter())
-    for (const { context } of [inside, other]) {
-      void defineInvoke(context, capturePreviewReject)().catch(() => {})
-      void defineInvoke(context, capturePreviewGet)().catch(() => {})
-    }
-    await expect(review.get()).resolves.toMatchObject({ window: target.id })
-    expect(review.window.destroyed).toBe(false)
-    expect(JSON.stringify(target.window.webContents.send.mock.calls)).not.toContain('capture-preview')
-    session.end('stopped')
-    await code
   })
 
   it.each<{ target: string, code: string, ask: () => number }>([
@@ -346,7 +490,12 @@ describe('a request for a screenshot', () => {
     { event: 'the page crashes', code: 'window-changed', lose: ({ target }) => target.window.webContents.emit('render-process-gone', {}, { reason: 'crashed' }) },
     { event: 'the window closes', code: 'window-closed', lose: ({ target }) => target.window.close() },
     { event: 'the client leaves', code: 'capture-failed', lose: ({ client }) => client.abort() },
-    { event: 'the session ends', code: 'capture-not-selected', lose: () => powerMonitor.emit('suspend') },
+    { event: 'the user stops the session', code: 'capture-not-selected', lose: () => session.end('stopped') },
+    { event: 'the screen locks', code: 'capture-not-selected', lose: () => lock() },
+    { event: 'the system suspends', code: 'capture-not-selected', lose: () => powerMonitor.emit('suspend') },
+    { event: 'an update leaves the bundle', code: 'capture-not-selected', lose: () => session.end('updating') },
+    { event: '"Delete all data" begins', code: 'capture-not-selected', lose: () => session.end('data-deleted') },
+    { event: 'the app quits', code: 'capture-not-selected', lose: () => session.dispose() },
   ]
 
   it.each(losses)('ends at once and closes its review when $event', async ({ code, lose }) => {
@@ -383,6 +532,13 @@ describe('a request for a screenshot', () => {
     expect(openReview()).toBeUndefined()
   })
 
+  it.each(losses)('hands over nothing more of an approved image after $event', async ({ lose }) => {
+    const { approved, ...started } = await startWithApproval()
+    expect(approved.read(16)).toHaveLength(16)
+    lose(started)
+    expect(approved.read(16)).toBeNull()
+  })
+
   it.each<{ event: string, code: string, end: (review: NonNullable<ReturnType<typeof openReview>>) => void }>([
     { event: 'its title bar closes it', code: 'capture-rejected', end: review => void review.close() },
     { event: 'the desktop closes it', code: 'capture-rejected', end: review => review.window.close() },
@@ -394,13 +550,16 @@ describe('a request for a screenshot', () => {
     expect(started.review.window.destroyed).toBe(true)
   })
 
-  it('ends when the system cannot close the review', async () => {
+  it.each<{ decide: 'approve' | 'reject', code: string }>([
+    { decide: 'approve', code: 'approved' },
+    { decide: 'reject', code: 'capture-rejected' },
+  ])('ends with $code when the system cannot close the review', async ({ decide, code: decided }) => {
     const { code, review } = await startWithReview()
     review.window.destroy.mockImplementationOnce(() => {
       throw new Error('unavailable')
     })
-    void review.reject()
-    await expect(code).resolves.toBe('capture-rejected')
+    void review[decide]()
+    await expect(code).resolves.toBe(decided)
   })
 
   it('ends when the page of the review does not load', async () => {
@@ -468,10 +627,12 @@ describe('a request for a screenshot', () => {
     expect(picture.toPNG).not.toHaveBeenCalled()
     expect(openReview()).toBeUndefined()
 
+    const own = png(200, 100)
+    target.capturePage.mockResolvedValue(pictureOf(own))
     void request(target.id)
     await vi.advanceTimersByTimeAsync(0)
     expect(target.capturePage).toHaveBeenCalledTimes(2)
-    expect(openReview()).toBeDefined()
+    expect(Buffer.from((await openReview()!.get()).image).equals(own)).toBe(true)
   })
 
   it.each<{ picture: string, take: () => Promise<ReturnType<typeof pictureOf>>, code: string }>([

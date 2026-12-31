@@ -186,21 +186,35 @@ The user selects windows in Settings > Developers while a session is on. `Inspec
 
 - The list names each window by its role and its ID alone, never by its title.
 - A window without a role, the hidden window of Beat Sync, the desktop overlay, and the review of a screenshot are never captured, so they are not in the list. A window whose page crashed is not in it either.
-- Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. For a screenshot, main needs Electron to say that the window is visible and not minimized. It checks this at the selection, at the request, and again before the review opens. A window that Electron calls minimized is refused on Wayland too, and so is one that Electron gives no answer about.
+- Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. For a screenshot, main needs Electron to say that the window is visible and not minimized. It checks this at the selection, at the request, before the review opens, at the approval, and before each part of the image that it hands over. A window that Electron calls minimized is refused on Wayland too, and so is one that Electron gives no answer about.
 - Wayland does not tell an app when the desktop minimizes, covers, or moves a window to another workspace. AIRI refuses only what Electron reports, so a request can still get the page of a window that the user cannot see there. The user reviews each image either way.
 - A selection is for the page that the user saw. It goes when that page moves to another page of the app, reloads, or crashes, and when the window closes. A window that opens again has a new ID.
 - Main gives each page in the list a number that no other page or session has, and a selection must bring the number of its row. A press on a row whose page has changed since, or that is from an earlier session, selects nothing.
 - The end of the session, for any reason, removes the whole selection.
 
-`InspectionCaptures.request` takes one screenshot for one waiting program, and only main can call it. No call of the protocol reaches it in this release, and the user cannot approve an image yet, so no image leaves AIRI.
+`InspectionCaptures.request` takes one screenshot for one waiting program, and only main can call it. No call of the protocol reaches it in this release, so no image leaves AIRI.
 
-- A session has one request at a time. Main checks the selection and the visibility of the window, then takes the picture with `webContents.capturePage`. It does not show, focus, or move the window, and never lists or captures the screen or other apps.
+```mermaid
+stateDiagram-v2
+  [*] --> Capture: request for a selected window
+  Capture --> Review: the PNG is in memory
+  Review --> Transfer: the user approves
+  Transfer --> [*]: the program has the last byte
+  Capture --> [*]: refused, or permission lost
+  Review --> [*]: rejected, 60 seconds, or permission lost
+  Transfer --> [*]: permission lost
+```
+
+- A session has one request at a time, from the capture to the last byte of the transfer. Another one gets `capture-busy`. Main checks the selection and the visibility of the window, then takes the picture with `webContents.capturePage`. It does not show, focus, or move the window, and never lists or captures the screen or other apps.
 - Main encodes the picture once, as a PNG in memory. An image over 16 MiB ends the request with `capture-too-large`. The picture itself may take 10 seconds.
 - Electron cannot cancel a picture. When a request ends before its picture is there, the caller gets the answer at once, and main drops the picture when it comes. Until then, the session answers every other request with `capture-busy`. If Electron never finishes, only a new session can take a screenshot.
 - The user then has 60 seconds, by the clock of main, to look at the exact PNG in a window with the role `capture-preview` (`src/main/windows/capture-preview/index.ts`). It opens without taking the focus where the desktop allows that. Its page has no store, no router, and no database, and main answers only the main frame of this window.
 - The review shows the whole image, scaled to fit or in its actual size, with the kind and the number of its window. It says that the program can keep its copy, and that the image has no window frame and no other windows. The page of a window is all that it shows: what the desktop adds, such as the frame, a shadow, or a blur, is not part of it.
 - AIRI asks the system to keep the review out of recordings. No system promises it, and Linux has no such protection.
-- These end the request at once, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session.
+- The user approves or rejects the image in the review. The focus starts on the image, so a key press that was meant for another window decides nothing. The button for the approval works only while the image shows. Main takes a decision only from the main frame of the open review, and an approval only while that window shows, by the same check as for the selected window, and after its page got the image. The first decision counts.
+- An approval is for these bytes, once, and for the program that asked. `request` returns an `ApprovedCapture` to that caller alone. Its `read` hands over the bytes in order, and drops the image with the last one. The next image needs a new request and a new decision.
+- These end the request at once, also during the capture or the transfer, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session.
+- An event or a timer can come late. So main checks the session, the selection, and the window again when the picture arrives, at the approval, and before each part that it hands over. An approval after the 60 seconds counts as `capture-timeout`.
 - AIRI writes the image nowhere. The window history records the review as it records other windows, such as its opening and closing, and nothing about the image or the decision.
 
 The codes of both calls:

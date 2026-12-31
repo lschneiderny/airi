@@ -11,11 +11,12 @@ import { useI18n } from 'vue-i18n'
 import WindowTitleBar from '../Window/TitleBar.vue'
 import CapturePreviewTimer from './capture-preview-timer.vue'
 
-import { capturePreviewGet, capturePreviewReject } from '../../../shared/eventa'
+import { capturePreviewApprove, capturePreviewGet, capturePreviewReject } from '../../../shared/eventa'
 import { windowRoles } from '../settings/window-inspection/window-roles'
 
 const { t } = useI18n()
 const get = useElectronEventaInvoke(capturePreviewGet)
+const approve = useElectronEventaInvoke(capturePreviewApprove)
 const reject = useElectronEventaInvoke(capturePreviewReject)
 const { pixelRatio } = useDevicePixelRatio()
 
@@ -50,8 +51,8 @@ onMounted(async () => {
 })
 
 /** Main closes the window with the review, so no answer comes. */
-function rejectImage(): void {
-  reject().catch(() => {})
+function decide(send: () => Promise<void>): void {
+  send().catch(() => {})
 }
 </script>
 
@@ -120,10 +121,11 @@ function rejectImage(): void {
     <div :class="['flex flex-col gap-3']">
       <CapturePreviewTimer v-if="review" :expires-at-ms="review.expiresAtMs" />
       <div :class="['flex flex-wrap justify-end gap-2']">
-        <Button color="neutral" variant="secondary" @click="rejectImage()">
+        <Button color="neutral" variant="secondary" @click="decide(reject)">
           {{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.review.reject') }}
         </Button>
-        <Button color="primary" variant="secondary" disabled>
+        <!-- Nothing puts the focus here, so an approval is always a press that was meant for this button. -->
+        <Button color="primary" variant="secondary" :disabled="imageState !== 'shown'" @click="decide(approve)">
           {{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.review.approve') }}
         </Button>
       </div>
