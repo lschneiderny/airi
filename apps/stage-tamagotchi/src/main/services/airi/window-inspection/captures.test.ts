@@ -5,7 +5,7 @@ import type { InspectionSource } from './endpoint'
 
 import { Buffer } from 'node:buffer'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { defineInvoke } from '@moeru/eventa'
@@ -14,7 +14,9 @@ import { ipcMain, powerMonitor } from 'electron'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { capturePreviewApprove, capturePreviewGet, capturePreviewReject, electronWindowClose } from '../../../../shared/eventa'
-import { MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
+import { MAX_CHUNK_BYTES, MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
+import { runCommand } from '../../../diagnostics/command.test-helper'
+import { connectInspection } from '../../../diagnostics/inspection/client'
 import { electronHost, FakeBrowserWindow } from '../../../libs/electron/testing/electron-host'
 import { createPageIpc } from '../../../libs/electron/testing/window-ipc'
 import { openCapturePreview } from '../../../windows/capture-preview'
@@ -48,6 +50,7 @@ vi.mock('../../electron/host-capabilities', () => ({
 type Role = Parameters<typeof registerWindowRole>[1]
 
 let session: InspectionSession
+let profileDir: string
 /** The system reports a locked screen. */
 let lock: () => void
 
@@ -145,12 +148,15 @@ beforeEach(() => {
   desktop.host = 'linux-x11'
   page.load = async () => {}
   const root = makeSocketTestRoot()
-  mkdirSync(join(root, 'profile'), { mode: 0o700 })
+  profileDir = join(root, 'profile')
+  mkdirSync(profileDir, { mode: 0o700 })
   mkdirSync(join(root, 'run'), { mode: 0o700 })
-  // No client connects here, so nothing asks the source.
-  const source = {} as InspectionSource
+  // A client asks only for the status and for screenshots here.
+  const source = {
+    app: () => ({ build: { version: '2026.12.0', releaseId: 7, commit: 'unavailable', electron: '43.8.13' }, os: 'linux', displayBackend: 'linux-x11', stageMode: 'window' }),
+  } as InspectionSource
   session = new InspectionSession({
-    profileDir: join(root, 'profile'),
+    profileDir,
     socketBase: () => join(root, 'run'),
     source,
     screenLock: {
@@ -369,6 +375,134 @@ describe('the transfer of an approved screenshot', () => {
     void request(target.id)
     await vi.advanceTimersByTimeAsync(0)
     expect(openReview()).toBeDefined()
+  })
+})
+
+describe('a screenshot that a program asks for over the socket', () => {
+  /** Two parts and some bytes, so that a part in the wrong place shows. */
+  const image = png(1200, 900, 2 * MAX_CHUNK_BYTES + 100)
+  for (let index = 24; index < image.length; index++)
+    image[index] = index % 251
+
+  let target: ReturnType<typeof startWithWindow>
+  beforeEach(() => {
+    target = startWithWindow()
+    target.capturePage.mockResolvedValue(pictureOf(image))
+  })
+
+  async function connect() {
+    const client = await connectInspection(profileDir)
+    onTestFinished(() => client.close())
+    return client
+  }
+
+  /** The review of the image that `client` asks for. `approve` gives the reply with the name of the image. */
+  async function reviewFor(client: Awaited<ReturnType<typeof connect>>) {
+    const answer = client.call('requestCapture', { window: target.id })
+    const review = await vi.waitFor(() => openReview() ?? expect.fail('No review is open'))
+    review.window.emit('ready-to-show')
+    await review.get()
+    return { review, answer, approve: async () => {
+      void review.approve()
+      const reply = await answer
+      return reply.ok ? reply : expect.fail(`Not approved: ${reply.code}`)
+    } }
+  }
+
+  it('reaches only the connection that asked, in order, once and byte for byte', async () => {
+    const [asker, other] = [await connect(), await connect()]
+    const { approve } = await reviewFor(asker)
+    await expect(other.call('requestCapture', { window: target.id })).resolves.toEqual({ ok: false, code: 'capture-busy' })
+    const reply = await approve()
+    expect(reply).toEqual({ ok: true, capture: expect.any(String), window: target.id, width: 1200, height: 900, bytes: image.length })
+    const { capture } = reply
+
+    const ended = { ok: false, code: 'capture-ended' }
+    const outOfOrder = { ok: false, code: 'capture-out-of-order' }
+    await expect(other.call('readCaptureChunk', { capture, offset: 0 })).resolves.toEqual(ended)
+    await expect(asker.call('readCaptureChunk', { capture: '0'.repeat(32), offset: 0 })).resolves.toEqual(ended)
+    await expect(asker.call('readCaptureChunk', { capture, offset: 1 })).resolves.toEqual(outOfOrder)
+
+    const part = (from: number, to: number) => ({ ok: true, offset: from, data: image.subarray(from, to).toString('base64'), next: to === image.length ? null : to })
+    await expect(asker.call('readCaptureChunk', { capture, offset: 0 })).resolves.toEqual(part(0, 8_192))
+    await expect(asker.call('readCaptureChunk', { capture, offset: 0 })).resolves.toEqual(outOfOrder)
+    await expect(other.call('readCaptureChunk', { capture, offset: 8_192 })).resolves.toEqual(ended)
+    await expect(asker.call('readCaptureChunk', { capture, offset: 8_192 })).resolves.toEqual(part(8_192, 16_384))
+    await expect(asker.call('readCaptureChunk', { capture, offset: 16_384 })).resolves.toEqual(part(16_384, 16_484))
+    for (const offset of [0, 16_384])
+      await expect(asker.call('readCaptureChunk', { capture, offset })).resolves.toEqual(ended)
+    expect(waiting()).toBeNull()
+  })
+
+  it('goes when the program asks for other things and takes no part for 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const client = await connect()
+    const { approve } = await reviewFor(client)
+    const { capture } = await approve()
+    for (const ms of [20_000, 9_999]) {
+      vi.advanceTimersByTime(ms)
+      await expect(client.call('status', {})).resolves.toMatchObject({ ok: true })
+      await expect(client.call('readCaptureChunk', { capture, offset: 5 })).resolves.toMatchObject({ code: 'capture-out-of-order' })
+    }
+    vi.advanceTimersByTime(1)
+    expect(waiting()).toEqual({ state: 'failed', reason: 'interrupted' })
+    await expect(client.call('readCaptureChunk', { capture, offset: 0 })).resolves.toEqual({ ok: false, code: 'capture-ended' })
+    void client.call('requestCapture', { window: target.id }).catch(() => {})
+    await vi.waitFor(() => expect(openReview()).toBeDefined())
+  })
+
+  it('ends with the connection, also during the transfer, and the next program can ask', async () => {
+    const leaving = await connect()
+    const { approve } = await reviewFor(leaving)
+    const { capture } = await approve()
+    await leaving.call('readCaptureChunk', { capture, offset: 0 })
+    leaving.close()
+    await vi.waitFor(() => expect(waiting()).toEqual({ state: 'failed', reason: 'interrupted' }))
+
+    const next = await connect()
+    await expect(next.call('readCaptureChunk', { capture, offset: 8_192 })).resolves.toEqual({ ok: false, code: 'capture-ended' })
+    const { answer, review } = await reviewFor(next)
+    void review.reject()
+    await expect(answer).resolves.toEqual({ ok: false, code: 'capture-rejected' })
+    expect(selected()).toEqual([target.id])
+  })
+
+  it('takes the review away when the program leaves before the decision', async () => {
+    const client = await connect()
+    const { answer, review } = await reviewFor(client)
+    client.close()
+    await expect(answer).rejects.toMatchObject({ code: 'connection-lost' })
+    await vi.waitFor(() => expect(review.window.destroyed).toBe(true))
+  })
+
+  it.each<{ event: string, lose: (target: FakeBrowserWindow) => void, outcome: object }>([
+    { event: 'the window hides', lose: window => window.hide(), outcome: { value: { ok: false, code: 'capture-ended' } } },
+    { event: 'the user stops the session', lose: () => session.end('stopped'), outcome: { reason: expect.objectContaining({ code: 'connection-lost' }) } },
+  ])('sends no further part after $event', async ({ lose, outcome }) => {
+    const client = await connect()
+    const { approve } = await reviewFor(client)
+    const { capture } = await approve()
+    await client.call('readCaptureChunk', { capture, offset: 0 })
+    lose(target.window)
+    const [read] = await Promise.allSettled([client.call('readCaptureChunk', { capture, offset: 8_192 })])
+    expect(read).toMatchObject(outcome)
+  })
+
+  it('is the file that airi-diagnostics saves, up to 16 MiB', async () => {
+    const largest = png(9000, 9000, MAX_IMAGE_BYTES)
+    for (let index = 24; index < largest.length; index++)
+      largest[index] = index % 251
+    target.capturePage.mockResolvedValue(pictureOf(largest))
+    const output = join(profileDir, '..', 'shot.png')
+    const command = runCommand(['capture', '--window', String(target.id), '--output', output, '--profile', profileDir, '--json'])
+    const review = await vi.waitFor(() => openReview() ?? expect.fail('No review is open'))
+    review.window.emit('ready-to-show')
+    expect(Buffer.from((await review.get()).image).equals(largest)).toBe(true)
+    void review.approve()
+    const { code, stdout } = await command
+    expect(JSON.parse(stdout)).toMatchObject({ capture: { window: target.id, width: 9000, height: 9000, bytes: MAX_IMAGE_BYTES }, errors: [] })
+    expect(code).toBe(0)
+    expect(readFileSync(output).equals(largest)).toBe(true)
   })
 })
 

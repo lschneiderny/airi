@@ -618,8 +618,8 @@ describe('airi-diagnostics usage', () => {
       expect(help.stdout).toContain('Usage: airi-diagnostics <command> [options]')
     }
     const help = JSON.parse((await runCommand(['help', '--json'])).stdout)
-    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'markers', 'status', 'windows', 'layout', 'version', 'help'])
-    expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--marker', '--minutes', '--window', '--json', '--help'])
+    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'markers', 'status', 'windows', 'layout', 'capture', 'version', 'help'])
+    expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--marker', '--minutes', '--window', '--output', '--json', '--help'])
 
     expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nRuns from the installed AIRI.\nReads recording format 1.\nSpeaks live inspection protocol 1.\n')
     expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1], inspectionProtocols: [1] })
@@ -680,6 +680,11 @@ describe('airi-diagnostics usage', () => {
       [['layout', '--window', 'canary'], 'invalid-window'],
       [['layout', '--window', '0'], 'invalid-window'],
       [['layout', '--window', '9999999999999999'], 'invalid-window'],
+      [['layout', '--window', '3', '--output', 'canary'], 'unsupported-option'],
+      [['capture', '--output', 'canary'], 'invalid-window'],
+      [['capture', '--window', '3'], 'invalid-output'],
+      [['capture', '--window', '3', '--output', ''], 'invalid-output'],
+      [['capture', '--window', '3', '--output', 'canary', '--session', 'canary'], 'unsupported-option'],
       [['history', '--profile', 'canary', '--recording', 'canary'], 'conflicting-sources'],
       [['history', '--role', 'canary'], 'invalid-role'],
       [['history', '--session', 'canary'], 'invalid-session'],

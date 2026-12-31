@@ -2,6 +2,7 @@ import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
 
 import type { InspectionCall, InspectionDiscovery, InspectionReply, InspectionRequest } from '../../../shared/window-inspection/protocol'
 
+import { Buffer } from 'node:buffer'
 import { createConnection } from 'node:net'
 
 import { defineInvoke } from '@moeru/eventa'
@@ -14,9 +15,21 @@ import { InspectionFailure } from './failure'
 
 /** Longer than AIRI waits for a page. A call that waits for the user needs its own time. */
 const CALL_TIMEOUT_MS = 5_000
+/** AIRI gives the system 10 seconds for the picture, and then the user a minute for the decision. */
+const CAPTURE_TIMEOUT_MS = 90_000
 
 type WindowsPage = Extract<InspectionReply<'windows'>, { ok: true }>
+type CaptureRefusal = Extract<InspectionReply<'requestCapture' | 'readCaptureChunk'>, { ok: false }>
 type Authorization = Pick<InspectionDiscovery, 'session' | 'expiresAt'>
+
+/** The whole PNG that the user approved. */
+export interface CapturedImage {
+  ok: true
+  window: number
+  width: number
+  height: number
+  image: Buffer
+}
 
 /** An authenticated connection to the running AIRI. It ends when the session ends, and after 30 seconds without a call. */
 export class InspectionClient {
@@ -65,6 +78,33 @@ export class InspectionClient {
       after = page.next
     } while (after !== null)
     return { ...first, windows, next: null }
+  }
+
+  /**
+   * Asks for one screenshot, waits for the decision of the user, and reads the image. It returns nothing but the whole
+   * image. Ask only an AIRI whose status has `capture`.
+   */
+  async capture(window: number): Promise<CapturedImage | CaptureRefusal> {
+    const approved = await this.call('requestCapture', { window }, { timeoutMs: CAPTURE_TIMEOUT_MS })
+    if (!approved.ok)
+      return approved
+    const { capture, width, height, bytes } = approved
+    if (approved.window !== window)
+      throw this.#invalid()
+    const parts: Buffer[] = []
+    let offset = 0
+    while (offset < bytes) {
+      const chunk = await this.call('readCaptureChunk', { capture, offset })
+      if (!chunk.ok)
+        return chunk
+      const part = Buffer.from(chunk.data, 'base64')
+      const end = offset + part.length
+      if (chunk.offset !== offset || end > bytes || chunk.next !== (end === bytes ? null : end))
+        throw this.#invalid()
+      parts.push(part)
+      offset = end
+    }
+    return { ok: true, window, width, height, image: Buffer.concat(parts) }
   }
 
   close(): void {

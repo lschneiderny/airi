@@ -1,10 +1,15 @@
+import type { Socket } from 'node:net'
+
 import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
 
 import type { AuthenticateReply, InspectionReply } from '../../shared/window-inspection/protocol'
-import type { InspectedWindows, InspectionSource } from '../services/airi/window-inspection/endpoint'
+import type { InspectedWindows, InspectionEndpointOptions, InspectionSource } from '../services/airi/window-inspection/endpoint'
 
+import process from 'node:process'
+
+import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -13,10 +18,33 @@ import { createContext } from '@moeru/eventa/adapters/unix-socket'
 import { addMinutes, minutesToMilliseconds } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { inspectionAuthenticate } from '../../shared/eventa/window-inspection'
+import { inspectionAuthenticate, inspectionCallEvent } from '../../shared/eventa/window-inspection'
 import { InspectionEndpoint } from '../services/airi/window-inspection/endpoint'
 import { makeSocketTestRoot } from '../services/airi/window-inspection/socket-root.test-helper'
 import { runCommand } from './command.test-helper'
+
+/** Steps in after a part of the image is in the file, and before the rest. */
+const disk = vi.hoisted(() => ({ duringWrite: undefined as (() => void) | undefined }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const files = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...files,
+    open: async (...args: Parameters<typeof files.open>) => {
+      const file = await files.open(...args)
+      const writeFile = file.writeFile.bind(file)
+      file.writeFile = async (content, options) => {
+        if (disk.duringWrite && content instanceof Uint8Array) {
+          await file.write(content.subarray(0, 100))
+          disk.duringWrite()
+        }
+        return writeFile(content, options)
+      }
+      return file
+    },
+  }
+})
+
+type RequestCapture = InspectionEndpointOptions['requestCapture']
 
 /** The command prints it on stderr before the text output. */
 const SELECTION_LINE = 'airi-diagnostics: release 7, version 2026.12.0, from the installed AIRI.\n'
@@ -39,6 +67,7 @@ const stops: (() => void)[] = []
 
 beforeEach(() => {
   secret = 'canary-secret'
+  disk.duringWrite = undefined
   root = makeSocketTestRoot()
   profile = join(root, 'canary-profile')
   runtime = join(root, 'run')
@@ -63,7 +92,7 @@ const readDiscovery = () => JSON.parse(readFileSync(discoveryPath(), 'utf8')) as
 const rewriteDiscovery = (changes: object) => writeFileSync(discoveryPath(), JSON.stringify({ ...readDiscovery(), ...changes }))
 
 /** What the user does in AIRI. Window history is off: the profile has none. */
-function authorize(source: Partial<InspectionSource> = {}): InspectionEndpoint {
+function authorize(source: Partial<InspectionSource> = {}, requestCapture: RequestCapture = async () => ({ ok: false, code: 'capture-not-selected' })): InspectionEndpoint {
   endpoint = InspectionEndpoint.open({
     profileDir: profile,
     socketBase: runtime,
@@ -74,6 +103,7 @@ function authorize(source: Partial<InspectionSource> = {}): InspectionEndpoint {
       layout: async () => ({ ok: false, code: 'layout-unavailable' }),
       ...source,
     },
+    requestCapture,
     onEnd: () => {},
   })
   secret = readDiscovery().secret
@@ -97,13 +127,14 @@ async function liveJson(...args: string[]) {
 }
 
 /** Puts another program behind the socket of the session, such as an AIRI of another release. */
-async function replacePeer(authenticate: () => AuthenticateReply | Promise<AuthenticateReply>): Promise<void> {
+async function replacePeer(authenticate: () => AuthenticateReply | Promise<AuthenticateReply>, serve: (context: UnixSocketConnection['context'], client: Socket) => void = () => {}): Promise<void> {
   const { socket } = readDiscovery()
   unlinkSync(socket)
   const peer = createServer((client) => {
     const connection = createContext(client)
     connections.push(connection)
     defineInvokeHandler(connection.context, inspectionAuthenticate, authenticate)
+    serve(connection.context, client)
   }).listen(socket)
   stops.push(() => peer.close())
   await once(peer, 'listening')
@@ -120,7 +151,7 @@ describe('airi-diagnostics status', () => {
       command: 'status',
       selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false },
       source: { kind: 'profile', selection: 'option' },
-      running: { protocol: 1, session, expiresAt, capture: false, ...app },
+      running: { protocol: 1, session, expiresAt, capture: true, ...app },
       notices: [],
       errors: [],
       omitted: { notices: {}, errors: {} },
@@ -128,7 +159,7 @@ describe('airi-diagnostics status', () => {
     expect(await live('status')).toEqual({
       code: 0,
       stderr: SELECTION_LINE,
-      stdout: `${APP_LINE}session ${session} until ${expiresAt}, live inspection protocol 1, screenshots unavailable\n`,
+      stdout: `${APP_LINE}session ${session} until ${expiresAt}, live inspection protocol 1, screenshots available\n`,
     })
   })
 })
@@ -245,6 +276,166 @@ describe('airi-diagnostics layout', () => {
     } })
     expect(await liveJson('layout', '--window', '3')).toMatchObject({ code: 3, running: app, layout: null, errors: [{ code: 'connection-lost' }] })
     expect(await liveJson('status')).toMatchObject({ code: 3, running: null, errors: [{ code: 'no-session' }] })
+  })
+})
+
+describe('airi-diagnostics capture', () => {
+  /** Three parts, and no two of them are the same. */
+  const image = Buffer.from(Array.from({ length: 20_000 }, (_, index) => index % 251))
+  let output: string
+
+  beforeEach(() => {
+    output = join(root, 'canary-shot.png')
+  })
+
+  const capture = () => liveJson('capture', '--window', '3', '--output', output)
+
+  /** What main gives the endpoint after an approval. `take` steps in before each part, and `false` ends the approval. */
+  const approve = (take: (part: number) => boolean | void = () => {}): RequestCapture => async (window) => {
+    let sent = 0
+    let part = 0
+    return {
+      ok: true,
+      window,
+      width: 1200,
+      height: 900,
+      bytes: image.length,
+      read: (maxBytes) => {
+        if (take(part++) === false)
+          return null
+        const chunk = image.subarray(sent, sent + maxBytes)
+        sent += chunk.length
+        return chunk
+      },
+    }
+  }
+
+  it('saves the approved image byte for byte in a new private file, and names no path', async () => {
+    authorize({}, approve())
+    expect(await capture()).toMatchObject({ code: 0, command: 'capture', running: { ...app, capture: true }, capture: { window: 3, width: 1200, height: 900, bytes: 20_000 }, errors: [] })
+    expect(readFileSync(output).equals(image)).toBe(true)
+    expect(lstatSync(output).mode & 0o777).toBe(0o600)
+
+    unlinkSync(output)
+    const shown = await runCommand(['capture', '--window', '3', '--output', 'canary-shot.png', '--profile', profile], { cwd: root })
+    expect(shown).toEqual({ code: 0, stderr: SELECTION_LINE, stdout: `${APP_LINE}saved the approved screenshot of window #3, 1200x900 pixels, 20000 bytes\n` })
+    expect(readFileSync(output).equals(image)).toBe(true)
+  })
+
+  it('waits for as long as AIRI gives the system and the user', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const time = new AbortController()
+      setTimeout(() => time.abort(), ms)
+      return time.signal
+    })
+    authorize({}, (window, signal) => {
+      vi.advanceTimersByTime(70_000)
+      return approve()(window, signal)
+    })
+    expect(await capture()).toMatchObject({ code: 0, errors: [] })
+  })
+
+  it('asks an AIRI without screenshots for none, and still reads the rest from it', async () => {
+    const { session, expiresAtMs } = authorize()
+    let received = ''
+    await replacePeer(() => ({ ok: true, protocol: 1, session }), (context, client) => {
+      client.on('data', (chunk) => {
+        received += chunk.toString()
+      })
+      defineInvokeHandler(context, inspectionCallEvent('status'), () => ({ ok: true as const, session, expiresAt: new Date(expiresAtMs).toISOString(), capture: false, ...app }))
+      defineInvokeHandler(context, inspectionCallEvent('windows'), () => ({ ok: true as const, windows: [windowOf(3)], displays: 'unavailable' as const, externalStage: 'stopped' as const, next: null }))
+    })
+    expect(await capture()).toMatchObject({ code: 3, running: { ...app, capture: false }, capture: null, errors: [{ code: 'capture-unsupported' }] })
+    expect(received).toContain('airi:window-inspection:1:status')
+    expect(received).not.toContain('Capture')
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+    expect(await liveJson('windows')).toMatchObject({ code: 0, windows: [{ id: 3 }], errors: [] })
+  })
+
+  it.each<{ place: string, arrange: () => void, code: number, error: string }>([
+    { place: 'a file', arrange: () => writeFileSync(output, 'mine'), code: 2, error: 'output-exists' },
+    { place: 'a link that leads nowhere', arrange: () => symlinkSync(join(root, 'nowhere'), output), code: 2, error: 'output-exists' },
+    { place: 'a folder that does not exist', arrange: () => void (output = join(root, 'canary-missing', 'shot.png')), code: 3, error: 'output-not-writable' },
+  ])('does not ask the user when --output is $place', async ({ arrange, code, error }) => {
+    const request = vi.fn(approve())
+    authorize({}, request)
+    arrange()
+    const files = readdirSync(root)
+    expect(await capture()).toMatchObject({ code, running: app, capture: null, errors: [{ code: error }] })
+    expect(await live('capture', '--window', '3', '--output', output)).toMatchObject({ code, stdout: APP_LINE })
+    expect(request).not.toHaveBeenCalled()
+    expect(readdirSync(root)).toEqual(files)
+  })
+
+  it.each([
+    ['window-not-found', 'The windows command lists them.'],
+    ['window-closed', 'closed'],
+    ['window-changed', 'changed'],
+    ['capture-not-selected', 'did not select'],
+    ['capture-unavailable', 'hidden or minimized'],
+    ['capture-busy', 'another screenshot'],
+    ['capture-rejected', 'did not approve'],
+    ['capture-timeout', 'within a minute'],
+    ['capture-too-large', '16 MiB'],
+    ['capture-failed', 'could not take'],
+  ] as const)('says %s and makes no file', async (code, text) => {
+    authorize({}, async () => ({ ok: false, code }))
+    expect(await capture()).toMatchObject({ code: 3, running: app, capture: null, errors: [{ code }] })
+    const shown = await live('capture', '--window', '3', '--output', output)
+    expect(shown).toMatchObject({ code: 3, stdout: APP_LINE })
+    expect(shown.stderr).toContain(text)
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+  })
+
+  it.each<{ event: string, take: (part: number) => boolean | void, code: string }>([
+    { event: 'the approval ends', take: part => part < 2, code: 'capture-ended' },
+    { event: 'the session ends', take: (part) => {
+      if (part === 2)
+        endpoint!.close()
+    }, code: 'connection-lost' },
+  ])('makes no file when $event before the last part', async ({ take, code }) => {
+    authorize({}, approve(take))
+    expect(await capture()).toMatchObject({ code: 3, running: app, capture: null, errors: [{ code }] })
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+  })
+
+  it('leaves a file alone that took the name during the review', async () => {
+    authorize({}, (window, signal) => {
+      writeFileSync(output, 'mine')
+      return approve()(window, signal)
+    })
+    expect(await capture()).toMatchObject({ code: 2, capture: null, errors: [{ code: 'output-exists' }] })
+    expect(readFileSync(output, 'utf8')).toBe('mine')
+  })
+
+  it.each<{ event: string, during: () => void }>([
+    { event: 'the disk is full', during: () => {
+      throw Object.assign(new Error(`ENOSPC: no space left on device, write '${output}'`), { code: 'ENOSPC' })
+    } },
+    { event: 'the user presses Ctrl+C', during: () => process.emit('SIGINT') },
+  ])('removes the part that it wrote when $event', async ({ during }) => {
+    authorize({}, approve())
+    let written = 0
+    disk.duringWrite = () => {
+      written = lstatSync(output).size
+      during()
+    }
+    expect(await capture()).toMatchObject({ code: 3, capture: null, errors: [{ code: 'output-not-writable' }] })
+    expect(written).toBe(100)
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+  })
+
+  it('does not remove a file that replaced its own during the write', async () => {
+    authorize({}, approve())
+    disk.duringWrite = () => {
+      const other = join(root, 'other')
+      writeFileSync(other, 'mine')
+      renameSync(other, output)
+      throw new Error('EIO')
+    }
+    expect(await capture()).toMatchObject({ code: 3, errors: [{ code: 'output-not-writable' }] })
+    expect(readFileSync(output, 'utf8')).toBe('mine')
   })
 })
 
@@ -372,7 +563,7 @@ it('only reads: it changes no file of the profile, and has no command that contr
   const before = { content: readFileSync(discoveryPath(), 'utf8'), files: readdirSync(profile), mtimeMs: lstatSync(discoveryPath()).mtimeMs }
   for (const command of [['status'], ['windows'], ['layout', '--window', '1']])
     await live(...command)
-  for (const command of ['start', 'renew', 'stop', 'capture', 'eval', 'requestCapture'])
+  for (const command of ['start', 'renew', 'stop', 'select', 'approve', 'eval', 'requestCapture'])
     expect(await liveJson(command)).toMatchObject({ code: 2, errors: [{ code: 'unknown-command' }] })
   for (const option of ['--secret', '--socket', '--selector'])
     expect(await liveJson('status', option, 'canary')).toMatchObject({ code: 2, errors: [{ code: 'unknown-option' }] })

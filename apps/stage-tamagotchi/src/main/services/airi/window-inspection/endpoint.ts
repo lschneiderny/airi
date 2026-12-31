@@ -5,6 +5,7 @@ import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
 
 import type { AuthenticateReply, InspectionCall, InspectionCallFailure, InspectionReply, InspectionRequest } from '../../../../shared/window-inspection/protocol'
 import type { WindowHistoryContext } from '../window-history/session'
+import type { ApprovedCapture, InspectionCaptures } from './captures'
 
 import { Buffer } from 'node:buffer'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -14,7 +15,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/unix-socket'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
-import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectedWindow, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
+import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_CHUNK_BYTES, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectedWindow, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
 import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory, requirePrivateSocketDirectory, resolveProfile, retireDiscovery, retireLeftoverDiscovery } from './files'
 
 const MAX_PEERS = 4
@@ -42,8 +43,21 @@ export interface InspectionEndpointOptions {
   socketBase: string
   expiresAtMs: number
   source: InspectionSource
+  /**
+   * Asks the user for one image of a window, see `InspectionCaptures`. `signal` aborts when the client or the session is
+   * gone, and has to end the request and the approval.
+   */
+  requestCapture: InspectionCaptures['request']
   /** Called after the endpoint closed without a `close` of its owner. */
   onEnd: (reason: 'expired' | 'failed') => void
+}
+
+interface Transfer {
+  /** The random name of the image in the protocol. */
+  capture: string
+  approved: ApprovedCapture
+  /** Where the next part starts. */
+  offset: number
 }
 
 interface Peer {
@@ -54,6 +68,8 @@ interface Peer {
   /** When `deadline` is due. It can run late, so each request is checked against this. */
   deadlineMs: number
   calling: boolean
+  /** The image that the user approved for this client. No other connection can read it. */
+  transfer?: Transfer
   /** AIRI refused a request, and the connection ends once that reply is out. */
   refused: boolean
 }
@@ -240,12 +256,20 @@ export class InspectionEndpoint {
     this.#expect(peer, IDLE_TIMEOUT_MS)
     this.#answer(peer, 'status', () => {
       const { build, os, displayBackend, stageMode } = source.app()
-      return { ok: true, session: this.session, expiresAt: new Date(this.#expiresAtMs).toISOString(), capture: false, build, os, displayBackend, stageMode }
+      return { ok: true, session: this.session, expiresAt: new Date(this.#expiresAtMs).toISOString(), capture: true, build, os, displayBackend, stageMode }
     })
     this.#answer(peer, 'windows', ({ after }) => windowsPage(source.windows(), after))
     this.#answer(peer, 'layout', ({ window }) => source.layout(window, peer.connection.context.signal))
-    this.#answer(peer, 'requestCapture', () => ({ ok: false, code: 'capture-unsupported' }))
-    this.#answer(peer, 'readCaptureChunk', () => ({ ok: false, code: 'capture-unsupported' }))
+    this.#answer(peer, 'requestCapture', async ({ window }) => {
+      const approved = await this.options.requestCapture(window, peer.connection.context.signal)
+      if (!approved.ok)
+        return approved
+      const { width, height, bytes } = approved
+      const capture = randomBytes(16).toString('hex')
+      peer.transfer = { capture, approved, offset: 0 }
+      return { ok: true, capture, window: approved.window, width, height, bytes }
+    })
+    this.#answer(peer, 'readCaptureChunk', ({ capture, offset }) => captureChunk(peer, capture, offset))
   }
 
   #answer<Call extends InspectionCall>(peer: Peer, call: Call, read: (request: InspectionRequest<Call>) => InspectionReply<Call> | Promise<InspectionReply<Call>>): void {
@@ -323,6 +347,25 @@ export class InspectionEndpoint {
     peer.connection.dispose()
     peer.socket.destroy()
   }
+}
+
+/** Hands over the next part of the image, once. `read` checks the approval each time, and drops the image with the last part. */
+function captureChunk(peer: Peer, capture: string, offset: number): InspectionReply<'readCaptureChunk'> {
+  const { transfer } = peer
+  if (transfer?.capture !== capture)
+    return { ok: false, code: 'capture-ended' }
+  if (offset !== transfer.offset)
+    return { ok: false, code: 'capture-out-of-order' }
+  const part = transfer.approved.read(MAX_CHUNK_BYTES)
+  if (!part) {
+    peer.transfer = undefined
+    return { ok: false, code: 'capture-ended' }
+  }
+  transfer.offset += part.length
+  const next = transfer.offset < transfer.approved.bytes ? transfer.offset : null
+  if (next === null)
+    peer.transfer = undefined
+  return { ok: true, offset, data: part.toString('base64'), next }
 }
 
 /** Cuts the page that follows the window `after` so that it fits into one reply. It leaves no window out silently. */

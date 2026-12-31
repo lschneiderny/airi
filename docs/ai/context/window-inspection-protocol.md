@@ -18,7 +18,7 @@ sequenceDiagram
   C->>A: authenticate (protocol, session, secret)
   A-->>C: protocol, session
   loop one call at a time
-    C->>A: status, windows, layout
+    C->>A: status, windows, layout, requestCapture, readCaptureChunk
     A-->>C: checked reply
   end
   A->>P: close: end connections, remove the socket folder, then the file
@@ -178,9 +178,13 @@ A part can be `available` in a window that is hidden or lets the pointer through
 
 ### Screenshots
 
-`capture` in the status says whether the release can answer the two capture calls. It is `false` in this release, and both calls answer `capture-unsupported` at once. A client that reads `false` does not ask. `true` grants nothing: the user still selects the window and approves each image.
+`capture` in the status says whether the release can answer the two capture calls. It is `true` in this release, and it grants nothing: the user still selects the window and approves each image. An earlier release of protocol 1 has `false`, and answers both calls with `capture-unsupported`. A client that reads `false` does not ask. All other calls work between the two.
 
-The shapes are fixed now, so that releases with and without screenshots can talk. `requestCapture` waits for the review by the user. `readCaptureChunk` then reads the PNG in order, at most 8 KiB for each chunk as base64, from `offset` 0 until `next` is `null`. An image has at most 16 MiB.
+`requestCapture` waits for the review by the user, so its answer can take 70 seconds. `readCaptureChunk` then reads the PNG in order, at most 8 KiB for each chunk as base64, from `offset` 0 until `next` is `null`. An image has at most 16 MiB.
+
+- `capture` is a random name for one approved image. It works only on the connection that asked, and any other connection gets `capture-ended`.
+- AIRI hands over each part once. An `offset` other than the last `next` gets `capture-out-of-order` and no bytes, and the transfer goes on.
+- After the last part, AIRI holds no image, and each further read gets `capture-ended`. The next image needs a new `requestCapture` and a new approval.
 
 The user selects windows in Settings > Developers while a session is on. `InspectionCaptures` in `src/main/services/airi/window-inspection/captures.ts` holds the selection in memory, and each session has its own, so every session starts with no window selected. A selection permits a request and sends nothing.
 
@@ -192,7 +196,7 @@ The user selects windows in Settings > Developers while a session is on. `Inspec
 - Main gives each page in the list a number that no other page or session has, and a selection must bring the number of its row. A press on a row whose page has changed since, or that is from an earlier session, selects nothing.
 - The end of the session, for any reason, removes the whole selection.
 
-`InspectionCaptures.request` takes one screenshot for one waiting program, and only main can call it. No call of the protocol reaches it in this release, so no image leaves AIRI.
+`InspectionCaptures.request` takes one screenshot for one waiting program. `InspectionEndpoint` calls it for `requestCapture`, with a signal that aborts when that connection or the session ends.
 
 ```mermaid
 stateDiagram-v2
@@ -212,7 +216,7 @@ stateDiagram-v2
 - The review shows the whole image, scaled to fit or in its actual size, with the kind and the number of its window. It says that the program can keep its copy, and that the image has no window frame and no other windows. The page of a window is all that it shows: what the desktop adds, such as the frame, a shadow, or a blur, is not part of it.
 - AIRI asks the system to keep the review out of recordings. No system promises it, and Linux has no such protection.
 - The user approves or rejects the image in the review. The focus starts on the image, so a key press that was meant for another window decides nothing. The button for the approval works only while the image shows. Main takes a decision only from the main frame of the open review, and an approval only while that window shows, by the same check as for the selected window, and after its page got the image. A page that reloads has to get the image again. The first decision counts.
-- An approval is for these bytes, once, and for the program that asked. `request` returns an `ApprovedCapture` to that caller alone. Its `read` hands over copies of the bytes in order, and drops the image with the last one. The next image needs a new request and a new decision.
+- An approval is for these bytes, once, and for the program that asked. `request` returns an `ApprovedCapture` to that caller alone, and the endpoint keeps it with the connection. Its `read` hands over copies of the bytes in order, and drops the image with the last one. The next image needs a new request and a new decision.
 - The program has 30 seconds for its first read and after each part. Then main drops the image, also when that program still makes other calls.
 - These end the request at once, also during the capture or the transfer, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session. Main takes the image back before it closes the review. When the system cannot close that window, main hides it and loads an empty page in it.
 - An event or a timer can come late. So main checks the session, the selection, and the window again when the picture arrives, at the approval, and before each part that it hands over. An approval after the 60 seconds counts as `capture-timeout`.
