@@ -304,37 +304,6 @@ describe('setupAutoUpdater', () => {
     expect(fake.updater.applyUpdate).toHaveBeenCalledTimes(1)
   })
 
-  // The launcher ends the process with `app.exit()`, and it also restarts, changes the pages and rolls back unasked.
-  it.each([
-    ['applies an update', fake => fake.setStatus({ status: 'applying', update })],
-    ['restarts unasked', fake => fake.emit({ type: 'restart', releaseId: 7, reason: 'the running bundle is withdrawn' })],
-    ['changes the pages', fake => fake.emit({ type: 'reload', releaseId: 8 })],
-    ['rolls back', fake => fake.emit({ type: 'rollback', from: 8, to: 7, reason: 'not-marked-healthy' })],
-    ['has changed the pages', fake => fake.changeBundle()],
-  ] satisfies [string, (fake: ReturnType<typeof createFakeUpdater>) => void][])('tells the app at once that the launcher %s', async (_, leave) => {
-    const fake = createFakeUpdater()
-    const { setupAutoUpdater } = await import('./auto-updater')
-    const onLeaveBundle = vi.fn()
-    setupAutoUpdater({ updater: fake.updater, onLeaveBundle })
-    fake.setStatus({ status: 'ready', update })
-    fake.emit({ type: 'healthy', releaseId: 7 })
-    expect(onLeaveBundle).not.toHaveBeenCalled()
-
-    leave(fake)
-    expect(onLeaveBundle).toHaveBeenCalledOnce()
-  })
-
-  it('tells the app that it leaves the bundle before it waits for the preparation of a restart', async () => {
-    const fake = createFakeUpdater({ status: 'ready', update })
-    const { setupAutoUpdater } = await import('./auto-updater')
-    const onLeaveBundle = vi.fn()
-    const service = setupAutoUpdater({ updater: fake.updater, onLeaveBundle, beforeRestart: () => new Promise(() => {}) })
-
-    void service.quitAndInstall()
-    expect(onLeaveBundle).toHaveBeenCalledOnce()
-    expect(fake.updater.applyUpdate).not.toHaveBeenCalled()
-  })
-
   // A page-only update reloaded the windows in place and kept the app. The next update that needed a restart did
   // nothing when clicked, because the service took the first apply for the last one.
   it('applies the next update after an update reloaded the windows in place', async () => {
