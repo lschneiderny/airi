@@ -32,7 +32,7 @@ These parts stay the same in every protocol, so that two releases can tell each 
 
 - The discovery file and the authentication request have a positive integer `protocol`. Each side reads it before it checks anything else in them.
 - The name of the authentication call is `airi:window-inspection:authenticate`.
-- The refusal of a protocol is `{ "ok": false, "code": "unsupported-protocol", "encountered": 2, "supported": [1] }`.
+- The refusal of a protocol is `{ "ok": false, "code": "unsupported-protocol", "encountered": 2, "supported": [1] }`. `encountered` is the protocol of the refused request. The order of `supported` has no meaning.
 
 ## Discovery
 
