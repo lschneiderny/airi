@@ -1,3 +1,4 @@
+import type { InspectionStartFailureCode } from '../../../../shared/eventa'
 import type { InspectionDiscovery } from '../../../../shared/window-inspection/protocol'
 
 import process from 'node:process'
@@ -10,25 +11,6 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { DISCOVERY_FILE } from '../../../../shared/window-inspection/protocol'
 import { isPrivate, isPrivateDirectory, isSocketPathOf, lstatOrNull, readDiscoveryFile, SOCKET_NAME, socketDirectoryPrefix, trustedDirectory as trustedByMode } from '../../../diagnostics/inspection/discovery'
 import { MAC_READ_RIGHTS, macAclGivesOnly, macVolumeKeepsOwners } from './mac-acl'
-
-/**
- * Why a session did not start.
- *
- * - `unsupported-platform`: AIRI has no private socket on this system.
- * - `no-runtime-directory`: `XDG_RUNTIME_DIR`, or the temporary folder of macOS, is missing or takes no new folder.
- * - `runtime-directory-not-private`: other users can use that folder, or replace it or one above it.
- * - `socket-path-too-long`: the system takes no socket at that path.
- * - `listen-failed`: the system refused the socket.
- * - `profile-not-private`: others can replace the profile, a folder above it, or files in it, or the discovery file could
- *   not be written so that only the user can read it.
- */
-export type InspectionStartFailureCode
-  = | 'unsupported-platform'
-    | 'no-runtime-directory'
-    | 'runtime-directory-not-private'
-    | 'socket-path-too-long'
-    | 'listen-failed'
-    | 'profile-not-private'
 
 /** It holds no system error, because that names a path with the user's login. */
 export class InspectionStartFailure extends Error {

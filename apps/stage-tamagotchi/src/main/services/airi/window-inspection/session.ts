@@ -1,39 +1,12 @@
+import type { InspectionEnd, InspectionRenewRefusal, InspectionStartFailureCode, InspectionStartRefusal, InspectionState } from '../../../../shared/eventa'
 import type { ScreenLock } from '../../electron/screen-lock'
 import type { InspectionSource } from './endpoint'
-import type { InspectionStartFailureCode } from './files'
 
 import { minutesToMilliseconds } from 'date-fns'
 import { powerMonitor } from 'electron'
 
 import { InspectionEndpoint } from './endpoint'
 import { InspectionStartFailure, removeInspectionLeftovers } from './files'
-
-/**
- * Why a session ended.
- *
- * - `screen-lock-unknown`: AIRI could tell whether the screen is locked, and then no longer.
- * - `updating`: the running bundle ends or changes, also by a rollback.
- * - `failed`: the system closed the socket.
- */
-export type InspectionEnd
-  = | 'stopped'
-    | 'expired'
-    | 'screen-locked'
-    | 'screen-lock-unknown'
-    | 'suspended'
-    | 'updating'
-    | 'data-deleted'
-    | 'quitting'
-    | 'failed'
-
-export interface InspectionState {
-  /** The end of the session that runs now, or `null` without one. */
-  expiresAtMs: number | null
-  /** Why the last session of this app start ended, or `null` while one runs and before the first. */
-  ended: InspectionEnd | null
-  /** Without lock detection, a session goes on behind a locked screen until its time is over. Tell the user before a start. */
-  lockDetection: 'available' | 'unavailable'
-}
 
 const SESSION_MS = minutesToMilliseconds(15)
 
@@ -84,7 +57,7 @@ export class InspectionSession {
   }
 
   /** Starts a session of 15 minutes and returns `null`, or why it did not. A session that runs already stays as it is. */
-  start(): InspectionStartFailureCode | 'screen-locked' | 'quitting' | null {
+  start(): InspectionStartRefusal | null {
     if (this.#disposed)
       return 'quitting'
     if (this.#running())
@@ -105,7 +78,7 @@ export class InspectionSession {
   }
 
   /** Sets the end to 15 minutes from now and returns `null`. After a failure, the session keeps its earlier end. */
-  renew(): InspectionStartFailureCode | 'no-session' | null {
+  renew(): InspectionRenewRefusal | null {
     const endpoint = this.#running()
     if (!endpoint)
       return 'no-session'
