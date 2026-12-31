@@ -2,6 +2,7 @@ import type { InspectionState, PerfRecordingState, WindowHistoryState } from '..
 
 import en from '@proj-airi/i18n/locales/en'
 
+import { useSettingsAnalytics } from '@proj-airi/stage-ui/stores/settings'
 import { MotionPlugin } from '@vueuse/motion'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -504,10 +505,19 @@ describe('developer settings page: live inspection', () => {
     return { publish, setMinutes: (next: number) => minutes = next }
   }
 
-  it('starts, counts down, renews and stops on the press of a button, with recording off', async () => {
+  it.each([true, false])('starts, counts down, renews and stops on the press of a button, with recording off and analytics consent %s', async (optedIn) => {
     invokeMocks.perfRecordingGet.mockResolvedValue(recording)
     const main = answerAsMain(10)
     const screen = await renderPage()
+    const analytics = useSettingsAnalytics()
+    onTestFinished(() => analytics.reset())
+    await analytics.update({ optedIn })
+    const saved = localStorage.getItem('settings/analytics')
+    expect(saved).toContain(String(optedIn))
+    const expectSameConsent = () => {
+      expect(analytics.analyticsEnabled).toBe(optedIn)
+      expect(localStorage.getItem('settings/analytics')).toBe(saved)
+    }
     const section = screen.getByTestId('window-inspection-section')
     const button = (key: string) => section.getByRole('button', { name: text(key), exact: true })
     await expect.element(section.getByRole('status')).toHaveTextContent(text('state.off'))
@@ -523,13 +533,16 @@ describe('developer settings page: live inspection', () => {
     await expect.element(section.getByRole('status')).toHaveTextContent(text('state.on'))
     await expect.element(button('action.start')).not.toBeInTheDocument()
     await expect.element(countdown).toHaveTextContent(/\b9:5\d\b/)
+    expectSameConsent()
 
     main.setMinutes(15)
     await button('action.renew').click()
     await expect.element(countdown).toHaveTextContent(/\b(15:00|14:5\d)\b/)
+    expectSameConsent()
     await button('action.stop').click()
     await expect.element(countdown).not.toBeInTheDocument()
     await expect.element(button('action.start')).toBeEnabled()
+    expectSameConsent()
     expect(invokeMocks.windowHistoryMark).not.toHaveBeenCalled()
     expect(invokeMocks.perfRecordingSetEnabled).not.toHaveBeenCalled()
   })
