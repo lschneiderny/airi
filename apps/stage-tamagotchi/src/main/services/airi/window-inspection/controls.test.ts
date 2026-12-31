@@ -1,4 +1,5 @@
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
+import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
 import type { BrowserWindow } from 'electron'
 
 import type { PageReport } from '../../../../shared/window-history/page-report'
@@ -26,8 +27,9 @@ import { makeSocketTestRoot } from './socket-root.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+const desktop = vi.hoisted(() => ({ host: 'linux-wayland' as HostId }))
 vi.mock('../../electron/host-capabilities', () => ({
-  getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland'),
+  getCurrentHostCapabilities: () => capabilitiesForHost(desktop.host),
   onHostCapabilitiesChange: () => () => {},
 }))
 
@@ -80,6 +82,7 @@ function arrive(window: FakeBrowserWindow, route: string, destination: Extract<P
 const accessIsOpen = () => existsSync(join(profileDir, 'window-inspection.json')) || readdirSync(runtimeDir).length > 0
 
 beforeEach(() => {
+  desktop.host = 'linux-wayland'
   root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
@@ -200,6 +203,17 @@ describe('a request to control a live inspection', () => {
       settingsShownIn = undefined
       return { window: settings }
     } },
+    // The main window hides when the user closes it, and its page stays where it was.
+    { from: 'a hidden window', by: () => {
+      settings.hide()
+      return { window: settings }
+    } },
+    { from: 'a minimized window', by: () => {
+      desktop.host = 'linux-x11'
+      settings.isVisible.mockReturnValue(true)
+      settings.minimize()
+      return { window: settings }
+    } },
     { from: 'a closed window', by: () => {
       settings.close()
       return { window: settings }
@@ -229,6 +243,15 @@ describe('a request to control a live inspection', () => {
     settingsShownIn = window
     expect(await running.start(window)).toBeNull()
     await running.stop(window)
+    expect(accessIsOpen()).toBe(false)
+  })
+
+  // Wayland never tells whether a window is minimized, so what Electron says there must not lock the user out.
+  it('is taken on Wayland whatever Electron says about a minimized window', async () => {
+    settings.isMinimized.mockReturnValue(true)
+    expect(await running.start()).toBeNull()
+    expect(await running.renew()).toBeNull()
+    await running.stop()
     expect(accessIsOpen()).toBe(false)
   })
 

@@ -64,6 +64,7 @@ AIRI refuses a start while it knows that the screen is locked. Some Linux deskto
 Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
 
 - The main frame of a window of AIRI sent it. A frame inside a page, such as the UI of an extension, is refused.
+- The window shows: it is not hidden, and not minimized. Wayland does not tell whether a window is minimized, so there only the first counts.
 - Settings show in that window now, where the fullscreen mode puts them.
 - The current document of the window last reported Developers, and the address of the window is `/settings/system/developer`. The devtools pages that open from Developers are refused.
 

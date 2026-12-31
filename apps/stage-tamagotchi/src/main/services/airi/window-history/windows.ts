@@ -82,6 +82,11 @@ function minimizedObservable(): boolean {
   return getCurrentHostCapabilities().host !== 'linux-wayland'
 }
 
+/** Whether the user can have `window` in front of them: not hidden, and not minimized where the host tells that. */
+export function isShown(window: BrowserWindow): boolean {
+  return window.isVisible() && (!minimizedObservable() || !window.isMinimized())
+}
+
 /** The state of a window before its first event. */
 function readEventState(window: BrowserWindow): EventState {
   const { webContents } = window
