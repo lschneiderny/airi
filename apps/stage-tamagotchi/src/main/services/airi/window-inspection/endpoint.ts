@@ -15,7 +15,7 @@ import { createContext } from '@moeru/eventa/adapters/unix-socket'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
 import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectedWindow, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
-import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory, resolveProfile } from './files'
+import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory, requirePrivateSocketDirectory, resolveProfile, retireDiscovery, retireLeftoverDiscovery } from './files'
 
 const MAX_PEERS = 4
 const IDLE_TIMEOUT_MS = 30_000
@@ -80,7 +80,7 @@ export class InspectionEndpoint {
   /**
    * Listens and publishes the discovery file before it returns, so that nothing can revoke a session halfway.
    *
-   * @throws {InspectionStartFailure} When the socket would not be private. Nothing stays behind then.
+   * @throws {InspectionStartFailure} When the socket would not be private. It is then as if the session had been closed.
    */
   static open(options: InspectionEndpointOptions): InspectionEndpoint {
     return new InspectionEndpoint(options)
@@ -89,6 +89,7 @@ export class InspectionEndpoint {
   private constructor(private readonly options: InspectionEndpointOptions) {
     this.profile = resolveProfile(options.profileDir)
     this.#socketPath = chooseSocketPath(options.socketBase, this.profile)
+    retireLeftoverDiscovery(this.profile)
     this.#discovery = prepareDiscovery(this.profile, {
       protocol: INSPECTION_PROTOCOL,
       session: this.session,
@@ -105,6 +106,7 @@ export class InspectionEndpoint {
     try {
       createSocketDirectory(this.#socketPath)
       this.#ownsSocketDirectory = true
+      requirePrivateSocketDirectory(this.#socketPath)
       bindPrivately(() => this.#server.listen(this.#socketPath))
       // Node binds a local socket in the call. If that ever changes, no session starts.
       if (!this.#server.listening)
@@ -118,7 +120,10 @@ export class InspectionEndpoint {
     }
   }
 
-  /** Revokes the access. When it returns, no client gets another answer, and the files are gone. */
+  /**
+   * Revokes the access. When it returns, no client gets another answer, and the files are gone. If the socket folder
+   * cannot be removed, the discovery file stays under a name that no client reads, and the next start tries again.
+   */
   close(): void {
     if (this.#closed)
       return
@@ -127,10 +132,11 @@ export class InspectionEndpoint {
     for (const peer of this.#peers)
       this.#drop(peer)
     this.#server.close()
-    // The discovery file goes last, because it leads the next start to a folder that a crash in between leaves.
-    if (this.#ownsSocketDirectory)
-      removeSocketDirectory(this.#socketPath)
-    removeDiscovery(this.#discovery)
+    // The discovery file goes last, because it leads the next start to a folder that stays.
+    if (!this.#ownsSocketDirectory || removeSocketDirectory(this.#socketPath))
+      removeDiscovery(this.#discovery)
+    else
+      retireDiscovery(this.#discovery)
   }
 
   /** The timer can be late, for example after a suspend. */

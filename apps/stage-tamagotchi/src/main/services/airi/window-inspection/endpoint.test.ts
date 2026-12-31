@@ -665,6 +665,20 @@ describe('on macOS', () => {
     expect(readdirSync(runtimeDir)).toEqual([])
   })
 
+  it('keeps a way back to a socket folder that is not private and stays', () => {
+    mac.made.set('airi-inspect-', [{ kind: 'allow', rights: SEARCH }])
+    vi.mocked(rmdirSync).mockImplementationOnce(() => {
+      throw new Error('EACCES')
+    })
+    expect(() => open()).toThrow('runtime-directory-not-private')
+    expect(readdirSync(runtimeDir)).toHaveLength(1)
+    expect(existsSync(discoveryPath)).toBe(false)
+
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(runtimeDir)).toEqual([])
+    expect(readdirSync(profileDir)).toEqual([])
+  })
+
   it('reads no ACL at a start of the app that finds nothing to clean, and keeps what others can replace or write', () => {
     const endpoint = open()
     const { socket } = readDiscovery()
@@ -813,6 +827,46 @@ describe('discovery', () => {
 
     removeInspectionLeftovers(profileDir)
     expect(readdirSync(profileDir)).toEqual(['options.json'])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('keeps a way back to a socket folder that the end of a session cannot remove', async () => {
+    const endpoint = open()
+    const directory = dirname(readDiscovery().socket)
+    writeFileSync(join(directory, 'notes.txt'), 'kept')
+    endpoint.close()
+    // No client finds the ended session any more.
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'no-session' })
+    expect(existsSync(discoveryPath)).toBe(false)
+    const [kept = ''] = readdirSync(profileDir)
+    expect(lstatSync(join(profileDir, kept)).mode & 0o777).toBe(0o600)
+
+    open().close()
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(profileDir)).toEqual([kept])
+    expect(readdirSync(directory)).toEqual(['notes.txt'])
+
+    unlinkSync(join(directory, 'notes.txt'))
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('does not replace the way back when a new session starts', async () => {
+    const directory = endedSocketDirectory()
+    leaveDiscovery(await leaveSocket(directory))
+    writeFileSync(join(directory, 'notes.txt'), 'kept')
+    // The cleanup can neither remove the folder nor rename the file.
+    chmodSync(profileDir, 0o500)
+    removeInspectionLeftovers(profileDir)
+    expect(() => open()).toThrow('profile-not-private')
+    chmodSync(profileDir, 0o700)
+    expect(readDiscovery().socket).toBe(join(directory, 's'))
+
+    open().close()
+    unlinkSync(join(directory, 'notes.txt'))
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(profileDir)).toEqual([])
     expect(readdirSync(runtimeDir)).toEqual([])
   })
 
