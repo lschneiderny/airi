@@ -5,14 +5,14 @@ import type { InspectionDiscovery } from '../../../shared/window-inspection/prot
 import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 import { DISCOVERY_FILE, INSPECTION_PROTOCOL, inspectionProtocolOf, parseInspectionDiscovery } from '../../../shared/window-inspection/protocol'
 import { InspectionFailure } from './failure'
 
-/** `mkdtemp` adds six characters. The names are short because a socket path has a small limit. */
-export const SOCKET_DIRECTORY_PREFIX = 'airi-inspect-'
+/** The names are short because a socket path has a small limit. */
 export const SOCKET_NAME = 's'
 
 /** A valid file has about 300 bytes. */
@@ -33,21 +33,43 @@ export function lstatOrNull(path: string): Stats | null {
   }
 }
 
-/** Whether `path` has the name and the protection of a folder that AIRI makes for its socket. A link does not count. */
-export function isSocketDirectory(path: string): boolean {
+/**
+ * How the names of the socket folders of one profile start. Eight random hexadecimal digits follow. The name holds the
+ * profile, so that a copy of its discovery file in another profile leads to nothing.
+ *
+ * @throws When the profile does not exist. The system error names its path.
+ */
+export function socketDirectoryPrefix(profileDir: string): string {
+  return `airi-inspect-${createHash('sha256').update(realpathSync.native(profileDir)).digest('hex').slice(0, 16)}-`
+}
+
+/** Whether AIRI gives this path to a socket of this profile. It does not look at what is there. */
+export function isSocketPathOf(profileDir: string, socket: string): boolean {
+  try {
+    const prefix = socketDirectoryPrefix(profileDir)
+    const directory = basename(dirname(socket))
+    return basename(socket) === SOCKET_NAME && directory.startsWith(prefix) && /^[0-9a-f]{8}$/.test(directory.slice(prefix.length))
+  }
+  catch {
+    return false
+  }
+}
+
+/** Whether `path` is a folder that only this user can enter. A link does not count. */
+export function isPrivateDirectory(path: string): boolean {
   const stats = lstatOrNull(path)
-  return !!stats?.isDirectory() && isPrivate(stats) && /^airi-inspect-[A-Z0-9]{6}$/i.test(basename(path))
+  return !!stats?.isDirectory() && isPrivate(stats)
 }
 
 /**
- * The content of the discovery file as JSON, or `null` when there is no file.
+ * The content of the discovery file at `path` as JSON, or `null` when there is no file.
  *
  * @throws {InspectionFailure} `unsafe-discovery` for a link, a file that others can use, and anything that is no JSON.
  */
-export function readDiscoveryFile(profileDir: string): unknown {
+export function readDiscoveryFile(path: string): unknown {
   let file: number
   try {
-    file = openSync(join(profileDir, DISCOVERY_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   }
   catch (error) {
     if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
@@ -75,7 +97,7 @@ export function readDiscoveryFile(profileDir: string): unknown {
  * @throws {InspectionFailure} When there is no session that this command can safely ask.
  */
 export function findInspection(profileDir: string, nowMs: number): InspectionDiscovery {
-  const content = readDiscoveryFile(profileDir)
+  const content = readDiscoveryFile(join(profileDir, DISCOVERY_FILE))
   if (content === null)
     throw new InspectionFailure('no-session')
   const protocol = inspectionProtocolOf(content)
@@ -87,11 +109,13 @@ export function findInspection(profileDir: string, nowMs: number): InspectionDis
   if (Date.parse(discovery.expiresAt) <= nowMs)
     throw new InspectionFailure('session-expired')
 
+  if (!isSocketPathOf(profileDir, discovery.socket))
+    throw new InspectionFailure('unsafe-discovery')
   const directory = dirname(discovery.socket)
   if (!lstatOrNull(directory))
     throw new InspectionFailure('no-session')
   const socket = lstatOrNull(discovery.socket)
-  if (!isSocketDirectory(directory) || basename(discovery.socket) !== SOCKET_NAME || (socket && (!socket.isSocket() || !isPrivate(socket))))
+  if (!isPrivateDirectory(directory) || (socket && (!socket.isSocket() || !isPrivate(socket))))
     throw new InspectionFailure('unsafe-discovery')
   if (!socket)
     throw new InspectionFailure('no-session')

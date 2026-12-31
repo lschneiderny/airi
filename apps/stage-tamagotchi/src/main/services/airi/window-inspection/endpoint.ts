@@ -15,7 +15,7 @@ import { createContext } from '@moeru/eventa/adapters/unix-socket'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
 import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
-import { createSocketDirectory, InspectionStartFailure, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory } from './files'
+import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory } from './files'
 
 const MAX_PEERS = 4
 const IDLE_TIMEOUT_MS = 30_000
@@ -63,6 +63,8 @@ export class InspectionEndpoint {
   readonly #secret = randomBytes(32).toString('base64url')
   readonly #server: Server
   readonly #socketPath: string
+  /** The path of this session's discovery file. */
+  #discovery: string
   readonly #peers = new Set<Peer>()
   readonly #expiry: NodeJS.Timeout
   #closed = false
@@ -77,7 +79,14 @@ export class InspectionEndpoint {
   }
 
   private constructor(private readonly options: InspectionEndpointOptions) {
-    this.#socketPath = createSocketDirectory(options.socketBase)
+    this.#socketPath = chooseSocketPath(options.socketBase, options.profileDir)
+    this.#discovery = prepareDiscovery(options.profileDir, {
+      protocol: INSPECTION_PROTOCOL,
+      session: this.session,
+      secret: this.#secret,
+      socket: this.#socketPath,
+      expiresAt: new Date(options.expiresAtMs).toISOString(),
+    })
     // `Socket.write` returns false once it holds this much, and Eventa then gives the connection up. One reply always
     // fits. A client that does not read its replies loses the connection at the third one.
     this.#server = createServer({ highWaterMark: 2 * MAX_FRAME_BYTES }, socket => this.#accept(socket))
@@ -85,18 +94,13 @@ export class InspectionEndpoint {
     // Without this listener, a refused socket would end the app.
     this.#server.on('error', () => this.close())
     try {
-      this.#server.listen(this.#socketPath)
+      createSocketDirectory(this.#socketPath)
+      bindPrivately(() => this.#server.listen(this.#socketPath))
       // Node binds a local socket in the call. If that ever changes, no session starts.
       if (!this.#server.listening)
         throw new InspectionStartFailure('listen-failed')
       protectSocket(this.#socketPath)
-      publishDiscovery(options.profileDir, {
-        protocol: INSPECTION_PROTOCOL,
-        session: this.session,
-        secret: this.#secret,
-        socket: this.#socketPath,
-        expiresAt: new Date(options.expiresAtMs).toISOString(),
-      })
+      this.#discovery = publishDiscovery(options.profileDir, this.#discovery)
     }
     catch (error) {
       this.close()
@@ -113,7 +117,7 @@ export class InspectionEndpoint {
     for (const peer of this.#peers)
       this.#drop(peer)
     this.#server.close()
-    removeDiscovery(this.options.profileDir)
+    removeDiscovery(this.#discovery)
     removeSocketDirectory(this.#socketPath)
   }
 
