@@ -136,7 +136,9 @@ Main owns the state (`src/main/services/airi/window-history/index.ts`), and ever
 The user can let programs of the same OS user read the current state of AIRI's windows for 15 minutes, also over SSH. The [live inspection protocol](../../docs/ai/context/window-inspection-protocol.md) defines what they can read and what ends a session. It is separate from window history: neither one turns the other on, and it works while recording is off.
 
 - The tray menu has **Start live inspection**. During a session, it shows the local time of the end, **Renew live inspection**, which sets the end to 15 minutes from now, and **Stop live inspection**. Main alone runs these items, so they work while the main window does not respond, has crashed, or is closed. A notification says what each press did, and why a start or a renewal did not work.
-- Some Linux desktops do not tell AIRI when the screen locks. The menu then says so, and a session goes on behind a locked screen until its time is over.
+- The section **Live inspection** in Settings > System > Developers has the same three actions, a countdown, and the reason why the last session ended. Every window that shows the section shows the same session. Main takes an action only from that page, in the window where settings show now.
+- A session does not start behind a locked screen, or when AIRI cannot keep the access private, for example because others can write to its data folder or a drive ignores file owners. The section and the notification of the tray say which one it is.
+- Some Linux desktops do not tell AIRI when the screen locks. The section and the menu then say so, and a session goes on behind a locked screen until its time is over.
 
 Main owns the session (`src/main/services/airi/window-inspection/session.ts`). An update, a restart, or "Delete all data" ends it, and nothing starts it again but the user.
 

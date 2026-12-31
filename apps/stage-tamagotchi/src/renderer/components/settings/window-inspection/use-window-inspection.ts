@@ -1,0 +1,65 @@
+import type { InspectionState } from '../../../../shared/eventa'
+import type { WindowInspectionRefusal } from './notice'
+
+import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
+import { onScopeDispose, ref, shallowRef } from 'vue'
+
+import { windowInspectionChanged, windowInspectionGet, windowInspectionRenew, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+
+type WindowInspectionAction = 'start' | 'renew' | 'stop' | 'reload'
+
+/** The live inspection as main reports it, and the actions on it. Every window shows the same session. */
+export function useWindowInspection() {
+  const context = useElectronEventaContext()
+  const get = useElectronEventaInvoke(windowInspectionGet)
+  const start = useElectronEventaInvoke(windowInspectionStart)
+  const renew = useElectronEventaInvoke(windowInspectionRenew)
+  const stop = useElectronEventaInvoke(windowInspectionStop)
+
+  /** `undefined` until main answers. */
+  const state = shallowRef<InspectionState>()
+  /** The answer to the last action of this window. It goes when a session starts, is renewed, or ends anywhere. */
+  const refusal = shallowRef<WindowInspectionRefusal | null>(null)
+  /** Main did not take the last request, so `state` can be wrong. */
+  const unreachable = ref(false)
+
+  const follow = () => followElectronMainState(context.value, windowInspectionChanged, (next) => {
+    if (next.expiresAtMs !== state.value?.expiresAtMs)
+      refusal.value = null
+    state.value = next
+    unreachable.value = false
+  })
+  let followed = follow()
+  onScopeDispose(() => followed.stop())
+
+  const actions: Record<WindowInspectionAction, () => Promise<void>> = {
+    start: async () => {
+      const reason = await start()
+      refusal.value = reason && { action: 'start', reason }
+    },
+    renew: async () => {
+      const reason = await renew()
+      refusal.value = reason && { action: 'renew', reason }
+    },
+    stop: () => stop(),
+    reload: () => {
+      followed.stop()
+      followed = follow()
+      return followed.read(get)
+    },
+  }
+
+  async function run(action: WindowInspectionAction): Promise<void> {
+    refusal.value = null
+    try {
+      await actions[action]()
+      unreachable.value = false
+    }
+    catch {
+      unreachable.value = true
+    }
+  }
+
+  void run('reload')
+  return { state, refusal, unreachable, run }
+}

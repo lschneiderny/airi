@@ -1624,6 +1624,34 @@ devtools:
           title: AIRI could not read the recording state
           description: Recording may be on.
     window-inspection:
+      title: Live inspection
+      description: For 15 minutes, programs on this device can read the state of AIRI's windows, such as their size and position, whether they show, and the layout of some controls. They can also read the arrangement of your displays and which build of AIRI runs. They cannot read text, control AIRI, or see other apps. It works while recording is off.
+      trust: Every program that runs as your user account has this access, also over SSH. AIRI cannot tell which program asks. Other user accounts have none.
+      no-lock-detection: AIRI cannot tell when the screen locks on this desktop. A session then goes on behind the locked screen until its time is over, so stop it before you leave.
+      remaining: 'Ends in {remaining}, at {end}'
+      state:
+        'on': 'On'
+        'off': 'Off'
+        unknown: Unknown
+      action:
+        start: Start for 15 minutes
+        renew: Renew for 15 minutes
+        stop: Stop
+        try-again: Try again
+      not-started: Live inspection did not start
+      not-renewed: Live inspection was not renewed
+      unreachable:
+        title: AIRI could not do that
+        description: A session may be on. Try again, or use the AIRI menu in the system tray.
+      ended:
+        title: The last session ended
+        expired: Its time was over.
+        screen-locked: The screen was locked.
+        screen-lock-unknown: AIRI could no longer tell whether the screen is locked.
+        suspended: The device went to sleep.
+        updating: AIRI changed to another version.
+        data-deleted: Deleting all data ended it.
+        failed: The system closed AIRI's private connection.
       refusal:
         unsupported-platform: It works only on Linux and macOS.
         no-runtime-directory: AIRI could not make a folder for its private connection. On Linux, sign in to a desktop session that sets XDG_RUNTIME_DIR to a folder that you can write to, then start AIRI again. On macOS, check that you can write to your temporary folder.

@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import WindowHistorySection from '../../../components/settings/window-history/window-history-section.vue'
+import WindowInspectionSection from '../../../components/settings/window-inspection/window-inspection-section.vue'
 
 import { electronOpenDevtoolsWindow, electronOpenEditor, electronOpenMainDevtools, ioTraceHubGet, ioTraceHubSetCollecting, ioTraceRecordingChanged, ioTraceRecordingGet, ioTraceRecordingSetEnabled } from '../../../../shared/eventa'
 import { usePerfControls } from '../../../composables/use-perf-controls'
@@ -279,6 +280,7 @@ const openEditor = useElectronEventaInvoke(electronOpenEditor)
     @update:model-value="updateIOTraceRecording"
   />
   <WindowHistorySection />
+  <WindowInspectionSection />
   <section
     :class="['mb-2 p-2', 'rounded-xl', 'bg-neutral-100/60 dark:bg-neutral-800/40']"
     data-testid="perf-section"
