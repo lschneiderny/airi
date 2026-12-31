@@ -502,12 +502,8 @@ describe('airi-diagnostics capture', () => {
       Object.assign(mac, usual)
     })
 
-    it.each<{ file: string, shown: Partial<typeof mac> }>([
-      { file: 'has only its mode', shown: {} },
-      { file: 'has extended attributes', shown: { mark: '@' } },
-      { file: 'inherits an ACL that only denies something', shown: { mark: '+', acl: ' 0: group:everyone inherited deny delete\n 1: ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C inherited deny write,append\n' } },
-    ])('saves on the APFS volume of a Mac when the file $file', async ({ shown }) => {
-      Object.assign(mac, { platform: 'darwin', ...shown })
+    it('saves on the APFS volume of a Mac when the file has only its mode', async () => {
+      mac.platform = 'darwin'
       authorize({}, approve())
       expect(await capture()).toMatchObject({ code: 0, errors: [] })
       expect(readFileSync(output).equals(image)).toBe(true)
@@ -517,10 +513,9 @@ describe('airi-diagnostics capture', () => {
       { reason: 'the drive ignores the mode', arrange: () => {
         disk.duringOpen = () => chmodSync(join(root, readdirSync(root).find(name => name.endsWith('.tmp'))!), 0o644)
       } },
-      { reason: 'the file inherits an ACL that lets others read', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '+', acl: ' 0: group:everyone inherited deny delete\n 1: group:staff inherited allow read\n' }) },
-      { reason: 'the file has an ACL that is not shown', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '+' }) },
-      { reason: 'an entry of the ACL is not shown', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '+', acl: ' 1: group:everyone inherited deny delete\n' }) },
-      { reason: 'the mark after the mode is not known', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '?' }) },
+      { reason: 'the file has extended attributes, which can hide an ACL', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '@' }) },
+      { reason: 'the file has an ACL that seems to only deny something', arrange: () => Object.assign(mac, { platform: 'darwin', mark: '+', acl: ' 0: group:everyone inherited deny delete\n' }) },
+      { reason: 'an ACL is listed without a mark', arrange: () => Object.assign(mac, { platform: 'darwin', acl: ' 0: group:staff inherited allow read\n' }) },
       { reason: 'the volume ignores owners', arrange: () => Object.assign(mac, { platform: 'darwin', volume: '/dev/disk3s5 on /data (apfs, local, nodev, nosuid, journaled, noowners)\n' }) },
       { reason: 'the volume is an SMB share', arrange: () => Object.assign(mac, { platform: 'darwin', device: '//user@192.0.2.10/share', volume: '//user@192.0.2.10/share on /data (smbfs, nodev, nosuid, mounted by user)\n' }) },
       { reason: 'the volume is not known', arrange: () => Object.assign(mac, { platform: 'darwin', volume: '' }) },

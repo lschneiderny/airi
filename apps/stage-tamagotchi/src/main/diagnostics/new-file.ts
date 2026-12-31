@@ -49,21 +49,13 @@ function askMac(program: string, args: string[], cwd: string): string {
 }
 
 /**
- * Whether `listing`, which `ls -lden` printed for one file, shows a file of mode 0600 whose ACL allows nothing.
+ * Whether `listing`, which `ls -lden` printed for one file, shows mode 0600, no mark after it, and no ACL entries.
  *
- * `+` after the mode stands for an ACL. `@` stands for extended attributes and hides the `+`, so an ACL whose entries `ls`
- * leaves out goes unnoticed there. Such a file still has to pass, because macOS itself puts attributes on new files.
+ * `+` stands for an ACL. `@` stands for extended attributes and hides the `+`. `ls` can leave out ACL entries, so neither
+ * mark shows who can read the file. Both are refused, also when the attributes or the ACL would keep the file private.
  */
 function showsPrivateMode(listing: string): boolean {
-  const [file = '', ...entries] = listing.split('\n')
-  const mark = /^-rw-{7}([ @+]) /.exec(file)?.[1]
-  // Each line ends with a line break, so nothing follows the last one.
-  if (!mark || entries.pop() !== '')
-    return false
-  if (mark !== '@' && (mark === '+') !== (entries.length > 0))
-    return false
-  // `ls` numbers the entries from 0, so a gap is an entry that it could not show. One that only denies something is fine.
-  return entries.every((entry, index) => /^ (\d+): .+ deny [\w,]+$/.exec(entry)?.[1] === String(index))
+  return /^-rw-{7} {2}.*\n$/.test(listing)
 }
 
 /**
