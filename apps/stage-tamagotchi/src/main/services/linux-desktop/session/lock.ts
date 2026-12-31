@@ -13,13 +13,27 @@ export function lockState(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null
 }
 
+/** One search for a source, with the subscription that it made. After its end, nothing that it still hears counts. */
+class Search {
+  ended = false
+  /** Counts pushes and reads: a read counts only when nothing newer came since it began. */
+  revision = 0
+  unsubscribe: (() => void) | undefined
+
+  end(): void {
+    this.ended = true
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+  }
+}
+
 /** Buses belong to the bridge; this source owns only its subscriptions. */
 export class LockSource {
   private state: boolean | null = null
   private source: Source = null
-  private generation = 0
-  private revision = 0
-  private unsubscribe: (() => void) | undefined
+  private current = new Search()
+  /** Reads a returning logind while ScreenSaver, the current source, goes on telling the state. */
+  private probe: Search | undefined
   private readonly watchers: (() => void)[] = []
   private starting: Promise<Source> | undefined
 
@@ -40,7 +54,8 @@ export class LockSource {
     this.watchers.push(sessionBus.onNameOwnerChanged(screenSaver, () => this.reconnect('screensaver')))
     if (systemBus)
       this.watchers.push(systemBus.onNameOwnerChanged(login, () => this.reconnect('logind')))
-    this.starting = this.connect(this.generation)
+    this.current = new Search()
+    this.starting = this.connect(this.current)
     // One bus can carry both services, and its end is then the end of both.
     this.watchers.push(sessionBus.onFailure(() => this.reconnect('screensaver')))
     if (systemBus)
@@ -49,9 +64,8 @@ export class LockSource {
   }
 
   stop(): void {
-    this.generation++
-    this.unsubscribe?.()
-    this.unsubscribe = undefined
+    this.probe?.end()
+    this.current.end()
     for (const unsubscribe of this.watchers)
       unsubscribe()
     this.watchers.length = 0
@@ -59,18 +73,27 @@ export class LockSource {
     this.verify(null)
   }
 
-  /** Looks for a source again after a change of `changed`. A verified reading of the other source stays as it is. */
+  /**
+   * Looks for a source again after a change of `changed`. A verified logind reading outlives a change of ScreenSaver. A
+   * verified ScreenSaver reading outlives a change of logind too, until logind is verified in its place.
+   */
   private reconnect(changed: Exclude<Source, null>): void {
-    if (!this.starting || (this.source !== null && this.source !== changed))
+    if (!this.starting || (this.source === 'logind' && changed === 'screensaver'))
       return
-    ++this.generation
-    this.unsubscribe?.()
-    this.unsubscribe = undefined
+    this.probe?.end()
+    this.probe = undefined
+    if (this.source === 'screensaver' && changed === 'logind') {
+      this.probe = new Search()
+      this.starting = this.connect(this.probe).then(() => this.source)
+      return
+    }
+    this.current.end()
     this.verify(null)
-    this.starting = this.connect(this.generation)
+    this.current = new Search()
+    this.starting = this.connect(this.current)
   }
 
-  private async connect(generation: number): Promise<Source> {
+  private async connect(search: Search): Promise<Source> {
     const { systemBus, sessionBus } = this.options
     const path = await this.read(async () => {
       if (!systemBus || await systemBus.getNameOwner(login) === null)
@@ -84,38 +107,44 @@ export class LockSource {
         body: [pid],
       })
     })
-    if (generation !== this.generation)
+    if (search.ended)
       return null
     if (systemBus && typeof path === 'string' && /^\/(?:\w+\/)*\w+$/.test(path)) {
       const read = () => systemBus.getProperty<unknown>(login, path, loginSession, 'LockedHint')
-      this.unsubscribe = systemBus.onSignal({ sender: login, path, interface: properties, member: 'PropertiesChanged' }, ([iface, changed, invalidated]) => {
-        if (iface !== loginSession || generation !== this.generation)
+      search.unsubscribe = systemBus.onSignal({ sender: login, path, interface: properties, member: 'PropertiesChanged' }, ([iface, changed, invalidated]) => {
+        if (iface !== loginSession || search.ended)
           return
         if (typeof changed === 'object' && changed !== null && 'LockedHint' in changed) {
           const state = lockState(changed.LockedHint)
           if (state !== null) {
             // Preserve each push; a later read may already see the final state.
-            this.revision++
+            search.revision++
             if (this.source === 'logind')
               this.update(state)
             else
-              void this.refresh(read, generation, 'logind')
+              void this.refresh(read, search, 'logind')
           }
         }
         else if (Array.isArray(invalidated) && invalidated.includes('LockedHint')) {
-          void this.refresh(read, generation, 'logind')
+          void this.refresh(read, search, 'logind')
         }
       })
-      const state = await this.refresh(read, generation, 'logind')
-      if (generation !== this.generation)
+      const state = await this.refresh(read, search, 'logind')
+      if (search.ended)
         return null
-      if (state !== null)
+      // A push during this read starts a newer one, which can verify logind before this one fails.
+      if (state !== null || this.source === 'logind')
         return 'logind'
-      this.unsubscribe()
-      this.unsubscribe = undefined
+      if (search === this.current) {
+        search.unsubscribe()
+        search.unsubscribe = undefined
+      }
     }
+    // A probe is only for logind.
+    if (search !== this.current)
+      return null
 
-    if (await this.read(() => sessionBus.getNameOwner(screenSaver)) === null || generation !== this.generation)
+    if (await this.read(() => sessionBus.getNameOwner(screenSaver)) === null || search.ended)
       return null
     const read = () => sessionBus.call<unknown>({
       destination: screenSaver,
@@ -123,34 +152,48 @@ export class LockSource {
       interface: screenSaver,
       member: 'GetActive',
     })
-    this.unsubscribe = sessionBus.onSignal({ sender: screenSaver, path: screenSaverPath, interface: screenSaver, member: 'ActiveChanged' }, ([value]) => {
+    search.unsubscribe = sessionBus.onSignal({ sender: screenSaver, path: screenSaverPath, interface: screenSaver, member: 'ActiveChanged' }, ([value]) => {
       // An in-flight initial snapshot must not overwrite a newer push.
-      this.revision++
+      search.revision++
       const state = lockState(value)
-      if (generation !== this.generation || state === null)
+      if (search.ended || state === null)
         return
       if (this.source === 'screensaver')
         this.update(state)
       else
-        void this.refresh(read, generation, 'screensaver')
+        void this.refresh(read, search, 'screensaver')
     })
-    const state = await this.refresh(read, generation, 'screensaver')
-    if (generation !== this.generation)
+    const state = await this.refresh(read, search, 'screensaver')
+    if (search.ended)
       return null
     if (state !== null)
       return 'screensaver'
-    this.unsubscribe?.()
-    this.unsubscribe = undefined
+    search.unsubscribe?.()
+    search.unsubscribe = undefined
     return null
   }
 
-  private async refresh(read: () => Promise<unknown>, generation: number, source: Exclude<Source, null>): Promise<boolean | null> {
-    const revision = ++this.revision
+  private async refresh(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<boolean | null> {
+    const revision = ++search.revision
+    const known = this.current.revision
     const state = lockState(await this.read(read))
-    if (generation === this.generation && revision === this.revision) {
-      this.verify(state === null ? null : source)
-      this.update(state)
+    if (search.ended || revision !== search.revision)
+      return state
+    if (search !== this.current) {
+      if (state === null) {
+        search.end()
+        return null
+      }
+      // ScreenSaver told something newer than this answer.
+      if (known !== this.current.revision)
+        return this.refresh(read, search, source)
+      this.current.end()
+      this.current = search
+      this.probe = undefined
     }
+    const isBaseline = source !== this.source
+    this.verify(state === null ? null : source)
+    this.update(state, isBaseline)
     return state
   }
 
@@ -163,19 +206,19 @@ export class LockSource {
     this.options.onSource?.(source)
   }
 
-  private update(state: boolean | null): void {
+  private update(state: boolean | null, isBaseline = false): void {
     if (state !== null)
-      this.change(state)
+      this.change(state, isBaseline)
   }
 
-  private change(state: boolean | null): void {
+  private change(state: boolean | null, isBaseline = false): void {
     const previous = this.state
     if (state === previous)
       return
     this.state = state
     this.options.onState?.(state)
-    // The first sample establishes a baseline; only changes are events.
-    if (previous !== null && state !== null)
+    // The first sample of a source establishes a baseline; only its changes are events.
+    if (!isBaseline && previous !== null && state !== null)
       this.options.onLock(state)
   }
 

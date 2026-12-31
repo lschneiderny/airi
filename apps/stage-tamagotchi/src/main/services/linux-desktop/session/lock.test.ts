@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { pid } from 'node:process'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LockSource, lockState } from './lock'
 import { PrivateBus } from './private-bus.test-helper'
@@ -61,10 +61,24 @@ describe('lock source on a private daemon', () => {
     })
   }
 
-  async function logind(on: PrivateBus, read: () => boolean): Promise<void> {
+  async function logind(on: PrivateBus, read: () => unknown, signature = 'b'): Promise<void> {
     on.method('/org/freedesktop/login1', `${login}.Manager`, 'GetSessionByPID', 'u', 'o', () => sessionPath)
-    on.property(sessionPath, `${login}.Session`, 'LockedHint', 'b', read)
+    on.property(sessionPath, `${login}.Session`, 'LockedHint', signature, read)
     await on.name(login)
+  }
+
+  /** Holds the next answer about `LockedHint` on its way to the source. */
+  function holdLockedHint() {
+    const arrived = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<void>()
+    const getProperty = system.client.getProperty.bind(system.client)
+    vi.spyOn(system.client, 'getProperty').mockImplementationOnce(async (...args) => {
+      const answer = await getProperty(...args)
+      arrived.resolve()
+      await held.promise
+      return answer
+    })
+    return { arrived: arrived.promise, release: () => held.resolve() }
   }
 
   async function screenSaver(read: () => unknown = () => false, signature = 'b'): Promise<void> {
@@ -133,15 +147,66 @@ describe('lock source on a private daemon', () => {
     expect(states).toEqual([true, false])
   })
 
-  it('keeps a ScreenSaver reading while the unused logind service appears and its bus ends', async () => {
+  it('switches to a returning logind once it is read, and lets ScreenSaver tell the state until then', async () => {
+    let locked = false
+    await screenSaver()
+    expect(await source.start()).toBe('screensaver')
+    const answer = holdLockedHint()
+    await logind(system, () => locked)
+    await answer.arrived
+    await flip(true)
+    await flip(false)
+    expect(states).toEqual([false, true, false])
+    // The answer on its way is older than what ScreenSaver told since.
+    locked = true
+    answer.release()
+    expect(await source.start()).toBe('logind')
+    // A new source gives a new baseline, which is no transition.
+    expect(states).toEqual([false, true, false, true])
+    expect(transitions).toEqual([true, false])
+
+    bus.service.emitSignal(saverPath, saver, 'ActiveChanged', 'b', [false])
+    await bus.drain()
+    expect(states).toEqual([false, true, false, true])
+    system.changed(sessionPath, `${login}.Session`, 'LockedHint', 'b', false)
+    await system.drain()
+    expect(transitions).toEqual([true, false, false])
+    await system.release(login)
+    await system.drain()
+    expect(states).toEqual([false, true, false, true, false, null])
+    expect(await source.start()).toBe('screensaver')
+  })
+
+  it.each([
+    { name: 'answers with a wrong type', signature: 's', end: async () => {} },
+    { name: 'leaves before its answer arrives', signature: 'b', end: () => system.release(login) },
+    { name: 'loses its bus before its answer arrives', signature: 'b', end: () => system.close() },
+  ])('keeps the ScreenSaver reading and its pushes when a returning logind $name', async ({ signature, end }) => {
     await screenSaver(() => true)
     expect(await source.start()).toBe('screensaver')
-    await logind(system, () => false)
-    await system.drain()
-    await system.close()
+    const answer = holdLockedHint()
+    await logind(system, () => signature === 'b' ? false : 'false', signature)
+    await answer.arrived
+    await end()
+    await bus.drain()
+    answer.release()
+    expect(await source.start()).toBe('screensaver')
     expect(states).toEqual([true])
     await flip(false)
     expect(states).toEqual([true, false])
+  })
+
+  it('ignores a returning logind after a stop', async () => {
+    await screenSaver()
+    await source.start()
+    const answer = holdLockedHint()
+    await logind(system, () => true)
+    await answer.arrived
+    source.stop()
+    answer.release()
+    system.changed(sessionPath, `${login}.Session`, 'LockedHint', 'b', true)
+    await system.drain()
+    expect(states).toEqual([false, null])
   })
 
   it('ends a logind reading with a bus that both services share, but not with the other service', async () => {
