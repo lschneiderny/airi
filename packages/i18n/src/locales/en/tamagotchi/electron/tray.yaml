@@ -45,6 +45,7 @@ live_inspection:
   until: Live inspection until {time}
   renew: Renew live inspection
   stop: Stop live inspection
+  trust: Lets all programs of your user account read the state of AIRI's windows
   no_lock_detection: AIRI cannot tell when the screen locks
   'on': Live inspection is on until {time}. Programs of your user account on this device can read the state of AIRI's windows.
   on_without_lock_detection: Live inspection is on until {time}, also while the screen is locked. Programs of your user account on this device can read the state of AIRI's windows.

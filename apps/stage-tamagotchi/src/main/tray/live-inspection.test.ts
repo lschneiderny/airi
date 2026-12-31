@@ -61,6 +61,7 @@ vi.mock('../windows/shared/window', () => ({ toggleWindowShow: () => {} }))
 const START = 'Start live inspection (15 minutes)'
 const RENEW = 'Renew live inspection'
 const STOP = 'Stop live inspection'
+const TRUST = 'Lets all programs of your user account read the state of AIRI\'s windows'
 const NO_LOCK_DETECTION = 'AIRI cannot tell when the screen locks'
 
 let root: string
@@ -108,7 +109,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const items = () => mocks.shown.menu.flatMap(({ label, enabled }) => label && [START, RENEW, STOP, NO_LOCK_DETECTION, 'Live inspection until'].some(text => label.startsWith(text)) ? [enabled === false ? `(${label})` : label] : [])
+const items = () => mocks.shown.menu.flatMap(({ label, enabled }) => label && [START, RENEW, STOP, TRUST, NO_LOCK_DETECTION, 'Live inspection until'].some(text => label.startsWith(text)) ? [enabled === false ? `(${label})` : label] : [])
 
 /** Returns the press of an item of the menu that the tray shows. */
 function itemOf(label: string): () => void {
@@ -133,14 +134,14 @@ it('starts, renews and stops a live inspection without the main renderer or wind
     mainWindow: main,
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
   } as never)
-  await vi.waitFor(() => expect(items()).toEqual([START, `(${NO_LOCK_DETECTION})`]))
+  await vi.waitFor(() => expect(items()).toEqual([`(${TRUST})`, START, `(${NO_LOCK_DETECTION})`]))
   locked = false
   lockChanged(false)
-  await vi.waitFor(() => expect(items()).toEqual([START]))
+  await vi.waitFor(() => expect(items()).toEqual([`(${TRUST})`, START]))
 
   press(START)
   const { expiresAtMs } = session.state()
-  await vi.waitFor(() => expect(items()).toEqual([`(Live inspection until ${until(expiresAtMs!)})`, RENEW, STOP]))
+  await vi.waitFor(() => expect(items()).toEqual([`(Live inspection until ${until(expiresAtMs!)})`, `(${TRUST})`, RENEW, STOP]))
   expect(mocks.shown.notifications).toEqual([expect.stringContaining(until(expiresAtMs!))])
   // The boundary of the permission.
   expect(mocks.shown.notifications[0]).toContain('your user account')
@@ -166,7 +167,7 @@ it('starts, renews and stops a live inspection without the main renderer or wind
   expect(readdirSync(runtimeDir)).toEqual([])
   expect(mocks.shown.notifications.at(-1)).toBe('Live inspection is off.')
   await expect(client.call('status', {})).rejects.toMatchObject({ code: 'connection-lost' })
-  await vi.waitFor(() => expect(items()).toEqual([START]))
+  await vi.waitFor(() => expect(items()).toEqual([`(${TRUST})`, START]))
   pressStaleRenew()
   expect(session.state().expiresAtMs).toBeNull()
   expect(mocks.shown.notifications.at(-1)).toContain('already over')
