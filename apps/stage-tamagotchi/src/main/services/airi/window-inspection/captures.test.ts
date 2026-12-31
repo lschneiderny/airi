@@ -195,13 +195,26 @@ describe('the windows for screenshots', () => {
     expect(selected()).toEqual([])
   })
 
-  it('can be selected on Wayland whatever Electron says about a minimized window', () => {
+  // Developers takes such a window as shown, so that the user is not locked out. A screenshot needs more.
+  it.each<{ says: string, visibility: 'hidden' | 'minimized', say: (window: FakeBrowserWindow) => void }>([
+    { says: 'that it is minimized', visibility: 'minimized', say: window => window.isMinimized.mockReturnValue(true) },
+    { says: 'nothing about its visibility', visibility: 'hidden', say: window => window.isVisible.mockImplementation(() => {
+      throw new Error('unavailable')
+    }) },
+  ])('cannot be selected or captured on Wayland when Electron says $says', async ({ visibility, say }) => {
     desktop.host = 'linux-wayland'
-    const { window, id } = openWindow('chat')
-    window.isMinimized.mockReturnValue(true)
+    const { window, id, capturePage } = openWindow('chat')
+    const { window: later, id: laterId, capturePage: captureLater } = openWindow('stage')
+    say(window)
     session.start()
     session.captures?.select(id)
-    expect(listed()).toEqual([{ id, role: 'chat', visibility: 'shown', selected: true }])
+    session.captures?.select(laterId)
+    expect(listed()).toEqual([{ id, role: 'chat', visibility, selected: false }, { id: laterId, role: 'stage', visibility: 'shown', selected: true }])
+
+    say(later)
+    await expect(request(laterId).code).resolves.toBe('capture-unavailable')
+    expect(capturePage).not.toHaveBeenCalled()
+    expect(captureLater).not.toHaveBeenCalled()
   })
 
   it('leave no page selected that crashed before', () => {
@@ -320,6 +333,19 @@ describe('a request for a screenshot', () => {
     await expect(answer).resolves.toBe(code)
     taken.resolve(picture)
     await taken.promise
+    expect(picture.toPNG).not.toHaveBeenCalled()
+    expect(openReview()).toBeUndefined()
+  })
+
+  it('shows no picture of a window that Wayland minimized without an event', async () => {
+    desktop.host = 'linux-wayland'
+    const target = startWithWindow()
+    const picture = pictureOf(png(1200, 900))
+    target.capturePage.mockImplementation(async () => {
+      target.window.isMinimized.mockReturnValue(true)
+      return picture
+    })
+    await expect(request(target.id).code).resolves.toBe('capture-unavailable')
     expect(picture.toPNG).not.toHaveBeenCalled()
     expect(openReview()).toBeUndefined()
   })
