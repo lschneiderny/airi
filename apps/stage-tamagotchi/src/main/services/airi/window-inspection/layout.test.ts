@@ -113,7 +113,8 @@ describe('the layout of a window', () => {
     { role: 'workspace', destination: 'developers', surface: 'developers' },
   ])('comes from the page of the $role window that a client names, with recording off', async ({ role, destination, surface }) => {
     const other = openWindow('floating-chat', 'chat')
-    const { id, pulled } = openWindow(role, destination)
+    const { id, native, pulled } = openWindow(role, destination)
+    settingsShownIn = surface === 'developers' ? native : undefined
     const client = await connectInspection(profileDir)
     await expect(client.windows()).resolves.toMatchObject({ windows: [{ id: other.id }, { id, role, destination }] })
     await expect(client.call('layout', { window: id })).resolves.toEqual({ ok: true, window: id, ...layout })
@@ -122,6 +123,7 @@ describe('the layout of a window', () => {
     expect(existsSync(join(profileDir, 'window-history'))).toBe(false)
     client.close()
   })
+
   it('comes from Developers in the main window only while main shows the settings there', async () => {
     const { id, native, pulled } = openWindow('main', 'developers')
     const client = await connectInspection(profileDir)
@@ -132,9 +134,20 @@ describe('the layout of a window', () => {
     client.close()
   })
 
+  it('is unavailable while the main window shows another settings page over the stage', async () => {
+    const { id, native, pulled } = openWindow('main', 'settings')
+    const client = await connectInspection(profileDir)
+    await expect(client.call('layout', { window: id })).resolves.toMatchObject({ ok: true })
+    settingsShownIn = native
+    await expect(client.call('layout', { window: id })).resolves.toEqual({ ok: false, code: 'layout-unavailable' })
+    expect(pulled).toHaveBeenCalledTimes(1)
+    client.close()
+  })
+
   it.each<{ role: Role, destination: Destination | null, name: string }>([
     { role: 'chat', destination: 'chat', name: 'of a role that has none' },
     { role: 'settings', destination: 'settings', name: 'of another settings page' },
+    { role: 'workspace', destination: 'developers', name: 'that shows Chat over Developers' },
     { role: 'stage', destination: null, name: 'whose page has not arrived' },
   ])('is unavailable for a window $name, and its page is not asked', async ({ role, destination }) => {
     const { id, pulled } = openWindow(role, destination)
@@ -264,9 +277,9 @@ describe('a pull under way', () => {
     client.close()
   })
 
-  it('has no answer once the main window shows another surface over Developers', async () => {
+  it.each<{ role: Role }>([{ role: 'main' }, { role: 'workspace' }])('has no answer once the $role window shows another surface over Developers', async ({ role }) => {
     let answer = (_layout: PageLayout) => {}
-    const { id, native, pulled } = openWindow('main', 'developers', () => new Promise(resolve => answer = resolve))
+    const { id, native, pulled } = openWindow(role, 'developers', () => new Promise(resolve => answer = resolve))
     settingsShownIn = native
     const client = await connectInspection(profileDir)
     const reply = client.call('layout', { window: id })

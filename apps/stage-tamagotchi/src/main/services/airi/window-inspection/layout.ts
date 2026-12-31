@@ -101,9 +101,10 @@ export class WindowLayouts {
       return null
     if (role === 'floating-chat')
       return role
-    // The settings pages stay mounted in the main window behind another surface, so both main and the page have to say so.
-    if (destination === 'developers' && (role === 'settings' || role === 'workspace' || (role === 'main' && this.options.settingsShownIn() === window)))
-      return 'developers'
+    // The settings pages stay mounted in the main and the workspace window behind another surface, and keep their
+    // destination there. So main has to say that they show, and the page which of them.
+    if (role === 'settings' || this.options.settingsShownIn() === window)
+      return destination === 'developers' ? 'developers' : null
     return role === 'main' || role === 'stage' ? 'stage' : null
   }
 }

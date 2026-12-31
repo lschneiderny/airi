@@ -142,9 +142,9 @@ AIRI measures three surfaces. A part that a surface never has is `absent`, as is
 
 | Surface | Windows | `panel` | `toolbar` | `composer`, `send` | `recording` |
 | --- | --- | --- | --- | --- | --- |
-| Stage | `main`, `stage` | The frame of the character | Controls Island | `absent` | Its microphone button |
+| Stage | `stage`, and `main` while it shows no settings | The frame of the character | Controls Island | `absent` | Its microphone button |
 | Floating chat | `floating-chat` | The conversation, without the column beside it | The island with the chat buttons, or the dock of the message feed | The composer and its send button | The voice button of the composer |
-| Developers | `settings`, `workspace`, and `main` while it shows the settings | The scroll area of the page | The page header | `absent` | `absent` |
+| Developers | `settings`, and `main` and `workspace` while they show the settings | The scroll area of the page | The page header | `absent` | `absent` |
 
 Every other page is `layout-unavailable`, also one that has not loaded or has crashed. The devtools pages have the destination `developers` in the window list, and AIRI does not measure them.
 
@@ -163,7 +163,7 @@ A part can be `available` in a window that is hidden or lets the pointer through
 
 - Main asks a window once at a time. Another client gets `layout-busy` meanwhile.
 - After one second, the call ends with `layout-timeout`. A later answer is dropped.
-- `window-changed` means that the page navigated, reloaded, or crashed during the call, or that the main window showed another surface. A move to another page of the app counts too. Ask again.
+- `window-changed` means that the page navigated, reloaded, or crashed during the call, or that the main or the workspace window showed another surface. A move to another page of the app counts too. Ask again.
 - `window-closed` is for a window that closed before or during the call, and `window-not-found` for an ID that no window of this run had, or the open preview of a screenshot.
 - When the session ends or the client leaves, main stops waiting.
 - Main refuses an answer with anything beyond the numbers and codes of this protocol as `internal-error`. No layout enters the window history.
