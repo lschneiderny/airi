@@ -780,7 +780,7 @@ app.whenReady().then(async () => {
 
   const tray = injeca.provide('app:tray', {
     dependsOn: { mainWindow, settingsWindow, captionWindow, widgetsWindow: widgetsManager, serverChannel, beatSyncBgWindow: beatSync, aboutWindow, inlayWindow, i18n, appConfig },
-    build: async ({ dependsOn }) => setupTray({ ...dependsOn, windowMarkers: history.markers }),
+    build: async ({ dependsOn }) => setupTray({ ...dependsOn, windowMarkers: history.markers, liveInspection }),
   })
 
   // Desktop grounding overlay — gated by AIRI_DESKTOP_OVERLAY=1

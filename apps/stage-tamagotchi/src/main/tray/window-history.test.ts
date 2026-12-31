@@ -77,6 +77,7 @@ beforeAll(async () => {
     mainWindow: window,
     settingsWindow: { openWindow: openSettings },
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never)
   await vi.advanceTimersByTimeAsync(50)

@@ -6,6 +6,7 @@ import type { Config } from '../libs/electron/persistence'
 import type { I18n } from '../libs/i18n'
 import type { ServerChannel } from '../services/airi/channel-server'
 import type { setupWindowHistory } from '../services/airi/window-history'
+import type { InspectionSession } from '../services/airi/window-inspection/session'
 import type { setupBeatSync } from '../windows/beat-sync'
 import type { setupCaptionWindowManager } from '../windows/caption'
 import type { SettingsWindowManager } from '../windows/settings'
@@ -37,6 +38,7 @@ import { requestPlacement, requestSize } from '../windows/shared/placement'
 import { beginUiAction } from '../windows/shared/ui-action'
 import { toggleWindowShow } from '../windows/shared/window'
 import { isStageWindow, showUserFacingWindow } from '../windows/stage/identity'
+import { liveInspectionMenuItems } from './live-inspection'
 import { presenceMenuItems } from './presence-menu'
 import { resolveAlignedWindowBounds, windowLayoutMenuItems } from './window-layout'
 
@@ -77,6 +79,7 @@ interface SetupTrayParams {
   inlayWindow: () => Promise<BrowserWindow>
   serverChannel: ServerChannel
   windowMarkers: ReturnType<typeof setupWindowHistory>['markers']
+  liveInspection: InspectionSession
   i18n: I18n
   appConfig: Config<typeof globalAppConfigSchema>
 }
@@ -111,13 +114,19 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
   }
 
   /** The menu closes on the press and no window may be there, so the result comes as a notification. */
+  function notifyResult(body: string): void {
+    showNotification({ title: 'AIRI', body, silent: true })
+  }
+
   async function markWindowProblem() {
     const saved = await params.windowMarkers.mark('tray')
-    showNotification({
-      title: 'AIRI',
-      body: params.i18n.t(saved ? 'tamagotchi.electron.tray.window_marker.saved' : 'tamagotchi.electron.tray.window_marker.failed'),
-      silent: true,
-    })
+    notifyResult(params.i18n.t(saved ? 'tamagotchi.electron.tray.window_marker.saved' : 'tamagotchi.electron.tray.window_marker.failed'))
+  }
+
+  /** The language of the menu, which can be unset while the app starts. */
+  function readLocale(): string {
+    const locale = (params.i18n.locale as (() => string | LocaleDetector<any[]> | undefined))()
+    return typeof locale === 'string' ? locale : 'en'
   }
 
   const trayImage = nativeImage.createFromPath(isMacOS ? macOSTrayIcon : icon).resize({ width: 16 })
@@ -178,6 +187,12 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
       },
       { type: 'separator' },
       { label: params.i18n.t('tamagotchi.electron.tray.window_marker.mark'), click: () => void markWindowProblem() },
+      ...liveInspectionMenuItems({
+        session: params.liveInspection,
+        t: (key, named) => named ? params.i18n.t(key, named) : params.i18n.t(key),
+        locale: readLocale(),
+        notify: notifyResult,
+      }),
       { type: 'separator' },
       ...shouldOpenDevTools()
         ? [
@@ -196,12 +211,12 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
   params.mainWindow.on('move', rebuildContextMenu)
   const visibilityChangeUnListener = params.captionWindow.onVisibilityChanged(rebuildContextMenu)
   const presenceHidesUnListener = presenceHides.onChange(rebuildContextMenu)
+  const liveInspectionUnListener = params.liveInspection.onChange(rebuildContextMenu)
 
   rebuildContextMenu()
 
   const stopLocaleEffect = effect(() => {
-    const locale = params.i18n.locale as (() => string | LocaleDetector<any[]> | undefined)
-    locale()
+    readLocale()
     rebuildContextMenu()
   })
 
@@ -221,6 +236,7 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
 
     visibilityChangeUnListener()
     presenceHidesUnListener()
+    liveInspectionUnListener()
     stopLocaleEffect()
 
     rebuildContextMenu.cancel()

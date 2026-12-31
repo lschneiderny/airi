@@ -131,6 +131,15 @@ Read the data with `pnpm perf`, described in the [qa-tools perf reports](../../p
 
 Main owns the state (`src/main/services/airi/window-history/index.ts`), and every window that shows the section shows the same state.
 
+## Live inspection
+
+The user can let programs of the same OS user read the current state of AIRI's windows for 15 minutes, also over SSH. The [live inspection protocol](../../docs/ai/context/window-inspection-protocol.md) defines what they can read and what ends a session. It is separate from window history: neither one turns the other on, and it works while recording is off.
+
+- The tray menu has **Start live inspection**. During a session, it shows the local time of the end, **Renew live inspection**, which sets the end to 15 minutes from now, and **Stop live inspection**. Main alone runs these items, so they work while the main window does not respond, has crashed, or is closed. A notification says what each press did, and why a start or a renewal did not work.
+- Some Linux desktops do not tell AIRI when the screen locks. The menu then says so, and a session goes on behind a locked screen until its time is over.
+
+Main owns the session (`src/main/services/airi/window-inspection/session.ts`). An update, a restart, or "Delete all data" ends it, and nothing starts it again but the user.
+
 ## Window history command
 
 `airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. It needs no source checkout and no Node.js installation. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).

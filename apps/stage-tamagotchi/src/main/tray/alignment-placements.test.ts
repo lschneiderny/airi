@@ -142,6 +142,7 @@ beforeAll(async () => {
   setupTray({
     mainWindow: window,
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never)
   await wait(100)

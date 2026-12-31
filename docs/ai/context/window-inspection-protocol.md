@@ -2,7 +2,7 @@
 
 Live inspection lets a program of the same OS user read the current state of AIRI's windows during a session that the user authorized in AIRI. This page defines protocol 1. The [access ADR](../adr/2026-12-28-window-diagnostics-access.md#live-inspection) explains the permission, and the [limits ADR](../adr/2026-12-28-window-diagnostics-limits.md#who-can-inspect-a-window) says whom it trusts.
 
-Main can take a session's start from Settings > Developers. The section there, the tray items, the measurement of a page's layout, and the live commands of `airi-diagnostics` are still to come.
+The tray starts a session. The section in Settings > Developers, the measurement of a page's layout, and the live commands of `airi-diagnostics` are still to come.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-inspection/protocol.ts` are the exact contract, and `src/shared/eventa/window-inspection.ts` names the calls. `InspectionEndpoint` in `src/main/services/airi/window-inspection/endpoint.ts` answers them. `connectInspection` in `src/main/diagnostics/inspection/client.ts` asks, and needs no Electron.
 
@@ -61,7 +61,7 @@ AIRI refuses a start while it knows that the screen is locked. Some Linux deskto
 
 ## Who can control a session
 
-Only the user in AIRI can start, renew, or stop a session. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
+Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
 
 - The main frame of a window of AIRI sent it. A frame inside a page, such as the UI of an extension, is refused.
 - Settings show in that window now, where the fullscreen mode puts them.
