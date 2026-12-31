@@ -12,6 +12,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load } from '../../libs/elect
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext, requireMainFrameSender } from '../../libs/electron/window-context'
 import { captureVisibilityOf } from '../../services/airi/window-inspection/captures'
+import { followPage } from '../../services/airi/window-inspection/follow-page'
 import { createWindowControlsService } from '../../services/electron/window-controls'
 import { registerWindowRole } from '../shared/identity'
 import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '../shared/window'
@@ -51,6 +52,10 @@ export function openCapturePreview(review: CaptureReview, decide: (decision: 'ap
   const { context } = createWindowContext(window)
   createWindowControlsService({ context, window })
   let pageHasImage = false
+  // A reload is allowed, and the new page has to get the image itself.
+  followPage(window, () => {
+    pageHasImage = false
+  })
   defineInvokeHandler(context, capturePreviewGet, (_, options) => {
     requireMainFrameSender(options)
     pageHasImage = true
