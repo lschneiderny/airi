@@ -57,6 +57,11 @@ function decide(send: () => Promise<void>): void {
 </script>
 
 <template>
+  <WindowTitleBar
+    :title="title"
+    icon="i-solar:camera-square-bold"
+    :class="['text-sm text-neutral-800 dark:text-neutral-100']"
+  />
   <div
     :class="[
       'h-100dvh flex flex-col gap-3 overflow-y-auto px-4 pb-4 pt-13',
@@ -64,8 +69,6 @@ function decide(send: () => Promise<void>): void {
       'bg-neutral-100 dark:bg-neutral-900',
     ]"
   >
-    <WindowTitleBar :title="title" icon="i-solar:camera-square-bold" />
-
     <div :class="['flex flex-col gap-1']">
       <h1 :class="['text-base font-medium']">
         {{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.review.title') }}
