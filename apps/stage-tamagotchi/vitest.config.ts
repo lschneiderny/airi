@@ -17,6 +17,8 @@ import unoConfig from './uno.config.ts'
 
 // eslint-disable-next-line no-restricted-syntax -- Vite's native config loader resolves a relative import only with its extension.
 import { domStorageExecArgv } from '../../vitest.dom-storage.ts'
+// eslint-disable-next-line no-restricted-syntax -- Vite's native config loader resolves a relative import only with its extension.
+import { rendererLayouts } from './layouts.config.ts'
 
 export default defineConfig({
   root: import.meta.dirname,
@@ -80,6 +82,7 @@ export default defineConfig({
           // one that turns that block into a module. A test that imports a page
           // fails to resolve it without this plugin.
           VueRouter({ dts: false, routesFolder: ['src/renderer/pages'] }),
+          rendererLayouts(),
         ],
         test: {
           name: 'browser',

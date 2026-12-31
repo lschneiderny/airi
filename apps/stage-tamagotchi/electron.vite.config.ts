@@ -15,7 +15,6 @@ import Info from 'unplugin-info/vite'
 import Yaml from 'unplugin-yaml/vite'
 import Inspect from 'vite-plugin-inspect'
 import VitePluginVueDevTools from 'vite-plugin-vue-devtools'
-import Layouts from 'vite-plugin-vue-layouts'
 import VueMacros from 'vue-macros/vite'
 import VueRouter from 'vue-router/vite'
 
@@ -30,6 +29,7 @@ import { resolveModelEndpoint, Sherpaw } from '@proj-airi/vite-plugin-sherpaw'
 import { defineConfig } from 'electron-vite'
 import { isAgent } from 'std-env'
 
+import { rendererLayouts } from './layouts.config'
 import { diagnosticsImports } from './scripts/diagnostics-imports'
 import { errorReportSourceFromEnv } from './src/shared/error-report-source'
 
@@ -388,14 +388,7 @@ export default defineConfig(({ command }) => ({
       // `AIRI_VUE_DEVTOOLS=0` drops the floating DevTools button, for example in a recorded demo.
       env.AIRI_VUE_DEVTOOLS !== '0' && VitePluginVueDevTools(),
 
-      // https://github.com/JohnCampionJr/vite-plugin-vue-layouts
-      Layouts({
-        layoutsDirs: [
-          resolve(import.meta.dirname, 'src', 'renderer', 'layouts'),
-          resolve(import.meta.dirname, '..', '..', 'packages', 'stage-layouts', 'src', 'layouts'),
-        ],
-        pagesDirs: [resolve(import.meta.dirname, 'src', 'renderer', 'pages')],
-      }),
+      rendererLayouts(),
       {
         // NOTICE:
         // Checkouts at different paths must build the same chunks.
