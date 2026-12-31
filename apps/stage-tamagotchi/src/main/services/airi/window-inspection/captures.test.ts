@@ -299,10 +299,14 @@ describe('an approved screenshot', () => {
       return
 
     // The transfer is not over, so nobody else can ask.
-    const first = approved.read(25)
+    const first = approved.read(25)!
     await expect(request(target.id).code).resolves.toBe('capture-busy')
-    const second = approved.read(25)
-    expect(Buffer.concat([first!, second!]).equals(image)).toBe(true)
+    const received: Buffer[] = [Buffer.from(first)]
+    // A part keeps no other memory alive, and a write to that memory changes nothing that comes later.
+    expect(first.buffer.byteLength).toBe(25)
+    new Uint8Array(first.buffer).fill(0)
+    received.push(approved.read(25)!)
+    expect(Buffer.concat(received).equals(image)).toBe(true)
     expect(approved.read(25)).toBeNull()
 
     // The next image needs a decision of its own.
