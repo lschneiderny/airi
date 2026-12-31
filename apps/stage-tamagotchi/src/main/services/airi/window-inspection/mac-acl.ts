@@ -1,15 +1,17 @@
 import process from 'node:process'
 
+import { Buffer } from 'node:buffer'
 import { createRequire } from 'node:module'
 
 type Pointer = unknown
 
-interface AclFunctions {
+interface SystemFunctions {
   acl_get_link_np: (path: string, type: number) => Pointer | null
   acl_get_entry: (acl: Pointer, id: number, entry: [Pointer]) => number
   acl_get_tag_type: (entry: Pointer, tag: [number]) => number
   acl_get_permset_mask_np: (entry: Pointer, mask: [number]) => number
   acl_free: (acl: Pointer) => number
+  statfs: (path: string, volume: Buffer) => number
   errno: () => number
 }
 
@@ -20,13 +22,18 @@ const ACL_NEXT_ENTRY = -1
 const ACL_EXTENDED_DENY = 2
 const ENOENT = 2
 
+// `struct statfs` with 64-bit inodes and `MNT_IGNORE_OWNERSHIP` of `sys/mount.h`.
+const STATFS_BYTES = 2168
+const STATFS_FLAGS_OFFSET = 64
+const MNT_IGNORE_OWNERSHIP = 0x00200000
+
 /** To list and enter a folder, to read its attributes, extended attributes, and ACL, and to synchronize. */
 export const MAC_READ_RIGHTS = 1 << 1 | 1 << 3 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 20
 
-let functions: AclFunctions | undefined
+let functions: SystemFunctions | undefined
 
 /** Loads the system library at the first use, so that an app without an inspection never does. */
-function loadAclFunctions(): AclFunctions {
+function loadSystemFunctions(): SystemFunctions {
   if (functions)
     return functions
   // A session starts within one call, so this cannot wait for `import()`.
@@ -38,7 +45,27 @@ function loadAclFunctions(): AclFunctions {
     acl_get_tag_type: system.func('int acl_get_tag_type(void *entry, _Out_ int *tag)'),
     acl_get_permset_mask_np: system.func('int acl_get_permset_mask_np(void *entry, _Out_ uint64_t *mask)'),
     acl_free: system.func('int acl_free(void *acl)'),
+    // On Intel, the plain name fills an older structure.
+    statfs: system.func(process.arch === 'arm64' ? 'statfs' : 'statfs$INODE64', 'int', ['const char *', 'uint8_t *']),
     errno,
+  }
+}
+
+/**
+ * Whether the volume of `path` keeps the owner of each file. macOS can mount a volume without that, such as an external
+ * disk. Each user then sees the files on it as their own, so neither an owner nor a mode keeps anyone out.
+ *
+ * A volume that cannot be looked at counts as one that does not. On other systems, the answer is `true`.
+ */
+export function macVolumeKeepsOwners(path: string): boolean {
+  if (process.platform !== 'darwin')
+    return true
+  try {
+    const volume = Buffer.alloc(STATFS_BYTES)
+    return loadSystemFunctions().statfs(path, volume) === 0 && (volume.readUInt32LE(STATFS_FLAGS_OFFSET) & MNT_IGNORE_OWNERSHIP) === 0
+  }
+  catch {
+    return false
   }
 }
 
@@ -55,7 +82,7 @@ export function macAclGivesOnly(path: string, rights: number): boolean {
   if (process.platform !== 'darwin')
     return true
   try {
-    const native = loadAclFunctions()
+    const native = loadSystemFunctions()
     const acl = native.acl_get_link_np(path, ACL_TYPE_EXTENDED)
     // Libc gives ENOENT for a file without an ACL: `filesec_get_property` in `gen/filesec.c`.
     if (!acl)

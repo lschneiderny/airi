@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 
 import { DISCOVERY_FILE } from '../../../../shared/window-inspection/protocol'
 import { isPrivate, isPrivateDirectory, isSocketPathOf, lstatOrNull, readDiscoveryFile, SOCKET_NAME, socketDirectoryPrefix, trustedDirectory as trustedByMode } from '../../../diagnostics/inspection/discovery'
-import { MAC_READ_RIGHTS, macAclGivesOnly } from './mac-acl'
+import { MAC_READ_RIGHTS, macAclGivesOnly, macVolumeKeepsOwners } from './mac-acl'
 
 /**
  * Why a session did not start.
@@ -51,8 +51,11 @@ export function inspectionSocketBase({ platform, env, temporaryDir }: { platform
   return base
 }
 
-/** Like the check of the client, which has Node.js alone, and also refuses what an ACL of macOS lets others replace. */
-const trustedDirectory = (path: string) => trustedByMode(path, directory => macAclGivesOnly(directory, MAC_READ_RIGHTS))
+/**
+ * Like the check of the client, which has Node.js alone. On macOS, it also refuses a volume that ignores owners, and what
+ * an ACL lets others replace.
+ */
+const trustedDirectory = (path: string) => trustedByMode(path, directory => macVolumeKeepsOwners(directory) && macAclGivesOnly(directory, MAC_READ_RIGHTS))
 
 /** The bytes that `sun_path` of the system holds, without the zero at its end. */
 const maxSocketPathBytes = (): number => process.platform === 'darwin' ? 103 : 107
