@@ -129,6 +129,9 @@ export class InspectionCaptures {
    * Nothing can approve a picture yet, so every answer is a refusal, and the picture leaves main only for the preview.
    */
   async request(id: number, signal: AbortSignal): Promise<CaptureRefusal> {
+    // A signal that aborted before tells no listener.
+    if (signal.aborted)
+      return refuse('capture-failed')
     const target = this.#pending || this.#capturing ? 'capture-busy' : this.#targetOf(id)
     if (typeof target === 'string')
       return refuse(target)

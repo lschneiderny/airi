@@ -432,6 +432,14 @@ describe('a request for a screenshot', () => {
     await expect(code).resolves.toBe('capture-failed')
   })
 
+  it('takes no picture for a client that has already left', async () => {
+    const target = startWithWindow()
+    const client = new AbortController()
+    client.abort()
+    await expect(request(target.id, client).code).resolves.toBe('capture-failed')
+    expect(target.capturePage).not.toHaveBeenCalled()
+  })
+
   it.each<{ event: string, end: (client: AbortController) => void, settle: 'resolve' | 'reject' }>([
     { event: 'its time is over', end: () => vi.advanceTimersByTime(10_000), settle: 'resolve' },
     { event: 'its client left', end: client => client.abort(), settle: 'reject' },
