@@ -126,11 +126,12 @@ const until = (ms: number) => new Intl.DateTimeFormat('en', { timeStyle: 'medium
 it('starts, renews and stops a live inspection without the main renderer or window, and keeps the menu current', async () => {
   main.webContents.isCrashed.mockReturnValue(true)
   setupTray({
-    mainWindow: main,
-    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
     windowMarkers: history.markers,
     liveInspection: session,
     i18n: createI18n({ locale: 'en', fallbackLocale: 'en', messages }),
+  } as never).attachWindows({
+    mainWindow: main,
+    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
   } as never)
   await vi.waitFor(() => expect(items()).toEqual([START, `(${NO_LOCK_DETECTION})`]))
   locked = false

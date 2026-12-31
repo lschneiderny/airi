@@ -89,11 +89,12 @@ function pressMark(): void {
 it('marks a problem from the tray although the main renderer is gone, and says whether that worked', async () => {
   main.webContents.isCrashed.mockReturnValue(true)
   setupTray({
-    mainWindow: main,
-    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
     windowMarkers: history.markers,
     liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
+  } as never).attachWindows({
+    mainWindow: main,
+    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
   } as never)
   await vi.waitFor(() => expect(mocks.menus).not.toEqual([]))
 
