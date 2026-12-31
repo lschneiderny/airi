@@ -140,10 +140,11 @@ beforeAll(async () => {
   detach = attachLinuxCoordinates(kwin)
   await wait(0)
   setupTray({
-    mainWindow: window,
-    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
     liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
+  } as never).attachWindows({
+    mainWindow: window,
+    captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
   } as never)
   await wait(100)
 })

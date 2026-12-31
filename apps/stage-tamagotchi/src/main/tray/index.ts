@@ -1,9 +1,8 @@
-import type { BrowserWindow, Rectangle } from 'electron'
+import type { BrowserWindow, MenuItemConstructorOptions, Rectangle } from 'electron'
 
 import type { globalAppConfigSchema } from '../configs/global'
 import type { Config } from '../libs/electron/persistence'
 import type { I18n } from '../libs/i18n'
-import type { ServerChannel } from '../services/airi/channel-server'
 import type { setupWindowHistory } from '../services/airi/window-history'
 import type { InspectionSession } from '../services/airi/window-inspection/session'
 import type { setupBeatSync } from '../windows/beat-sync'
@@ -68,7 +67,8 @@ function applyWindowSize(window: BrowserWindow, width: number, height: number, x
   showWindow(window)
 }
 
-interface SetupTrayParams {
+/** What the items that open, show, or place a window need. */
+interface TrayWindows {
   mainWindow: BrowserWindow
   settingsWindow: SettingsWindowManager
   captionWindow: ReturnType<typeof setupCaptionWindowManager>
@@ -76,41 +76,19 @@ interface SetupTrayParams {
   beatSyncBgWindow: Awaited<ReturnType<typeof setupBeatSync>>
   aboutWindow: () => Promise<BrowserWindow>
   inlayWindow: () => Promise<BrowserWindow>
-  serverChannel: ServerChannel
+}
+
+interface SetupTrayParams {
   windowMarkers: ReturnType<typeof setupWindowHistory>['markers']
   liveInspection: InspectionSession
   i18n: I18n
   appConfig: Config<typeof globalAppConfigSchema>
 }
 
-const setupTrayOnce = once((params: SetupTrayParams): void => {
-  const mainWindowAnimator = new Animator(params.mainWindow)
-
-  /** Ends the glide under way, and returns whether the main window can take a layout that the user pressed. */
-  function beginLayout(): boolean {
-    if (isStageWindow(params.mainWindow))
-      return false
-    mainWindowAnimator.stop('superseded')
-    if (!isRendererUnavailable(params.mainWindow))
-      return true
-    // Nothing is asked of the window, so no operation tells window history about it.
-    beginUiAction({ action: 'apply-window-layout', asked: { by: null }, read: () => false }).end('cancelled')
-    return false
-  }
-
-  function animateMainWindowTo(workArea: Rectangle, position: Parameters<typeof resolveAlignedWindowBounds>[2]) {
-    if (!beginLayout())
-      return
-    const bounds = resolveAlignedWindowBounds(params.mainWindow, workArea, position)
-    mainWindowAnimator.windowBoundsAnimateTo(bounds, { action: 'tray-layout' })
-    showWindow(params.mainWindow)
-  }
-
-  function applyMainWindowSize(width: number, height: number, x?: number, y?: number) {
-    if (!beginLayout())
-      return
-    applyWindowSize(params.mainWindow, width, height, x, y)
-  }
+const setupTrayOnce = once((params: SetupTrayParams) => {
+  let windows: TrayWindows | undefined
+  let windowItems = (): MenuItemConstructorOptions[] => []
+  let detachWindows = (): void => {}
 
   /** The menu closes on the press and no window may be there, so the result comes as a notification. */
   function notifyResult(body: string): void {
@@ -134,57 +112,8 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
   const appTray = new Tray(trayImage)
 
   const rebuildContextMenu = debounce((): void => {
-    // Without the main window the rest of the menu still works, and the user needs it most then.
-    const hasMainWindow = !params.mainWindow.isDestroyed()
-    const mainWindowBounds = hasMainWindow ? readWindowRect(params.mainWindow) : null
-    const currentDisplay = mainWindowBounds
-      ? findDominantDisplayArea(mainWindowBounds, readDisplays()) ?? displayMatching(mainWindowBounds)
-      : readPrimaryDisplay()
     const contextMenu = Menu.buildFromTemplate([
-      { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.show'), click: () => showUserFacingWindow(params.mainWindow) },
-      ...hasMainWindow
-        ? windowLayoutMenuItems({
-            window: params.mainWindow,
-            workArea: currentDisplay.workArea,
-            t: key => params.i18n.t(key),
-            resize: applyMainWindowSize,
-            align: position => animateMainWindowTo(currentDisplay.workArea, position),
-          })
-        : [],
-      { type: 'separator' },
-      {
-        type: 'submenu',
-        label: params.i18n.t('tamagotchi.electron.tray.menu.presence.title'),
-        submenu: Menu.buildFromTemplate(presenceMenuItems({
-          state: presenceHides.state(),
-          t: (key, named) => named ? params.i18n.t(key, named) : params.i18n.t(key),
-          add: (scope, durationMs) => presenceHides.add(scope, durationMs),
-          remove: id => presenceHides.remove(id),
-          openSettings: () => void params.settingsWindow.openWindow('/settings/presence', { by: null }),
-        })),
-      },
-      { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.settings'), click: () => void params.settingsWindow.openWindow('/settings', { by: null }) },
-      { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.about'), click: () => params.aboutWindow().then(window => toggleWindowShow(window)) },
-      { type: 'separator' },
-      { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.open_inlay'), click: () => params.inlayWindow().then(window => toggleWindowShow(window)) },
-      { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.open_widgets'), click: () => params.widgetsWindow.getWindow().then(window => toggleWindowShow(window)) },
-      {
-        label: params.i18n.t(params.captionWindow.isVisible()
-          ? 'tamagotchi.electron.tray.menu.labels.label.close_caption'
-          : 'tamagotchi.electron.tray.menu.labels.label.open_caption'),
-        click: () => {
-          void params.captionWindow.toggleVisibility().then(() => rebuildContextMenu())
-        },
-      },
-      {
-        type: 'submenu',
-        label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.caption_overlay'),
-        submenu: Menu.buildFromTemplate([
-          { type: 'checkbox', label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.follow_window'), checked: params.captionWindow.getIsFollowingWindow(), click: async menuItem => await params.captionWindow.setFollowWindow(Boolean(menuItem.checked)) },
-          { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.reset_position'), click: async () => await params.captionWindow.resetToSide() },
-        ]),
-      },
-      { type: 'separator' },
+      ...windowItems(),
       { label: params.i18n.t('tamagotchi.electron.tray.window_marker.mark'), click: () => void markWindowProblem() },
       ...liveInspectionMenuItems({
         session: params.liveInspection,
@@ -193,10 +122,10 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
         notify: notifyResult,
       }),
       { type: 'separator' },
-      ...shouldOpenDevTools()
+      ...windows && shouldOpenDevTools()
         ? [
             { type: 'header', label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.devtools') },
-            { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.troubleshoot_beatsync'), click: () => params.beatSyncBgWindow.webContents.openDevTools({ mode: 'detach' }) },
+            { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.troubleshoot_beatsync'), click: () => windows?.beatSyncBgWindow.webContents.openDevTools({ mode: 'detach' }) },
             { type: 'separator' },
           ] as const
         : [],
@@ -206,9 +135,6 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
     appTray.setContextMenu(contextMenu)
   }, 50)
 
-  params.mainWindow.on('resize', rebuildContextMenu)
-  params.mainWindow.on('move', rebuildContextMenu)
-  const visibilityChangeUnListener = params.captionWindow.onVisibilityChanged(rebuildContextMenu)
   const presenceHidesUnListener = presenceHides.onChange(rebuildContextMenu)
   const liveInspectionUnListener = params.liveInspection.onChange(rebuildContextMenu)
 
@@ -219,40 +145,141 @@ const setupTrayOnce = once((params: SetupTrayParams): void => {
     rebuildContextMenu()
   })
 
-  const appIcon = new AppIconVisibility(params.appConfig)
-  const { context } = createAppContext()
-  defineInvokeHandler(context, electronAppIconGet, () => appIcon.hidden)
-  defineInvokeHandler(context, electronAppIconSet, async (payload) => {
-    await appIcon.setHidden(Boolean(payload))
-    return appIcon.hidden
-  })
-
   onAppBeforeQuit(() => {
     // Stop every menu rebuild source before canceling its pending trailing call.
     // The tray must remain alive until no callback can reach it.
-    params.mainWindow.off('resize', rebuildContextMenu)
-    params.mainWindow.off('move', rebuildContextMenu)
-
-    visibilityChangeUnListener()
+    detachWindows()
     presenceHidesUnListener()
     liveInspectionUnListener()
     stopLocaleEffect()
 
     rebuildContextMenu.cancel()
-    mainWindowAnimator.stop()
 
     appTray.destroy()
   })
 
   appTray.setToolTip('Project AIRI')
-  appTray.addListener('click', () => showUserFacingWindow(params.mainWindow))
+  appTray.addListener('click', () => showUserFacingWindow(windows?.mainWindow))
 
   // On macOS, there's a special double-click event
   if (isMacOS) {
-    appTray.addListener('double-click', () => showUserFacingWindow(params.mainWindow))
+    appTray.addListener('double-click', () => showUserFacingWindow(windows?.mainWindow))
   }
+
+  /** Adds the items that need the windows. Call it once, when every window is there. */
+  function attachWindows(attached: TrayWindows): void {
+    windows = attached
+    const mainWindowAnimator = new Animator(attached.mainWindow)
+
+    /** Ends the glide under way, and returns whether the main window can take a layout that the user pressed. */
+    function beginLayout(): boolean {
+      if (isStageWindow(attached.mainWindow))
+        return false
+      mainWindowAnimator.stop('superseded')
+      if (!isRendererUnavailable(attached.mainWindow))
+        return true
+      // Nothing is asked of the window, so no operation tells window history about it.
+      beginUiAction({ action: 'apply-window-layout', asked: { by: null }, read: () => false }).end('cancelled')
+      return false
+    }
+
+    function animateMainWindowTo(workArea: Rectangle, position: Parameters<typeof resolveAlignedWindowBounds>[2]) {
+      if (!beginLayout())
+        return
+      const bounds = resolveAlignedWindowBounds(attached.mainWindow, workArea, position)
+      mainWindowAnimator.windowBoundsAnimateTo(bounds, { action: 'tray-layout' })
+      showWindow(attached.mainWindow)
+    }
+
+    function applyMainWindowSize(width: number, height: number, x?: number, y?: number) {
+      if (!beginLayout())
+        return
+      applyWindowSize(attached.mainWindow, width, height, x, y)
+    }
+
+    windowItems = () => {
+      // Without the main window the rest of the menu still works, and the user needs it most then.
+      const hasMainWindow = !attached.mainWindow.isDestroyed()
+      const mainWindowBounds = hasMainWindow ? readWindowRect(attached.mainWindow) : null
+      const currentDisplay = mainWindowBounds
+        ? findDominantDisplayArea(mainWindowBounds, readDisplays()) ?? displayMatching(mainWindowBounds)
+        : readPrimaryDisplay()
+      return [
+        { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.show'), click: () => showUserFacingWindow(attached.mainWindow) },
+        ...hasMainWindow
+          ? windowLayoutMenuItems({
+              window: attached.mainWindow,
+              workArea: currentDisplay.workArea,
+              t: key => params.i18n.t(key),
+              resize: applyMainWindowSize,
+              align: position => animateMainWindowTo(currentDisplay.workArea, position),
+            })
+          : [],
+        { type: 'separator' },
+        {
+          type: 'submenu',
+          label: params.i18n.t('tamagotchi.electron.tray.menu.presence.title'),
+          submenu: Menu.buildFromTemplate(presenceMenuItems({
+            state: presenceHides.state(),
+            t: (key, named) => named ? params.i18n.t(key, named) : params.i18n.t(key),
+            add: (scope, durationMs) => presenceHides.add(scope, durationMs),
+            remove: id => presenceHides.remove(id),
+            openSettings: () => void attached.settingsWindow.openWindow('/settings/presence', { by: null }),
+          })),
+        },
+        { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.settings'), click: () => void attached.settingsWindow.openWindow('/settings', { by: null }) },
+        { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.about'), click: () => attached.aboutWindow().then(window => toggleWindowShow(window)) },
+        { type: 'separator' },
+        { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.open_inlay'), click: () => attached.inlayWindow().then(window => toggleWindowShow(window)) },
+        { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.open_widgets'), click: () => attached.widgetsWindow.getWindow().then(window => toggleWindowShow(window)) },
+        {
+          label: params.i18n.t(attached.captionWindow.isVisible()
+            ? 'tamagotchi.electron.tray.menu.labels.label.close_caption'
+            : 'tamagotchi.electron.tray.menu.labels.label.open_caption'),
+          click: () => {
+            void attached.captionWindow.toggleVisibility().then(() => rebuildContextMenu())
+          },
+        },
+        {
+          type: 'submenu',
+          label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.caption_overlay'),
+          submenu: Menu.buildFromTemplate([
+            { type: 'checkbox', label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.follow_window'), checked: attached.captionWindow.getIsFollowingWindow(), click: async menuItem => await attached.captionWindow.setFollowWindow(Boolean(menuItem.checked)) },
+            { label: params.i18n.t('tamagotchi.electron.tray.menu.labels.label.reset_position'), click: async () => await attached.captionWindow.resetToSide() },
+          ]),
+        },
+        { type: 'separator' },
+      ]
+    }
+
+    attached.mainWindow.on('resize', rebuildContextMenu)
+    attached.mainWindow.on('move', rebuildContextMenu)
+    const visibilityChangeUnListener = attached.captionWindow.onVisibilityChanged(rebuildContextMenu)
+    detachWindows = () => {
+      attached.mainWindow.off('resize', rebuildContextMenu)
+      attached.mainWindow.off('move', rebuildContextMenu)
+      visibilityChangeUnListener()
+      mainWindowAnimator.stop()
+    }
+    rebuildContextMenu()
+
+    // The main window shows the macOS Dock icon again when it goes to all workspaces, so a hidden icon waits for it.
+    const appIcon = new AppIconVisibility(params.appConfig)
+    const { context } = createAppContext()
+    defineInvokeHandler(context, electronAppIconGet, () => appIcon.hidden)
+    defineInvokeHandler(context, electronAppIconSet, async (payload) => {
+      await appIcon.setHidden(Boolean(payload))
+      return appIcon.hidden
+    })
+  }
+
+  return { attachWindows }
 })
 
-export function setupTray(params: SetupTrayParams): void {
-  setupTrayOnce(params)
+/**
+ * Shows the tray with the items that main answers alone: the window marker, the live inspection, and quit. They have to
+ * work while the first load of a window hangs or after it failed, so nothing here may wait for a window.
+ */
+export function setupTray(params: SetupTrayParams): { attachWindows: (windows: TrayWindows) => void } {
+  return setupTrayOnce(params)
 }

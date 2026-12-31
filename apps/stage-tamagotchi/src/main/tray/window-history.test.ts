@@ -74,11 +74,12 @@ beforeAll(async () => {
   window = Object.assign(new FakeBrowserWindow({ x: 500, y: 300, width: 450, height: 600 }), { setResizable: () => {} })
   registerWindowRole(window, 'main')
   setupTray({
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
+    i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
+  } as never).attachWindows({
     mainWindow: window,
     settingsWindow: { openWindow: openSettings },
     captionWindow: { isVisible: () => false, getIsFollowingWindow: () => true, onVisibilityChanged: () => () => {} },
-    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
-    i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never)
   await vi.advanceTimersByTimeAsync(50)
 })

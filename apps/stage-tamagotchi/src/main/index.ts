@@ -780,9 +780,14 @@ app.whenReady().then(async () => {
     build: async ({ dependsOn }) => setupCaptionWindowManager(dependsOn),
   })
 
+  // The units of the windows wait for their first page load, which can hang or fail, so the tray must not depend on one.
   const tray = injeca.provide('app:tray', {
-    dependsOn: { mainWindow, settingsWindow, captionWindow, widgetsWindow: widgetsManager, serverChannel, beatSyncBgWindow: beatSync, aboutWindow, inlayWindow, i18n, appConfig },
-    build: async ({ dependsOn }) => setupTray({ ...dependsOn, windowMarkers: history.markers, liveInspection }),
+    dependsOn: { i18n, appConfig },
+    build: ({ dependsOn }) => setupTray({ ...dependsOn, windowMarkers: history.markers, liveInspection }),
+  })
+  const trayWindows = injeca.provide('app:tray-windows', {
+    dependsOn: { tray, mainWindow, settingsWindow, captionWindow, widgetsWindow: widgetsManager, beatSyncBgWindow: beatSync, aboutWindow, inlayWindow },
+    build: ({ dependsOn: { tray, ...windows } }) => tray.attachWindows(windows),
   })
 
   // Desktop grounding overlay — gated by AIRI_DESKTOP_OVERLAY=1
@@ -796,7 +801,7 @@ app.whenReady().then(async () => {
   }
 
   injeca.invoke({
-    dependsOn: { mainWindow, tray, serverChannel, airiHttpServer, godotStageManager, pluginHost, mcpManager, approvalGrantHandlers, onboardingWindow: onboardingWindowManager, widgetsWindow: widgetsManager, spotlightWindow, artistryConfig, computerUse },
+    dependsOn: { mainWindow, trayWindows, serverChannel, airiHttpServer, godotStageManager, pluginHost, mcpManager, approvalGrantHandlers, onboardingWindow: onboardingWindowManager, widgetsWindow: widgetsManager, spotlightWindow, artistryConfig, computerUse },
     callback: async (deps) => {
       const { context } = createAppContext()
       setupHomeAssistant(context)
