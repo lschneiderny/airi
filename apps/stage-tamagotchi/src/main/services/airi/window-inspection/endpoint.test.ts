@@ -205,7 +205,6 @@ describe('authentication', () => {
   })
 
   it('refuses the credential of an earlier session', async () => {
-    open().close()
     open()
     const earlier = readDiscovery()
     endpoints.at(-1)!.close()
@@ -227,6 +226,43 @@ describe('authentication', () => {
     vi.advanceTimersByTime(1)
     await closed
     await outcome
+  })
+})
+
+describe('a request that AIRI reads after its deadline, before the timer runs', () => {
+  beforeEach(holdTime)
+
+  it('does not authenticate', async () => {
+    open()
+    const { authenticate, closed, credential } = await connectRaw()
+    vi.setSystemTime(Date.now() + 3_000)
+    await expect(authenticate(credential)).rejects.toThrow()
+    await closed
+  })
+
+  it('does not reach a source after 30 seconds without a call', async () => {
+    const layout = vi.fn(async (): Promise<InspectionReply<'layout'>> => ({ ok: false, code: 'layout-unavailable' }))
+    open({ layout })
+    const { closed, context } = await connectAuthenticated()
+    vi.setSystemTime(Date.now() + 30_000)
+    await expect(defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 })).rejects.toThrow()
+    await closed
+    expect(layout).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { name: 'a second call', request: {} },
+    { name: 'an invalid request', request: { selector: 'body' } },
+  ])('gets no reply to $name when the session is over', async ({ request }) => {
+    const layout = vi.fn(() => new Promise<InspectionReply<'layout'>>(() => {}))
+    open({ layout })
+    const { closed, context } = await connectAuthenticated()
+    defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 }).catch(() => {})
+    await vi.waitFor(() => expect(layout).toHaveBeenCalled())
+    vi.setSystemTime(Date.now() + SESSION_MS)
+    await expect(defineInvoke(context, inspectionCallEvent('status'))(request)).rejects.toThrow()
+    await closed
+    expect(readdirSync(profileDir)).toEqual([])
   })
 })
 
@@ -280,6 +316,31 @@ describe('the limits of a connection', () => {
     socket.write(bytes())
     await closed
     expect(layout).not.toHaveBeenCalled()
+  })
+
+  it('answers nothing after it refused a request, neither the call under way nor one that it had already read', async () => {
+    const layout = vi.fn(async (): Promise<InspectionReply<'layout'>> => {
+      // Ends in the same turn as the refusal, before the connection closes.
+      for (let step = 0; step < 50; step++)
+        null
+      return { ok: false, code: 'layout-timeout' }
+    })
+    const windows = vi.fn((): InspectedWindows => ({ windows: [], displays: 'unavailable', externalStage: 'stopped' }))
+    open({ layout, windows })
+    const { closed, socket } = await connectAuthenticated()
+    let received = ''
+    socket.on('data', (chunk) => {
+      received += chunk.toString()
+    })
+    socket.write([
+      frame('under-way', inspectionCallEvent('layout').sendEvent, { window: 1 }),
+      frame('refused', inspectionCallEvent('status').sendEvent, { selector: 'body' }),
+      frame('late', inspectionCallEvent('windows').sendEvent, { after: null }),
+    ].join(''))
+    await closed
+    expect(layout).toHaveBeenCalledTimes(1)
+    expect(windows).not.toHaveBeenCalled()
+    expect(received.trim().split('\n').map(line => JSON.parse(line).eventa.body)).toEqual([{ invokeId: 'refused', content: { ok: false, code: 'invalid-request' } }])
   })
 
   it('gives up a client that does not read its replies, and still answers others', async () => {
