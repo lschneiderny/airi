@@ -90,6 +90,7 @@ beforeEach(() => {
     profileDir,
     socketBase: () => join(root, 'run'),
     source: { ...history.inspected, layout: (window, signal) => layouts.measure(window, signal) },
+    openPreview: () => () => {},
     screenLock: unlocked,
   })
   session.start()

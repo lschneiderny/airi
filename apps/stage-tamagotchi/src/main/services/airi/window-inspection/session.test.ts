@@ -87,6 +87,7 @@ function startApp(locked: boolean | null = false, installedUpdater?: Updater) {
     profileDir,
     socketBase: () => runtimeDir,
     source: { ...history.inspected, layout },
+    openPreview: () => () => {},
     screenLock,
   })
   const launcher = createFakeUpdater({ status: 'ready', update })
