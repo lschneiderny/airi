@@ -7,7 +7,7 @@ import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -26,10 +26,76 @@ import { InspectionEndpoint } from './endpoint'
 import { inspectionSocketBase, removeInspectionLeftovers } from './files'
 
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+/**
+ * The ACLs of macOS, by path. `made` is what a new file or folder inherits, by the start of its name. The functions
+ * return and fail like those of Apple's Libc: `NULL` with ENOENT without an ACL, and -1 after the last entry.
+ */
+const mac = vi.hoisted(() => ({
+  platform: 'linux' as NodeJS.Platform,
+  reads: 0,
+  open: 0,
+  acls: new Map<string, { kind: 'allow' | 'deny', rights: number }[]>(),
+  made: new Map<string, { kind: 'allow' | 'deny', rights: number }[]>(),
+  unreadable: '',
+}))
+vi.mock('node:process', async (importOriginal) => {
+  const actual = await importOriginal<{ default: NodeJS.Process }>()
+  return { ...actual, default: Object.create(actual.default, { platform: { get: () => mac.platform } }) }
+})
+vi.mock('node:module', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:module')>()
+  let errno = 0
+  const fail = <Result>(code: number, result: Result): Result => {
+    errno = code
+    return result
+  }
+  interface Acl { entries: { kind: 'allow' | 'deny', rights: number }[], next: number }
+  const functions = {
+    acl_get_link_np: (path: string, type: number): Acl | null => {
+      mac.reads++
+      if (type !== 0x100)
+        return fail(22, null)
+      if (mac.unreadable && path.startsWith(mac.unreadable))
+        return fail(13, null)
+      const name = path.slice(path.lastIndexOf('/') + 1)
+      const entries = mac.acls.get(path) ?? [...mac.made].find(([start]) => name.startsWith(start))?.[1]
+      if (!entries)
+        return fail(2, null)
+      mac.open++
+      return { entries, next: 0 }
+    },
+    acl_get_entry: (acl: Acl, id: number, entry: unknown[]): number => {
+      acl.next = id === 0 ? 1 : acl.next + 1
+      const found = acl.entries[acl.next - 1]
+      if (!found)
+        return fail(22, -1)
+      entry[0] = found
+      return 0
+    },
+    acl_get_tag_type: (entry: Acl['entries'][number], tag: number[]): number => {
+      tag[0] = entry.kind === 'allow' ? 1 : 2
+      return 0
+    },
+    acl_get_permset_mask_np: (entry: Acl['entries'][number], mask: number[]): number => {
+      mask[0] = entry.rights
+      return 0
+    },
+    acl_free: (): number => {
+      mac.open--
+      return 0
+    },
+  }
+  const koffi = {
+    load: () => ({ func: (declaration: string) => functions[/(\w+)\(/.exec(declaration)![1] as keyof typeof functions] }),
+    errno: () => errno,
+  }
+  const createRequire = (from: string | URL) => (name: string) => name === 'koffi' ? koffi : actual.createRequire(from)(name)
+  return { ...actual, createRequire }
+})
 // The real file system, in which a test can step in when AIRI makes or removes a folder.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
-  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync) }
+  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync), writeFileSync: vi.fn(actual.writeFileSync) }
 })
 vi.mock('~build/git', () => ({ sha: '03b70720d603b70720d603b70720d603b70720d6' }))
 vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland') }))
@@ -46,7 +112,7 @@ const endpoints: InspectionEndpoint[] = []
 const connections: UnixSocketConnection[] = []
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'airi-inspection-'))
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'airi-inspection-')))
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
   discoveryPath = join(profileDir, 'window-inspection.json')
@@ -502,6 +568,25 @@ describe('a start that would not be private', () => {
     expectNoSession()
   })
 
+  it('refuses a profile and a runtime directory below a folder in which others can replace them', () => {
+    const shared = join(root, 'shared')
+    const inside = join(shared, 'between', 'private')
+    mkdirSync(inside, { recursive: true, mode: 0o700 })
+    chmodSync(shared, 0o777)
+    symlinkSync(shared, join(root, 'alias'))
+    for (const path of [inside, join(root, 'alias', 'between', 'private')]) {
+      expect(() => open({}, { profileDir: path })).toThrow('profile-not-private')
+      expect(() => open({}, { socketBase: path })).toThrow('runtime-directory-not-private')
+    }
+    expect(readdirSync(inside)).toEqual([])
+    expectNoSession()
+
+    // In a folder such as `/tmp`, only the owner of an entry can replace it.
+    chmodSync(shared, 0o1777)
+    open({}, { profileDir: inside, socketBase: inside })
+    expect(existsSync(join(inside, 'window-inspection.json'))).toBe(true)
+  })
+
   it('uses the runtime directory on Linux and the temporary folder on macOS', () => {
     const host = { env: { XDG_RUNTIME_DIR: '/run/user/1000' }, temporaryDir: '/private/tmp-of-user' }
     expect(inspectionSocketBase({ ...host, platform: 'linux' })).toBe('/run/user/1000')
@@ -509,6 +594,71 @@ describe('a start that would not be private', () => {
     expect(() => inspectionSocketBase({ ...host, platform: 'linux', env: {} })).toThrow('no-runtime-directory')
     expect(() => inspectionSocketBase({ ...host, platform: 'linux', env: { XDG_RUNTIME_DIR: 'run' } })).toThrow('no-runtime-directory')
     expect(() => inspectionSocketBase({ ...host, platform: 'win32' })).toThrow('unsupported-platform')
+  })
+})
+
+describe('on macOS', () => {
+  // The rights of `sys/acl.h`.
+  const READ_DATA = 1 << 1
+  const SEARCH = 1 << 3
+  const DELETE = 1 << 4
+  const DELETE_CHILD = 1 << 6
+
+  beforeEach(() => {
+    mac.platform = 'darwin'
+  })
+  afterEach(() => {
+    expect(mac.open).toBe(0)
+    mac.platform = 'linux'
+    mac.acls.clear()
+    mac.made.clear()
+    mac.unreadable = ''
+  })
+
+  it('starts below a home folder that denies its deletion, and where others can only read', async () => {
+    mac.acls.set(root, [{ kind: 'deny', rights: DELETE }, { kind: 'allow', rights: READ_DATA | SEARCH }])
+    mac.acls.set(profileDir, [{ kind: 'deny', rights: DELETE }])
+    mac.made.set('window-inspection.json', [{ kind: 'deny', rights: DELETE }])
+    const endpoint = open()
+    const client = await connectInspection(profileDir)
+    await expect(client.call('status', {})).resolves.toMatchObject({ ok: true })
+    client.close()
+    endpoint.close()
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it.each([
+    { name: 'an ACL lets others replace the profile', change: () => mac.acls.set(profileDir, [{ kind: 'deny', rights: DELETE }, { kind: 'allow', rights: DELETE_CHILD }]), code: 'profile-not-private', writes: 0 },
+    { name: 'an ACL lets others replace a folder above both', change: () => mac.acls.set(root, [{ kind: 'allow', rights: SEARCH | DELETE_CHILD }]), code: 'runtime-directory-not-private', writes: 0 },
+    { name: 'an ACL lets others replace the temporary folder', change: () => mac.acls.set(runtimeDir, [{ kind: 'allow', rights: DELETE }]), code: 'runtime-directory-not-private', writes: 0 },
+    { name: 'the discovery file inherits access for others', change: () => mac.made.set('window-inspection.json', [{ kind: 'allow', rights: READ_DATA }]), code: 'profile-not-private', writes: 0 },
+    { name: 'the socket folder inherits access for others', change: () => mac.made.set('airi-inspect-', [{ kind: 'allow', rights: SEARCH }]), code: 'runtime-directory-not-private', writes: 1 },
+    { name: 'the ACL of the profile cannot be read', change: () => mac.unreadable = profileDir, code: 'profile-not-private', writes: 0 },
+    { name: 'the ACL of the temporary folder cannot be read', change: () => mac.unreadable = runtimeDir, code: 'runtime-directory-not-private', writes: 0 },
+  ])('starts no session when $name', ({ change, code, writes }) => {
+    change()
+    vi.mocked(writeFileSync).mockClear()
+    expect(() => open()).toThrow(code)
+    // The secret goes to the file only after the file proved private, and before AIRI makes the socket folder.
+    expect(writeFileSync).toHaveBeenCalledTimes(writes)
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('reads no ACL at a start of the app that finds nothing to clean, and keeps what others can replace', () => {
+    const endpoint = open()
+    const { socket } = readDiscovery()
+    mac.acls.set(profileDir, [{ kind: 'allow', rights: DELETE_CHILD }])
+    removeInspectionLeftovers(profileDir)
+    expect(existsSync(socket)).toBe(true)
+    expect(existsSync(discoveryPath)).toBe(true)
+    endpoint.close()
+
+    mac.unreadable = root
+    mac.reads = 0
+    removeInspectionLeftovers(profileDir)
+    expect(mac.reads).toBe(0)
   })
 })
 
@@ -535,6 +685,39 @@ describe('discovery', () => {
     open()
     change()
     await expect(connectInspection(profileDir)).rejects.toMatchObject({ code })
+  })
+
+  it.each([
+    { name: 'the profile', parentOf: () => profileDir },
+    { name: 'the socket folder', parentOf: () => runtimeDir },
+  ])('is refused by the client and kept by the cleanup when others can replace $name', async ({ parentOf }) => {
+    const shared = join(root, 'shared')
+    mkdirSync(shared)
+    renameSync(parentOf(), join(shared, 'moved'))
+    symlinkSync(join(shared, 'moved'), parentOf())
+    const socketBase = realpathSync(runtimeDir)
+    open({}, { socketBase })
+    const { socket } = readDiscovery()
+    await expect(connectInspection(profileDir).then(client => client.close())).resolves.toBeUndefined()
+
+    chmodSync(shared, 0o777)
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'unsafe-discovery' })
+    removeInspectionLeftovers(profileDir)
+    expect(existsSync(socket)).toBe(true)
+  })
+
+  it('removes the files of the profile that it opened, also when the path leads elsewhere by then', () => {
+    const alias = join(root, 'alias')
+    symlinkSync(profileDir, alias)
+    const endpoint = open({}, { profileDir: alias })
+    const other = join(root, 'other')
+    mkdirSync(other, { mode: 0o700 })
+    writeFileSync(join(other, 'window-inspection.json'), 'kept')
+    unlinkSync(alias)
+    symlinkSync(other, alias)
+    endpoint.close()
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readFileSync(join(other, 'window-inspection.json'), 'utf8')).toBe('kept')
   })
 
   it('tells which protocols met, and all that AIRI supports when AIRI refused', async () => {
