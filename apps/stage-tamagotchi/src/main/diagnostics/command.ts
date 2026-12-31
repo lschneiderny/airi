@@ -1,7 +1,7 @@
 import type { Writable } from 'node:stream'
 
 import type { CommandInvocation, CommandSelection } from '../../shared/diagnostics-command'
-import type { DiagnosticsArguments, HistoryFilter, MarkerRange } from './arguments'
+import type { DiagnosticsArguments, HistoryFilter, LiveCommand, MarkerRange } from './arguments'
 import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
 import type { SessionSummary } from './summary'
@@ -13,14 +13,16 @@ import { addMinutes, subMinutes } from 'date-fns'
 
 import { wantsJson } from '../../shared/diagnostics-command'
 import { WINDOW_HISTORY_DIRECTORY, WINDOW_HISTORY_VERSION, windowHistoryBuildOf } from '../../shared/window-history/recording'
-import { COMMANDS, helpText, OPTIONS, parseDiagnosticsArguments } from './arguments'
+import { INSPECTION_PROTOCOL } from '../../shared/window-inspection/protocol'
+import { COMMANDS, helpText, isLiveCommand, OPTIONS, parseDiagnosticsArguments } from './arguments'
 import { DiagnosticsFailure } from './failure'
 import { EntrySelector } from './filter'
+import { readLive } from './live'
 import { Output, OutputFailure } from './output'
 import { errorText, EXIT_CODES, exitCodeFor, noticeText, ProblemList } from './problems'
 import { readWindowHistory } from './reader'
 import { HistorySummary } from './summary'
-import { entryText, markerOf, markerText, sessionText } from './text'
+import { entryText, markerOf, markerText, runningText, sessionText, statusText } from './text'
 
 export interface DiagnosticsCommandOptions extends CommandInvocation {
   cwd: string
@@ -61,7 +63,7 @@ async function writeProblems<Problem extends { code: string }>(stderr: Output, k
     await stderr.write(`${kind} ${code}: ${count} more ${count === 1 ? 'is' : 'are'} not listed.\n`)
 }
 
-type HistoryCommand = Exclude<DiagnosticsArguments['command'], 'help' | 'version'>
+type HistoryCommand = Exclude<DiagnosticsArguments['command'], LiveCommand | 'help' | 'version'>
 
 /** The member of the JSON document that holds the result of each command. */
 const RESULT_MEMBERS: Record<HistoryCommand, string> = { history: 'entries', summary: 'sessions', markers: 'markers' }
@@ -146,6 +148,20 @@ async function printHistory(command: HistoryCommand, parsed: DiagnosticsArgument
     await stdout.write(`],${problemMembers(problems)}}\n`)
 }
 
+/** Asks the running app and prints its answer. An answer that lacks a part has the reason in `problems`. */
+async function printLive(command: LiveCommand, { profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
+  const { error, running } = await readLive(profileDir)
+  if (error)
+    problems.errors.add(error)
+  if (json) {
+    const document = JSON.stringify({ command, selection, source: { kind: 'profile', selection: profileSource }, running })
+    await stdout.write(`${document.slice(0, -1)},${problemMembers(problems)}}\n`)
+    return
+  }
+  if (running)
+    await stdout.write(runningText(running) + statusText(running))
+}
+
 async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: Output): Promise<number> {
   const { selection } = options
   const json = wantsJson(options.args)
@@ -160,9 +176,10 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
         const { commit } = options
         const { releaseId, version } = selection
         const recordingVersions = [WINDOW_HISTORY_VERSION]
+        const inspectionProtocols = [INSPECTION_PROTOCOL]
         await stdout.write(json
-          ? `${JSON.stringify({ command: 'version', selection, build: { version, releaseId, commit }, recordingVersions })}\n`
-          : `airi-diagnostics ${version}, release ${releaseId}, commit ${commit ?? 'unavailable'}\nRuns from ${sourceText(selection)}.\nReads recording format ${recordingVersions.join(', ')}.\n`)
+          ? `${JSON.stringify({ command: 'version', selection, build: { version, releaseId, commit }, recordingVersions, inspectionProtocols })}\n`
+          : `airi-diagnostics ${version}, release ${releaseId}, commit ${commit ?? 'unavailable'}\nRuns from ${sourceText(selection)}.\nReads recording format ${recordingVersions.join(', ')}.\nSpeaks live inspection protocol ${inspectionProtocols.join(', ')}.\n`)
         break
       }
       default:
@@ -172,7 +189,10 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
           // must not cost the user the records.
           await stderr.flush().catch(() => {})
         }
-        await printHistory(parsed.command, parsed, options, json, stdout, problems)
+        if (isLiveCommand(parsed.command))
+          await printLive(parsed.command, options, json, stdout, problems)
+        else
+          await printHistory(parsed.command, parsed, options, json, stdout, problems)
     }
   }
   catch (error) {

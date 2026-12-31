@@ -618,11 +618,11 @@ describe('airi-diagnostics usage', () => {
       expect(help.stdout).toContain('Usage: airi-diagnostics <command> [options]')
     }
     const help = JSON.parse((await runCommand(['help', '--json'])).stdout)
-    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'markers', 'version', 'help'])
+    expect(help.commands.map(({ name }: { name: string }) => name)).toEqual(['history', 'summary', 'markers', 'status', 'version', 'help'])
     expect(help.options.map(({ name }: { name: string }) => name)).toEqual(['--profile', '--recording', '--since', '--until', '--role', '--session', '--marker', '--minutes', '--json', '--help'])
 
-    expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nRuns from the installed AIRI.\nReads recording format 1.\n')
-    expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1] })
+    expect((await runCommand(['version'])).stdout).toBe('airi-diagnostics 2026.12.0, release 7, commit unavailable\nRuns from the installed AIRI.\nReads recording format 1.\nSpeaks live inspection protocol 1.\n')
+    expect(JSON.parse((await runCommand(['version', '--json'])).stdout)).toEqual({ command: 'version', selection: { fromInstaller: true, releaseId: 7, version: '2026.12.0', rejected: [], uncertain: false }, build: { version: '2026.12.0', releaseId: 7, commit: null }, recordingVersions: [1], inspectionProtocols: [1] })
   })
 
   it('names its build only in a form that a release has, in every output', async () => {
@@ -672,6 +672,8 @@ describe('airi-diagnostics usage', () => {
       [['history', '--canary'], 'unknown-option'],
       [['history', '--session'], 'invalid-option-value'],
       [['history', '--profile', ''], 'invalid-option-value'],
+      [['status', '--recording', 'canary'], 'unsupported-option'],
+      [['status', '--since', 'canary'], 'unsupported-option'],
       [['history', '--profile', 'canary', '--recording', 'canary'], 'conflicting-sources'],
       [['history', '--role', 'canary'], 'invalid-role'],
       [['history', '--session', 'canary'], 'invalid-session'],

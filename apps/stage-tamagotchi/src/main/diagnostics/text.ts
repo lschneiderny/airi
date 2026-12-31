@@ -1,4 +1,5 @@
 import type { WindowHistoryBodyRecord, WindowHistoryRecord } from '../../shared/window-history/recording'
+import type { RunningApp } from './live'
 import type { HistoryEntry } from './reader'
 import type { SessionSummary } from './summary'
 
@@ -64,7 +65,7 @@ function displayLines(displays: RecordOf<'displays-changed'>['displays']): strin
   })
 }
 
-function runText({ build, os, displayBackend, stageMode }: SessionSummary['runs'][number]): string {
+function runText({ build, os, displayBackend, stageMode }: Pick<RunningApp, 'build' | 'os' | 'displayBackend' | 'stageMode'>): string {
   return `AIRI ${build.version}, release ${build.releaseId}, commit ${build.commit}, Electron ${build.electron}, ${os}, ${displayBackend}, stage mode ${stageMode}`
 }
 
@@ -134,4 +135,11 @@ export function sessionText(summary: SessionSummary): string {
     ...summary.markers.map(marker => `  marker ${marker.at} from ${marker.source} (segment ${marker.segment}, record ${marker.seq})`),
     ...omitted.markers ? [`  ${omitted.markers} more ${omitted.markers === 1 ? 'marker is' : 'markers are'} not listed`] : [],
   ].map(line => `${line}\n`).join('')
+}
+
+/** What answered a live command. The release of this command goes to stderr. */
+export const runningText = (running: RunningApp): string => `${runText(running)}\n`
+
+export function statusText({ session, expiresAt, protocol, capture }: RunningApp): string {
+  return `session ${session} until ${expiresAt}, live inspection protocol ${protocol}, screenshots ${capture ? 'available' : 'unavailable'}\n`
 }

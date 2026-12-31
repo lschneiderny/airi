@@ -144,7 +144,7 @@ Main owns the session (`src/main/services/airi/window-inspection/session.ts`). A
 
 ## Window history command
 
-`airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. It needs no source checkout and no Node.js installation. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
+`airi-diagnostics` reads window history without starting AIRI, and it works while AIRI is open. During a [live inspection](#live-inspection), it can also [ask the running AIRI](#live-commands). It needs no source checkout and no Node.js installation. The command reads files in the [window history format](../../docs/ai/context/window-history-format.md).
 
 | Platform | Command |
 | --- | --- |
@@ -164,7 +164,8 @@ An AIRI installed before this command existed needs a new installer once. A bund
 | `history` | The events in order |
 | `summary` | Each session with its builds, windows, outcomes, lost records, and markers |
 | `markers` | The window problems that the user marked, each with its time, ID, and source |
-| `version` | The build of the command and the recording formats it reads |
+| `status` | The running AIRI and the end of its live inspection |
+| `version` | The build of the command, the recording formats it reads, and the live inspection protocol it speaks |
 | `help` | The options and the window roles |
 
 ```sh
@@ -180,7 +181,7 @@ airi-diagnostics history --recording ./copied-history --session 0123456789abcdef
 - `--since` is inclusive and `--until` is exclusive. An event with a duration counts when any part of it is in the range. The header of a segment comes along with its first matching event, because it names the build.
 - `--marker <id>` selects 5 minutes before and after a marker, or as many as `--minutes` says, in every session. It takes the place of `--since` and `--until`.
 - `--role` keeps events that concern no single window, such as gaps and display changes.
-- `--json` prints one JSON document with `entries`, `sessions`, or `markers`, `notices`, `errors`, and `omitted`. Without it, notices and errors go to stderr. For `history`, `summary`, and `markers`, stderr also names the release and version of the command, and whether it came from the installed AIRI or a downloaded update.
+- `--json` prints one JSON document with `entries`, `sessions`, or `markers`, `notices`, `errors`, and `omitted`. Without it, notices and errors go to stderr. For every command except `version` and `help`, stderr also names the release and version of the command, and whether it came from the installed AIRI or a downloaded update.
 - `history` and `markers` print everything that matches. The command lists the first 1,024 notices or errors of each code, and counts the rest by code in `omitted` or in a last line for that code.
 - `summary` lists the first 1,024 runs, windows, and markers of a session. The `omitted` member of the session counts the other runs and markers, and the records of windows that are not listed. The numbers of segments, records, outcomes, and lost records are always complete.
 - Every JSON document has a `selection`: the release and version of the AIRI bundle that the command came from, `fromInstaller`, the updates that AIRI would not run in `rejected`, and `uncertain` when AIRI may still be running one of them. It describes the files on disk. Only the running app knows what it runs. A `version` that could hold a branch name is `unavailable`, by the same [rules as in a recording](../../docs/ai/context/window-history-format.md#build-versions). `selection` is `null` when the wrapper refuses to start the command. The document then has `command: null`, exit code 3, and a code from `src/diagnostics-wrapper/refusal.ts` in `errors`.
@@ -190,12 +191,36 @@ A notice, such as a missing segment, an interrupted segment, an incomplete last 
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | The selected history was read |
+| 0 | The selected history was read, or AIRI answered |
 | 1 | Unexpected failure, or the output cannot be written |
 | 2 | Refused arguments |
-| 3 | No history, no such session or marker, an unreadable file, or no verified command |
+| 3 | No history, no such session or marker, an unreadable file, no answer from the running AIRI, or no verified command |
 | 4 | Malformed records. The valid ones are still printed. |
-| 5 | A recording format that the command does not support. The error names the found and the supported versions. |
+| 5 | A recording format or a live inspection protocol that is not supported. The error names the found and the supported versions. |
+
+### Live commands
+
+`status` reads what the running AIRI is now. Start a live inspection in AIRI first. It works while window history is off, also over SSH: run the command on the machine of AIRI, as the same user.
+
+```sh
+airi-diagnostics status
+airi-diagnostics status --profile ./other-profile --json
+```
+
+- `--profile` selects the AIRI to ask, by the same rules as for history. The options that select history are refused.
+- The command finds the credential in the profile, and never prints it or takes it as an argument. It cannot start, renew, or stop a live inspection, or change anything in AIRI. It loads no code from AIRI.
+- `running` in the JSON document names the `build` that answered, its `protocol`, and the `session` with its end. That build can differ from the one in `selection`, for example after an update of the pages. A difference is no error, because only the protocol has to match. Without an answer, `running` is `null` and `errors` has the reason.
+- A refusal by a wrong protocol is `unsupported-protocol`. `encountered` is the refused protocol, `supported` lists those of the side that refused it, and `refusedBy` is `command` or `airi`.
+
+| Error | Meaning |
+| --- | --- |
+| `no-session` | No live inspection runs in this profile |
+| `session-expired` | Its time is over |
+| `unsafe-discovery` | What leads to the session is damaged, of another profile, or open to other users, so the command does not know whom it would ask |
+| `unauthorized` | AIRI refused the credential, or another session answered |
+| `connection-lost` | AIRI ended the connection, because the session is over or four other programs are connected |
+| `timeout` | No answer in 3 seconds to the credential, or in 5 seconds to a request |
+| `invalid-reply`, `invalid-request`, `busy`, `answer-failed` | A fault on one of the two sides |
 
 ## Foreground window sensor
 
