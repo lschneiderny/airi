@@ -56,6 +56,30 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 
+/** What the programs of a simulated Mac print about the hidden file, as Apple's `ls`, `df` and `mount` format it. */
+const mac = vi.hoisted(() => ({
+  platform: undefined as NodeJS.Platform | undefined,
+  /** The lines that `ls -e` adds for an ACL. */
+  acl: '',
+  volume: '/dev/disk3s5 on /data (apfs, local, journaled, nobrowse, protect)\n',
+}))
+vi.mock('node:process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:process')>()
+  return Object.defineProperty({ ...actual }, 'platform', { get: () => mac.platform ?? actual.platform })
+})
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  execFileSync: (program: string, args: string[] = []) => {
+    const name = args.at(-1)
+    switch (program) {
+      case '/bin/ls': return `-rw-------  1 501  20  0 Dec 31 09:00 ${name}\n${mac.acl}`
+      case '/bin/df': return 'Filesystem   512-blocks      Used Available Capacity  Mounted on\n/dev/disk3s5  965595304 412345678 553249626    43%    /data\n'
+      case '/sbin/mount': return `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${mac.volume}`
+      default: throw new Error(`ENOENT: ${program}`)
+    }
+  },
+}))
+
 type RequestCapture = InspectionEndpointOptions['requestCapture']
 
 /** The command prints it on stderr before the text output. */
@@ -476,6 +500,37 @@ describe('airi-diagnostics capture', () => {
     expect(await capture()).toMatchObject({ code: 2, capture: null, errors: [{ code: 'output-exists' }] })
     expect(readFileSync(output, 'utf8')).toBe('mine')
     expect(readdirSync(root).sort()).toEqual([...files, 'canary-shot.png'].sort())
+  })
+
+  describe('in a folder that can share its files', () => {
+    const { volume } = mac
+    afterEach(() => {
+      Object.assign(mac, { platform: undefined, acl: '', volume })
+    })
+
+    it('saves on a Mac whose folder only denies something', async () => {
+      Object.assign(mac, { platform: 'darwin', acl: ' 0: group:everyone inherited deny delete\n' })
+      authorize({}, approve())
+      expect(await capture()).toMatchObject({ code: 0, errors: [] })
+      expect(readFileSync(output).equals(image)).toBe(true)
+    })
+
+    it.each<{ reason: string, arrange: () => void }>([
+      { reason: 'the drive ignores the mode', arrange: () => {
+        disk.duringOpen = () => chmodSync(join(root, readdirSync(root).find(name => name.endsWith('.tmp'))!), 0o644)
+      } },
+      { reason: 'the file inherits an ACL that lets others read', arrange: () => Object.assign(mac, { platform: 'darwin', acl: ' 0: group:everyone deny delete\n 1: group:staff inherited allow read\n' }) },
+      { reason: 'the volume ignores owners', arrange: () => Object.assign(mac, { platform: 'darwin', volume: '/dev/disk3s5 on /data (apfs, local, nodev, nosuid, journaled, noowners)\n' }) },
+      { reason: 'the volume is not known', arrange: () => Object.assign(mac, { platform: 'darwin', volume: '' }) },
+    ])('writes no part of the image when $reason', async ({ arrange }) => {
+      authorize({}, approve())
+      const files = readdirSync(root)
+      disk.duringWrite = vi.fn()
+      arrange()
+      expect(await capture()).toMatchObject({ code: 3, capture: null, errors: [{ code: 'output-not-private' }] })
+      expect(disk.duringWrite).not.toHaveBeenCalled()
+      expect(readdirSync(root)).toEqual(files)
+    })
   })
 
   it.each<{ event: string, step: 'duringOpen' | 'duringWrite' | 'beforeLink', stop: () => void }>([
