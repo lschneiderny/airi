@@ -325,6 +325,8 @@ describe('the end of a session', () => {
     expect(read.signal.aborted).toBe(true)
     expectNoAccess()
     expect(running.session.state()).toMatchObject({ expiresAtMs: null, ended })
+    // An update that the user applies still waits for the end of the recording.
+    expect(running.launcher.updater.applyUpdate).not.toHaveBeenCalled()
 
     read.answer()
     await expect(read.outcome).resolves.toBe('connection-lost')
