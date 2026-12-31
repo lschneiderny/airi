@@ -304,7 +304,14 @@ describe('the end of a session', () => {
     { name: 'a lock', ended: 'screen-locked', trigger: () => running.setLocked(true) },
     { name: 'the loss of lock detection', ended: 'screen-lock-unknown', trigger: () => running.setLocked(null) },
     { name: 'a deletion of all data that does not end', ended: 'data-deleted', trigger: () => running.erase() },
-    { name: 'an update that the user applies, before it waits for the recording', ended: 'updating', trigger: () => running.updater.quitAndInstall() },
+    {
+      name: 'an update that the user applies, before it waits for the recording',
+      ended: 'updating',
+      trigger: () => {
+        void running.updater.quitAndInstall()
+        expect(running.launcher.updater.applyUpdate).not.toHaveBeenCalled()
+      },
+    },
     { name: 'an update that the launcher applies', ended: 'updating', trigger: applying },
     { name: 'a restart without a quit, as for a withdrawn bundle', ended: 'updating', trigger: () => running.launcher.emit({ type: 'restart', releaseId: 7, reason: 'the running bundle is withdrawn' }) },
     { name: 'new pages', ended: 'updating', trigger: () => running.launcher.emit({ type: 'reload', releaseId: 8 }) },
@@ -326,8 +333,6 @@ describe('the end of a session', () => {
     expect(read.signal.aborted).toBe(true)
     expectNoAccess()
     expect(running.session.state()).toMatchObject({ expiresAtMs: null, ended })
-    // An update that the user applies still waits for the end of the recording.
-    expect(running.launcher.updater.applyUpdate).not.toHaveBeenCalled()
 
     read.answer()
     await expect(read.outcome).resolves.toBe('connection-lost')
