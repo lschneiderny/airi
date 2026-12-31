@@ -339,6 +339,39 @@ describe('an approved screenshot', () => {
   })
 })
 
+describe('the transfer of an approved screenshot', () => {
+  it.each<{ when: string, pass: (ms: number) => void }>([
+    { when: 'its timer runs', pass: ms => void vi.advanceTimersByTime(ms) },
+    { when: 'its timer is late', pass: ms => void vi.setSystemTime(Date.now() + ms) },
+  ])('ends 30 seconds after the last part, when $when', async ({ pass }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const target = startWithWindow()
+    const { answer } = request(target.id)
+    await vi.advanceTimersByTimeAsync(0)
+    const review = openReview()!
+    review.window.emit('ready-to-show')
+    await review.get()
+    // The time of the review does not count for the transfer.
+    vi.advanceTimersByTime(59_000)
+    void review.approve()
+    const approved = await answer
+    if (!approved.ok)
+      throw new Error(`Not approved: ${approved.code}`)
+
+    for (let part = 0; part < 3; part++) {
+      pass(29_999)
+      expect(approved.read(16)).toHaveLength(16)
+    }
+    pass(30_000)
+    expect(approved.read(16)).toBeNull()
+    expect(waiting()).toEqual({ state: 'failed', reason: 'interrupted' })
+    // The session takes the next request.
+    void request(target.id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(openReview()).toBeDefined()
+  })
+})
+
 describe('the decision about a screenshot', () => {
   it.each<{ first: 'approve' | 'reject', then: 'approve' | 'reject', code: string }>([
     { first: 'approve', then: 'reject', code: 'approved' },
@@ -602,11 +635,13 @@ describe('a request for a screenshot', () => {
     expect(openReview()).toBeUndefined()
   })
 
-  it.each(losses)('hands over nothing more of an approved image after $event', async ({ lose }) => {
+  it.each(losses)('hands over nothing more of an approved image after $event', async ({ failure, lose }) => {
     const { approved, ...started } = await startWithApproval()
     expect(approved.read(16)).toHaveLength(16)
     lose(started)
     expect(approved.read(16)).toBeNull()
+    // The program has a part of the image, so nothing may say that AIRI sent none.
+    expect(waiting()).toEqual(failure && { state: 'failed', reason: 'interrupted' })
   })
 
   it.each<{ event: string, code: string, end: (review: NonNullable<ReturnType<typeof openReview>>) => void }>([

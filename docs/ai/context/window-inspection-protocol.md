@@ -202,7 +202,7 @@ stateDiagram-v2
   Transfer --> [*]: the program has the last byte
   Capture --> [*]: refused, or permission lost
   Review --> [*]: rejected, 60 seconds, or permission lost
-  Transfer --> [*]: permission lost
+  Transfer --> [*]: 30 seconds without a read, or permission lost
 ```
 
 - A session has one request at a time, from the capture to the last byte of the transfer. Another one gets `capture-busy`. Main checks the selection and the visibility of the window, then takes the picture with `webContents.capturePage`. It does not show, focus, or move the window, and never lists or captures the screen or other apps.
@@ -213,9 +213,10 @@ stateDiagram-v2
 - AIRI asks the system to keep the review out of recordings. No system promises it, and Linux has no such protection.
 - The user approves or rejects the image in the review. The focus starts on the image, so a key press that was meant for another window decides nothing. The button for the approval works only while the image shows. Main takes a decision only from the main frame of the open review, and an approval only while that window shows, by the same check as for the selected window, and after its page got the image. A page that reloads has to get the image again. The first decision counts.
 - An approval is for these bytes, once, and for the program that asked. `request` returns an `ApprovedCapture` to that caller alone. Its `read` hands over copies of the bytes in order, and drops the image with the last one. The next image needs a new request and a new decision.
+- The program has 30 seconds for its first read and after each part. Then main drops the image, also when that program still makes other calls.
 - These end the request at once, also during the capture or the transfer, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session. Main takes the image back before it closes the review. When the system cannot close that window, main hides it and loads an empty page in it.
 - An event or a timer can come late. So main checks the session, the selection, and the window again when the picture arrives, at the approval, and before each part that it hands over. An approval after the 60 seconds counts as `capture-timeout`.
-- While a review waits, Settings > Developers names its window, shows the time that is left, and can bring the review to the front. That gives the review the focus and decides nothing. After a request that brought no image, Developers says why, until the next request or the end of the session. It says nothing about a rejection or another action of the user, and nothing about a request that main refused at once.
+- While a review waits, Settings > Developers names its window, shows the time that is left, and can bring the review to the front. That gives the review the focus and decides nothing. After a request that brought no image, Developers says why, until the next request or the end of the session. When an approved transfer stops early, Developers says that the program can have a part of the image. It says nothing about a rejection or another action of the user, and nothing about a request that main refused at once.
 - AIRI writes the image nowhere. The window history records the review as it records other windows, such as its opening and closing, and nothing about the image or the decision.
 
 The codes of both calls:

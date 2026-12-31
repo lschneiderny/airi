@@ -18,6 +18,8 @@ import { followPage } from './follow-page'
 /** How long the system may take for the picture. */
 const PICTURE_TIMEOUT_MS = secondsToMilliseconds(10)
 const REVIEW_TIMEOUT_MS = minutesToMilliseconds(1)
+/** How long an approved image waits for the program to take its next part. No other call of that program counts. */
+const TRANSFER_TIMEOUT_MS = secondsToMilliseconds(30)
 
 type CaptureRefusal = Extract<InspectionReply<'requestCapture'>, { ok: false }>
 type CaptureEnd = CaptureRefusal['code']
@@ -58,7 +60,7 @@ export interface ApprovedCapture {
   bytes: number
   /**
    * Hands over a copy of the next bytes, at most `maxBytes`, after a check that the approval still stands. It answers
-   * `null` when the approval ended, and after the last byte.
+   * `null` when the approval ended, and after the last byte. The approval ends `TRANSFER_TIMEOUT_MS` after the last part.
    */
   read: (maxBytes: number) => Buffer | null
 }
@@ -70,6 +72,8 @@ interface CaptureRequest {
   preview?: CapturePreview
   /** The approved image, until the program has all of it. */
   image?: Buffer
+  /** Ends the request with `code` after `ms`, in place of the limit before. */
+  limit: (ms: number, code: CaptureEnd) => void
   /** Takes the review away and stops its time. */
   dismiss: () => void
   /** Lets go of everything, without an answer. */
@@ -204,6 +208,10 @@ export class InspectionCaptures {
     const pending: CaptureRequest = {
       window,
       id,
+      limit: (ms, code) => {
+        clearTimeout(timeout)
+        timeout = setTimeout(pending.end, ms, code)
+      },
       dismiss: () => {
         clearTimeout(timeout)
         const { preview } = pending
@@ -228,10 +236,11 @@ export class InspectionCaptures {
         const approved = pending.image !== undefined
         pending.release()
         resolve(refuse(code))
-        this.#report(failure && !approved ? { state: 'failed', reason: failure } : null)
+        // The program can have a part of an approved image, so the user must not read that AIRI sent none.
+        this.#report(failure ? { state: 'failed', reason: approved ? 'interrupted' : failure } : null)
       },
     }
-    timeout = setTimeout(pending.end, PICTURE_TIMEOUT_MS, 'capture-failed')
+    pending.limit(PICTURE_TIMEOUT_MS, 'capture-failed')
     this.#pending = pending
     signal.addEventListener('abort', onAbort)
     this.#report(null)
@@ -259,8 +268,7 @@ export class InspectionCaptures {
       }
       const size = sizeOfPng(image)
       const expiresAtMs = Date.now() + REVIEW_TIMEOUT_MS
-      clearTimeout(timeout)
-      timeout = setTimeout(pending.end, REVIEW_TIMEOUT_MS, 'capture-timeout')
+      pending.limit(REVIEW_TIMEOUT_MS, 'capture-timeout')
       let decided = false
       pending.preview = this.options.openPreview({ image, ...size, window: id, role, expiresAtMs }, (decision) => {
         if (decided)
@@ -278,8 +286,8 @@ export class InspectionCaptures {
           return
         }
         pending.image = image
-        resolve(this.#approve(pending, image.length, size))
         pending.dismiss()
+        resolve(this.#approve(pending, image.length, size))
         this.#report(null)
       })
       this.#report({ state: 'review', window: id, role, expiresAtMs })
@@ -336,21 +344,35 @@ export class InspectionCaptures {
   /** Apart from `request`, so that what the program keeps holds the image through `pending` alone. */
   #approve(pending: CaptureRequest, bytes: number, size: { width: number, height: number }): ApprovedCapture {
     let sent = 0
+    let deadlineMs = 0
+    const awaitNext = (): void => {
+      deadlineMs = Date.now() + TRANSFER_TIMEOUT_MS
+      pending.limit(TRANSFER_TIMEOUT_MS, 'capture-timeout')
+    }
+    awaitNext()
     return {
       ok: true,
       window: pending.id,
       ...size,
       bytes,
       read: (maxBytes) => {
-        const part = this.#stands(pending) && pending.image?.subarray(sent, sent + maxBytes)
-        if (!part)
+        const image = this.#stands(pending) && pending.image
+        if (!image)
           return null
+        // The timer can be late.
+        if (Date.now() >= deadlineMs) {
+          pending.end('capture-timeout')
+          return null
+        }
+        const part = image.subarray(sent, sent + maxBytes)
         // `part` shares the memory of the image, and `Buffer.from` can share a pool. `alloc` never does.
         const chunk = Buffer.alloc(part.length)
         part.copy(chunk)
         sent += chunk.length
         if (sent === bytes)
           pending.release()
+        else
+          awaitNext()
         return chunk
       },
     }
