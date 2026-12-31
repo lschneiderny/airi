@@ -59,5 +59,9 @@ export function openCapturePreview(review: CaptureReview, end: (code: 'capture-r
   window.webContents.on('render-process-gone', () => end('capture-failed'))
   onWindowClosed(window, () => end('capture-rejected'))
   load(window, baseUrl(getRendererRoot(), 'capture-preview.html')).catch(() => end('capture-failed'))
-  return () => window.destroy()
+  return () => {
+    // `end` also runs after the user closed the window, and Electron throws at a second destroy.
+    if (!window.isDestroyed())
+      window.destroy()
+  }
 }
