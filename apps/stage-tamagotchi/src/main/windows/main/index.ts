@@ -54,6 +54,7 @@ import { setupSettingsPageInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared'
 import { centerWindowOnDisplay, computeCenteredWindowBounds } from '../shared/display'
 import { registerWindowRole } from '../shared/identity'
+import { followShownSurface } from '../shared/shown-surface'
 import { beginWindowMovement, endWindowMovement } from '../shared/window-movement'
 import { askHost, beginWindowOperation } from '../shared/window-operation'
 import { hideOnClose } from './hide-on-close'
@@ -325,6 +326,7 @@ export async function setupMainWindow(params: {
   // `leaveFullscreen` is the only way out.
   /** What the page shows on the right, as it reports it. */
   let fullscreenSurface: FullscreenSurfaceId | undefined
+  const showSurface = followShownSurface(window)
   /** The surfaces that the page keeps mounted, shown or hidden, as it reports them. */
   let fullscreenMounted: readonly FullscreenSurfaceId[] = []
   /** The latest request of the user for a surface. The page shows it once the mode is open. */
@@ -409,6 +411,7 @@ export async function setupMainWindow(params: {
     stopFullscreenGlide()
     fullscreenSurface = undefined
     fullscreenMounted = []
+    showSurface(undefined)
     if (openingFailed)
       fullscreenRequest?.failed()
     else
@@ -444,6 +447,8 @@ export async function setupMainWindow(params: {
     if (!boundsBeforeFullscreen) {
       boundsBeforeFullscreen = window.getBounds()
       fullscreenOperation = followFullscreen()
+      // The surface is in view while the window grows, and the page reports it only after that.
+      showSurface('transition')
       fullscreenLog.log('Entering fullscreen mode')
       applyPin()
       window.setIgnoreMouseEvents(false)
@@ -517,6 +522,7 @@ export async function setupMainWindow(params: {
   defineInvokeHandler(fullscreenContext, electronFullscreenSurfaceChanged, (payload) => {
     fullscreenSurface = boundsBeforeFullscreen ? payload?.surface : undefined
     fullscreenMounted = boundsBeforeFullscreen ? payload?.mounted ?? [] : []
+    showSurface(boundsBeforeFullscreen && (fullscreenSurface ?? 'transition'))
     fullscreenRequest?.check()
   })
   defineInvokeHandler(fullscreenContext, electronFullscreenExit, payload => leaveFullscreen(payload?.reason ?? 'the page gave no reason', payload?.openingFailed === true))

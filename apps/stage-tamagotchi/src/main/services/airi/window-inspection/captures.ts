@@ -13,6 +13,7 @@ import { BrowserWindow } from 'electron'
 import { isCapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import { MAX_IMAGE_BYTES } from '../../../../shared/window-inspection/protocol'
 import { isKnownWindowId, onWindowRoleRegistered, windowIdentityOf } from '../../../windows/shared/identity'
+import { onShownSurfaceChanged } from '../../../windows/shared/shown-surface'
 import { followPage } from './follow-page'
 
 /** How long the system may take for the picture. */
@@ -115,8 +116,9 @@ interface FollowedWindow {
  * The windows that the user selected for screenshots, in one live inspection. Create one for each session, so that every
  * session starts with none.
  *
- * A selection is for the page that the user saw. It goes when that page navigates, reloads or crashes, and when the
- * window closes. A request ends with it, also during the transfer of an approved image, and nothing keeps the picture then.
+ * A selection is for the page that the user saw. It goes when that page navigates, reloads, crashes or shows another
+ * surface of the fullscreen mode, and when the window closes. A request ends with it, also during the transfer of an
+ * approved image, and nothing keeps the picture then.
  */
 export class InspectionCaptures {
   readonly #selected = new Set<BrowserWindow>()
@@ -392,7 +394,7 @@ export class InspectionCaptures {
     if (window.isDestroyed() || this.#followed.has(window) || !isCapturableRole(role))
       return
     const { onChange } = this.options
-    const offPage = followPage(window, (code) => {
+    const endPage = (code: 'window-changed' | 'window-closed'): void => {
       this.#selected.delete(window)
       this.#endFor(window, code)
       const followed = this.#followed.get(window)
@@ -404,7 +406,9 @@ export class InspectionCaptures {
         followed.page = nextPage++
       }
       onChange()
-    })
+    }
+    const offPage = followPage(window, endPage)
+    const offSurface = onShownSurfaceChanged(window, () => endPage('window-changed'))
     const onVisibility = (): void => {
       if (captureVisibilityOf(window) !== 'shown')
         this.#endFor(window, 'capture-unavailable')
@@ -420,6 +424,7 @@ export class InspectionCaptures {
       page: nextPage++,
       unfollow: () => {
         offPage()
+        offSurface()
         window.off('show', onVisibility)
         window.off('hide', onVisibility)
         window.off('minimize', onVisibility)

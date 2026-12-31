@@ -41,6 +41,7 @@ import { createReusableWindow } from '../../libs/electron/window-manager'
 import { setupSettingsWindowInvokes } from '../settings/rpc/index.electron'
 import { protectPrivilegedWindowNavigation } from '../shared'
 import { registerWindowRole } from '../shared/identity'
+import { followShownSurface } from '../shared/shown-surface'
 
 /** The page of the window. A surface without a page of its own, such as the chat, shows on it. */
 const WORKSPACE_PAGE = '/workspace'
@@ -164,8 +165,10 @@ export function setupWorkspaceWindowManager(params: {
       first = undefined
       return request
     })
+    const showSurface = followShownSurface(window)
     defineInvokeHandler(windowContext, electronFullscreenSurfaceChanged, (payload) => {
       shown = payload?.surface
+      showSurface(shown)
       mounted = payload?.mounted ?? []
       opening?.check()
     })
