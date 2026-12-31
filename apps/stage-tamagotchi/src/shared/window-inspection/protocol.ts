@@ -216,5 +216,6 @@ const CALL_SCHEMAS: { [Call in InspectionCall]: { request: GenericSchema<unknown
 export const parseInspectionDiscovery = (value: unknown): InspectionDiscovery | null => parseClosed(discoverySchema, value)
 export const parseAuthenticateRequest = (value: unknown): AuthenticateRequest | null => parseClosed(authenticateRequest, value)
 export const parseAuthenticateReply = (value: unknown): AuthenticateReply | null => parseClosed(authenticateReply, value)
+export const parseInspectedWindow = (value: unknown) => parseClosed(inspectedWindow, value)
 export const parseInspectionRequest = <Call extends InspectionCall>(call: Call, value: unknown): InspectionRequest<Call> | null => parseClosed(CALL_SCHEMAS[call].request, value)
 export const parseInspectionReply = <Call extends InspectionCall>(call: Call, value: unknown): InspectionReply<Call> | null => parseClosed(CALL_SCHEMAS[call].reply, value)

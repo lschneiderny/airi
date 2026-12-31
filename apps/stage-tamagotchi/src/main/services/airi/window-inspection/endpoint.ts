@@ -14,7 +14,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/unix-socket'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
-import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
+import { AUTHENTICATION_TIMEOUT_MS, INSPECTION_PROTOCOL, inspectionProtocolOf, MAX_DISPLAYS, MAX_FRAME_BYTES, MAX_REPLY_CONTENT_BYTES, parseAuthenticateRequest, parseInspectedWindow, parseInspectionReply, parseInspectionRequest } from '../../../../shared/window-inspection/protocol'
 import { bindPrivately, chooseSocketPath, createSocketDirectory, InspectionStartFailure, prepareDiscovery, protectSocket, publishDiscovery, removeDiscovery, removeSocketDirectory } from './files'
 
 const MAX_PEERS = 4
@@ -265,8 +265,8 @@ export class InspectionEndpoint {
   }
 }
 
-/** Cuts the page that follows the window `after` so that it fits into one reply. */
-function windowsPage({ windows, displays, externalStage }: InspectedWindows, after: number | null): WindowsPage {
+/** Cuts the page that follows the window `after` so that it fits into one reply. It leaves no window out silently. */
+function windowsPage({ windows, displays, externalStage }: InspectedWindows, after: number | null): WindowsPage | InspectionCallFailure {
   const page: WindowsPage = {
     ok: true,
     windows: [],
@@ -277,9 +277,14 @@ function windowsPage({ windows, displays, externalStage }: InspectedWindows, aft
   let bytes = Buffer.byteLength(JSON.stringify({ ...page, next: Number.MAX_SAFE_INTEGER }))
   const following = windows.filter(({ id, role }) => role !== 'capture-preview' && id > (after ?? 0)).sort((a, b) => a.id - b.id)
   for (const window of following) {
+    if (!parseInspectedWindow(window))
+      return { ok: false, code: 'internal-error' }
     bytes += Buffer.byteLength(JSON.stringify(window)) + 1
     if (bytes > MAX_REPLY_CONTENT_BYTES) {
-      page.next = page.windows.at(-1)?.id ?? null
+      const last = page.windows.at(-1)
+      if (!last)
+        return { ok: false, code: 'internal-error' }
+      page.next = last.id
       break
     }
     page.windows.push(window)

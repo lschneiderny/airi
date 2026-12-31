@@ -397,7 +397,11 @@ describe('reads', () => {
 
   it('sends neither an error nor a fact outside the protocol', async () => {
     open({
-      windows: () => ({ windows: [{ ...windowOf(1), title: 'violet-heron' } as InspectedWindow], displays: 'unavailable', externalStage: 'stopped' }),
+      windows: () => ({ windows: [
+        { ...windowOf(1), title: 'violet-heron' } as InspectedWindow,
+        { ...windowOf(2), title: 'violet-heron'.repeat(2_000) } as InspectedWindow,
+        windowOf(3),
+      ], displays: 'unavailable', externalStage: 'stopped' }),
       layout: async () => { throw new Error('violet-heron') },
     })
     const { context, socket } = await connectAuthenticated()
@@ -406,6 +410,8 @@ describe('reads', () => {
       received += chunk.toString()
     })
     await expect(defineInvoke(context, inspectionCallEvent('windows'))({ after: null })).resolves.toEqual({ ok: false, code: 'internal-error' })
+    // A window that is too long for a page does not end the list either.
+    await expect(defineInvoke(context, inspectionCallEvent('windows'))({ after: 1 })).resolves.toEqual({ ok: false, code: 'internal-error' })
     await expect(defineInvoke(context, inspectionCallEvent('layout'))({ window: 1 })).resolves.toEqual({ ok: false, code: 'internal-error' })
     expect(received).toContain('internal-error')
     expect(received).not.toContain('violet-heron')
