@@ -143,7 +143,8 @@ function parseWindow(value: string | undefined): number {
 }
 
 function parseOutput(value: string | undefined): string {
-  if (!value)
+  // A path that ends in `/`, `.` or `..` names a folder.
+  if (value === undefined || /(?:^|\/)\.{0,2}$/.test(value))
     throw new DiagnosticsFailure('invalid-output')
   return value
 }

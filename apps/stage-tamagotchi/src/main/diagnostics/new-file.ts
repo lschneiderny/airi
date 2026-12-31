@@ -3,8 +3,8 @@ import type { Buffer } from 'node:buffer'
 import process from 'node:process'
 
 import { constants } from 'node:fs'
-import { access, link, lstat } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { access, link, lstat, realpath } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { publishWhole } from '../services/airi/window-history/report-write'
 
@@ -21,16 +21,23 @@ export class OutputFileFailure extends Error {
 const CANCEL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 /**
- * Refuses a path that can take no new file. It creates nothing, so ask this before the user reviews an image.
+ * Finds the real path of a new file, or refuses `path` when it can take none. It creates nothing, so ask this before the
+ * user reviews an image. Then save under the returned path, because a link in `path` can lead elsewhere later.
  *
+ * @param path An absolute path as the user wrote it. `linked/..` can be a folder that no longer shows once `resolve` or
+ *   `join` shortened the path.
  * @throws {OutputFileFailure} `output-exists`, also for a link that leads nowhere, or `output-not-writable`.
  */
-export async function requireNewFile(path: string): Promise<void> {
-  if (await lstat(path).then(() => true, () => false))
-    throw new OutputFileFailure('output-exists')
-  await access(dirname(path), constants.W_OK | constants.X_OK).catch(() => {
+export async function requireNewFile(path: string): Promise<string> {
+  const refuse = () => {
     throw new OutputFileFailure('output-not-writable')
-  })
+  }
+  const folder = await realpath(dirname(path)).catch(refuse)
+  const file = join(folder, basename(path))
+  if (await lstat(file).then(() => true, () => false))
+    throw new OutputFileFailure('output-exists')
+  await access(folder, constants.W_OK | constants.X_OK).catch(refuse)
+  return file
 }
 
 /**

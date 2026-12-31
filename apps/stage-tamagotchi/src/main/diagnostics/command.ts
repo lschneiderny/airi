@@ -6,7 +6,7 @@ import type { CommandError } from './problems'
 import type { HistoryNotice } from './reader'
 import type { SessionSummary } from './summary'
 
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { versions } from 'node:process'
 
 import { addMinutes, subMinutes } from 'date-fns'
@@ -152,7 +152,8 @@ async function printHistory(command: HistoryCommand, parsed: HistoryArguments, o
 /** Asks the running app and prints its answer. When a part is missing, `problems` has the reason. */
 async function printLive(parsed: LiveQuery, { cwd, profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
   const { command } = parsed
-  const query = parsed.command === 'capture' ? { ...parsed, output: resolve(cwd, parsed.output) } : parsed
+  // `resolve` would drop `linked/..` without a look at where the link leads.
+  const query = parsed.command === 'capture' && !isAbsolute(parsed.output) ? { ...parsed, output: `${cwd}/${parsed.output}` } : parsed
   const { capture, error, layout, running, windows } = await readLive(profileDir, query)
   if (error)
     problems.errors.add(error)

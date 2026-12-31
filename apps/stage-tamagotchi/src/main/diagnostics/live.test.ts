@@ -365,6 +365,44 @@ describe('airi-diagnostics capture', () => {
     expect(await liveJson('windows')).toMatchObject({ code: 0, windows: [{ id: 3 }], errors: [] })
   })
 
+  /** The folder that `linked/..` leads to on the disk. Without a look at the disk, it reads as the folder of the link. */
+  function linkFolder(): string {
+    const real = join(root, 'real')
+    mkdirSync(join(real, 'target'), { recursive: true })
+    symlinkSync(join(real, 'target'), join(root, 'linked'))
+    return real
+  }
+
+  it.each([['an absolute', () => `${root}/linked/../canary-shot.png`], ['a relative', () => 'linked/../canary-shot.png']])('follows the links of %s --output as the system does', async (_, path) => {
+    const real = linkFolder()
+    const args = ['capture', '--window', '3', '--output', path(), '--profile', profile, '--json']
+    authorize({}, approve())
+    expect(await runCommand(args, { cwd: root })).toMatchObject({ code: 0 })
+    expect(readFileSync(join(real, 'canary-shot.png')).equals(image)).toBe(true)
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+
+    const request = vi.fn(approve())
+    endpoint!.close()
+    authorize({}, request)
+    const again = await runCommand(args, { cwd: root })
+    expect(again.code).toBe(2)
+    expect(JSON.parse(again.stdout)).toMatchObject({ capture: null, errors: [{ code: 'output-exists' }] })
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('saves in the folder that it checked, also when a link in --output changes during the review', async () => {
+    const real = linkFolder()
+    output = join(root, 'linked', 'canary-shot.png')
+    authorize({}, (window, signal) => {
+      unlinkSync(join(root, 'linked'))
+      symlinkSync(root, join(root, 'linked'))
+      return approve()(window, signal)
+    })
+    expect(await capture()).toMatchObject({ code: 0, errors: [] })
+    expect(readdirSync(join(real, 'target'))).toEqual(['canary-shot.png'])
+    expect(readdirSync(root)).not.toContain('canary-shot.png')
+  })
+
   it.each<{ place: string, arrange: () => void, code: number, error: string }>([
     { place: 'a file', arrange: () => writeFileSync(output, 'mine'), code: 2, error: 'output-exists' },
     { place: 'a link that leads nowhere', arrange: () => symlinkSync(join(root, 'nowhere'), output), code: 2, error: 'output-exists' },
