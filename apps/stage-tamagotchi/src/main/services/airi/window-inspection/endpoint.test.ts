@@ -37,6 +37,8 @@ const mac = vi.hoisted(() => ({
   acls: new Map<string, { kind: 'allow' | 'deny', rights: number }[]>(),
   made: new Map<string, { kind: 'allow' | 'deny', rights: number }[]>(),
   unreadable: '',
+  /** The `f_flags` that `statfs` gives below `folder`, or `null` when it fails. Elsewhere, they are those of an APFS volume. */
+  volume: { folder: '', flags: null as number | null },
 }))
 vi.mock('node:process', async (importOriginal) => {
   const actual = await importOriginal<{ default: NodeJS.Process }>()
@@ -84,9 +86,18 @@ vi.mock('node:module', async (importOriginal) => {
       mac.open--
       return 0
     },
+    // The `struct statfs` with 64-bit inodes of `sys/mount.h`. On Intel, the plain name fills an older one.
+    [process.arch === 'arm64' ? 'statfs' : 'statfs$INODE64']: (path: string, buffer: Buffer): number => {
+      const flags = mac.volume.folder && path.startsWith(mac.volume.folder) ? mac.volume.flags : 0x04809000
+      if (flags === null)
+        return fail(5, -1)
+      buffer.fill(0xFF, 0, 2168)
+      buffer.writeUInt32LE(flags, 64)
+      return 0
+    },
   }
   const koffi = {
-    load: () => ({ func: (declaration: string) => functions[/(\w+)\(/.exec(declaration)![1] as keyof typeof functions] }),
+    load: () => ({ func: (declaration: string) => functions[/([\w$]+)(?:\(|$)/.exec(declaration)![1] as keyof typeof functions] }),
     errno: () => errno,
   }
   const createRequire = (from: string | URL) => (name: string) => name === 'koffi' ? koffi : actual.createRequire(from)(name)
@@ -603,6 +614,8 @@ describe('on macOS', () => {
   const SEARCH = 1 << 3
   const DELETE = 1 << 4
   const DELETE_CHILD = 1 << 6
+  /** `MNT_IGNORE_OWNERSHIP` of `sys/mount.h`, on a local volume. Each user then sees the files there as their own. */
+  const OWNERS_IGNORED = 0x00201000
 
   beforeEach(() => {
     mac.platform = 'darwin'
@@ -613,6 +626,7 @@ describe('on macOS', () => {
     mac.acls.clear()
     mac.made.clear()
     mac.unreadable = ''
+    mac.volume = { folder: '', flags: null }
   })
 
   it('starts below a home folder that denies its deletion, and where others can only read', async () => {
@@ -635,6 +649,9 @@ describe('on macOS', () => {
     { name: 'the discovery file inherits access for others', change: () => mac.made.set('window-inspection.json', [{ kind: 'allow', rights: READ_DATA }]), code: 'profile-not-private', writes: 0 },
     { name: 'the socket folder inherits access for others', change: () => mac.made.set('airi-inspect-', [{ kind: 'allow', rights: SEARCH }]), code: 'runtime-directory-not-private', writes: 1 },
     { name: 'the ACL of the profile cannot be read', change: () => mac.unreadable = profileDir, code: 'profile-not-private', writes: 0 },
+    { name: 'the volume of the profile ignores owners', change: () => mac.volume = { folder: profileDir, flags: OWNERS_IGNORED }, code: 'profile-not-private', writes: 0 },
+    { name: 'the volume of the temporary folder ignores owners', change: () => mac.volume = { folder: runtimeDir, flags: OWNERS_IGNORED }, code: 'runtime-directory-not-private', writes: 0 },
+    { name: 'the volume of the profile cannot be looked at', change: () => mac.volume = { folder: profileDir, flags: null }, code: 'profile-not-private', writes: 0 },
     { name: 'the ACL of the temporary folder cannot be read', change: () => mac.unreadable = runtimeDir, code: 'runtime-directory-not-private', writes: 0 },
   ])('starts no session when $name', ({ change, code, writes }) => {
     change()
@@ -650,6 +667,9 @@ describe('on macOS', () => {
     const endpoint = open()
     const { socket } = readDiscovery()
     mac.acls.set(profileDir, [{ kind: 'allow', rights: DELETE_CHILD }])
+    removeInspectionLeftovers(profileDir)
+    mac.acls.clear()
+    mac.volume = { folder: root, flags: OWNERS_IGNORED }
     removeInspectionLeftovers(profileDir)
     expect(existsSync(socket)).toBe(true)
     expect(existsSync(discoveryPath)).toBe(true)
