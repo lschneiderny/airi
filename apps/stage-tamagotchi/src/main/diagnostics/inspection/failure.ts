@@ -2,12 +2,14 @@
  * Why an inspection could not be read.
  *
  * - `no-session`: the user authorized none in this profile, or what a crashed AIRI left names one that is gone.
- * - `session-expired`: its time is over.
+ * - `session-expired`: its time is over, also when AIRI ended the connection after that. A lost connection says nothing
+ *   more about the cause.
  * - `unsafe-discovery`: the discovery file or the socket is damaged, not private to this user, of another profile, or in
  *   a folder that others can replace.
  * - `unsupported-protocol`: AIRI or its discovery file speaks another protocol.
  * - `unauthorized`: AIRI refused the credential, or another session answered.
- * - `connection-lost`: AIRI ended the connection, for example because the session ended or four clients are connected.
+ * - `connection-lost`: AIRI ended the connection before the time was over, for example because the user stopped the
+ *   session or four clients are connected.
  * - `timeout`: AIRI did not answer in time.
  * - `invalid-reply`: the answer is outside the protocol.
  */

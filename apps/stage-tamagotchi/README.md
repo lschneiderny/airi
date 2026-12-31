@@ -221,11 +221,11 @@ airi-diagnostics windows --profile ./other-profile --json
 
 | Error | Meaning |
 | --- | --- |
-| `no-session` | No live inspection runs in this profile |
-| `session-expired` | Its time is over |
+| `no-session` | No live inspection runs in this profile. A command that starts after the end gets this too, because AIRI removes what it left in the profile. |
+| `session-expired` | Its time is over. During a read, this means that the connection ended after the last end that AIRI confirmed, and that the profile names no later one. It does not say that the time was the cause. |
 | `unsafe-discovery` | What leads to the session is damaged, of another profile, or open to other users, so the command does not know whom it would ask |
 | `unauthorized` | AIRI refused the credential, or another session answered |
-| `connection-lost` | AIRI ended the connection, because the session is over or four other programs are connected |
+| `connection-lost` | AIRI ended the connection before the time was over, because the live inspection was stopped or four other programs are connected |
 | `timeout` | No answer in 3 seconds to the credential, or in 5 seconds to a request |
 | `window-not-found`, `window-closed` | AIRI has no window with this ID, or not any more |
 | `window-changed` | The page navigated, reloaded, or crashed during the read. Run the command again. |

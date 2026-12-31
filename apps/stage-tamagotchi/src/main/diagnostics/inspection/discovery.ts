@@ -120,6 +120,23 @@ export function readDiscoveryFile(path: string): unknown {
 }
 
 /**
+ * Whether the time of a session that AIRI confirmed is over. After the confirmed end, a renewal still counts while the
+ * profile names it. It is not found once AIRI removed the file, and the file of another session says nothing about it.
+ */
+export function isInspectionOver(profileDir: string, { session, expiresAt }: Pick<InspectionDiscovery, 'session' | 'expiresAt'>, nowMs: number): boolean {
+  if (nowMs < Date.parse(expiresAt))
+    return false
+  try {
+    const profile = trustedDirectory(profileDir)
+    const published = profile && parseInspectionDiscovery(readDiscoveryFile(join(profile, DISCOVERY_FILE)))
+    return !published || published.session !== session || Date.parse(published.expiresAt) <= nowMs
+  }
+  catch {
+    return true
+  }
+}
+
+/**
  * Finds the authorized session of one profile. It looks in no other profile and changes nothing.
  *
  * @throws {InspectionFailure} When there is no session that this command can safely ask.
