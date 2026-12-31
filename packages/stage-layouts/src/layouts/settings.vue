@@ -6,16 +6,19 @@ import { useSettingsSearchReveal } from '@proj-airi/stage-ui/composables/use-set
 import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { useTheme } from '@proj-airi/ui'
-import { computed, onMounted, provide, ref, useTemplateRef, watch } from 'vue'
+import { computed, inject, onMounted, provide, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterView, useRoute } from 'vue-router'
 
 import Header from '../components/Layouts/Header.vue'
 
+import { settingsLayoutElementsKey } from '../composables/settings-layout-elements'
 import { themeColorFromValue, useThemeColor } from '../composables/theme-color'
 
 const route = useRoute()
 const scrollContainer = useTemplateRef<HTMLDivElement>('scrollContainer')
+const pageHeader = useTemplateRef<InstanceType<typeof PageHeader>>('pageHeader')
+inject(settingsLayoutElementsKey, undefined)?.(() => ({ scrollArea: scrollContainer.value, header: pageHeader.value?.$el ?? null }))
 
 // RouterView reuses this viewport across settings and devtools pages. Reset it
 // after the new page renders, but preserve scrolling for query or anchor changes.
@@ -138,6 +141,7 @@ onMounted(() => updateThemeColor())
         ]"
       >
         <PageHeader
+          ref="pageHeader"
           :title="routeHeaderMetadata?.title || ''"
           :subtitle="routeHeaderMetadata?.subtitle"
           :disable-back-button="routeMeta.disableBackButton || (isStageTamagotchi() && route.path === '/settings')"
