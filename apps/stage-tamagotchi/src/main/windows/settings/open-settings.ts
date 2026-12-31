@@ -28,7 +28,7 @@ function pathOf(route: string): string {
  * Whether `window` shows the page at `route`, or `null` while its address cannot be read. The page routes with the URL
  * hash, so the hash names the page that shows.
  */
-function showsRoute(window: BrowserWindow, route: string): boolean | null {
+export function showsRoute(window: BrowserWindow, route: string): boolean | null {
   const url = URL.parse(window.webContents.getURL())
   return url && pathOf(url.hash.slice(1)) === pathOf(route)
 }

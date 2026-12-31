@@ -2,10 +2,10 @@ import type { Updater } from '@ergosphere-it/electron/main'
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
 import type { HostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
 
+import type { InspectionEnd } from '../../../../shared/eventa'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
 import type { ScreenLock } from '../../electron/screen-lock'
-import type { InspectionEnd } from './session'
 
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

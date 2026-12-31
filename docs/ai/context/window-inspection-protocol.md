@@ -2,7 +2,7 @@
 
 Live inspection lets a program of the same OS user read the current state of AIRI's windows during a session that the user authorized in AIRI. This page defines protocol 1. The [access ADR](../adr/2026-12-28-window-diagnostics-access.md#live-inspection) explains the permission, and the [limits ADR](../adr/2026-12-28-window-diagnostics-limits.md#who-can-inspect-a-window) says whom it trusts.
 
-The app cannot start a session yet. The controls in Developers and the tray, the measurement of a page's layout, and the live commands of `airi-diagnostics` are still to come. Only tests start a session.
+Main can take a session's start from Settings > Developers. The section there, the tray items, the measurement of a page's layout, and the live commands of `airi-diagnostics` are still to come.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-inspection/protocol.ts` are the exact contract, and `src/shared/eventa/window-inspection.ts` names the calls. `InspectionEndpoint` in `src/main/services/airi/window-inspection/endpoint.ts` answers them. `connectInspection` in `src/main/diagnostics/inspection/client.ts` asks, and needs no Electron.
 
@@ -59,6 +59,16 @@ These events end a session:
 
 AIRI refuses a start while it knows that the screen is locked. Some Linux desktops report no lock. The state then has `lockDetection: 'unavailable'`, a session can start, and only the other events end it. macOS reports changes only, so AIRI takes the screen as unlocked until the first event.
 
+## Who can control a session
+
+Only the user in AIRI can start, renew, or stop a session. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
+
+- The main frame of a window of AIRI sent it. A frame inside a page, such as the UI of an extension, is refused.
+- Settings show in that window now, where the fullscreen mode puts them.
+- The current document of the window last reported Developers, and the address of the window is `/settings/system/developer`. The devtools pages that open from Developers are refused.
+
+Every window can read whether a session is on, when it ends, why the last one ended, and whether AIRI can detect a screen lock. The secret and the path of the socket are not part of that state. The socket has no handler for a start, a renewal, or a stop.
+
 ## Discovery
 
 A session has one Unix socket and no network listener. AIRI makes the socket `s` in a new folder `airi-inspect-<profile>-<random>`. `<profile>` is the first 16 hexadecimal digits of the SHA-256 of the profile's real path, and `<random>` is 8 random ones. The name of the folder is in no reply.
@@ -75,7 +85,7 @@ The folder has mode 0700 and the socket 0600. A session does not start when the 
 - On macOS, an ACL gives nobody more than reading. The new discovery file and the socket folder can inherit an ACL, and theirs must allow nothing at all. AIRI checks the file before it writes the secret. An entry that only denies something is fine, such as the one on a home folder. An entry for the user alone is refused too, because AIRI does not look up whom it names. AIRI also refuses an ACL that it cannot read.
 - On macOS, the volume of each folder keeps the owners of its files. A volume mounted with "Ignore ownership on this volume", as an external disk can be, shows every user its files as their own, so a mode of 0600 keeps nobody out there. AIRI also refuses a volume whose flags it cannot read.
 
-AIRI changes no permissions of a folder that it did not make. `InspectionStartFailureCode` in `files.ts` lists the reasons.
+AIRI changes no permissions of a folder that it did not make. `InspectionStartFailureCode` in `src/shared/eventa/window-inspection-controls.ts` lists the reasons.
 
 `window-inspection.json` in the profile has mode 0600 and appears in one step:
 

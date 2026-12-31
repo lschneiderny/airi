@@ -77,6 +77,7 @@ import { createBuiltInExtensionKits } from './services/airi/plugins/kits'
 import { setupStoredData } from './services/airi/stored-data'
 import { setupArtistryBridge } from './services/airi/widgets/artistry-bridge'
 import { setupWindowHistory } from './services/airi/window-history'
+import { setupInspectionControls } from './services/airi/window-inspection/controls'
 import { inspectionSocketBase } from './services/airi/window-inspection/files'
 import { InspectionSession } from './services/airi/window-inspection/session'
 import { setupAutoUpdater } from './services/electron/auto-updater'
@@ -659,14 +660,15 @@ app.whenReady().then(async () => {
   const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn: () => placeOf(fullscreenMode)?.settingsShownIn(), beforeErase: () => inspection?.end('data-deleted') })
   windowHistory = history
   history.restore()
-  // Nothing starts a session yet: Developers and the tray will, on a press of the user.
-  inspection = new InspectionSession({
+  const liveInspection = new InspectionSession({
     profileDir: app.getPath('userData'),
     socketBase: () => inspectionSocketBase({ platform, env, temporaryDir: app.getPath('temp') }),
     // No page measures its layout yet.
     source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
     screenLock: watchScreenLock(linuxBridge),
   })
+  inspection = liveInspection
+  setupInspectionControls({ context: appContext, session: liveInspection, showsDevelopers: history.showsDevelopers })
 
   const settingsWindow = injeca.provide('windows:settings', {
     dependsOn: { widgetsManager, beatSync, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording, goNetwork },
