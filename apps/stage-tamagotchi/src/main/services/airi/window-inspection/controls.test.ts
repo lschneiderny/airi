@@ -3,9 +3,8 @@ import type { BrowserWindow } from 'electron'
 
 import type { PageReport } from '../../../../shared/window-history/page-report'
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
@@ -23,6 +22,7 @@ import { registerWindowRole } from '../../../windows/shared/identity'
 import { setupWindowHistory } from '../window-history'
 import { setupInspectionControls } from './controls'
 import { InspectionSession } from './session'
+import { makeSocketTestRoot } from './socket-root.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
@@ -80,7 +80,7 @@ function arrive(window: FakeBrowserWindow, route: string, destination: Extract<P
 const accessIsOpen = () => existsSync(join(profileDir, 'window-inspection.json')) || readdirSync(runtimeDir).length > 0
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'airi-inspection-'))
+  root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
   mkdirSync(profileDir, { mode: 0o700 })

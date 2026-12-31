@@ -7,8 +7,7 @@ import type { InspectionReply } from '../../../../shared/window-inspection/proto
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
 import type { ScreenLock } from '../../electron/screen-lock'
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
@@ -32,6 +31,7 @@ import { createFakeUpdater, update } from '../../electron/auto-updater.test-help
 import { startLauncherWithNewPages } from '../../electron/launcher.test-helper'
 import { setupWindowHistory } from '../window-history'
 import { InspectionSession } from './session'
+import { makeSocketTestRoot } from './socket-root.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
@@ -132,7 +132,7 @@ async function readUnderWay() {
 const holdTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'airi-inspection-'))
+  root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
   discoveryPath = join(profileDir, 'window-inspection.json')

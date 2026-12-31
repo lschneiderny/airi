@@ -7,9 +7,8 @@ import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, Server, Socket } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
 
@@ -24,6 +23,7 @@ import { connectInspection } from '../../../diagnostics/inspection/client'
 import { WindowHistorySession } from '../window-history/session'
 import { InspectionEndpoint } from './endpoint'
 import { inspectionSocketBase, removeInspectionLeftovers } from './files'
+import { makeSocketTestRoot } from './socket-root.test-helper'
 
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
 /**
@@ -124,7 +124,7 @@ const endpoints: InspectionEndpoint[] = []
 const connections: UnixSocketConnection[] = []
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'airi-inspection-')))
+  root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
   discoveryPath = join(profileDir, 'window-inspection.json')
