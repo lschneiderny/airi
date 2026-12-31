@@ -107,7 +107,7 @@ export async function connectInspection(profileDir: string): Promise<InspectionC
     if (!reply)
       throw new InspectionFailure('invalid-reply')
     if (!reply.ok)
-      throw reply.code === 'unsupported-protocol' ? new InspectionFailure(reply.code, reply.supported.at(-1)) : new InspectionFailure('unauthorized')
+      throw reply.code === 'unsupported-protocol' ? new InspectionFailure(reply.code, reply.encountered, reply.supported) : new InspectionFailure('unauthorized')
     if (reply.session !== session)
       throw new InspectionFailure('unauthorized')
     return client

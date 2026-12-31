@@ -22,8 +22,13 @@ export type InspectionFailureCode
 
 /** It holds no system error and no content, because those can name a path or the credential. */
 export class InspectionFailure extends Error {
-  /** @param code What went wrong. @param encountered The protocol of AIRI, with `unsupported-protocol` only. */
-  constructor(readonly code: InspectionFailureCode, readonly encountered?: number) {
+  /**
+   * @param code What went wrong. Only `unsupported-protocol` has the other two.
+   * @param encountered The protocol that was refused: the one of AIRI's discovery file, or the one of this command when
+   * AIRI refused it.
+   * @param supported What AIRI supports, in no particular order. It is there only when AIRI refused.
+   */
+  constructor(readonly code: InspectionFailureCode, readonly encountered?: number, readonly supported?: readonly number[]) {
     super(code)
   }
 }

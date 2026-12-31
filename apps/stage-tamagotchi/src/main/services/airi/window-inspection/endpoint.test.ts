@@ -1,18 +1,18 @@
 import type { UnixSocketConnection } from '@moeru/eventa/adapters/unix-socket'
 
-import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
+import type { AuthenticateReply, InspectionReply } from '../../../../shared/window-inspection/protocol'
 import type { InspectedWindows, InspectionSource } from './endpoint'
 
 import process from 'node:process'
 
 import { once } from 'node:events'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
 
-import { defineInvoke } from '@moeru/eventa'
+import { defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/unix-socket'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -501,6 +501,27 @@ describe('discovery', () => {
     open()
     change()
     await expect(connectInspection(profileDir)).rejects.toMatchObject({ code })
+  })
+
+  it('tells which protocols met, and all that AIRI supports when AIRI refused', async () => {
+    open()
+    const { socket } = readDiscovery()
+    unlinkSync(socket)
+    const newer = createServer((peer) => {
+      const connection = createContext(peer)
+      connections.push(connection)
+      defineInvokeHandler(connection.context, inspectionAuthenticate, (): AuthenticateReply => ({ ok: false, code: 'unsupported-protocol', encountered: 1, supported: [4, 3] }))
+    }).listen(socket)
+    await once(newer, 'listening')
+    chmodSync(socket, 0o600)
+    try {
+      await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'unsupported-protocol', encountered: 1, supported: [4, 3] })
+    }
+    finally {
+      newer.close()
+    }
+    rewrite({ protocol: 2 })
+    await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'unsupported-protocol', encountered: 2, supported: undefined })
   })
 
   /** Leaves a socket without a process, as a crash does. Node removes one only under the name that it bound. */
