@@ -69,6 +69,8 @@ export class InspectionEndpoint {
   readonly #socketPath: string
   /** The path of this session's discovery file. */
   #discovery: string
+  /** Whether this session made the folder of its socket. Until then, whatever has that name belongs to someone else. */
+  #ownsSocketDirectory = false
   readonly #peers = new Set<Peer>()
   readonly #expiry: NodeJS.Timeout
   #closed = false
@@ -99,6 +101,7 @@ export class InspectionEndpoint {
     this.#server.on('error', () => this.close())
     try {
       createSocketDirectory(this.#socketPath)
+      this.#ownsSocketDirectory = true
       bindPrivately(() => this.#server.listen(this.#socketPath))
       // Node binds a local socket in the call. If that ever changes, no session starts.
       if (!this.#server.listening)
@@ -121,8 +124,10 @@ export class InspectionEndpoint {
     for (const peer of this.#peers)
       this.#drop(peer)
     this.#server.close()
+    // The discovery file goes last, because it leads the next start to a folder that a crash in between leaves.
+    if (this.#ownsSocketDirectory)
+      removeSocketDirectory(this.#socketPath)
     removeDiscovery(this.#discovery)
-    removeSocketDirectory(this.#socketPath)
   }
 
   /** The timer can be late, for example after a suspend. */

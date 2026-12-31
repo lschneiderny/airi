@@ -7,7 +7,7 @@ import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -26,6 +26,11 @@ import { InspectionEndpoint } from './endpoint'
 import { inspectionSocketBase, removeInspectionLeftovers } from './files'
 
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+// The real file system, in which a test can step in when AIRI makes or removes a folder.
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync) }
+})
 vi.mock('~build/git', () => ({ sha: '03b70720d603b70720d603b70720d603b70720d6' }))
 vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland') }))
 
@@ -162,6 +167,19 @@ describe('an authorized session', () => {
     expect(inspect(endpoint, { depth: 9, showHidden: true })).not.toContain(secret)
 
     endpoint.close()
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('keeps the discovery file until the socket folder is gone, so that a cleanup finds what a crash leaves', () => {
+    const endpoint = open()
+    let left: string[] = []
+    vi.mocked(rmdirSync).mockImplementationOnce((path) => {
+      left = readdirSync(profileDir)
+      rmSync(path, { recursive: true })
+    })
+    endpoint.close()
+    expect(left).toEqual(['window-inspection.json'])
     expect(readdirSync(profileDir)).toEqual([])
     expect(readdirSync(runtimeDir)).toEqual([])
   })
@@ -462,6 +480,19 @@ describe('a start that would not be private', () => {
   it('closes the socket again when the discovery file cannot be written', () => {
     expect(() => open({}, { profileDir: join(root, 'missing') })).toThrow('profile-not-private')
     expectNoSession()
+  })
+
+  it('leaves a folder alone that already has the name of its socket folder', () => {
+    let taken = ''
+    vi.mocked(mkdirSync).mockImplementationOnce((path, options) => {
+      taken = String(path)
+      mkdirSync(taken, options)
+      writeFileSync(join(taken, 's'), 'kept')
+      return mkdirSync(taken, options)
+    })
+    expect(() => open()).toThrow('no-runtime-directory')
+    expect(readFileSync(join(taken, 's'), 'utf8')).toBe('kept')
+    expect(readdirSync(profileDir)).toEqual([])
   })
 
   it.each([{ who: 'its group', mode: 0o770 }, { who: 'everyone', mode: 0o707 }])('refuses a profile in which $who can replace files', ({ mode }) => {

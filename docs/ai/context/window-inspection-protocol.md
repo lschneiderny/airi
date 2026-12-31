@@ -21,7 +21,7 @@ sequenceDiagram
     C->>A: status, windows, layout
     A-->>C: checked reply
   end
-  A->>P: close: end connections, remove the files
+  A->>P: close: end connections, remove the socket folder, then the file
 ```
 
 ## Versions
@@ -57,7 +57,7 @@ The folder has mode 0700 and the socket 0600. A session does not start when the 
 
 A client looks only in the profile that the user chose. It refuses a file, a folder, or a socket that is a link, belongs to someone else, or gives others access, and it deletes nothing. It also refuses a socket whose folder has the name of another profile, so a copied discovery file leads to no session. The secret proves that the client can read the user's private files. It does not say which program asks. Do not print it, log it, or take it as an argument.
 
-AIRI writes the discovery file under a temporary name, `window-inspection.json.<random>.tmp`, before it makes the socket folder. After a crash at any point, a file in the profile therefore names the folder that can stay. `removeInspectionLeftovers` reads these files at the next start, once the process holds the instance lock of the profile, and removes them and the sockets that they name. It touches only private files of the user with these exact names, and no socket of another profile.
+AIRI writes the discovery file under a temporary name, `window-inspection.json.<random>.tmp`, before it makes the socket folder. At the end of a session it removes the folder first and this file last. After a crash at any point, a file in the profile therefore names the folder that can stay. `removeInspectionLeftovers` reads these files at the next start, once the process holds the instance lock of the profile, and removes them and the sockets that they name. It touches only private files of the user with these exact names, and no socket of another profile.
 
 ## Connection
 
