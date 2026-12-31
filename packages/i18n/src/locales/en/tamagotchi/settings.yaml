@@ -1625,7 +1625,7 @@ devtools:
           description: Recording may be on.
     window-inspection:
       title: Live inspection
-      description: For 15 minutes, programs on this device can read the state of AIRI's windows, such as their size and position, whether they show, and the layout of some controls. They can also read the arrangement of your displays and which build of AIRI runs. They cannot read text, control AIRI, or see other apps. It works while recording is off.
+      description: For 15 minutes, programs on this device can read the state of AIRI's windows, such as their size and position, whether they show, and the layout of some controls. They can also read the arrangement of your displays and which build of AIRI runs. They cannot control AIRI or see other apps. They also cannot read text or see a window, unless you select the window under Screenshots and approve the image. It works while recording is off.
       trust: Every program that runs as your user account has this access, also over SSH. AIRI cannot tell which program asks. Other user accounts have none.
       no-lock-detection: AIRI cannot tell when the screen locks on this desktop. A session then goes on behind the locked screen until its time is over, so stop it before you leave.
       remaining: 'Ends in {remaining}, at {end}'
@@ -1638,6 +1638,39 @@ devtools:
         renew: Renew for 15 minutes
         stop: Stop
         try-again: Try again
+      capture:
+        title: Screenshots
+        state:
+          none: No window selected
+          selected: 1 window selected | {count} windows selected
+        description: A program with this access can ask for a screenshot of a window that you select. AIRI shows you each screenshot first and sends it only when you approve it. A screenshot shows the page of the window, without its frame and without anything else on your screen.
+        window: Window {id}
+        window-hidden: Window {id}. Hidden. Show it to select it.
+        window-minimized: Window {id}. Minimized. Show it to select it.
+        window-selected: Window {id}. A program can ask for a screenshot.
+        window-selected-hidden: Window {id}. Hidden. A program can ask for a screenshot while it shows.
+        window-selected-minimized: Window {id}. Minimized. A program can ask for a screenshot while it shows.
+        this-window: this window
+        cleared: AIRI clears a window when it closes, reloads, or goes to another page, and clears all at the end of the session.
+        clear: Clear selection
+        role:
+          about: About AIRI
+          caption: Captions
+          chat: Chat
+          controls-menu: Controls menu
+          dashboard: Dashboard
+          devtools: Developer tool
+          editor: Editor
+          floating-chat: Floating chat
+          inlay: Inlay
+          main: Main window
+          notice: Notice
+          onboarding: Welcome
+          settings: Settings
+          spotlight: Spotlight
+          stage: Stage
+          widget: Widget
+          workspace: Workspace
       not-started: Live inspection did not start
       not-renewed: Live inspection was not renewed
       unreachable:

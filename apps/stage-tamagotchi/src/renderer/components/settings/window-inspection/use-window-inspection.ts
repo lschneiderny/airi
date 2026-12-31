@@ -1,10 +1,10 @@
-import type { InspectionState } from '../../../../shared/eventa'
+import type { InspectionView } from '../../../../shared/eventa'
 import type { WindowInspectionRefusal } from './notice'
 
 import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 
-import { windowInspectionChanged, windowInspectionGet, windowInspectionRenew, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+import { windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
 
 type WindowInspectionAction = 'start' | 'renew' | 'stop' | 'reload'
 
@@ -15,9 +15,11 @@ export function useWindowInspection() {
   const start = useElectronEventaInvoke(windowInspectionStart)
   const renew = useElectronEventaInvoke(windowInspectionRenew)
   const stop = useElectronEventaInvoke(windowInspectionStop)
+  const selectWindow = useElectronEventaInvoke(windowInspectionSelect)
+  const clearWindows = useElectronEventaInvoke(windowInspectionClearSelection)
 
   /** `undefined` until main answers. */
-  const state = shallowRef<InspectionState>()
+  const state = shallowRef<InspectionView>()
   /** The answer to the last action of this window. It goes when a session starts, is renewed, or ends anywhere. */
   const refusal = shallowRef<WindowInspectionRefusal | null>(null)
   /** Main did not take the last request, so `state` can be wrong. */
@@ -60,10 +62,10 @@ export function useWindowInspection() {
     reload,
   }
 
-  async function run(action: WindowInspectionAction): Promise<void> {
+  async function attempt(action: () => Promise<void>): Promise<void> {
     refusal.value = null
     try {
-      await actions[action]()
+      await action()
       unreachable.value = false
     }
     catch {
@@ -71,6 +73,16 @@ export function useWindowInspection() {
     }
   }
 
+  const run = (action: WindowInspectionAction): Promise<void> => attempt(actions[action])
+
   void run('reload')
-  return { state, refusal, unreachable, run }
+  return {
+    state,
+    refusal,
+    unreachable,
+    run,
+    /** Selects a window for screenshots, or removes it. `state` tells what main made of it. */
+    select: (window: number, selected: boolean) => attempt(() => selectWindow({ window, selected })),
+    clearSelection: () => attempt(clearWindows),
+  }
 }

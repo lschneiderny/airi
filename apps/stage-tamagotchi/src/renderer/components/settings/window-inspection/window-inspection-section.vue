@@ -4,12 +4,13 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import WindowInspectionCountdown from './window-inspection-countdown.vue'
+import WindowInspectionScreenshots from './window-inspection-screenshots.vue'
 
 import { windowInspectionNotice } from './notice'
 import { useWindowInspection } from './use-window-inspection'
 
 const { t } = useI18n()
-const { state, refusal, unreachable, run } = useWindowInspection()
+const { state, refusal, unreachable, run, select, clearSelection } = useWindowInspection()
 
 const expiresAtMs = computed(() => state.value?.expiresAtMs ?? null)
 const notice = computed(() => windowInspectionNotice({ state: state.value, refusal: refusal.value, unreachable: unreachable.value }))
@@ -73,6 +74,13 @@ const label = computed(() => {
       <Alert v-if="state?.lockDetection === 'unavailable'" tone="warning">
         {{ t('tamagotchi.settings.devtools.pages.window-inspection.no-lock-detection') }}
       </Alert>
+      <WindowInspectionScreenshots
+        v-if="state && expiresAtMs !== null"
+        :windows="state.captureWindows"
+        :this-window="state.thisWindow"
+        @select="select"
+        @clear="clearSelection()"
+      />
     </div>
   </section>
 </template>

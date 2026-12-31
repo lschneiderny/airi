@@ -90,7 +90,7 @@ it('marks a problem from the tray although the main renderer is gone, and says w
   main.webContents.isCrashed.mockReturnValue(true)
   setupTray({
     windowMarkers: history.markers,
-    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [] }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never).attachWindows({
     mainWindow: main,

@@ -1,4 +1,4 @@
-import type { InspectionState } from '../../../../shared/eventa'
+import type { InspectionView } from '../../../../shared/eventa'
 
 import { createContext, defineInvoke, defineInvokeHandler } from '@moeru/eventa'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -18,8 +18,8 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
 }))
 
 const KEYS = 'tamagotchi.settings.devtools.pages.window-inspection.'
-const off: InspectionState = { expiresAtMs: null, ended: null, lockDetection: 'available' }
-const on: InspectionState = { ...off, expiresAtMs: Date.parse('2026-12-30T10:15:00.000Z') }
+const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null }
+const on: InspectionView = { ...off, expiresAtMs: Date.parse('2026-12-30T10:15:00.000Z') }
 
 beforeEach(() => {
   main.context = openContext()
@@ -128,8 +128,8 @@ it('offers a start again after a stop when main never told the state, unless the
 })
 
 it('keeps a change that main announces while a stop asks for the state', async () => {
-  const answer = Promise.withResolvers<InspectionState>()
-  const get = vi.fn<() => Promise<InspectionState>>().mockRejectedValueOnce(new Error('not ready')).mockReturnValue(answer.promise)
+  const answer = Promise.withResolvers<InspectionView>()
+  const get = vi.fn<() => Promise<InspectionView>>().mockRejectedValueOnce(new Error('not ready')).mockReturnValue(answer.promise)
   defineInvokeHandler(main.context, windowInspectionGet, get)
   defineInvokeHandler(main.context, windowInspectionStop, () => {})
   const controls = await openControls()

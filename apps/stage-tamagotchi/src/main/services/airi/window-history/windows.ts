@@ -84,7 +84,14 @@ function minimizedObservable(): boolean {
 
 /** Whether the user can have `window` in front of them: not hidden, and not minimized where the host tells that. */
 export function isShown(window: BrowserWindow): boolean {
-  return window.isVisible() && (!minimizedObservable() || !window.isMinimized())
+  return visibilityOf(window) === 'shown'
+}
+
+/** On Wayland, a minimized window counts as shown. */
+export function visibilityOf(window: BrowserWindow): 'shown' | 'hidden' | 'minimized' {
+  if (minimizedObservable() && window.isMinimized())
+    return 'minimized'
+  return window.isVisible() ? 'shown' : 'hidden'
 }
 
 /** The state of a window before its first event. */

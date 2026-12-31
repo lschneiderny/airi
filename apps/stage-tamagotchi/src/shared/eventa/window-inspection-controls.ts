@@ -1,3 +1,5 @@
+import type { CapturableRole } from '../window-inspection/capturable-roles'
+
 import { defineEventa, defineInvokeEventa } from '@moeru/eventa'
 
 /**
@@ -18,6 +20,16 @@ export type InspectionEnd
     | 'quitting'
     | 'failed'
 
+/** A window that the user can select for screenshots. Its role and number are all that names it. */
+export interface CaptureWindow {
+  /** The number that window history and the live inspection use. A window that opens again gets a new one. */
+  id: number
+  role: CapturableRole
+  /** Only a window that shows can be selected. A selected one can hide, and a request for it is refused meanwhile. */
+  visibility: 'shown' | 'hidden' | 'minimized'
+  selected: boolean
+}
+
 export interface InspectionState {
   /** The end of the session that runs now, or `null` without one. */
   expiresAtMs: number | null
@@ -25,6 +37,14 @@ export interface InspectionState {
   ended: InspectionEnd | null
   /** Without lock detection, a session goes on behind a locked screen until its time is over. Tell the user before a start. */
   lockDetection: 'available' | 'unavailable'
+  /** Every window that a program could ask a screenshot of, in the order of the numbers. Empty without a session. */
+  captureWindows: CaptureWindow[]
+}
+
+/** The state as one window gets it. */
+export interface InspectionView extends InspectionState {
+  /** The number of the window that reads this, or `null` when main does not know it. */
+  thisWindow: number | null
 }
 
 /**
@@ -50,8 +70,8 @@ export type InspectionStartRefusal = InspectionStartFailureCode | 'screen-locked
 /** After a failure of the system, the session keeps its earlier end. */
 export type InspectionRenewRefusal = InspectionStartFailureCode | 'no-session'
 
-export const windowInspectionGet = defineInvokeEventa<InspectionState>('eventa:invoke:electron:window-inspection:get')
-export const windowInspectionChanged = defineEventa<InspectionState>('eventa:event:electron:window-inspection:changed')
+export const windowInspectionGet = defineInvokeEventa<InspectionView>('eventa:invoke:electron:window-inspection:get')
+export const windowInspectionChanged = defineEventa<InspectionView>('eventa:event:electron:window-inspection:changed')
 
 /**
  * Starts, renews or stops the live inspection. Main rejects each one unless it comes from the page of Settings >
@@ -60,3 +80,10 @@ export const windowInspectionChanged = defineEventa<InspectionState>('eventa:eve
 export const windowInspectionStart = defineInvokeEventa<InspectionStartRefusal | null>('eventa:invoke:electron:window-inspection:start')
 export const windowInspectionRenew = defineInvokeEventa<InspectionRenewRefusal | null>('eventa:invoke:electron:window-inspection:renew')
 export const windowInspectionStop = defineInvokeEventa<void>('eventa:invoke:electron:window-inspection:stop')
+
+/**
+ * Selects windows for screenshots, or removes them, for the session that runs. Main takes these from Developers too. A
+ * removal always works. A window that cannot be selected stays out, and the next state says so.
+ */
+export const windowInspectionSelect = defineInvokeEventa<void, { window: number, selected: boolean }>('eventa:invoke:electron:window-inspection:select')
+export const windowInspectionClearSelection = defineInvokeEventa<void>('eventa:invoke:electron:window-inspection:clear-selection')
