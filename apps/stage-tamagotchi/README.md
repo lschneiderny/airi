@@ -242,14 +242,16 @@ airi-diagnostics windows --profile ./other-profile --json
 
 - `--window` takes an ID that `windows` lists, and `--output` a new file. The command refuses a file or a link that already exists before it asks the user, and never replaces a file. A relative path starts at the current folder.
 - The command waits for the user, who has 60 seconds. When it ends early, for example by Ctrl+C, the review closes.
-- It writes the file only after it has the whole image, so a failed transfer leaves none. Only the user can read the file. When the write fails or Ctrl+C stops it, the command removes the part that it wrote. A command that is killed during the write cannot do that.
+- It writes only after it has the whole image, so a failed transfer leaves nothing. It writes to a hidden file in the folder of `--output`, and gives that file its name when it is whole. Only the user can read it. When the write fails or Ctrl+C stops it, the command removes the hidden file.
+- A command that is killed during the write, or a crash of the computer, can leave a hidden `.airi-window-report-….tmp` file in that folder. It can hold a part of the image or all of it, and nothing removes it later.
+- The folder needs a drive with hard links, which FAT and exFAT do not have. There the command ends with `output-not-writable` after the review, and saves nothing.
 - The JSON document has `capture` with the `window`, the `width` and `height` in pixels, and the size in `bytes`, or `null` without an image. No output has the path.
 - AIRI keeps no copy. The saved file belongs to the user, and neither the retention of the window history nor "Delete all data" removes it.
 - `capture` in `running` says whether that AIRI has screenshots. When it is `false`, the command does not ask for one. The other live commands still work.
 
 | Error | Meaning |
 | --- | --- |
-| `output-exists`, `output-not-writable` | `--output` is no new file, or the command could not save the image there |
+| `output-exists`, `output-not-writable` | `--output` is no new file, or the command could not save the image there, for example on a drive without hard links |
 | `capture-unsupported` | The running AIRI has no screenshots for programs |
 | `capture-not-selected` | The user did not select the window, or removed it |
 | `capture-unavailable` | The window is hidden, minimized, or never captured |
