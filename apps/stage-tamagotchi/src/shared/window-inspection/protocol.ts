@@ -176,11 +176,14 @@ const captureReply = union([
   failure([...CALL_FAILURES, ...WINDOW_FAILURES, 'capture-unsupported', 'capture-not-selected', 'capture-unavailable', 'capture-busy', 'capture-rejected', 'capture-timeout', 'capture-too-large', 'capture-failed']),
 ])
 
+/** The bytes that padded base64 encodes. Its length alone is the same for up to three sizes. */
+const decodedBytes = (data: string): number => data.length / 4 * 3 - (data.split('=').length - 1)
+
 const chunkReply = union([
   strictObject({
     ok: literal(true),
     offset: pipe(number(), integer(), minValue(0), maxValue(MAX_IMAGE_BYTES)),
-    data: pipe(string(), minLength(4), maxLength(Math.ceil(MAX_CHUNK_BYTES / 3) * 4), regex(/^(?:[A-Z\d+/]{4})*(?:[A-Z\d+/]{2}==|[A-Z\d+/]{3}=)?$/i)),
+    data: pipe(string(), minLength(4), regex(/^(?:[A-Z\d+/]{4})*(?:[A-Z\d+/]{2}==|[A-Z\d+/]{3}=)?$/i), check(data => decodedBytes(data) <= MAX_CHUNK_BYTES)),
     /** The `offset` of the next chunk, or `null` after the last byte. */
     next: nullable(pipe(positiveInteger, maxValue(MAX_IMAGE_BYTES))),
   }),

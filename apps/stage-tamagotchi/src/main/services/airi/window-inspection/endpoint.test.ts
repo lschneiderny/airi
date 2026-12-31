@@ -5,6 +5,7 @@ import type { InspectedWindows, InspectionSource } from './endpoint'
 
 import process from 'node:process'
 
+import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, Server, Socket } from 'node:net'
@@ -18,7 +19,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
-import { MAX_FRAME_BYTES } from '../../../../shared/window-inspection/protocol'
+import { MAX_FRAME_BYTES, parseInspectionReply } from '../../../../shared/window-inspection/protocol'
 import { connectInspection } from '../../../diagnostics/inspection/client'
 import { WindowHistorySession } from '../window-history/session'
 import { InspectionEndpoint } from './endpoint'
@@ -393,6 +394,12 @@ describe('reads', () => {
     await expect(client.call('requestCapture', { window: 1 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
     await expect(client.call('readCaptureChunk', { capture: '0'.repeat(32), offset: 0 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
     client.close()
+  })
+
+  it('allows 8 KiB of an image in one chunk, and not one byte more', () => {
+    const chunkOf = (bytes: number) => parseInspectionReply('readCaptureChunk', { ok: true, offset: 0, data: Buffer.alloc(bytes).toString('base64'), next: null })
+    expect(chunkOf(8_192)).not.toBeNull()
+    expect(chunkOf(8_193)).toBeNull()
   })
 
   it('sends neither an error nor a fact outside the protocol', async () => {
