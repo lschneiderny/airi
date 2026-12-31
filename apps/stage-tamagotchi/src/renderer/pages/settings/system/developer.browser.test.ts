@@ -1,4 +1,4 @@
-import type { InspectionState, PerfRecordingState, WindowHistoryState } from '../../../../shared/eventa'
+import type { InspectionView, PerfRecordingState, WindowHistoryState } from '../../../../shared/eventa'
 
 import en from '@proj-airi/i18n/locales/en'
 
@@ -128,7 +128,7 @@ beforeEach(() => {
   invokeMocks.windowReportDiscard.mockClear()
   invokeMocks.windowReportChooseFile.mockReset()
   invokeMocks.windowReportDecideFile.mockReset().mockResolvedValue(true)
-  invokeMocks.windowInspectionGet.mockReset().mockResolvedValue({ expiresAtMs: null, ended: null, lockDetection: 'available' })
+  invokeMocks.windowInspectionGet.mockReset().mockResolvedValue({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null })
   invokeMocks.windowInspectionStart.mockReset()
   invokeMocks.windowInspectionRenew.mockReset()
   invokeMocks.windowInspectionStop.mockReset()
@@ -487,12 +487,12 @@ describe('developer settings page: window report', () => {
 })
 
 describe('developer settings page: live inspection', () => {
-  const off: InspectionState = { expiresAtMs: null, ended: null, lockDetection: 'available' }
+  const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null }
   const text = (key: string, params: Record<string, string> = {}) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-inspection.${key}`, params)
 
   /** A main that has one session of `minutes`, and tells the page of each change. */
   function answerAsMain(minutes: number) {
-    const publish = (state: InspectionState) => {
+    const publish = (state: InspectionView) => {
       for (const { handler } of invokeMocks.listeners.filter(({ event }) => event === windowInspectionChanged))
         handler({ body: state })
       return null

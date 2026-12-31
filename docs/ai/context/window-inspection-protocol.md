@@ -61,14 +61,14 @@ AIRI refuses a start while it knows that the screen is locked. Some Linux deskto
 
 ## Who can control a session
 
-Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
+Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers, and select windows for [screenshots](#screenshots), from Settings > Developers alone. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
 
 - The main frame of a window of AIRI sent it. A frame inside a page, such as the UI of an extension, is refused.
 - The window shows: it is not hidden, and not minimized. Wayland does not tell whether a window is minimized, so there only the first counts.
 - Settings show in that window now, where the fullscreen mode puts them.
 - The current document of the window last reported Developers, and the address of the window is `/settings/system/developer`. The devtools pages that open from Developers are refused.
 
-Every window can read whether a session is on, when it ends, why the last one ended, and whether AIRI can detect a screen lock. The secret and the path of the socket are not part of that state. The socket has no handler for a start, a renewal, or a stop.
+Every window can read whether a session is on, when it ends, why the last one ended, whether AIRI can detect a screen lock, and which windows are selected for screenshots. The secret and the path of the socket are not part of that state. The socket has no handler for a start, a renewal, a stop, or a selection.
 
 ## Discovery
 
@@ -181,6 +181,16 @@ A part can be `available` in a window that is hidden or lets the pointer through
 `capture` in the status says whether the release can answer the two capture calls. It is `false` in this release, and both calls answer `capture-unsupported` at once. A client that reads `false` does not ask. `true` grants nothing: the user still selects the window and approves each image.
 
 The shapes are fixed now, so that releases with and without screenshots can talk. `requestCapture` waits for the review by the user. `readCaptureChunk` then reads the PNG in order, at most 8 KiB for each chunk as base64, from `offset` 0 until `next` is `null`. An image has at most 16 MiB.
+
+The user selects windows in Settings > Developers while a session is on. `InspectionCaptures` in `src/main/services/airi/window-inspection/captures.ts` holds the selection in memory, and each session has its own, so every session starts with no window selected. A selection permits a request and sends nothing.
+
+- The list names each window by its role and its ID alone, never by its title.
+- A window without a role, the hidden window of Beat Sync, the desktop overlay, and the review of a screenshot are never captured, so they are not in the list. A window whose page crashed is not in it either.
+- Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. Wayland does not tell whether a window is minimized, so such a window counts as shown there.
+- A selection is for the page that the user saw. It goes when that page moves to another page of the app, reloads, or crashes, and when the window closes. A window that opens again has a new ID.
+- The end of the session, for any reason, removes the whole selection.
+
+The codes of both calls:
 
 - `requestCapture` can fail with the three window codes of `layout`, `capture-not-selected`, `capture-unavailable` for a window that is hidden, minimized, or never captured, `capture-busy`, `capture-rejected`, `capture-timeout`, `capture-too-large`, and `capture-failed`.
 - `readCaptureChunk` can fail with `capture-ended` when AIRI holds no such image for this connection, and `capture-out-of-order`.

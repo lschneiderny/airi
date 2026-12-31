@@ -14,12 +14,12 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { windowHistoryGet, windowHistoryPageReport, windowHistorySetEnabled, windowInspectionChanged, windowInspectionGet, windowInspectionRenew, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+import { windowHistoryGet, windowHistoryPageReport, windowHistorySetEnabled, windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { connectInspection } from '../../../diagnostics/inspection/client'
 import { FakeBrowserWindow, messageFrom } from '../../../libs/electron/testing/electron-host'
-import { registerWindowRole } from '../../../windows/shared/identity'
+import { registerWindowRole, windowIdentityOf } from '../../../windows/shared/identity'
 import { setupWindowHistory } from '../window-history'
 import { setupInspectionControls } from './controls'
 import { InspectionSession } from './session'
@@ -60,15 +60,19 @@ function startApp() {
   const start = defineInvoke(context, windowInspectionStart)
   const renew = defineInvoke(context, windowInspectionRenew)
   const stop = defineInvoke(context, windowInspectionStop)
+  const select = defineInvoke(context, windowInspectionSelect)
+  const clearSelection = defineInvoke(context, windowInspectionClearSelection)
   return {
     context,
     history,
     session,
     lock: () => locked = true,
-    get: defineInvoke(context, windowInspectionGet),
+    get: () => defineInvoke(context, windowInspectionGet)(undefined, messageFrom(settings)),
     start: (window = settings, frame?: unknown) => start(undefined, messageFrom(window, frame)),
     renew: (window = settings, frame?: unknown) => renew(undefined, messageFrom(window, frame)),
     stop: (window = settings, frame?: unknown) => stop(undefined, messageFrom(window, frame)),
+    select: (target: FakeBrowserWindow, selected: boolean, window = settings, frame?: unknown) => select({ window: windowIdentityOf(target).id, selected }, messageFrom(window, frame)),
+    clearSelection: (window = settings, frame?: unknown) => clearSelection(undefined, messageFrom(window, frame)),
   }
 }
 
@@ -122,7 +126,7 @@ describe('the controls of a live inspection', () => {
     await running.stop()
     expect(accessIsOpen()).toBe(false)
     await expect(client.call('status', {})).rejects.toMatchObject({ code: 'connection-lost' })
-    expect(await running.get()).toEqual({ expiresAtMs: null, ended: 'stopped', lockDetection: 'available' })
+    expect(await running.get()).toEqual({ expiresAtMs: null, ended: 'stopped', lockDetection: 'available', captureWindows: [], thisWindow: windowIdentityOf(settings).id })
     expect(await running.renew()).toBe('no-session')
     expect(readdirSync(profileDir)).toEqual([])
     expect(await history()).toEqual(before)
@@ -156,6 +160,25 @@ describe('the controls of a live inspection', () => {
     running.session.start()
     await vi.waitFor(() => expect(JSON.stringify(other.webContents.send.mock.calls)).toContain(windowInspectionChanged.id))
     expect(JSON.stringify(other.webContents.send.mock.calls)).toContain(String(running.session.state().expiresAtMs))
+  })
+
+  it('select windows for screenshots and remove them, one at a time or all at once', async () => {
+    const chat = new FakeBrowserWindow()
+    registerWindowRole(chat, 'chat')
+    const selected = async () => (await running.get()).captureWindows.filter(window => window.selected).map(({ role }) => role)
+    // Without a session there is nothing to select for.
+    await running.select(chat, true)
+    await running.start()
+    expect(await selected()).toEqual([])
+
+    await running.select(chat, true)
+    await running.select(settings, true)
+    expect(await selected()).toEqual(['settings', 'chat'])
+    await running.select(settings, false)
+    expect(await selected()).toEqual(['chat'])
+    await running.select(settings, true)
+    await running.clearSelection()
+    expect(await selected()).toEqual([])
   })
 })
 
@@ -226,6 +249,16 @@ describe('a request to control a live inspection', () => {
     expect(accessIsOpen()).toBe(false)
 
     running.session.start()
+    const shown = new FakeBrowserWindow()
+    registerWindowRole(shown, 'chat')
+    const isSelected = () => running.session.state().captureWindows.find(({ id }) => id === windowIdentityOf(shown).id)?.selected
+    await expect(running.select(shown, true, window, frame)).rejects.toThrow()
+    expect(isSelected()).toBe(false)
+    running.session.captures?.select(windowIdentityOf(shown).id)
+    await expect(running.select(shown, false, window, frame)).rejects.toThrow()
+    await expect(running.clearSelection(window, frame)).rejects.toThrow()
+    expect(isSelected()).toBe(true)
+
     const { expiresAtMs } = running.session.state()
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
     try {
@@ -264,6 +297,7 @@ describe('a request to control a live inspection', () => {
     void defineInvoke(context, windowInspectionStart)().catch(() => {})
     void defineInvoke(context, windowInspectionRenew)().catch(() => {})
     void defineInvoke(context, windowInspectionStop)().catch(() => {})
+    void defineInvoke(context, windowInspectionSelect)({ window: windowIdentityOf(settings).id, selected: true }).catch(() => {})
     // The socket keeps the order, so this answer comes after AIRI has read the others.
     await expect(defineInvoke(context, inspectionCallEvent('status'))({})).resolves.toMatchObject({ ok: true, expiresAt: new Date(before.expiresAtMs!).toISOString() })
     expect(running.session.state()).toEqual(before)

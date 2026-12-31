@@ -5,6 +5,7 @@ import type { InspectionSource } from './endpoint'
 import { minutesToMilliseconds } from 'date-fns'
 import { powerMonitor } from 'electron'
 
+import { InspectionCaptures } from './captures'
 import { InspectionEndpoint } from './endpoint'
 import { InspectionStartFailure, removeInspectionLeftovers } from './files'
 
@@ -23,6 +24,7 @@ export class InspectionSession {
   readonly #stopWatching: (() => void)[]
   readonly #listeners = new Set<() => void>()
   #endpoint: InspectionEndpoint | undefined
+  #captures: InspectionCaptures | undefined
   #ended: InspectionEnd | null = null
   #disposed = false
   #announcing: NodeJS.Immediate | undefined
@@ -53,7 +55,13 @@ export class InspectionSession {
       expiresAtMs: this.#running()?.expiresAtMs ?? null,
       ended: this.#ended,
       lockDetection: this.options.screenLock.locked() === null ? 'unavailable' : 'available',
+      captureWindows: this.captures?.windows() ?? [],
     }
+  }
+
+  /** The windows that the user selected for screenshots in the session that runs now. */
+  get captures(): InspectionCaptures | undefined {
+    return this.#running() && this.#captures
   }
 
   /** Starts a session of 15 minutes and returns `null`, or why it did not. A session that runs already stays as it is. */
@@ -73,6 +81,7 @@ export class InspectionSession {
         source,
         onEnd: reason => this.end(reason),
       })
+      this.#captures = new InspectionCaptures({ onChange: () => this.#announce() })
       this.#ended = null
     })
   }
@@ -93,6 +102,8 @@ export class InspectionSession {
     this.#endpoint = undefined
     this.#ended = reason
     endpoint.close()
+    this.#captures?.dispose()
+    this.#captures = undefined
     this.#announce()
   }
 

@@ -140,7 +140,7 @@ beforeAll(async () => {
   detach = attachLinuxCoordinates(kwin)
   await wait(0)
   setupTray({
-    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available' }), onChange: () => () => {} },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [] }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
   } as never).attachWindows({
     mainWindow: window,
