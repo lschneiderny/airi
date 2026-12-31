@@ -10,7 +10,7 @@ import { windowInspectionNotice } from './notice'
 import { useWindowInspection } from './use-window-inspection'
 
 const { t } = useI18n()
-const { state, refusal, unreachable, run, select, clearSelection } = useWindowInspection()
+const { state, refusal, unreachable, run, select, clearSelection, showReview } = useWindowInspection()
 
 const expiresAtMs = computed(() => state.value?.expiresAtMs ?? null)
 const notice = computed(() => windowInspectionNotice({ state: state.value, refusal: refusal.value, unreachable: unreachable.value }))
@@ -77,9 +77,11 @@ const label = computed(() => {
       <WindowInspectionScreenshots
         v-if="state && expiresAtMs !== null"
         :windows="state.captureWindows"
+        :request="state.captureRequest"
         :this-window="state.thisWindow"
         @select="select"
         @clear="clearSelection()"
+        @show-review="showReview()"
       />
     </div>
   </section>

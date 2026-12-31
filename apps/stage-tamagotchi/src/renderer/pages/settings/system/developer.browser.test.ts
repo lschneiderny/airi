@@ -128,7 +128,7 @@ beforeEach(() => {
   invokeMocks.windowReportDiscard.mockClear()
   invokeMocks.windowReportChooseFile.mockReset()
   invokeMocks.windowReportDecideFile.mockReset().mockResolvedValue(true)
-  invokeMocks.windowInspectionGet.mockReset().mockResolvedValue({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null })
+  invokeMocks.windowInspectionGet.mockReset().mockResolvedValue({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null, thisWindow: null })
   invokeMocks.windowInspectionStart.mockReset()
   invokeMocks.windowInspectionRenew.mockReset()
   invokeMocks.windowInspectionStop.mockReset()
@@ -487,7 +487,7 @@ describe('developer settings page: window report', () => {
 })
 
 describe('developer settings page: live inspection', () => {
-  const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null }
+  const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null, thisWindow: null }
   const text = (key: string, params: Record<string, string> = {}) => i18n.global.t(`tamagotchi.settings.devtools.pages.window-inspection.${key}`, params)
 
   /** A main that has one session of `minutes`, and tells the page of each change. */

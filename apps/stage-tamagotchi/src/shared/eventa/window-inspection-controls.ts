@@ -40,6 +40,20 @@ export interface CaptureSelection {
   selected: boolean
 }
 
+/**
+ * Why a request for a screenshot brought no image. It has no code for what the user did, such as a rejection.
+ *
+ * - `window-changed`: the window closed, or its page changed, reloaded or crashed.
+ * - `requester-left`: the program that asked ended its connection.
+ * - `failed`: the system took no picture, or the review could not show it.
+ */
+export type CaptureFailure = 'timeout' | 'window-changed' | 'window-hidden' | 'requester-left' | 'too-large' | 'failed'
+
+/** What the user can still do about the last request for a screenshot, or has to know about it. */
+export type CaptureRequestState
+  = | { state: 'review', window: number, role: CapturableRole, expiresAtMs: number }
+    | { state: 'failed', reason: CaptureFailure }
+
 export interface InspectionState {
   /** The end of the session that runs now, or `null` without one. */
   expiresAtMs: number | null
@@ -49,6 +63,8 @@ export interface InspectionState {
   lockDetection: 'available' | 'unavailable'
   /** Every window that a program could ask a screenshot of, in the order of the numbers. Empty without a session. */
   captureWindows: CaptureWindow[]
+  /** `null` before the first request of a session, while a picture is taken, and after the user decided. */
+  captureRequest: CaptureRequestState | null
 }
 
 /** The state as one window gets it. */
@@ -98,3 +114,5 @@ export const windowInspectionStop = defineInvokeEventa<void>('eventa:invoke:elec
  */
 export const windowInspectionSelect = defineInvokeEventa<void, CaptureSelection>('eventa:invoke:electron:window-inspection:select')
 export const windowInspectionClearSelection = defineInvokeEventa<void>('eventa:invoke:electron:window-inspection:clear-selection')
+/** Brings the review of the screenshot that waits to the front. It decides nothing. */
+export const windowInspectionShowReview = defineInvokeEventa<void>('eventa:invoke:electron:window-inspection:show-review')

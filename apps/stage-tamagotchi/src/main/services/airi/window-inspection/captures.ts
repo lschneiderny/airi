@@ -2,7 +2,7 @@ import type { Buffer } from 'node:buffer'
 
 import type { NativeImage } from 'electron'
 
-import type { CaptureReview, CaptureWindow } from '../../../../shared/eventa'
+import type { CaptureFailure, CaptureRequestState, CaptureReview, CaptureWindow } from '../../../../shared/eventa'
 import type { CapturableRole } from '../../../../shared/window-inspection/capturable-roles'
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
 
@@ -22,11 +22,28 @@ const REVIEW_TIMEOUT_MS = minutesToMilliseconds(1)
 type CaptureRefusal = Extract<InspectionReply<'requestCapture'>, { ok: false }>
 type CaptureEnd = CaptureRefusal['code']
 
+/** What Developers tells the user. The other ends are a decision of the user, or the end of the session. */
+const FAILURES: Partial<Record<CaptureEnd, CaptureFailure>> = {
+  'capture-timeout': 'timeout',
+  'window-changed': 'window-changed',
+  'window-closed': 'window-changed',
+  'capture-unavailable': 'window-hidden',
+  'capture-too-large': 'too-large',
+  'capture-failed': 'failed',
+}
+
+export interface CapturePreview {
+  /** Brings the review to the front, for a user who asked for that. */
+  show: () => void
+  /** Takes the review away at once. */
+  close: () => void
+}
+
 /**
- * Shows `review` to the user, calls `decide` with the answer or when it cannot show, and returns a function that takes it
- * away at once. Only the first call of `decide` counts, so a window that closes after an answer can call it again.
+ * Shows `review` to the user, and calls `decide` with the answer or when it cannot show. Only the first call of `decide`
+ * counts, so a window that closes after an answer can call it again.
  */
-export type OpenCapturePreview = (review: CaptureReview, decide: (decision: 'approved' | CaptureEnd) => void) => () => void
+export type OpenCapturePreview = (review: CaptureReview, decide: (decision: 'approved' | CaptureEnd) => void) => CapturePreview
 
 /**
  * One image that the user approved. Only the program that asked gets this, so keep it with the connection of that program.
@@ -50,12 +67,15 @@ export interface ApprovedCapture {
 interface CaptureRequest {
   window: BrowserWindow
   id: number
+  preview?: CapturePreview
   /** The approved image, until the program has all of it. */
   image?: Buffer
+  /** Takes the review away and stops its time. */
+  dismiss: () => void
   /** Lets go of everything, without an answer. */
   release: () => void
   /** Does the same, and refuses the request unless the user approved it before. */
-  end: (code: CaptureEnd) => void
+  end: (code: CaptureEnd, failure?: CaptureFailure) => void
 }
 
 const refuse = (code: CaptureEnd): CaptureRefusal => ({ ok: false, code })
@@ -102,9 +122,10 @@ export class InspectionCaptures {
   #pending: CaptureRequest | undefined
   /** Whether Electron still takes a picture. It cannot be cancelled, so it can outlast its request. */
   #capturing = false
+  #lastRequest: CaptureRequestState | null = null
 
   constructor(private readonly options: {
-    /** Called after `windows` can have another answer. */
+    /** Called after `windows` or `lastRequest` can have another answer. */
     onChange: () => void
     /** Whether the time of the session is over. Its timer can be late. */
     isOver: () => boolean
@@ -151,6 +172,16 @@ export class InspectionCaptures {
     this.options.onChange()
   }
 
+  /** What Developers shows about the request under way, or about the last one. */
+  get lastRequest(): CaptureRequestState | null {
+    return this.#lastRequest
+  }
+
+  /** Brings the review that waits to the front. */
+  showReview(): void {
+    this.#pending?.preview?.show()
+  }
+
   /**
    * Takes one picture of the page of a selected window, shows it to the user, and answers with the decision. It never
    * rejects, and answers within `PICTURE_TIMEOUT_MS` and `REVIEW_TIMEOUT_MS`.
@@ -168,40 +199,42 @@ export class InspectionCaptures {
 
     const { promise, resolve } = Promise.withResolvers<CaptureRefusal | ApprovedCapture>()
     let timeout: NodeJS.Timeout | undefined
-    let closePreview: (() => void) | undefined
-    const dismiss = (): void => {
-      clearTimeout(timeout)
-      const close = closePreview
-      closePreview = undefined
-      try {
-        close?.()
-      }
-      catch {
-        // The answer stands all the same. The error can hold private text.
-        useLogg('window-inspection').useGlobalConfig().warn('The review of a screenshot did not close')
-      }
-    }
     // The listener goes with the request, so the one under way is this one.
-    const onAbort = (): void => this.#pending?.end('capture-failed')
+    const onAbort = (): void => this.#pending?.end('capture-failed', 'requester-left')
     const pending: CaptureRequest = {
       window,
       id,
+      dismiss: () => {
+        clearTimeout(timeout)
+        const { preview } = pending
+        pending.preview = undefined
+        try {
+          preview?.close()
+        }
+        catch {
+          // The answer stands all the same. The error can hold private text.
+          useLogg('window-inspection').useGlobalConfig().warn('The review of a screenshot did not close')
+        }
+      },
       release: () => {
         this.#pending = undefined
         pending.image = undefined
         signal.removeEventListener('abort', onAbort)
-        dismiss()
+        pending.dismiss()
       },
-      end: (code) => {
+      end: (code, failure = FAILURES[code]) => {
         if (this.#pending !== pending)
           return
+        const approved = pending.image !== undefined
         pending.release()
         resolve(refuse(code))
+        this.#report(failure && !approved ? { state: 'failed', reason: failure } : null)
       },
     }
     timeout = setTimeout(pending.end, PICTURE_TIMEOUT_MS, 'capture-failed')
     this.#pending = pending
     signal.addEventListener('abort', onAbort)
+    this.#report(null)
 
     const capture = async (): Promise<NativeImage> => {
       this.#capturing = true
@@ -229,7 +262,7 @@ export class InspectionCaptures {
       clearTimeout(timeout)
       timeout = setTimeout(pending.end, REVIEW_TIMEOUT_MS, 'capture-timeout')
       let decided = false
-      closePreview = this.options.openPreview({ image, ...size, window: id, role, expiresAtMs }, (decision) => {
+      pending.preview = this.options.openPreview({ image, ...size, window: id, role, expiresAtMs }, (decision) => {
         if (decided)
           return
         decided = true
@@ -246,12 +279,19 @@ export class InspectionCaptures {
         }
         pending.image = image
         resolve(this.#approve(pending, image.length, size))
-        dismiss()
+        pending.dismiss()
+        this.#report(null)
       })
+      this.#report({ state: 'review', window: id, role, expiresAtMs })
     }
     // A picture can come late or never, so the answer does not wait for it. Its error can hold private text.
     review().catch(() => pending.end('capture-failed'))
     return promise
+  }
+
+  #report(state: CaptureRequestState | null): void {
+    this.#lastRequest = state
+    this.options.onChange()
   }
 
   /** Forgets the selection for good, because the session ended. */

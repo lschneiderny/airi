@@ -18,7 +18,7 @@ vi.mock('@proj-airi/electron-vueuse', async importOriginal => ({
 }))
 
 const KEYS = 'tamagotchi.settings.devtools.pages.window-inspection.'
-const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], thisWindow: null }
+const off: InspectionView = { expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null, thisWindow: null }
 const on: InspectionView = { ...off, expiresAtMs: Date.parse('2026-12-30T10:15:00.000Z') }
 
 beforeEach(() => {

@@ -4,6 +4,7 @@ import type { BrowserWindow } from 'electron'
 
 import type { PageReport } from '../../../../shared/window-history/page-report'
 
+import { Buffer } from 'node:buffer'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { windowHistoryGet, windowHistoryPageReport, windowHistorySetEnabled, windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+import { windowHistoryGet, windowHistoryPageReport, windowHistorySetEnabled, windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionShowReview, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
 import { inspectionAuthenticate, inspectionCallEvent } from '../../../../shared/eventa/window-inspection'
 import { createWindowHistoryConfig } from '../../../configs/window-history'
 import { connectInspection } from '../../../diagnostics/inspection/client'
@@ -43,6 +44,8 @@ let settings: FakeBrowserWindow
 let settingsShownIn: FakeBrowserWindow | undefined
 let running: ReturnType<typeof startApp>
 let sequence = 0
+/** Brings the review of a screenshot to the front. */
+const showPreview = vi.fn()
 
 /** The owners that `src/main/index.ts` connects. The screen lock is simulated. */
 function startApp() {
@@ -54,7 +57,7 @@ function startApp() {
     profileDir,
     socketBase: () => runtimeDir,
     source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
-    openPreview: () => () => {},
+    openPreview: () => ({ show: showPreview, close: () => {} }),
     screenLock: { locked: () => locked, onChange: () => () => {} },
   })
   setupInspectionControls({ context, session, showsDevelopers: history.showsDevelopers })
@@ -64,6 +67,7 @@ function startApp() {
   const select = defineInvoke(context, windowInspectionSelect)
   const clearSelection = defineInvoke(context, windowInspectionClearSelection)
   const pageOf = (target: FakeBrowserWindow) => session.state().captureWindows.find(({ id }) => id === windowIdentityOf(target).id)?.page ?? 0
+  const showReview = defineInvoke(context, windowInspectionShowReview)
   return {
     context,
     history,
@@ -76,6 +80,7 @@ function startApp() {
     pageOf,
     select: (target: FakeBrowserWindow, selected: boolean, window = settings, frame?: unknown, page = pageOf(target)) => select({ window: windowIdentityOf(target).id, page, selected }, messageFrom(window, frame)),
     clearSelection: (window = settings, frame?: unknown) => clearSelection(undefined, messageFrom(window, frame)),
+    showReview: (window = settings, frame?: unknown) => showReview(undefined, messageFrom(window, frame)),
   }
 }
 
@@ -90,6 +95,7 @@ const accessIsOpen = () => existsSync(join(profileDir, 'window-inspection.json')
 
 beforeEach(() => {
   desktop.host = 'linux-wayland'
+  showPreview.mockClear()
   root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   runtimeDir = join(root, 'run')
@@ -129,7 +135,7 @@ describe('the controls of a live inspection', () => {
     await running.stop()
     expect(accessIsOpen()).toBe(false)
     await expect(client.call('status', {})).rejects.toMatchObject({ code: 'connection-lost' })
-    expect(await running.get()).toEqual({ expiresAtMs: null, ended: 'stopped', lockDetection: 'available', captureWindows: [], thisWindow: windowIdentityOf(settings).id })
+    expect(await running.get()).toEqual({ expiresAtMs: null, ended: 'stopped', lockDetection: 'available', captureWindows: [], captureRequest: null, thisWindow: windowIdentityOf(settings).id })
     expect(await running.renew()).toBe('no-session')
     expect(readdirSync(profileDir)).toEqual([])
     expect(await history()).toEqual(before)
@@ -188,6 +194,22 @@ describe('the controls of a live inspection', () => {
     chat.webContents.emit('did-navigate')
     await running.select(chat, true, settings, undefined, page)
     expect(await selected()).toEqual([])
+  })
+
+  it('bring the review that waits to the front', async () => {
+    const chat = new FakeBrowserWindow()
+    registerWindowRole(chat, 'chat')
+    const image = Buffer.alloc(64)
+    image.writeUInt32BE(4, 16)
+    image.writeUInt32BE(3, 20)
+    Object.assign(chat.webContents, { capturePage: async () => ({ toPNG: () => image }) })
+    await running.start()
+    await running.select(chat, true)
+    void running.session.captures?.request(windowIdentityOf(chat).id, new AbortController().signal)
+    await vi.waitFor(async () => expect((await running.get()).captureRequest).toMatchObject({ state: 'review', role: 'chat' }))
+    expect(showPreview).not.toHaveBeenCalled()
+    await running.showReview()
+    expect(showPreview).toHaveBeenCalledOnce()
   })
 })
 
@@ -266,6 +288,7 @@ describe('a request to control a live inspection', () => {
     running.session.captures?.select(windowIdentityOf(shown).id, running.pageOf(shown))
     await expect(running.select(shown, false, window, frame)).rejects.toThrow()
     await expect(running.clearSelection(window, frame)).rejects.toThrow()
+    await expect(running.showReview(window, frame)).rejects.toThrow()
     expect(isSelected()).toBe(true)
 
     const { expiresAtMs } = running.session.state()
