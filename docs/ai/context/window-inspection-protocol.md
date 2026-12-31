@@ -2,7 +2,7 @@
 
 Live inspection lets a program of the same OS user read the current state of AIRI's windows during a session that the user authorized in AIRI. This page defines protocol 1. The [access ADR](../adr/2026-12-28-window-diagnostics-access.md#live-inspection) explains the permission, and the [limits ADR](../adr/2026-12-28-window-diagnostics-limits.md#who-can-inspect-a-window) says whom it trusts.
 
-The app cannot start a session yet. The controls in Developers and the tray, the sources of the window and layout facts, and the live commands of `airi-diagnostics` are still to come. Only tests open an endpoint.
+The app cannot start a session yet. The controls in Developers and the tray, the measurement of a page's layout, and the live commands of `airi-diagnostics` are still to come. Only tests start a session.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-inspection/protocol.ts` are the exact contract, and `src/shared/eventa/window-inspection.ts` names the calls. `InspectionEndpoint` in `src/main/services/airi/window-inspection/endpoint.ts` answers them. `connectInspection` in `src/main/diagnostics/inspection/client.ts` asks, and needs no Electron.
 
@@ -34,6 +34,31 @@ These parts stay the same in every protocol, so that two releases can tell each 
 - The name of the authentication call is `airi:window-inspection:authenticate`.
 - The refusal of a protocol is `{ "ok": false, "code": "unsupported-protocol", "encountered": 2, "supported": [1] }`. `encountered` is the protocol of the refused request. The order of `supported` has no meaning.
 
+## Lifetime of a session
+
+`InspectionSession` in `src/main/services/airi/window-inspection/session.ts` owns the one session of a profile. It does not depend on window history: neither one turns the other on or off.
+
+- `start` opens a session of 15 minutes. A second `start` leaves the running session as it is.
+- `renew` moves the end to 15 minutes from now, in the discovery file too. Clients stay connected and keep the secret. If AIRI cannot write the file, the earlier end holds.
+- AIRI checks the end at each connection and call, and again before it sends an answer that took time. A timer that runs late gives no one more time.
+- After an end, only another `start` gives access, with a new session, secret, and socket. A client cannot start or renew a session.
+
+These events end a session:
+
+| Event | How AIRI learns of it |
+| --- | --- |
+| The user stops it, or its time is over | The controls, the timer, and the checks above |
+| "Delete all data" | The deletion of the window history begins. The access ends first, also when the deletion fails or hangs. |
+| Screen lock | On Linux, logind or the ScreenSaver service through the desktop bridge. On macOS, the event of Electron. |
+| Lock detection is lost | The Linux source stops answering or leaves the bus after it had answered |
+| Suspend | The event of Electron |
+| Update, page change, rollback, or restart by the updater | `onLeaveBundle` in `src/main/services/electron/auto-updater.ts`. The launcher ends the process without the quit hooks, so this runs in its own events. |
+| Quit | The first step of the shutdown. No session starts after it. |
+
+`end` is synchronous. It refuses new answers, aborts reads under way, ends the connections, closes the socket, and removes the files before it returns. When the socket folder cannot be removed, AIRI hides the discovery file from clients instead, as [Discovery](#discovery) says. Nothing that takes time comes before it.
+
+AIRI refuses a start while it knows that the screen is locked. Some Linux desktops report no lock. The state then has `lockDetection: 'unavailable'`, a session can start, and only the other events end it. macOS reports changes only, so AIRI takes the screen as unlocked until the first event.
+
 ## Discovery
 
 A session has one Unix socket and no network listener. AIRI makes the socket `s` in a new folder `airi-inspect-<profile>-<random>`. `<profile>` is the first 16 hexadecimal digits of the SHA-256 of the profile's real path, and `<random>` is 8 random ones. The name of the folder is in no reply.
@@ -60,11 +85,11 @@ AIRI changes no permissions of a folder that it did not make. `InspectionStartFa
 | `session` | 32 hexadecimal digits, new for each session. It is no secret. |
 | `secret` | 32 random bytes as base64url, new for each session |
 | `socket` | The absolute path of the socket. A client over SSH can have another `XDG_RUNTIME_DIR`. |
-| `expiresAt` | The end of the session in UTC |
+| `expiresAt` | The end of the session in UTC. A renewal replaces the file with a later one. |
 
 A client looks only in the profile that the user chose. It refuses a file, a folder, or a socket that is a link, belongs to someone else, or gives others access, and it deletes nothing. It refuses a profile or a socket folder that others can replace, by the same rules except for the ACLs and volumes of macOS: the command has only Node.js, which cannot read either, so it relies on the check at the start of the session. It also refuses a socket whose folder has the name of another profile, so a copied discovery file leads to no session. The secret proves that the client can read the user's private files. It does not say which program asks. Do not print it, log it, or take it as an argument.
 
-AIRI writes the discovery file under a temporary name, `window-inspection.json.<random>.tmp`, before it makes the socket folder. At the end of a session it removes the folder first and this file last. When the folder cannot be removed, AIRI gives the file a temporary name again, so that no client finds the session, and keeps it. A new session never replaces the file of an earlier one: it renames a file that is still there first, and does not start when it cannot. After a crash or a failed removal, a file in the profile therefore names the folder that stayed. `removeInspectionLeftovers` reads these files at the next start, once the process holds the instance lock of the profile, and removes them and the sockets that they name. It touches only private files of the user with these exact names, and no socket of another profile. On macOS, it follows a discovery file only when the ACL of the file allows nothing, because someone who could write the file could make it name another folder. It leaves everything in a folder that others can replace. It keeps the discovery file until nothing has the path of the socket folder, and tries again at the next start. The secret in a kept file opens nothing, because its session is over.
+AIRI writes the discovery file under a temporary name, `window-inspection.json.<random>.tmp`, before it makes the socket folder. At the end of a session it removes the folder first and this file last. When the folder cannot be removed, AIRI gives the file a temporary name again, so that no client finds the session, and keeps it. A renewal writes a temporary file too, in the folder that the session opened, and puts it in the place of the published one in one step. If either step fails, AIRI removes only the temporary file. A new session never replaces the file of an earlier one: it renames a file that is still there first, and does not start when it cannot. After a crash or a failed removal, a file in the profile therefore names the folder that stayed. `InspectionSession` reads these files at the next start of the app, once the process holds the instance lock of the profile, and removes them and the sockets that they name. It touches only private files of the user with these exact names, and no socket of another profile. On macOS, it follows a discovery file only when the ACL of the file allows nothing, because someone who could write the file could make it name another folder. It leaves everything in a folder that others can replace. It keeps the discovery file until nothing has the path of the socket folder, and tries again at the next start. The secret in a kept file opens nothing, because its session is over.
 
 ## Connection
 

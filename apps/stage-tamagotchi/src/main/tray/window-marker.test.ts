@@ -65,7 +65,7 @@ beforeEach(async () => {
   main = new FakeBrowserWindow({ x: 40, y: 60, width: 450, height: 600, title: 'canary title' })
   registerWindowRole(main, 'main')
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
-  history = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => undefined })
+  history = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => undefined, beforeErase: () => {} })
   history.restore()
 })
 

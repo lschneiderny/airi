@@ -4,6 +4,7 @@ import type { FullscreenMode, FullscreenSurfaceId } from '../shared/eventa'
 import type { ComputerUseApprovalRequest } from './services/airi/computer-use/requests'
 import type { AutoUpdater } from './services/electron/auto-updater'
 import type { GlobalShortcutServiceOptions } from './services/electron/global-shortcut'
+import type { LinuxDesktopBridge } from './services/linux-desktop'
 import type { ChatWindowManager } from './windows/chat'
 import type { SettingsWindow } from './windows/settings'
 import type { OpenSettings } from './windows/settings/open-settings'
@@ -76,11 +77,14 @@ import { createBuiltInExtensionKits } from './services/airi/plugins/kits'
 import { setupStoredData } from './services/airi/stored-data'
 import { setupArtistryBridge } from './services/airi/widgets/artistry-bridge'
 import { setupWindowHistory } from './services/airi/window-history'
+import { inspectionSocketBase } from './services/airi/window-inspection/files'
+import { InspectionSession } from './services/airi/window-inspection/session'
 import { setupAutoUpdater } from './services/electron/auto-updater'
 import { setupSherpawModelAssetsProtocol } from './services/electron/bundled-sherpaw-assets'
 import { attachLinuxCoordinates } from './services/electron/coordinates'
 import { setupGlobalShortcutService } from './services/electron/global-shortcut'
 import { setupPermissionHandlers } from './services/electron/media-permissions'
+import { watchScreenLock } from './services/electron/screen-lock'
 import { setupSherpawModelAssets } from './services/electron/sherpaw-model-assets'
 import { createLinuxDesktopBridge } from './services/linux-desktop'
 import { setupTray } from './tray'
@@ -228,6 +232,8 @@ let keepMainWindowAbove: ((above: boolean) => void) | undefined
 let extensionManagementWebContentsId: number | undefined
 /** Set once the app start knows the host, just before the first window. */
 let windowHistory: ReturnType<typeof setupWindowHistory> | undefined
+/** Set with the window history, whose facts it reads. */
+let inspection: InspectionSession | undefined
 
 /** Opens settings where the fullscreen mode says: in the main window, in the window of the `multi-window` mode, or in the settings window. */
 const openSettings: OpenSettings = (route, asked) => followSettings({
@@ -364,6 +370,7 @@ app.whenReady().then(async () => {
   }
 
   let shortcutPortal: GlobalShortcutServiceOptions['portal']
+  let linuxBridge: LinuxDesktopBridge | undefined
   if (isLinux) {
     const linuxDesktop = injeca.provide('services:linux-desktop', () => createLinuxDesktopBridge({
       env,
@@ -374,6 +381,7 @@ app.whenReady().then(async () => {
       await bridge.stop()
       return
     }
+    linuxBridge = bridge
     onAppBeforeQuit(() => bridge.stop())
     // Coordinate ownership observes the bridge from its first state change.
     onAppBeforeQuit(attachLinuxCoordinates(bridge))
@@ -406,6 +414,7 @@ app.whenReady().then(async () => {
           updateChannel: lane,
         })
       },
+      onLeaveBundle: () => inspection?.end('updating'),
       beforeRestart: async () => windowHistory?.suspend(),
     }),
   })
@@ -647,9 +656,17 @@ app.whenReady().then(async () => {
   log.log(`Building the ${hostMode === 'desktop' ? 'desktop stage' : 'classic window'} host${isLinux ? ` (Linux desktop stage eligible: ${linuxStageEligible})` : ''}`)
 
   // `injeca.start` below builds the windows, so a recording that the user left on observes each of them from its creation.
-  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn: () => placeOf(fullscreenMode)?.settingsShownIn() })
+  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn: () => placeOf(fullscreenMode)?.settingsShownIn(), beforeErase: () => inspection?.end('data-deleted') })
   windowHistory = history
   history.restore()
+  // Nothing starts a session yet: Developers and the tray will, on a press of the user.
+  inspection = new InspectionSession({
+    profileDir: app.getPath('userData'),
+    socketBase: () => inspectionSocketBase({ platform, env, temporaryDir: app.getPath('temp') }),
+    // No page measures its layout yet.
+    source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
+    screenLock: watchScreenLock(linuxBridge),
+  })
 
   const settingsWindow = injeca.provide('windows:settings', {
     dependsOn: { widgetsManager, beatSync, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording, goNetwork },
@@ -852,7 +869,9 @@ async function shutdownApp(): Promise<boolean> {
   }
 
   await Promise.all([
-    // First, so that the end of the recording precedes the windows that the other steps close.
+    // Every step runs up to its first wait in this order, and no client may read while the others wait.
+    logIfError('end live inspection', () => inspection?.dispose()),
+    // Next, so that the end of the recording precedes the windows that the other steps close.
     logIfError('end window history', () => windowHistory?.shutdown()),
     logIfError('execute onAppBeforeQuit hooks', () => emitAppBeforeQuit()),
     logIfError('stop injeca', () => injeca.stop()),

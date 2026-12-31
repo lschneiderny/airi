@@ -103,11 +103,11 @@ vi.mock('node:module', async (importOriginal) => {
   const createRequire = (from: string | URL) => (name: string) => name === 'koffi' ? koffi : actual.createRequire(from)(name)
   return { ...actual, createRequire }
 })
-// The real file system, in which a test can step in when AIRI resolves, makes, or removes a folder.
+// The real file system, in which a test can step in when AIRI resolves, makes, or removes a folder, or renames a file.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   const realpathSync = Object.assign(vi.fn(actual.realpathSync), { native: vi.fn(actual.realpathSync.native) })
-  return { ...actual, realpathSync, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync), writeFileSync: vi.fn(actual.writeFileSync) }
+  return { ...actual, realpathSync, mkdirSync: vi.fn(actual.mkdirSync), rmdirSync: vi.fn(actual.rmdirSync), renameSync: vi.fn(actual.renameSync), writeFileSync: vi.fn(actual.writeFileSync) }
 })
 vi.mock('~build/git', () => ({ sha: '03b70720d603b70720d603b70720d603b70720d6' }))
 vi.mock('../../electron/host-capabilities', () => ({ getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland') }))
@@ -177,6 +177,7 @@ function open(source: Partial<InspectionSource> = {}, options: { socketBase?: st
       layout: async () => ({ ok: false, code: 'layout-unavailable' }),
       ...source,
     },
+    onEnd: () => {},
     ...options,
   })
   endpoints.push(endpoint)
@@ -273,6 +274,24 @@ describe('an authorized session', () => {
     await expect(connectInspection(profileDir)).rejects.toMatchObject({ code: 'session-expired' })
     createConnection({ path: readDiscovery().socket }).on('error', () => {})
     await closed
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('keeps its file and its earlier end when a renewal cannot publish the later one', async () => {
+    holdTime()
+    const endpoint = open()
+    const published = readDiscovery()
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw new Error('EIO')
+    })
+    expect(() => endpoint.renew(Date.now() + 2 * SESSION_MS)).toThrow('profile-not-private')
+    expect(readdirSync(profileDir)).toEqual(['window-inspection.json'])
+    expect(readDiscovery()).toEqual(published)
+    const client = await connectInspection(profileDir)
+    await expect(client.call('status', {})).resolves.toMatchObject({ expiresAt: published.expiresAt })
+
+    vi.advanceTimersByTime(SESSION_MS)
     expect(readdirSync(profileDir)).toEqual([])
     expect(readdirSync(runtimeDir)).toEqual([])
   })
@@ -762,6 +781,9 @@ describe('discovery', () => {
     })
     const endpoint = open({}, { profileDir: alias })
     vi.mocked(realpathSync.native).mockReset()
+    const expiresAtMs = Date.now() + 2 * SESSION_MS
+    endpoint.renew(expiresAtMs)
+    expect(Date.parse(readDiscovery().expiresAt)).toBe(expiresAtMs)
     const client = await connectInspection(profileDir)
     client.close()
     endpoint.close()
