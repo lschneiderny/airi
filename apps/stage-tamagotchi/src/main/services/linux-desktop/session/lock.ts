@@ -26,7 +26,10 @@ export class LockSource {
   constructor(private readonly options: {
     readonly systemBus: DbusTransport | null
     readonly sessionBus: DbusTransport
+    /** A change from one verified state to the other. The first sample of a source is no change. */
     readonly onLock: (locked: boolean) => void
+    /** Every change of what is known, with the first sample. `null` when no source tells the state any longer. */
+    readonly onState?: (locked: boolean | null) => void
     readonly onSource?: (source: Source) => void
   }) {}
 
@@ -152,7 +155,7 @@ export class LockSource {
 
   private verify(source: Source): void {
     if (source === null)
-      this.state = null
+      this.change(null)
     if (source === this.source)
       return
     this.source = source
@@ -160,12 +163,18 @@ export class LockSource {
   }
 
   private update(state: boolean | null): void {
-    if (state === null || state === this.state)
-      return
+    if (state !== null)
+      this.change(state)
+  }
+
+  private change(state: boolean | null): void {
     const previous = this.state
+    if (state === previous)
+      return
     this.state = state
+    this.options.onState?.(state)
     // The first sample establishes a baseline; only changes are events.
-    if (previous !== null)
+    if (previous !== null && state !== null)
       this.options.onLock(state)
   }
 

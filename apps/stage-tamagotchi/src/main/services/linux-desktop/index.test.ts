@@ -12,6 +12,7 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPowerMonitorService } from '../electron/powerMonitor'
+import { watchScreenLock } from '../electron/screen-lock'
 import { FakeKwin } from './backends/compositor.test-helper'
 import { createLinuxDesktopBridge } from './index'
 import { PrivateBus } from './session/private-bus.test-helper'
@@ -178,6 +179,37 @@ describe('linux desktop bridge', () => {
     await restored
     expect(lock.status()).toEqual({ kind: 'live' })
     expect(transitions).not.toHaveBeenCalled()
+  })
+
+  it('tells that the screen is locked from the first reading on, and when no source tells it any longer', async () => {
+    const saver = 'org.freedesktop.ScreenSaver'
+    await bus.name(saver)
+    bus.method('/org/freedesktop/ScreenSaver', saver, 'GetActive', '', 'b', () => true)
+    create({ XDG_CURRENT_DESKTOP: 'GNOME' })
+    const events = new EventTarget()
+    const heard: (boolean | null)[] = []
+    const lock = watchScreenLock(bridge)
+    lock.onChange((locked) => {
+      heard.push(locked)
+      // A listener that asks back gets the state that it hears of.
+      expect(lock.locked()).toBe(locked)
+      events.dispatchEvent(new Event('heard'))
+    })
+    const next = () => once(events, 'heard', { signal: AbortSignal.timeout(2000) })
+
+    expect(lock.locked()).toBeNull()
+    const first = next()
+    await bridge.start()
+    await first
+    expect(heard).toEqual([true])
+
+    const unlocked = next()
+    bus.service.emitSignal('/org/freedesktop/ScreenSaver', saver, 'ActiveChanged', 'b', [false])
+    await unlocked
+    const lost = next()
+    await bus.close()
+    await lost
+    expect(heard).toEqual([true, false, null])
   })
 
   it('revokes lock verification when its private bus disconnects', async () => {

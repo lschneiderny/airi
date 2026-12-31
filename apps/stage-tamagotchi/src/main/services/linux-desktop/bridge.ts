@@ -84,7 +84,7 @@ interface BridgeOptions {
 export class LinuxDesktopBridge {
   readonly backend: LinuxDesktopBackend
   private readonly log = useLogg('linux-desktop').useGlobalConfig()
-  private readonly events = new EventEmitter<{ active: [Active], own: [OwnWindows], cursor: [Cursor], outputs: [Outputs], lock: [boolean], state: [LinuxDesktopBridgeState] }>()
+  private readonly events = new EventEmitter<{ active: [Active], own: [OwnWindows], cursor: [Cursor], outputs: [Outputs], lock: [boolean], screenLocked: [boolean | null], state: [LinuxDesktopBridgeState] }>()
   private active: Active = null
   private own: OwnWindows = null
   private pointer: Cursor = null
@@ -95,6 +95,7 @@ export class LinuxDesktopBridge {
   private cursorStreaming = false
   private driver: DesktopDriver | undefined
   private lock: LockSource | undefined
+  private locked: boolean | null = null
   private busy: BusySource | undefined
   private buses: { sessionBus: DbusTransport, systemBus: DbusTransport | null } | undefined
   private starting: Promise<void> | undefined
@@ -135,6 +136,8 @@ export class LinuxDesktopBridge {
   outputs(): Outputs { return this.screens }
   /** Only a ready bridge owns readings; until then Electron's gated readings apply. */
   ready(): boolean { return this.status === 'ready' }
+  /** Whether the screen is locked, or `null` while no source tells it. */
+  screenLocked(): boolean | null { return this.locked }
   busyHint(): 'busy' | 'quiet' | null { return this.busy?.hint() ?? null }
   onActive(listener: (value: Active) => void) {
     this.events.on('active', listener)
@@ -175,6 +178,14 @@ export class LinuxDesktopBridge {
     this.events.on('lock', listener)
     return () => {
       this.events.off('lock', listener)
+    }
+  }
+
+  /** Unlike `onLock`, this also reports the first reading, and `null` when the source is lost. */
+  onScreenLocked(listener: (locked: boolean | null) => void) {
+    this.events.on('screenLocked', listener)
+    return () => {
+      this.events.off('screenLocked', listener)
     }
   }
 
@@ -273,6 +284,10 @@ export class LinuxDesktopBridge {
     const lock = new LockSource({
       ...buses,
       onLock: locked => this.events.emit('lock', locked),
+      onState: (locked) => {
+        this.locked = locked
+        this.events.emit('screenLocked', locked)
+      },
       onSource: (lockSource) => {
         if (this.running && this.lock === lock)
           this.options.report({ lockSource })
