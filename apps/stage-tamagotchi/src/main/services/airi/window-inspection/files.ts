@@ -73,7 +73,10 @@ export function chooseSocketPath(base: string, profileDir: string): string {
   return socket
 }
 
-/** Makes the private folder of the socket. Prepare the discovery file first, because it leads a cleanup to the folder. */
+/**
+ * Makes the private folder of the socket, or throws and leaves none of its own behind. Prepare the discovery file first,
+ * because it leads a cleanup to the folder.
+ */
 export function createSocketDirectory(socket: string): void {
   const directory = dirname(socket)
   try {
@@ -82,8 +85,10 @@ export function createSocketDirectory(socket: string): void {
   catch {
     throw new InspectionStartFailure('no-runtime-directory')
   }
-  if (!isPrivateDirectory(directory))
+  if (!isPrivateDirectory(directory)) {
+    attempt(() => rmdirSync(directory))
     throw new InspectionStartFailure('runtime-directory-not-private')
+  }
 }
 
 /**
