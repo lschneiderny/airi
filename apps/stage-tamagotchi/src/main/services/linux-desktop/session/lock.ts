@@ -18,12 +18,15 @@ class Search {
   ended = false
   /** Counts pushes and reads: a read counts only when nothing newer came since it began. */
   revision = 0
+  /** Resolves with the first read that nothing newer superseded, or with the end. */
+  readonly settled = Promise.withResolvers<void>()
   unsubscribe: (() => void) | undefined
 
   end(): void {
     this.ended = true
     this.unsubscribe?.()
     this.unsubscribe = undefined
+    this.settled.resolve()
   }
 }
 
@@ -129,22 +132,20 @@ export class LockSource {
           void this.refresh(read, search, 'logind')
         }
       })
-      const state = await this.refresh(read, search, 'logind')
+      await this.firstRead(read, search, 'logind')
       if (search.ended)
         return null
-      // A push during this read starts a newer one, which can verify logind before this one fails.
-      if (state !== null || this.source === 'logind')
+      if (this.source === 'logind')
         return 'logind'
-      if (search === this.current) {
-        search.unsubscribe()
-        search.unsubscribe = undefined
-      }
     }
     // A probe is only for logind.
     if (search !== this.current)
       return null
 
-    if (await this.read(() => sessionBus.getNameOwner(screenSaver)) === null || search.ended)
+    // A logind read still on its way must not verify logind without its subscription.
+    search.end()
+    const fallback = this.current = new Search()
+    if (await this.read(() => sessionBus.getNameOwner(screenSaver)) === null || fallback.ended)
       return null
     const read = () => sessionBus.call<unknown>({
       destination: screenSaver,
@@ -152,37 +153,42 @@ export class LockSource {
       interface: screenSaver,
       member: 'GetActive',
     })
-    search.unsubscribe = sessionBus.onSignal({ sender: screenSaver, path: screenSaverPath, interface: screenSaver, member: 'ActiveChanged' }, ([value]) => {
-      // An in-flight initial snapshot must not overwrite a newer push.
-      search.revision++
-      const state = lockState(value)
-      if (search.ended || state === null)
+    fallback.unsubscribe = sessionBus.onSignal({ sender: screenSaver, path: screenSaverPath, interface: screenSaver, member: 'ActiveChanged' }, ([value]) => {
+      if (fallback.ended)
         return
-      if (this.source === 'screensaver')
+      // An in-flight initial snapshot must not overwrite a newer push.
+      fallback.revision++
+      const state = lockState(value)
+      if (this.source !== 'screensaver')
+        void this.refresh(read, fallback, 'screensaver')
+      else if (state !== null)
         this.update(state)
-      else
-        void this.refresh(read, search, 'screensaver')
     })
-    const state = await this.refresh(read, search, 'screensaver')
-    if (search.ended)
+    await this.firstRead(read, fallback, 'screensaver')
+    if (fallback.ended)
       return null
-    if (state !== null)
+    if (this.source === 'screensaver')
       return 'screensaver'
-    search.unsubscribe?.()
-    search.unsubscribe = undefined
+    fallback.end()
     return null
   }
 
-  private async refresh(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<boolean | null> {
+  /** Only the newest read decides, so a push during the first read adds at most one more bounded wait. */
+  private async firstRead(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
+    await this.refresh(read, search, source)
+    await this.read(() => search.settled.promise)
+  }
+
+  private async refresh(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
     const revision = ++search.revision
     const known = this.current.revision
     const state = lockState(await this.read(read))
     if (search.ended || revision !== search.revision)
-      return state
+      return
     if (search !== this.current) {
       if (state === null) {
         search.end()
-        return null
+        return
       }
       // ScreenSaver told something newer than this answer.
       if (known !== this.current.revision)
@@ -194,7 +200,7 @@ export class LockSource {
     const isBaseline = source !== this.source
     this.verify(state === null ? null : source)
     this.update(state, isBaseline)
-    return state
+    search.settled.resolve()
   }
 
   private verify(source: Source): void {
