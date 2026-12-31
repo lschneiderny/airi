@@ -1,4 +1,4 @@
-import type { InspectionView } from '../../../../shared/eventa'
+import type { CaptureSelection, InspectionView } from '../../../../shared/eventa'
 import type { WindowInspectionRefusal } from './notice'
 
 import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
@@ -82,7 +82,7 @@ export function useWindowInspection() {
     unreachable,
     run,
     /** Selects a window for screenshots, or removes it. `state` tells what main made of it. */
-    select: (window: number, selected: boolean) => attempt(() => selectWindow({ window, selected })),
+    select: (selection: CaptureSelection) => attempt(() => selectWindow(selection)),
     clearSelection: () => attempt(clearWindows),
   }
 }

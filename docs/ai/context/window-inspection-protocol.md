@@ -189,6 +189,7 @@ The user selects windows in Settings > Developers while a session is on. `Inspec
 - Only a window that shows can be selected. A selected window that hides or minimizes stays selected, and the user can still remove it. For a screenshot, main needs Electron to say that the window is visible and not minimized. It checks this at the selection, at the request, and again before the review opens. A window that Electron calls minimized is refused on Wayland too, and so is one that Electron gives no answer about.
 - Wayland does not tell an app when the desktop minimizes, covers, or moves a window to another workspace. AIRI refuses only what Electron reports, so a request can still get the page of a window that the user cannot see there. The user reviews each image either way.
 - A selection is for the page that the user saw. It goes when that page moves to another page of the app, reloads, or crashes, and when the window closes. A window that opens again has a new ID.
+- Main gives each page in the list a number that no other page or session has, and a selection must bring the number of its row. A press on a row whose page has changed since, or that is from an earlier session, selects nothing.
 - The end of the session, for any reason, removes the whole selection.
 
 `InspectionCaptures.request` takes one screenshot for one waiting program, and only main can call it. No call of the protocol reaches it in this release, and the user cannot approve an image yet, so no image leaves AIRI.

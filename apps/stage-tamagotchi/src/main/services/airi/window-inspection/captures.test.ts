@@ -85,11 +85,16 @@ function request(id: number, client = new AbortController()) {
   return { client, code: answer.then(({ code }) => code) }
 }
 
+const listed = () => session.state().captureWindows
+/** Selects a window as a press on its current row does. */
+const select = (id: number) => session.captures?.select(id, listed().find(window => window.id === id)?.page ?? 0)
+const selected = () => listed().filter(window => window.selected).map(({ id }) => id)
+
 /** A session with one selected window. */
 function startWithWindow() {
   const target = openWindow('chat')
   session.start()
-  session.captures?.select(target.id)
+  select(target.id)
   return target
 }
 
@@ -105,9 +110,6 @@ async function startWithReview() {
   })
   return { target, client, code, review }
 }
-
-const listed = () => session.state().captureWindows
-const selected = () => listed().filter(window => window.selected).map(({ id }) => id)
 
 beforeEach(() => {
   desktop.host = 'linux-x11'
@@ -142,7 +144,7 @@ describe('the windows for screenshots', () => {
     const unnamed = new FakeBrowserWindow()
     expect(listed()).toEqual([])
     session.start()
-    expect(listed()).toEqual([{ id: chat.id, role: 'chat', visibility: 'shown', selected: false }])
+    expect(listed()).toEqual([{ id: chat.id, role: 'chat', page: expect.any(Number), visibility: 'shown', selected: false }])
 
     registerWindowRole(unnamed, 'widget')
     const settings = openWindow('settings')
@@ -153,16 +155,17 @@ describe('the windows for screenshots', () => {
   it('start unselected in every session', () => {
     const { id } = openWindow('chat')
     session.start()
-    session.captures?.select(id)
+    select(id)
     expect(selected()).toEqual([id])
     // A second start keeps the session that runs.
     session.start()
     expect(selected()).toEqual([id])
 
     const earlier = session.captures
+    const [row] = listed()
     session.end('stopped')
     expect(listed()).toEqual([])
-    earlier?.select(id)
+    earlier?.select(id, row!.page)
     session.start()
     expect(selected()).toEqual([])
   })
@@ -175,8 +178,8 @@ describe('the windows for screenshots', () => {
   ])('lose the selection of one that $event, and keep the others', async ({ change }) => {
     const [chat, stage] = [openWindow('chat'), openWindow('stage')]
     session.start()
-    session.captures?.select(chat.id)
-    session.captures?.select(stage.id)
+    select(chat.id)
+    select(stage.id)
     const changed = vi.fn()
     session.onChange(changed)
     await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce())
@@ -192,11 +195,11 @@ describe('the windows for screenshots', () => {
   ])('cannot be selected while $visibility, but can be removed', ({ visibility, leave }) => {
     const { window, id } = openWindow('chat')
     session.start()
-    session.captures?.select(id)
+    select(id)
     leave(window)
-    expect(listed()).toEqual([{ id, role: 'chat', visibility, selected: true }])
+    expect(listed()).toEqual([{ id, role: 'chat', page: expect.any(Number), visibility, selected: true }])
     session.captures?.deselect(id)
-    session.captures?.select(id)
+    select(id)
     expect(selected()).toEqual([])
   })
 
@@ -212,9 +215,9 @@ describe('the windows for screenshots', () => {
     const { window: later, id: laterId, capturePage: captureLater } = openWindow('stage')
     say(window)
     session.start()
-    session.captures?.select(id)
-    session.captures?.select(laterId)
-    expect(listed()).toEqual([{ id, role: 'chat', visibility, selected: false }, { id: laterId, role: 'stage', visibility: 'shown', selected: true }])
+    select(id)
+    select(laterId)
+    expect(listed()).toEqual([{ id, role: 'chat', page: expect.any(Number), visibility, selected: false }, { id: laterId, role: 'stage', page: expect.any(Number), visibility: 'shown', selected: true }])
 
     say(later)
     await expect(request(laterId).code).resolves.toBe('capture-unavailable')
@@ -222,11 +225,31 @@ describe('the windows for screenshots', () => {
     expect(captureLater).not.toHaveBeenCalled()
   })
 
+  it.each<{ event: string, replace: (window: FakeBrowserWindow) => void }>([
+    { event: 'went to another page of the app', replace: window => window.webContents.emit('did-navigate-in-page', {}, 'http://localhost/#/other', true) },
+    { event: 'reloaded', replace: window => window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }) },
+    { event: 'crashed', replace: window => window.webContents.emit('render-process-gone', {}, { reason: 'crashed' }) },
+    { event: 'is in another session', replace: () => {
+      session.end('stopped')
+      session.start()
+    } },
+  ])('ignore a press on the row of a page that since $event', ({ replace }) => {
+    const { window, id } = openWindow('chat')
+    session.start()
+    const [row] = listed()
+    replace(window)
+    session.captures?.select(id, row!.page)
+    expect(selected()).toEqual([])
+    select(id)
+    expect(selected()).toEqual([id])
+  })
+
   it('leave no page selected that crashed before', () => {
     const { window, id } = openWindow('chat')
     session.start()
+    const [row] = listed()
     window.webContents.isCrashed.mockReturnValue(true)
-    session.captures?.select(id)
+    session.captures?.select(id, row!.page)
     window.webContents.isCrashed.mockReturnValue(false)
     expect(selected()).toEqual([])
   })
@@ -281,13 +304,13 @@ describe('a request for a screenshot', () => {
     { target: 'a window that is not selected', code: 'capture-not-selected', ask: () => openWindow('stage').id },
     { target: 'a hidden window', code: 'capture-unavailable', ask: () => {
       const { window, id } = openWindow('stage')
-      session.captures?.select(id)
+      select(id)
       window.hide()
       return id
     } },
     { target: 'a minimized window', code: 'capture-unavailable', ask: () => {
       const { window, id } = openWindow('stage')
-      session.captures?.select(id)
+      select(id)
       window.minimize()
       return id
     } },
@@ -295,7 +318,7 @@ describe('a request for a screenshot', () => {
     { target: 'the review of a screenshot', code: 'window-not-found', ask: () => openWindow('capture-preview').id },
     { target: 'a closed window', code: 'window-closed', ask: () => {
       const { window, id } = openWindow('stage')
-      session.captures?.select(id)
+      select(id)
       window.close()
       return id
     } },
