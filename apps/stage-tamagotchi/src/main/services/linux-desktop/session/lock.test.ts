@@ -26,6 +26,7 @@ describe('lock source on a private daemon', () => {
   let system: PrivateBus
   let source: LockSource
   let transitions: boolean[]
+  let states: (boolean | null)[]
   let events: EventTarget
   const saver = 'org.freedesktop.ScreenSaver'
   const saverPath = '/org/freedesktop/ScreenSaver'
@@ -38,21 +39,33 @@ describe('lock source on a private daemon', () => {
     await bus.start()
     await system.start()
     transitions = []
+    states = []
     events = new EventTarget()
-    source = new LockSource({
-      sessionBus: bus.client,
-      systemBus: system.client,
-      onLock: (locked) => {
-        transitions.push(locked)
-        events.dispatchEvent(new Event('lock'))
-      },
-    })
+    source = sourceOn(system)
   })
 
   afterEach(async () => {
     source?.stop()
     await Promise.all([bus.close(), system.close()])
   })
+
+  function sourceOn(systemBus: PrivateBus): LockSource {
+    return new LockSource({
+      sessionBus: bus.client,
+      systemBus: systemBus.client,
+      onLock: (locked) => {
+        transitions.push(locked)
+        events.dispatchEvent(new Event('lock'))
+      },
+      onState: state => states.push(state),
+    })
+  }
+
+  async function logind(on: PrivateBus, read: () => boolean): Promise<void> {
+    on.method('/org/freedesktop/login1', `${login}.Manager`, 'GetSessionByPID', 'u', 'o', () => sessionPath)
+    on.property(sessionPath, `${login}.Session`, 'LockedHint', 'b', read)
+    await on.name(login)
+  }
 
   async function screenSaver(read: () => unknown = () => false, signature = 'b'): Promise<void> {
     await bus.name(saver)
@@ -103,6 +116,44 @@ describe('lock source on a private daemon', () => {
       await Promise.all([bus.drain(), system.drain()])
     }
     expect(transitions).toEqual([true, false])
+  })
+
+  it('keeps a locked logind reading while the unused ScreenSaver service comes and goes, and while the session bus ends', async () => {
+    await logind(system, () => true)
+    expect(await source.start()).toBe('logind')
+    await screenSaver()
+    await bus.release(saver)
+    await bus.drain()
+    expect(states).toEqual([true])
+
+    await bus.close()
+    expect(states).toEqual([true])
+    system.changed(sessionPath, `${login}.Session`, 'LockedHint', 'b', false)
+    await system.drain()
+    expect(states).toEqual([true, false])
+  })
+
+  it('keeps a ScreenSaver reading while the unused logind service appears and its bus ends', async () => {
+    await screenSaver(() => true)
+    expect(await source.start()).toBe('screensaver')
+    await logind(system, () => false)
+    await system.drain()
+    await system.close()
+    expect(states).toEqual([true])
+    await flip(false)
+    expect(states).toEqual([true, false])
+  })
+
+  it('ends a logind reading with a bus that both services share, but not with the other service', async () => {
+    source = sourceOn(bus)
+    await logind(bus, () => true)
+    await screenSaver()
+    expect(await source.start()).toBe('logind')
+    await bus.release(saver)
+    await bus.drain()
+    expect(states).toEqual([true])
+    await bus.close()
+    expect(states).toEqual([true, null])
   })
 
   it('falls back when logind returns a wrong-typed LockedHint', async () => {
