@@ -2,17 +2,19 @@ import process from 'node:process'
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
+import { addMinutes } from 'date-fns'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import electronBuilderConfig from '../electron-builder.config'
 
 import { nativeVersion } from '../native-version'
+import { InspectionEndpoint } from '../src/main/services/airi/window-inspection/endpoint'
 import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE } from '../src/shared/window-history/recording.fixtures'
 import { buildDiagnosticsWrapper } from './build-diagnostics-wrapper'
 
@@ -332,6 +334,46 @@ describe('the command of the app', () => {
     const refused = await target.run({ args: ['canary', '--json'] })
     expect(refused).toMatchObject({ code: 2, stderr: '' })
     expect(JSON.parse(refused.stdout)).toMatchObject({ command: null, selection, errors: [{ code: 'unknown-command' }] })
+  })
+
+  it('asks the running AIRI while no history exists, without another program, another connection or a change on disk', async () => {
+    const target = await install({ installed: real })
+    expect(await target.run({ args: ['windows', '--json'] })).toMatchObject({ code: 3, stderr: '', stdout: expect.stringContaining('"code":"no-session"') })
+
+    const runtime = await realpath(await mkdtemp(join(tmpdir(), 'airi-live-')))
+    const { windows, displays, externalStage } = JSON.parse(BASELINE_LINE)
+    const { build, os, displayBackend, stageMode } = JSON.parse(HEADER_LINE)
+    const endpoint = InspectionEndpoint.open({
+      profileDir: target.profile,
+      socketBase: runtime,
+      expiresAtMs: addMinutes(Date.now(), 15).getTime(),
+      source: {
+        app: () => ({ build, os, displayBackend, stageMode }),
+        windows: () => ({ windows, displays, externalStage }),
+        layout: async window => ({ ok: true, window, viewport: { width: 450, height: 600 }, regions: [{ region: 'send', state: 'absent' }] }),
+      },
+      onEnd: () => {},
+    })
+    try {
+      const { secret, socket } = JSON.parse(await readFile(join(target.profile, 'window-inspection.json'), 'utf8'))
+      const env = { LIVE_SOCKET: socket }
+      const running = { protocol: 1, session: endpoint.session, build, os, displayBackend, stageMode }
+      const answers = await Promise.all([['status'], ['windows'], ['layout', '--window', '1']].map(async (args) => {
+        const result = await target.run({ args: [...args, '--json', '--profile', target.profile], env })
+        expect(result).toMatchObject({ code: 0, stderr: '' })
+        expect(result.stdout).not.toContain(secret)
+        return JSON.parse(result.stdout)
+      }))
+      expect(answers).toMatchObject([
+        { command: 'status', selection: { releaseId: 1000 }, source: { selection: 'option' }, running },
+        { command: 'windows', running, windows, displays, externalStage },
+        { command: 'layout', running, layout: { window: 1, regions: [{ region: 'send', state: 'absent' }] } },
+      ])
+    }
+    finally {
+      endpoint.close()
+      await rm(runtime, { recursive: true, force: true })
+    }
   })
 
   it.each([
