@@ -55,6 +55,39 @@ export function isSocketPathOf(profileDir: string, socket: string): boolean {
   }
 }
 
+/**
+ * The real path of a folder of this user, or `null` when another user could put a different folder or file in its place.
+ * Use the files in it through the returned path, because a link in `path` can lead elsewhere later.
+ *
+ * It checks from the root down, so that nobody can replace a folder once the one above it passed. A folder such as
+ * `/tmp`, in which only the owner of an entry can replace it, is safe above another one. On Linux, the mode also covers
+ * what an ACL allows.
+ *
+ * @param path The folder. It can be a link.
+ * @param isSafe Checks what the mode does not say. When it throws, the folder is not safe.
+ */
+export function trustedDirectory(path: string, isSafe: (directory: string) => boolean = () => true): string | null {
+  try {
+    const real = realpathSync.native(path)
+    const directories = [real]
+    while (directories[0] !== dirname(directories[0]!))
+      directories.unshift(dirname(directories[0]!))
+    for (const directory of directories) {
+      const { mode, uid } = lstatSync(directory)
+      const above = directory !== real
+      const owned = uid === process.getuid?.() || (above && uid === 0)
+      const sticky = above && (mode & 0o1000) !== 0
+      const writable = (mode & 0o022) !== 0
+      if (!owned || (writable && !sticky) || !isSafe(directory))
+        return null
+    }
+    return real
+  }
+  catch {
+    return null
+  }
+}
+
 /** Whether `path` is a folder that only this user can enter. A link does not count. */
 export function isPrivateDirectory(path: string): boolean {
   const stats = lstatOrNull(path)
@@ -97,7 +130,10 @@ export function readDiscoveryFile(path: string): unknown {
  * @throws {InspectionFailure} When there is no session that this command can safely ask.
  */
 export function findInspection(profileDir: string, nowMs: number): InspectionDiscovery {
-  const content = readDiscoveryFile(join(profileDir, DISCOVERY_FILE))
+  const profile = trustedDirectory(profileDir)
+  if (!profile)
+    throw new InspectionFailure(lstatOrNull(join(profileDir, DISCOVERY_FILE)) ? 'unsafe-discovery' : 'no-session')
+  const content = readDiscoveryFile(join(profile, DISCOVERY_FILE))
   if (content === null)
     throw new InspectionFailure('no-session')
   const protocol = inspectionProtocolOf(content)
@@ -109,13 +145,14 @@ export function findInspection(profileDir: string, nowMs: number): InspectionDis
   if (Date.parse(discovery.expiresAt) <= nowMs)
     throw new InspectionFailure('session-expired')
 
-  if (!isSocketPathOf(profileDir, discovery.socket))
+  if (!isSocketPathOf(profile, discovery.socket))
     throw new InspectionFailure('unsafe-discovery')
   const directory = dirname(discovery.socket)
   if (!lstatOrNull(directory))
     throw new InspectionFailure('no-session')
   const socket = lstatOrNull(discovery.socket)
-  if (!isPrivateDirectory(directory) || (socket && (!socket.isSocket() || !isPrivate(socket))))
+  // AIRI writes the real path, so a link in it is none of its own.
+  if (!isPrivateDirectory(directory) || trustedDirectory(directory) !== directory || (socket && (!socket.isSocket() || !isPrivate(socket))))
     throw new InspectionFailure('unsafe-discovery')
   if (!socket)
     throw new InspectionFailure('no-session')

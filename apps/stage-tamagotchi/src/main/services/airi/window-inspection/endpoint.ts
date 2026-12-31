@@ -107,7 +107,7 @@ export class InspectionEndpoint {
       if (!this.#server.listening)
         throw new InspectionStartFailure('listen-failed')
       protectSocket(this.#socketPath)
-      this.#discovery = publishDiscovery(options.profileDir, this.#discovery)
+      this.#discovery = publishDiscovery(this.#discovery)
     }
     catch (error) {
       this.close()

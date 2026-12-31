@@ -4,22 +4,23 @@ import process from 'node:process'
 
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
 import { DISCOVERY_FILE } from '../../../../shared/window-inspection/protocol'
-import { isPrivate, isPrivateDirectory, isSocketPathOf, lstatOrNull, readDiscoveryFile, SOCKET_NAME, socketDirectoryPrefix } from '../../../diagnostics/inspection/discovery'
+import { isPrivate, isPrivateDirectory, isSocketPathOf, lstatOrNull, readDiscoveryFile, SOCKET_NAME, socketDirectoryPrefix, trustedDirectory as trustedByMode } from '../../../diagnostics/inspection/discovery'
+import { MAC_READ_RIGHTS, macAclGivesOnly } from './mac-acl'
 
 /**
  * Why a session did not start.
  *
  * - `unsupported-platform`: AIRI has no private socket on this system.
  * - `no-runtime-directory`: `XDG_RUNTIME_DIR`, or the temporary folder of macOS, is missing or takes no new folder.
- * - `runtime-directory-not-private`: other users can use that folder.
+ * - `runtime-directory-not-private`: other users can use that folder, or replace it or one above it.
  * - `socket-path-too-long`: the system takes no socket at that path.
  * - `listen-failed`: the system refused the socket.
- * - `profile-not-private`: others can replace files in the profile, or the discovery file could not be written so that
- *   only the user can read it.
+ * - `profile-not-private`: others can replace the profile, a folder above it, or files in it, or the discovery file could
+ *   not be written so that only the user can read it.
  */
 export type InspectionStartFailureCode
   = | 'unsupported-platform'
@@ -50,15 +51,19 @@ export function inspectionSocketBase({ platform, env, temporaryDir }: { platform
   return base
 }
 
+/** Like the check of the client, which has Node.js alone, and also refuses what an ACL of macOS lets others replace. */
+const trustedDirectory = (path: string) => trustedByMode(path, directory => macAclGivesOnly(directory, MAC_READ_RIGHTS))
+
 /** The bytes that `sun_path` of the system holds, without the zero at its end. */
 const maxSocketPathBytes = (): number => process.platform === 'darwin' ? 103 : 107
 
-/** Picks the path for a new socket of this profile, in a folder with a random name in `base`. It makes nothing. */
+/** Picks the real path for a new socket of this profile, in a folder with a random name in `base`. It makes nothing. */
 export function chooseSocketPath(base: string, profileDir: string): string {
   const found = lstatOrNull(base)
   if (!found)
     throw new InspectionStartFailure('no-runtime-directory')
-  if (!found.isDirectory() || !isPrivate(found))
+  const directory = trustedDirectory(base)
+  if (!found.isDirectory() || !isPrivate(found) || !directory)
     throw new InspectionStartFailure('runtime-directory-not-private')
   let prefix: string
   try {
@@ -67,7 +72,7 @@ export function chooseSocketPath(base: string, profileDir: string): string {
   catch {
     throw new InspectionStartFailure('profile-not-private')
   }
-  const socket = join(base, `${prefix}${randomBytes(4).toString('hex')}`, SOCKET_NAME)
+  const socket = join(directory, `${prefix}${randomBytes(4).toString('hex')}`, SOCKET_NAME)
   if (Buffer.byteLength(socket) > maxSocketPathBytes())
     throw new InspectionStartFailure('socket-path-too-long')
   return socket
@@ -85,7 +90,7 @@ export function createSocketDirectory(socket: string): void {
   catch {
     throw new InspectionStartFailure('no-runtime-directory')
   }
-  if (!isPrivateDirectory(directory)) {
+  if (!isPrivateDirectory(directory) || !macAclGivesOnly(directory, 0)) {
     attempt(() => rmdirSync(directory))
     throw new InspectionStartFailure('runtime-directory-not-private')
   }
@@ -122,20 +127,20 @@ export function removeSocketDirectory(socket: string): void {
 }
 
 /**
- * Writes the discovery file under a temporary name, which no client reads, and returns its path. A cleanup finds the
- * socket through it from then on.
+ * Writes the discovery file under a temporary name, which no client reads, and returns its real path. A cleanup finds
+ * the socket through it from then on.
  */
 export function prepareDiscovery(profileDir: string, discovery: InspectionDiscovery): string {
-  const temporary = join(profileDir, `${DISCOVERY_FILE}.${randomBytes(6).toString('hex')}.tmp`)
+  const profile = trustedDirectory(profileDir)
+  if (!profile)
+    throw new InspectionStartFailure('profile-not-private')
+  const temporary = join(profile, `${DISCOVERY_FILE}.${randomBytes(6).toString('hex')}.tmp`)
   try {
-    // Whoever can write to the folder can replace the files in it.
-    const profile = statSync(profileDir)
-    if (profile.uid !== process.getuid?.() || (profile.mode & 0o022) !== 0)
-      throw new InspectionStartFailure('profile-not-private')
     const file = openSync(temporary, 'wx', 0o600)
     try {
-      // Some file systems accept the mode and ignore it. Then the secret must not go there.
-      if (!isPrivate(fstatSync(file)))
+      // Some file systems accept the mode and ignore it, and macOS adds the ACL that a new file inherits from the folder.
+      // Then the secret must not go there.
+      if (!isPrivate(fstatSync(file)) || !macAclGivesOnly(temporary, 0))
         throw new InspectionStartFailure('profile-not-private')
       writeFileSync(file, `${JSON.stringify(discovery)}\n`)
     }
@@ -154,8 +159,8 @@ export function prepareDiscovery(profileDir: string, discovery: InspectionDiscov
 }
 
 /** Gives the prepared file its name in one step, so that no client reads half of it, and returns its new path. */
-export function publishDiscovery(profileDir: string, temporary: string): string {
-  const path = join(profileDir, DISCOVERY_FILE)
+export function publishDiscovery(temporary: string): string {
+  const path = join(dirname(temporary), DISCOVERY_FILE)
   try {
     renameSync(temporary, path)
   }
@@ -176,20 +181,22 @@ const TEMPORARY_DISCOVERY = /^window-inspection\.json\.[0-9a-f]{12}\.tmp$/
  * instance lock of the profile and before a session can start. Only then does nothing use these files.
  *
  * It touches only private files of this user with the names that AIRI gives them for this profile. The secret in them is
- * worthless, because it ended with the process.
+ * worthless, because it ended with the process. When others could replace the profile or the folder of a socket, what is
+ * in there stays, because it can lead to files that are not AIRI's.
  */
 export function removeInspectionLeftovers(profileDir: string): void {
   let names: string[] = []
-  attempt(() => names = readdirSync(profileDir))
+  attempt(() => names = readdirSync(profileDir).filter(name => name === DISCOVERY_FILE || TEMPORARY_DISCOVERY.test(name)))
+  const profile = names.length > 0 && trustedDirectory(profileDir)
+  if (!profile)
+    return
   for (const name of names) {
-    if (name !== DISCOVERY_FILE && !TEMPORARY_DISCOVERY.test(name))
-      continue
-    const path = join(profileDir, name)
+    const path = join(profile, name)
     const stats = lstatOrNull(path)
     if (!stats?.isFile() || !isPrivate(stats))
       continue
     const socket = leftoverSocket(path)
-    if (socket && isSocketPathOf(profileDir, socket) && isPrivateDirectory(dirname(socket))) {
+    if (socket && isSocketPathOf(profile, socket) && isPrivateDirectory(dirname(socket)) && trustedDirectory(dirname(socket)) === dirname(socket)) {
       const found = lstatOrNull(socket)
       if (!found || (found.isSocket() && isPrivate(found)))
         removeSocketDirectory(socket)
