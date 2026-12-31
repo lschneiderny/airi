@@ -4,7 +4,7 @@ import type { AuthenticateReply, InspectionReply } from '../../shared/window-ins
 import type { InspectedWindows, InspectionSource } from '../services/airi/window-inspection/endpoint'
 
 import { once } from 'node:events'
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -15,7 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { inspectionAuthenticate } from '../../shared/eventa/window-inspection'
 import { InspectionEndpoint } from '../services/airi/window-inspection/endpoint'
-import { runCommand, temporaryDirectory } from './command.test-helper'
+import { makeSocketTestRoot } from '../services/airi/window-inspection/socket-root.test-helper'
+import { runCommand } from './command.test-helper'
 
 /** The command prints it on stderr before the text output. */
 const SELECTION_LINE = 'airi-diagnostics: release 7, version 2026.12.0, from the installed AIRI.\n'
@@ -36,9 +37,9 @@ let endpoint: InspectionEndpoint | undefined
 const connections: UnixSocketConnection[] = []
 const stops: (() => void)[] = []
 
-beforeEach(async () => {
+beforeEach(() => {
   secret = 'canary-secret'
-  root = realpathSync(await temporaryDirectory())
+  root = makeSocketTestRoot()
   profile = join(root, 'canary-profile')
   runtime = join(root, 'run')
   for (const directory of [profile, runtime])

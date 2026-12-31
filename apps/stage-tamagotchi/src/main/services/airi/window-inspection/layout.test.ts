@@ -4,8 +4,7 @@ import type { FakeBrowserWindow } from '../../../libs/electron/testing/electron-
 import type { ScreenLock } from '../../electron/screen-lock'
 
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { defineInvokeHandler } from '@moeru/eventa'
@@ -22,6 +21,7 @@ import { registerWindowRole, windowIdentityOf } from '../../../windows/shared/id
 import { setupWindowHistory } from '../window-history'
 import { WindowLayouts } from './layout'
 import { InspectionSession } from './session'
+import { makeSocketTestRoot } from './socket-root.test-helper'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
@@ -74,7 +74,7 @@ function openWindow(role: Role, destination: Destination | null, answer: (surfac
 const holdTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'airi-inspection-'))
+  root = makeSocketTestRoot()
   profileDir = join(root, 'profile')
   mkdirSync(profileDir, { mode: 0o700 })
   mkdirSync(join(root, 'run'), { mode: 0o700 })

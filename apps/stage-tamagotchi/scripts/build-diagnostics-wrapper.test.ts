@@ -2,7 +2,7 @@ import process from 'node:process'
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -15,6 +15,7 @@ import electronBuilderConfig from '../electron-builder.config'
 
 import { nativeVersion } from '../native-version'
 import { InspectionEndpoint } from '../src/main/services/airi/window-inspection/endpoint'
+import { makeSocketTestRoot } from '../src/main/services/airi/window-inspection/socket-root.test-helper'
 import { BASELINE_LINE, FIXTURE_SESSION, HEADER_LINE } from '../src/shared/window-history/recording.fixtures'
 import { buildDiagnosticsWrapper } from './build-diagnostics-wrapper'
 
@@ -340,7 +341,7 @@ describe('the command of the app', () => {
     const target = await install({ installed: real })
     expect(await target.run({ args: ['windows', '--json'] })).toMatchObject({ code: 3, stderr: '', stdout: expect.stringContaining('"code":"no-session"') })
 
-    const runtime = await realpath(await mkdtemp(join(tmpdir(), 'airi-live-')))
+    const runtime = makeSocketTestRoot()
     const { windows, displays, externalStage } = JSON.parse(BASELINE_LINE)
     const { build, os, displayBackend, stageMode } = JSON.parse(HEADER_LINE)
     const endpoint = InspectionEndpoint.open({

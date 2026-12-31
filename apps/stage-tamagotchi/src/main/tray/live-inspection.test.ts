@@ -12,13 +12,13 @@ import { app, BrowserWindow } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { createWindowHistoryConfig } from '../configs/window-history'
-import { temporaryDirectory } from '../diagnostics/command.test-helper'
 import { connectInspection } from '../diagnostics/inspection/client'
 import { emitAppBeforeQuit } from '../libs/bootkit/lifecycle'
 import { FakeBrowserWindow } from '../libs/electron/testing/electron-host'
 import { createI18n } from '../libs/i18n'
 import { setupWindowHistory } from '../services/airi/window-history'
 import { InspectionSession } from '../services/airi/window-inspection/session'
+import { makeSocketTestRoot } from '../services/airi/window-inspection/socket-root.test-helper'
 import { getCurrentHostCapabilities } from '../services/electron/host-capabilities'
 import { registerWindowRole } from '../windows/shared/identity'
 import { setupTray } from './index'
@@ -73,9 +73,9 @@ let session: InspectionSession
 let locked: boolean | null
 let lockChanged: (locked: boolean | null) => void
 
-beforeEach(async () => {
+beforeEach(() => {
   Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-x11'))
-  root = await temporaryDirectory()
+  root = makeSocketTestRoot()
   profile = join(root, 'profile')
   runtimeDir = join(root, 'run')
   mkdirSync(profile, { mode: 0o700 })
