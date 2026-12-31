@@ -559,6 +559,34 @@ describe('airi-diagnostics capture', () => {
     expect(readdirSync(root).sort()).toEqual([...files, 'canary-shot.png'].sort())
   })
 
+  it.each<{ event: string, step: 'duringWrite' | 'afterLink', stop: () => void, code: number, errors: object[], saved: boolean, text: string }>([
+    { event: 'after a failed write', step: 'duringWrite', stop: () => fail('ENOSPC'), code: 3, errors: [{ code: 'output-not-writable' }], saved: false, text: 'The image was not saved, but' },
+    { event: 'after the save', step: 'afterLink', stop: () => {}, code: 0, errors: [], saved: true, text: 'The image was saved, but' },
+  ])('says that a hidden file can be left when its removal fails $event', async ({ step, stop, code, errors, saved, text }) => {
+    const folder = join(root, 'canary-folder')
+    mkdirSync(folder)
+    output = join(folder, 'canary-shot.png')
+    authorize({}, approve())
+    disk[step] = () => {
+      chmodSync(folder, 0o500)
+      stop()
+    }
+    try {
+      expect(await capture()).toMatchObject({ code, capture: saved ? { window: 3 } : null, errors, notices: [{ code: 'hidden-file-left', saved }] })
+      expect(readdirSync(folder)).toHaveLength(saved ? 2 : 1)
+      expect(readdirSync(folder).includes('canary-shot.png')).toBe(saved)
+
+      chmodSync(folder, 0o700)
+      output = join(folder, 'canary-other.png')
+      const shown = await live('capture', '--window', '3', '--output', output)
+      expect(shown.code).toBe(code)
+      expect(shown.stderr).toContain(`notice hidden-file-left: ${text}`)
+    }
+    finally {
+      chmodSync(folder, 0o700)
+    }
+  })
+
   it('keeps the whole file when the user presses Ctrl+C after it has its name', async () => {
     authorize({}, approve())
     const files = readdirSync(root)
