@@ -8,6 +8,7 @@ Root commands for working on this repository with many worktrees and parallel ag
 | `pnpm wt ls \| new \| rm \| gc` | Lists, creates, removes, and garbage-collects worktrees. |
 | `pnpm dev:top` | Shows dev process memory and CPU per worktree, flags orphans, and stops one worktree's processes. |
 | `pnpm qa:display up \| down \| status \| env \| run \| shot` | Runs a headless, GPU-accelerated KWin session on Linux, so agents can run the Electron app and live QA without touching the user's desktop. |
+| `pnpm qa:mac doctor \| setup \| run \| status \| down` | Runs packaged macOS desktop QA inside a disposable, offline Apple Silicon Tart VM, cloning from a golden base image and deleting the clone on exit. |
 | `pnpm qa:kwin-probe [--seconds N] [--cursor] [--bus <address>]` | Loads the AIRI KWin bridge into a QA session's KWin, prints its messages as JSON lines, then unloads it and confirms KWin no longer has the scripts. |
 | `pnpm release <year>.<month>.<n> [--dry-run]` | Builds this machine's desktop installers for a fork release and uploads them to a draft GitHub release. See [`pnpm release`](#pnpm-release). |
 | `pnpm publish-update --store <directory> [--dry-run]` | Builds `main` as an update bundle, signs it, and writes it to the release store that a private update feed serves. See [`pnpm publish-update`](#pnpm-publish-update). |
@@ -23,6 +24,7 @@ Root commands for working on this repository with many worktrees and parallel ag
 - Use `pnpm wt` to create and remove worktrees, so installs use the shared store and removal survives Windows path limits.
 - Use `pnpm dev:top` when the machine is slow, to see which worktree and tool is responsible.
 - Use `pnpm qa:display run -- <command>` on Linux for any agent run that opens app windows, such as T3 runs, agent-browser sessions, and Vishot captures, while the user keeps working on the desktop.
+- Use `pnpm qa:mac run` on Apple Silicon macOS for isolated packaged app and desktop QA without touching the user's desktop, TCC database, or personal data. Keep performance benchmarks native under `pnpm qa:display run -- pnpm qa:bench`.
 - Use `pnpm check:bundle` after changing how the stage, settings, or hosts import a renderer package.
 
 ## When not to use
@@ -394,6 +396,37 @@ Startup failures name the unit. Read its log with `journalctl --user -u airi-qa-
 macOS has no headless display. There, `run -- <command...>` runs the command on your desktop under `caffeinate -di`, which keeps the display and the Mac awake, ignores the `up` flags except `--no-activation`, and exits with the command's exit code; `run --no-activation` exits 2 without running the command; `down` succeeds with nothing to stop; every other command exits 2. This lets `pnpm qa:display run -- pnpm qa:bench` work unchanged on both platforms. The host session guard already passes on platforms other than Linux.
 
 The session isolates the display, not the process environment. An app inside it still shares the user's files, network ports, and default profile. T3 runs already set their own profile through `APP_USER_DATA_PATH`. For other runs, set `APP_USER_DATA_PATH` to a scratch directory so the agent's app does not take the desktop instance's single-instance lock.
+
+## `pnpm qa:mac`
+
+```bash
+pnpm qa:mac doctor                                  # check Apple Silicon, Tart, base VM, storage, and stale VMs
+pnpm qa:mac setup [--force] [--no-suspend]          # one-time pull, polish, and suspended snapshot of airi-qa-base
+pnpm qa:mac run --scenario smoke                    # hybrid CDP + native AX/screencapture check on packaged AIRI.app
+pnpm qa:mac run --scenario install-launch           # black-box LaunchServices install and launch check (no CDP)
+pnpm qa:mac run --scenario diagnostics-cli          # codesign and packaged airi-diagnostics CLI check
+pnpm qa:mac run --dmg apps/stage-tamagotchi/dist/AIRI-*.dmg --script ./check.sh
+pnpm qa:mac status
+pnpm qa:mac down                                    # stop and delete ephemeral QA VMs (keeps the base VM)
+```
+
+`qa:mac` runs packaged macOS QA inside a disposable Apple Silicon macOS VM managed by Tart (`openai/tools/tart`) over Apple `Virtualization.framework`. It refuses non-`darwin` and non-`arm64` hosts with exit 2.
+
+`setup` clones `ghcr.io/cirruslabs/macos-golden-gate-base:latest` into the local base VM `airi-qa-base` (configured to 4 vCPU, 4096 MB RAM on 16 GB hosts or 6144 MB on 24 GB+ hosts, and `1440x900` display), then boots it once offline to run `packages/qa-tools/scripts/macos/base-polish.sh`. That polish step disables saved-state window restore for Terminal and Finder, writes `ScreenCaptureApprovals.plist` for `tart-guest-agent` so `screencapture` never raises a modal picker prompt, disables Ethernet, and confirms `/Applications/AIRI.app` is absent. AIRI starts uninstalled and ungranted in TCC on every test run. Unless `--no-suspend` is passed, `setup` then boots the polished base VM once more with `--suspendable` and saves a logged-in RAM snapshot (`state.vzvmsave`) so clones resume in seconds instead of cold-booting.
+
+Each `run` acquires an atomic single-VM host lock, reaps any orphaned `airi-qa-ephemeral-*` VM whose owner process exited or whose lease expired, verifies free space on the Tart storage volume, clones the base VM via APFS Copy-on-Write (`tart clone`), and starts it headlessly (`--no-graphics --no-clipboard --no-audio` by default; pass `--windowed` or `--audio` to opt in). Apple `Virtualization.framework` encrypts `state.vzvmsave` with a Secure Enclave key, so restoring a suspended clone fails with `VZErrorDomain Code=12` whenever the host screen is locked or after a host macOS update; `run` detects that automatically, discards the clone's saved state copy, and falls back to a clean cold boot while keeping the base VM snapshot intact. Network isolation uses `packages/qa-tools/scripts/macos/net-blackhole-launcher.py`, which passes a dead `AF_UNIX` `SOCK_DGRAM` socketpair via `--net-fd` so no packets reach the internet, LAN, or host TCP/IP without root or `pfctl`. The launcher also runs `tart` in its own process group and watches `stdin` for EOF so an abrupt parent exit (including `SIGKILL`) stops the VM process group automatically.
+
+File transfer uses Apple VirtioFS (`--dir=in:<staging>:ro` and `--dir=out:<outDir>`), never host `hdiutil` attachments. When `--dmg` is passed, `hdiutil attach` runs inside the disposable guest only. Commands run in the guest's logged-in Aqua session through `tart exec` (virtio-vsock) via `packages/qa-tools/scripts/macos/guest-runner.mjs`. Native desktop inspection uses direct ApplicationServices `AXUIElement` (`packages/qa-tools/scripts/macos/ax-macos.py`) and CoreGraphics pointer input (`packages/qa-tools/scripts/macos/mac-pointer.py`), avoiding AppleEvents prompts.
+
+Scenarios:
+- `smoke` (default): installs the staged `.app` or `.dmg` into `/Applications/AIRI.app`, checks `codesign` and `airi-diagnostics version --json`, launches through LaunchServices (`open -n --env APP_REMOTE_DEBUG=true ...`), verifies WebGL 2.0 over Apple Paravirtualized Metal, fails fast if the app process exits during startup or logs a fatal main-process or renderer error, verifies the main window and menu bar tray item via `AXUIElement`, captures a desktop screenshot, and quits cleanly. Pass `--black-box` to omit `APP_REMOTE_DEBUG`.
+- `install-launch`: launches via `open -n /Applications/AIRI.app` with no `APP_*` debug variables, verifies windows and tray presence via `AXUIElement`, dismisses `Welcome to AIRI` via `AXCloseButton`, captures screenshots, and quits cleanly.
+- `diagnostics-cli`: checks `codesign`, `airi-diagnostics version --json`, and `airi-diagnostics summary` against an empty profile.
+- `--script <file>`: stages and executes a custom script inside the guest after preflight and installation, with `AIRI_QA_MAC_IN`, `AIRI_QA_MAC_OUT`, `AIRI_QA_MAC_APP`, and `AIRI_QA_MAC_BLACK_BOX` set.
+
+Evidence (`report.json`, `app.log`, `tart-run.log`, and PNG captures) lands in `--out` (default `.temp/qa/mac-<timestamp>-<name>`). When a scenario fails inside the guest, `guest-runner.mjs` captures `failure.png`, `failure-ps.txt`, and `appLogTail` into `report.json`; when `--timeout` fires on the host, `qa:mac` captures `timeout.png` and `timeout-ps.txt` and writes a host-side `report.json` before tearing down the VM. On exit, timeout, or signal (`SIGINT`, `SIGTERM`, `SIGHUP`), `run` stops and deletes the ephemeral clone, removes its staging directory and lease, and releases the lock. If the process is killed with `SIGKILL`, the launcher's `stdin`-EOF watchdog stops the VM process group and the next `qa:mac` invocation or `pnpm qa:mac down` deletes the stopped clone and staging files.
+
+Optional `.env.qa` or shell overrides: `AIRI_QA_MAC_HOME` (sets `TART_HOME`, useful to store the 40 GB base VM on a secondary APFS volume), `AIRI_QA_MAC_TART` (explicit path to `tart`), `AIRI_QA_MAC_BASE`, `AIRI_QA_MAC_CPU`, `AIRI_QA_MAC_MEMORY_MB`, `AIRI_QA_MAC_DISPLAY`, and `AIRI_QA_MAC_MIN_FREE_GIB` (default 20).
 
 ## `pnpm qa:kwin-probe`
 

@@ -26,9 +26,13 @@ runs.
 | Web host bench (`pnpm -F @proj-airi/stage-web-host bench run`) | A change to `apps/stage-web-host`, with `--headless` on this machine and with `--client` on each device that must show the change | The page loads the model and draws it on that page: frame rate, core time per update, the errors the page caught, and the drawn frame | Speed on a phone, unless the run is on the phone. Speed in Safari, unless the page is secure. Sound, and anything a person must hear or say. |
 
 On Linux, start `qa:smoke`, `qa:app`, `qa:bench`, `qa:bench-matched`, and every other command
-that opens app windows through `pnpm qa:display run --`. On macOS, the same
-`pnpm qa:display run -- pnpm qa:bench` runs the bench on your desktop. Plug the
-Mac in and turn Low Power Mode off, or every run is invalid.
+that opens app windows through `pnpm qa:display run --`. On macOS, use
+`pnpm qa:mac run` for isolated packaged-app and desktop QA inside a disposable
+offline Tart VM (`smoke`, `install-launch`, `diagnostics-cli`, or `--script`).
+Frame-timing benches still run natively on the macOS desktop through
+`pnpm qa:display run -- pnpm qa:bench` because virtualization distorts frame
+budgets. Plug the Mac in and turn Low Power Mode off, or every bench run is
+invalid.
 
 App runtime code means files under `apps/stage-tamagotchi/src/**`,
 `packages/stage-ui*/src/**`, `packages/stage-shared/src/**`,
@@ -164,7 +168,7 @@ assertions.
 ## Tool references
 
 Use the [dev-tools README](../../../scripts/dev-tools/README.md) for verify,
-history, `test:run`, `qa:test:model`, and `qa:display` command mechanics, and
+history, `test:run`, `qa:test:model`, `qa:display`, and `qa:mac` command mechanics, and
 the [QA tools README](../../../packages/qa-tools/README.md) for
 smoke, app sessions, rig runners, evidence, and CLI mechanics. For perf
 recording, `pnpm perf`, and `qa:bench`, use the
