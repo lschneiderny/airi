@@ -69,7 +69,7 @@ it('runs tray size commands without reading Wayland bounds and restores Windows 
     show: vi.fn(),
   })
   setupTray({
-    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [] }), onChange: () => () => {} },
+    liveInspection: { state: () => ({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null }), onChange: () => () => {} },
     i18n: { t: (key: string) => key.split('.').at(-1), locale: () => 'en' },
     terminalApproval: { restore: vi.fn() },
   } as never).attachWindows({

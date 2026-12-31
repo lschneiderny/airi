@@ -8,7 +8,7 @@ import { useLogg } from '@guiiai/logg'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { BrowserWindow } from 'electron'
 
-import { windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+import { windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionShowReview, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { showsRoute } from '../../../windows/settings/open-settings'
 import { windowIdentityOf } from '../../../windows/shared/identity'
@@ -65,6 +65,10 @@ export function setupInspectionControls<Extensions, EmitOptions extends Electron
   defineInvokeHandler(context, windowInspectionClearSelection, (_, emitOptions) => {
     requireDevelopers(emitOptions)
     session.captures?.clear()
+  })
+  defineInvokeHandler(context, windowInspectionShowReview, (_, emitOptions) => {
+    requireDevelopers(emitOptions)
+    session.captures?.showReview()
   })
 
   const reportUnsent = (): void => {

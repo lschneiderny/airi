@@ -87,7 +87,7 @@ function startApp(locked: boolean | null = false, installedUpdater?: Updater) {
     profileDir,
     socketBase: () => runtimeDir,
     source: { ...history.inspected, layout },
-    openPreview: () => () => {},
+    openPreview: () => ({ show: () => {}, close: () => {} }),
     screenLock,
   })
   const launcher = createFakeUpdater({ status: 'ready', update })
@@ -174,11 +174,11 @@ afterEach(() => {
 describe('a live inspection session', () => {
   it('starts only when asked, with recording off, and answers with the facts of main', async () => {
     expectNoAccess()
-    expect(running.session.state()).toEqual({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [] })
+    expect(running.session.state()).toEqual({ expiresAtMs: null, ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null })
 
     expect(running.session.start()).toBeNull()
     const { expiresAt } = readDiscovery()
-    expect(running.session.state()).toEqual({ expiresAtMs: Date.parse(expiresAt), ended: null, lockDetection: 'available', captureWindows: [] })
+    expect(running.session.state()).toEqual({ expiresAtMs: Date.parse(expiresAt), ended: null, lockDetection: 'available', captureWindows: [], captureRequest: null })
     const client = await connectInspection(profileDir)
     await expect(client.call('status', {})).resolves.toMatchObject({ ok: true, build: { version: '2026.12.0', releaseId: 7 }, stageMode: 'window' })
     await expect(client.windows()).resolves.toMatchObject({ ok: true, windows: [], externalStage: 'unavailable' })

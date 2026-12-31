@@ -1,24 +1,38 @@
 <script setup lang="ts">
-import type { CaptureSelection, CaptureWindow } from '../../../../shared/eventa'
+import type { CaptureRequestState, CaptureSelection, CaptureWindow } from '../../../../shared/eventa'
 
-import { Button, Checkbox } from '@proj-airi/ui'
+import { Alert, Button, Checkbox } from '@proj-airi/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import CapturePreviewTimer from '../../capture-preview/capture-preview-timer.vue'
+
+import { captureFailures } from './notice'
 import { windowRoles } from './window-roles'
 
 const props = defineProps<{
   windows: CaptureWindow[]
+  request: CaptureRequestState | null
   /** The number of the window that shows this. */
   thisWindow: number | null
 }>()
 const emit = defineEmits<{
   select: [selection: CaptureSelection]
   clear: []
+  showReview: []
 }>()
 
 const { t } = useI18n()
 const selectedCount = computed(() => props.windows.filter(({ selected }) => selected).length)
+
+const status = computed(() => {
+  if (props.request?.state === 'review')
+    return t('tamagotchi.settings.devtools.pages.window-inspection.capture.state.waiting')
+  if (selectedCount.value === 0)
+    return t('tamagotchi.settings.devtools.pages.window-inspection.capture.state.none')
+  return t('tamagotchi.settings.devtools.pages.window-inspection.capture.state.selected', { count: selectedCount.value }, selectedCount.value)
+})
+const failure = computed(() => props.request?.state === 'failed' ? captureFailures[props.request.reason] : null)
 
 const visibilities: Record<CaptureWindow['visibility'], { textKey: string, selectedTextKey: string }> = {
   shown: {
@@ -54,13 +68,30 @@ const rows = computed(() => props.windows.map(({ id, role, page, visibility, sel
           {{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.title') }}
         </h3>
         <span aria-live="polite">
-          {{ selectedCount === 0
-            ? t('tamagotchi.settings.devtools.pages.window-inspection.capture.state.none')
-            : t('tamagotchi.settings.devtools.pages.window-inspection.capture.state.selected', { count: selectedCount }, selectedCount) }}
+          {{ status }}
         </span>
       </div>
       <p>{{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.description') }}</p>
     </div>
+
+    <Alert
+      v-if="request?.state === 'review'"
+      :title="t('tamagotchi.settings.devtools.pages.window-inspection.capture.waiting.title', { role: t(windowRoles[request.role].labelKey), id: request.window })"
+      live="polite"
+    >
+      <div :class="['flex flex-col gap-2']">
+        <p>{{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.waiting.text') }}</p>
+        <CapturePreviewTimer :key="request.expiresAtMs" :expires-at-ms="request.expiresAtMs" />
+      </div>
+      <template #actions>
+        <Button size="sm" @click="emit('showReview')">
+          {{ t('tamagotchi.settings.devtools.pages.window-inspection.capture.waiting.show') }}
+        </Button>
+      </template>
+    </Alert>
+    <Alert v-else-if="failure" :tone="failure.tone" :title="t(failure.titleKey)" live="polite">
+      {{ t(failure.textKey) }}
+    </Alert>
 
     <ul :class="['max-h-96 flex flex-col gap-2 overflow-y-auto', 'rounded-lg']">
       <li v-for="row in rows" :key="row.id">

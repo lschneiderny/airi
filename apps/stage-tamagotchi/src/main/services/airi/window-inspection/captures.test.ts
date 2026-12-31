@@ -1,5 +1,6 @@
 import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
 
+import type { CaptureFailure } from '../../../../shared/eventa'
 import type { InspectionSource } from './endpoint'
 
 import { Buffer } from 'node:buffer'
@@ -93,6 +94,7 @@ function request(id: number, client = new AbortController()) {
   return { client, answer, code: answer.then(reply => reply.ok ? 'approved' : reply.code) }
 }
 
+const waiting = () => session.state().captureRequest
 const listed = () => session.state().captureWindows
 /** Selects a window as a press on its current row does. */
 const select = (id: number) => session.captures?.select(id, listed().find(window => window.id === id)?.page ?? 0)
@@ -415,6 +417,45 @@ describe('the decision about a screenshot', () => {
   })
 })
 
+describe('what Developers shows about a request', () => {
+  it('is the review that waits, which the user can bring to the front without an answer', async () => {
+    const { target, code, review } = await startWithReview()
+    const { expiresAtMs } = await review.get()
+    expect(waiting()).toEqual({ state: 'review', window: target.id, role: 'chat', expiresAtMs })
+    expect(review.window.focus).not.toHaveBeenCalled()
+    session.captures?.showReview()
+    expect(review.window.focused).toBe(true)
+    expect(review.window.destroyed).toBe(false)
+
+    void review.reject()
+    await expect(code).resolves.toBe('capture-rejected')
+    expect(waiting()).toBeNull()
+    session.captures?.showReview()
+    expect(openReview()).toBeUndefined()
+  })
+
+  it('is a failure until the next request, and nothing about an image that the user approved', async () => {
+    const { target } = await startWithReview()
+    target.window.hide()
+    expect(waiting()).toEqual({ state: 'failed', reason: 'window-hidden' })
+    target.window.show()
+    // A refusal at once shows nothing new, so a program cannot fill Developers with notices.
+    await expect(request(1_000_000).code).resolves.toBe('window-not-found')
+    expect(waiting()).toEqual({ state: 'failed', reason: 'window-hidden' })
+
+    const changed = vi.fn()
+    session.onChange(changed)
+    const { review, answer } = await reviewOf(target.id)
+    expect(waiting()).toMatchObject({ state: 'review' })
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled())
+    changed.mockClear()
+    void review.approve()
+    await answer
+    expect(waiting()).toBeNull()
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled())
+  })
+})
+
 describe('a request for a screenshot', () => {
   it('shows the exact image to the user alone, without a change of either focus', async () => {
     const { target, code, review } = await startWithReview()
@@ -481,28 +522,30 @@ describe('a request for a screenshot', () => {
   })
 
   type Started = Pick<Awaited<ReturnType<typeof startWithReview>>, 'target' | 'client'>
-  const losses: { event: string, code: string, lose: (started: Started) => void }[] = [
-    { event: 'the user removes the window', code: 'capture-not-selected', lose: ({ target }) => session.captures?.deselect(target.id) },
-    { event: 'the user clears the selection', code: 'capture-not-selected', lose: () => session.captures?.clear() },
-    { event: 'the window hides', code: 'capture-unavailable', lose: ({ target }) => target.window.hide() },
-    { event: 'the window is minimized', code: 'capture-unavailable', lose: ({ target }) => target.window.minimize() },
-    { event: 'the page navigates', code: 'window-changed', lose: ({ target }) => target.window.webContents.emit('did-navigate') },
-    { event: 'the page crashes', code: 'window-changed', lose: ({ target }) => target.window.webContents.emit('render-process-gone', {}, { reason: 'crashed' }) },
-    { event: 'the window closes', code: 'window-closed', lose: ({ target }) => target.window.close() },
-    { event: 'the client leaves', code: 'capture-failed', lose: ({ client }) => client.abort() },
-    { event: 'the user stops the session', code: 'capture-not-selected', lose: () => session.end('stopped') },
-    { event: 'the screen locks', code: 'capture-not-selected', lose: () => lock() },
-    { event: 'the system suspends', code: 'capture-not-selected', lose: () => powerMonitor.emit('suspend') },
-    { event: 'an update leaves the bundle', code: 'capture-not-selected', lose: () => session.end('updating') },
-    { event: '"Delete all data" begins', code: 'capture-not-selected', lose: () => session.end('data-deleted') },
-    { event: 'the app quits', code: 'capture-not-selected', lose: () => session.dispose() },
+  /** `failure` is what Developers tells the user, who knows what they did themselves. */
+  const losses: { event: string, code: string, failure: CaptureFailure | null, lose: (started: Started) => void }[] = [
+    { event: 'the user removes the window', code: 'capture-not-selected', failure: null, lose: ({ target }) => session.captures?.deselect(target.id) },
+    { event: 'the user clears the selection', code: 'capture-not-selected', failure: null, lose: () => session.captures?.clear() },
+    { event: 'the window hides', code: 'capture-unavailable', failure: 'window-hidden', lose: ({ target }) => target.window.hide() },
+    { event: 'the window is minimized', code: 'capture-unavailable', failure: 'window-hidden', lose: ({ target }) => target.window.minimize() },
+    { event: 'the page navigates', code: 'window-changed', failure: 'window-changed', lose: ({ target }) => target.window.webContents.emit('did-navigate') },
+    { event: 'the page crashes', code: 'window-changed', failure: 'window-changed', lose: ({ target }) => target.window.webContents.emit('render-process-gone', {}, { reason: 'crashed' }) },
+    { event: 'the window closes', code: 'window-closed', failure: 'window-changed', lose: ({ target }) => target.window.close() },
+    { event: 'the client leaves', code: 'capture-failed', failure: 'requester-left', lose: ({ client }) => client.abort() },
+    { event: 'the user stops the session', code: 'capture-not-selected', failure: null, lose: () => session.end('stopped') },
+    { event: 'the screen locks', code: 'capture-not-selected', failure: null, lose: () => lock() },
+    { event: 'the system suspends', code: 'capture-not-selected', failure: null, lose: () => powerMonitor.emit('suspend') },
+    { event: 'an update leaves the bundle', code: 'capture-not-selected', failure: null, lose: () => session.end('updating') },
+    { event: '"Delete all data" begins', code: 'capture-not-selected', failure: null, lose: () => session.end('data-deleted') },
+    { event: 'the app quits', code: 'capture-not-selected', failure: null, lose: () => session.dispose() },
   ]
 
-  it.each(losses)('ends at once and closes its review when $event', async ({ code, lose }) => {
+  it.each(losses)('ends at once and closes its review when $event', async ({ code, failure, lose }) => {
     const started = await startWithReview()
     lose(started)
     expect(started.review.window.destroyed).toBe(true)
     await expect(started.code).resolves.toBe(code)
+    expect(waiting()).toEqual(failure && { state: 'failed', reason: failure })
   })
 
   it.each(losses)('encodes and shows no picture that comes after $event', async ({ code, lose }) => {
@@ -560,6 +603,7 @@ describe('a request for a screenshot', () => {
     })
     void review[decide]()
     await expect(code).resolves.toBe(decided)
+    expect(waiting()).toBeNull()
   })
 
   it('ends when the page of the review does not load', async () => {
@@ -585,6 +629,7 @@ describe('a request for a screenshot', () => {
     vi.advanceTimersByTime(1)
     expect(review.window.destroyed).toBe(true)
     await expect(code).resolves.toBe('capture-timeout')
+    expect(waiting()).toEqual({ state: 'failed', reason: 'timeout' })
   })
 
   it('does not wait for a picture that never comes', async () => {
@@ -604,10 +649,10 @@ describe('a request for a screenshot', () => {
     expect(target.capturePage).not.toHaveBeenCalled()
   })
 
-  it.each<{ event: string, end: (client: AbortController) => void, settle: 'resolve' | 'reject' }>([
-    { event: 'its time is over', end: () => vi.advanceTimersByTime(10_000), settle: 'resolve' },
-    { event: 'its client left', end: client => client.abort(), settle: 'reject' },
-  ])('ends when $event, and the next one waits until the system is done with the picture', async ({ end, settle }) => {
+  it.each<{ event: string, failure: CaptureFailure, end: (client: AbortController) => void, settle: 'resolve' | 'reject' }>([
+    { event: 'its time is over', failure: 'failed', end: () => vi.advanceTimersByTime(10_000), settle: 'resolve' },
+    { event: 'its client left', failure: 'requester-left', end: client => client.abort(), settle: 'reject' },
+  ])('ends when $event, and the next one waits until the system is done with the picture', async ({ failure, end, settle }) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const target = startWithWindow()
     const picture = pictureOf(png(1200, 900))
@@ -617,6 +662,7 @@ describe('a request for a screenshot', () => {
     end(client)
     await expect(code).resolves.toBe('capture-failed')
     await expect(request(target.id).code).resolves.toBe('capture-busy')
+    expect(waiting()).toEqual({ state: 'failed', reason: failure })
     expect(target.capturePage).toHaveBeenCalledOnce()
 
     if (settle === 'resolve')
@@ -635,14 +681,15 @@ describe('a request for a screenshot', () => {
     expect(Buffer.from((await openReview()!.get()).image).equals(own)).toBe(true)
   })
 
-  it.each<{ picture: string, take: () => Promise<ReturnType<typeof pictureOf>>, code: string }>([
-    { picture: 'the system refuses it', take: () => Promise.reject(new Error('Current display surface not available for capture')), code: 'capture-failed' },
-    { picture: 'it is empty', take: async () => pictureOf(Buffer.alloc(0)), code: 'capture-failed' },
-    { picture: 'it is one byte over 16 MiB', take: async () => pictureOf(png(9000, 9000, MAX_IMAGE_BYTES + 1)), code: 'capture-too-large' },
-  ])('shows no picture when $picture', async ({ take, code }) => {
+  it.each<{ picture: string, take: () => Promise<ReturnType<typeof pictureOf>>, code: string, failure: CaptureFailure }>([
+    { picture: 'the system refuses it', take: () => Promise.reject(new Error('Current display surface not available for capture')), code: 'capture-failed', failure: 'failed' },
+    { picture: 'it is empty', take: async () => pictureOf(Buffer.alloc(0)), code: 'capture-failed', failure: 'failed' },
+    { picture: 'it is one byte over 16 MiB', take: async () => pictureOf(png(9000, 9000, MAX_IMAGE_BYTES + 1)), code: 'capture-too-large', failure: 'too-large' },
+  ])('shows no picture when $picture', async ({ take, code, failure }) => {
     const target = startWithWindow()
     target.capturePage.mockImplementation(take)
     await expect(request(target.id).code).resolves.toBe(code)
+    expect(waiting()).toEqual({ state: 'failed', reason: failure })
     expect(openReview()).toBeUndefined()
   })
 

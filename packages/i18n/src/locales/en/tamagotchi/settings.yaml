@@ -1643,6 +1643,7 @@ devtools:
         state:
           none: No window selected
           selected: 1 window selected | {count} windows selected
+          waiting: Waiting for your answer
         description: A program with this access can ask for a screenshot of a window that you select. AIRI shows you each screenshot first and sends it only when you approve it. A screenshot shows the page of the window, without its frame and without anything else on your screen.
         window: Window {id}
         window-hidden: Window {id}. Hidden. Show it to select it.
@@ -1653,6 +1654,19 @@ devtools:
         this-window: this window
         cleared: AIRI clears a window when it closes, reloads, or goes to another page, and clears all at the end of the session.
         clear: Clear selection
+        waiting:
+          title: A program asked for a screenshot of {role}, window {id}
+          text: Look at it in the review window. AIRI sends nothing before you approve it.
+          show: Show the review
+        failed:
+          not-sent: The last screenshot was not sent
+          not-made: AIRI could not make the last screenshot
+          timeout: You did not answer within 60 seconds.
+          window-changed: The window closed, reloaded, crashed, or went to another page. AIRI cleared it from the selection.
+          window-hidden: The window was hidden or minimized. Show it, then let the program ask again.
+          requester-left: The program that asked for it ended its connection.
+          too-large: The image was larger than 16 MB. Make the window smaller, then let the program ask again.
+          failed: AIRI could not take the picture or open its review. Let the program ask again.
         review:
           window-title: Screenshot review
           title: Send this screenshot?

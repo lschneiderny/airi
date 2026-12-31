@@ -61,14 +61,14 @@ AIRI refuses a start while it knows that the screen is locked. Some Linux deskto
 
 ## Who can control a session
 
-Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers, and select windows for [screenshots](#screenshots), from Settings > Developers alone. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
+Only the user in AIRI can start, renew, or stop a session, from the tray or from Settings > Developers, and select windows for [screenshots](#screenshots) or bring a review to the front, from Settings > Developers alone. The items of the tray (`src/main/tray/live-inspection.ts`) call the session in main. `setupInspectionControls` in `src/main/services/airi/window-inspection/controls.ts` takes these requests from a page, and rejects each one unless all of this holds:
 
 - The main frame of a window of AIRI sent it. A frame inside a page, such as the UI of an extension, is refused.
 - The window shows: it is not hidden, and not minimized. Wayland does not tell whether a window is minimized, so there only the first counts.
 - Settings show in that window now, where the fullscreen mode puts them.
 - The current document of the window last reported Developers, and the address of the window is `/settings/system/developer`. The devtools pages that open from Developers are refused.
 
-Every window can read whether a session is on, when it ends, why the last one ended, whether AIRI can detect a screen lock, and which windows are selected for screenshots. The secret and the path of the socket are not part of that state. The socket has no handler for a start, a renewal, a stop, or a selection.
+Every window can read whether a session is on, when it ends, why the last one ended, whether AIRI can detect a screen lock, which windows are selected for screenshots, and the state of the last request for one. The secret and the path of the socket are not part of that state. The socket has no handler for a start, a renewal, a stop, or a selection.
 
 ## Discovery
 
@@ -215,6 +215,7 @@ stateDiagram-v2
 - An approval is for these bytes, once, and for the program that asked. `request` returns an `ApprovedCapture` to that caller alone. Its `read` hands over the bytes in order, and drops the image with the last one. The next image needs a new request and a new decision.
 - These end the request at once, also during the capture or the transfer, close the review, and drop the image: a rejection, a closed review, the end of the time, a removed selection, a window that hides, changes its page, crashes, or closes, a client that leaves, and the end of the session.
 - An event or a timer can come late. So main checks the session, the selection, and the window again when the picture arrives, at the approval, and before each part that it hands over. An approval after the 60 seconds counts as `capture-timeout`.
+- While a review waits, Settings > Developers names its window, shows the time that is left, and can bring the review to the front. That gives the review the focus and decides nothing. After a request that brought no image, Developers says why, until the next request or the end of the session. It says nothing about a rejection or another action of the user, and nothing about a request that main refused at once.
 - AIRI writes the image nowhere. The window history records the review as it records other windows, such as its opening and closing, and nothing about the image or the decision.
 
 The codes of both calls:

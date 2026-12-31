@@ -1,6 +1,6 @@
 import type { AlertTone } from '@proj-airi/ui'
 
-import type { InspectionEnd, InspectionRenewRefusal, InspectionStartRefusal, InspectionState } from '../../../../shared/eventa'
+import type { CaptureFailure, InspectionEnd, InspectionRenewRefusal, InspectionStartRefusal, InspectionState } from '../../../../shared/eventa'
 
 import { inspectionRefusals } from '../../../../shared/window-inspection/refusals'
 
@@ -54,4 +54,14 @@ export function windowInspectionNotice({ state, refusal, unreachable }: {
   }
   const end = state?.ended && ends[state.ended]
   return end ? { ...end, titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.ended.title', unreachable } : null
+}
+
+/** What the user reads about a request for a screenshot that failed. */
+export const captureFailures: Record<CaptureFailure, { tone: 'info' | 'warning', titleKey: string, textKey: string }> = {
+  'timeout': { tone: 'info', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-sent', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.timeout' },
+  'window-changed': { tone: 'info', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-sent', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.window-changed' },
+  'window-hidden': { tone: 'info', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-sent', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.window-hidden' },
+  'requester-left': { tone: 'info', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-sent', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.requester-left' },
+  'too-large': { tone: 'warning', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-made', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.too-large' },
+  'failed': { tone: 'warning', titleKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.not-made', textKey: 'tamagotchi.settings.devtools.pages.window-inspection.capture.failed.failed' },
 }

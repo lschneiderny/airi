@@ -4,7 +4,7 @@ import type { WindowInspectionRefusal } from './notice'
 import { followElectronMainState, useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 
-import { windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
+import { windowInspectionChanged, windowInspectionClearSelection, windowInspectionGet, windowInspectionRenew, windowInspectionSelect, windowInspectionShowReview, windowInspectionStart, windowInspectionStop } from '../../../../shared/eventa'
 
 type WindowInspectionAction = 'start' | 'renew' | 'stop' | 'reload'
 
@@ -17,6 +17,7 @@ export function useWindowInspection() {
   const stop = useElectronEventaInvoke(windowInspectionStop)
   const selectWindow = useElectronEventaInvoke(windowInspectionSelect)
   const clearWindows = useElectronEventaInvoke(windowInspectionClearSelection)
+  const bringReview = useElectronEventaInvoke(windowInspectionShowReview)
 
   /** `undefined` until main answers. */
   const state = shallowRef<InspectionView>()
@@ -84,5 +85,7 @@ export function useWindowInspection() {
     /** Selects a window for screenshots, or removes it. `state` tells what main made of it. */
     select: (selection: CaptureSelection) => attempt(() => selectWindow(selection)),
     clearSelection: () => attempt(clearWindows),
+    /** Brings the review of the screenshot that waits to the front. */
+    showReview: () => attempt(bringReview),
   }
 }

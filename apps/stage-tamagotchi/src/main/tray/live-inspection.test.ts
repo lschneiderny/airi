@@ -91,7 +91,7 @@ beforeEach(() => {
     profileDir: profile,
     socketBase: () => runtimeDir,
     source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
-    openPreview: () => () => {},
+    openPreview: () => ({ show: () => {}, close: () => {} }),
     screenLock: { locked: () => locked, onChange: (listener) => {
       lockChanged = listener
       return () => {}

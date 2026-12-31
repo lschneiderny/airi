@@ -1,4 +1,5 @@
 import type { CaptureReview } from '../../../shared/eventa'
+import type { CapturePreview } from '../../services/airi/window-inspection/captures'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { BrowserWindow } from 'electron'
@@ -6,6 +7,7 @@ import { BrowserWindow } from 'electron'
 import icon from '../../../../resources/icon.png?asset'
 
 import { capturePreviewApprove, capturePreviewGet, capturePreviewReject } from '../../../shared/eventa'
+import { focusWindow } from '../../libs/electron/focus'
 import { baseUrl, getPreloadPath, getRendererRoot, load } from '../../libs/electron/location'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
 import { createWindowContext, requireMainFrameSender } from '../../libs/electron/window-context'
@@ -20,9 +22,10 @@ import { customTitleBarWindowConfig, protectPrivilegedWindowNavigation } from '.
  * window answers the review.
  *
  * `decide` hears the answer of the user, and of a page that cannot show the image. A closed window is a rejection. Main
- * alone keeps the time. The returned function closes the window at once, and `decide` can then be called again.
+ * alone keeps the time. `close` closes the window at once, and `decide` can then be called again. `show` also gives
+ * it the focus, which lands on the image.
  */
-export function openCapturePreview(review: CaptureReview, decide: (decision: 'approved' | 'capture-rejected' | 'capture-failed') => void): () => void {
+export function openCapturePreview(review: CaptureReview, decide: (decision: 'approved' | 'capture-rejected' | 'capture-failed') => void): CapturePreview {
   const window = new BrowserWindow({
     title: 'AIRI',
     width: 460,
@@ -68,9 +71,12 @@ export function openCapturePreview(review: CaptureReview, decide: (decision: 'ap
   window.webContents.on('render-process-gone', () => decide('capture-failed'))
   onWindowClosed(window, () => decide('capture-rejected'))
   load(window, baseUrl(getRendererRoot(), 'capture-preview.html')).catch(() => decide('capture-failed'))
-  return () => {
-    // This also runs after the user closed the window, and Electron throws at a second destroy.
-    if (!window.isDestroyed())
-      window.destroy()
+  return {
+    show: () => focusWindow(window),
+    close: () => {
+      // This also runs after the user closed the window, and Electron throws at a second destroy.
+      if (!window.isDestroyed())
+        window.destroy()
+    },
   }
 }

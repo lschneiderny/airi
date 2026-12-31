@@ -58,6 +58,7 @@ export class InspectionSession {
       ended: this.#ended,
       lockDetection: this.options.screenLock.locked() === null ? 'unavailable' : 'available',
       captureWindows: this.captures?.windows() ?? [],
+      captureRequest: this.captures?.lastRequest ?? null,
     }
   }
 
