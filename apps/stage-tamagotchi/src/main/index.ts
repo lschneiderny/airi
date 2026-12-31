@@ -79,6 +79,7 @@ import { setupArtistryBridge } from './services/airi/widgets/artistry-bridge'
 import { setupWindowHistory } from './services/airi/window-history'
 import { setupInspectionControls } from './services/airi/window-inspection/controls'
 import { inspectionSocketBase } from './services/airi/window-inspection/files'
+import { WindowLayouts } from './services/airi/window-inspection/layout'
 import { InspectionSession } from './services/airi/window-inspection/session'
 import { setupAutoUpdater } from './services/electron/auto-updater'
 import { setupSherpawModelAssetsProtocol } from './services/electron/bundled-sherpaw-assets'
@@ -657,14 +658,15 @@ app.whenReady().then(async () => {
   log.log(`Building the ${hostMode === 'desktop' ? 'desktop stage' : 'classic window'} host${isLinux ? ` (Linux desktop stage eligible: ${linuxStageEligible})` : ''}`)
 
   // `injeca.start` below builds the windows, so a recording that the user left on observes each of them from its creation.
-  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn: () => placeOf(fullscreenMode)?.settingsShownIn(), beforeErase: () => inspection?.end('data-deleted') })
+  const settingsShownIn = () => placeOf(fullscreenMode)?.settingsShownIn()
+  const history = setupWindowHistory({ context: appContext, config: createWindowHistoryConfig(), stageMode: hostMode, settingsShownIn, beforeErase: () => inspection?.end('data-deleted') })
   windowHistory = history
   history.restore()
+  const layouts = new WindowLayouts({ destinationOf: history.destinationOf, settingsShownIn })
   const liveInspection = new InspectionSession({
     profileDir: app.getPath('userData'),
     socketBase: () => inspectionSocketBase({ platform, env, temporaryDir: app.getPath('temp') }),
-    // No page measures its layout yet.
-    source: { ...history.inspected, layout: async () => ({ ok: false, code: 'layout-unavailable' }) },
+    source: { ...history.inspected, layout: (window, signal) => layouts.measure(window, signal) },
     screenLock: watchScreenLock(linuxBridge),
   })
   inspection = liveInspection

@@ -7,6 +7,22 @@ import { createContext as createRendererContext } from '@moeru/eventa/adapters/e
 let nextWebContentsId = 1
 
 /**
+ * The renderer side of one window. It sends with `sender` as the IPC sender, and hears what `incoming` emits, so the
+ * `send` of the window's `webContents` has to emit there.
+ */
+export function createPageIpc(ipcMain: EventEmitter, sender: { mainFrame: unknown }, incoming: EventEmitter) {
+  // The fake carries only the members that the Eventa renderer adapter calls.
+  const ipcRenderer = {
+    on: (channel: string, listener: (...args: unknown[]) => void) => {
+      incoming.on(channel, listener)
+      return () => incoming.off(channel, listener)
+    },
+    send: (channel: string, payload: unknown) => ipcMain.emit(channel, { sender, senderFrame: sender.mainFrame }, payload),
+  }
+  return { ipcRenderer, context: createRendererContext(ipcRenderer as never).context }
+}
+
+/**
  * Connects one fake window to a shared fake `ipcMain`, as Electron connects a renderer to the main process.
  *
  * The renderer side sends with the window's `webContents` as the IPC sender. The main side sends to the window
@@ -35,17 +51,9 @@ export function createWindowIpc(ipcMain: EventEmitter) {
       send: (channel: string, payload: unknown) => rendererIpc.emit(channel, {}, payload),
     }),
   })
-  // The fakes carry only the members that the Eventa adapters call and that the window services read when they
-  // register.
-  const ipcRenderer = {
-    on: (channel: string, listener: (...args: unknown[]) => void) => {
-      rendererIpc.on(channel, listener)
-      return () => rendererIpc.off(channel, listener)
-    },
-    send: (channel: string, payload: unknown) => ipcMain.emit(channel, { sender: window.webContents, senderFrame: window.webContents.mainFrame }, payload),
-  }
-  const { context } = createRendererContext(ipcRenderer as never)
+  const { context, ipcRenderer } = createPageIpc(ipcMain, window.webContents, rendererIpc)
 
+  // The fake carries only the members that the window services read when they register.
   const browserWindow: BrowserWindow = window as never
   return {
     window: browserWindow,

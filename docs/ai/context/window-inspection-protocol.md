@@ -2,7 +2,7 @@
 
 Live inspection lets a program of the same OS user read the current state of AIRI's windows during a session that the user authorized in AIRI. This page defines protocol 1. The [access ADR](../adr/2026-12-28-window-diagnostics-access.md#live-inspection) explains the permission, and the [limits ADR](../adr/2026-12-28-window-diagnostics-limits.md#who-can-inspect-a-window) says whom it trusts.
 
-The user starts a session in Settings > Developers or from the tray. The measurement of a page's layout and the live commands of `airi-diagnostics` are still to come.
+The user starts a session in Settings > Developers or from the tray. The live commands of `airi-diagnostics` are still to come.
 
 The schemas in `apps/stage-tamagotchi/src/shared/window-inspection/protocol.ts` are the exact contract, and `src/shared/eventa/window-inspection.ts` names the calls. `InspectionEndpoint` in `src/main/services/airi/window-inspection/endpoint.ts` answers them. `connectInspection` in `src/main/diagnostics/inspection/client.ts` asks, and needs no Electron.
 
@@ -131,10 +131,42 @@ Every reply has `ok`. With `false`, it has a `code` and nothing else. Every call
 
 - `build` is what runs now. After an update of the pages without a restart, it differs from the build of the installed command.
 - `windows` come in the order of their IDs, which count up during a run of the app. Each has the fields of a [window state](window-history-format.md#snapshots). A window that opens or closes between two pages can be missing or stay listed. `displays` and `externalStage` are on every page. With more than 16 displays, `displays` is `unavailable`. The preview of a screenshot is in no list. When a window of the page does not fit the schema, or not even one window fits into the reply, the call fails with `internal-error`.
-- A `region` is `panel`, `toolbar`, `composer`, `send`, or `recording`. It is `absent`, `unmeasured`, or `measured`. A measured one has `bounds` in CSS pixels of the viewport, `visibility`, `overflow`, `scrollable`, `stacking`, and `interaction`.
-- `layout` can also fail with `window-not-found`, `window-closed`, `window-changed` when the page was replaced or crashed during the call, `layout-unavailable` for a page that AIRI does not measure, `layout-busy`, and `layout-timeout`.
+- A `region` is `panel`, `toolbar`, `composer`, `send`, or `recording`. It is `absent`, `unmeasured`, or `measured`. [Layout](#layout) explains the values.
+- `layout` can also fail with `window-not-found`, `window-closed`, `window-changed`, `layout-unavailable`, `layout-busy`, and `layout-timeout`. [Layout](#layout) says when.
 
 No call changes a setting or a window, sends input, or takes a selector or a script. Replies hold no titles, URLs, text of a page, or facts about other apps. AIRI checks each reply against the schema before it leaves, and sends `internal-error` instead of anything else.
+
+### Layout
+
+AIRI measures three surfaces. A part that a surface never has is `absent`, as is one that the page does not have now, such as the send button while a stop button is in its place.
+
+| Surface | Windows | `panel` | `toolbar` | `composer`, `send` | `recording` |
+| --- | --- | --- | --- | --- | --- |
+| Stage | `main`, `stage` | The frame of the character | Controls Island | `absent` | Its microphone button |
+| Floating chat | `floating-chat` | The conversation, without the column beside it | The island with the chat buttons, or the dock of the message feed | The composer and its send button | The voice button of the composer |
+| Developers | `settings`, `workspace`, and `main` while it shows the settings | The scroll area of the page | The page header | `absent` | `absent` |
+
+Every other page is `layout-unavailable`, also one that has not loaded or has crashed. The devtools pages have the destination `developers` in the window list, and AIRI does not measure them.
+
+| Value | Meaning |
+| --- | --- |
+| `unmeasured`, as the state | The page has the part, and AIRI cannot follow its layout, for example under a clip path that is no rectangle. |
+| `bounds` | The whole box in CSS pixels of the viewport, after transforms, also where something cuts it |
+| `visibility` | `hidden` is not drawn: no box, no size, `visibility`, or full transparency. `outside` lies wholly beyond the window or what a container shows, and `clipped` in part. |
+| `overflow`, `scrollable` | Whether the content is larger than the box of the part itself, and whether the user can scroll that box. A scroll area inside the part does not count. |
+| `stacking` | What a pointer meets at 25 points of the seen part. AIRI does not see a layer that lets the pointer through, or something between the points. It is `unmeasured` when no point is seen, or when the part takes no pointer. |
+| `interaction` | `disabled` is a disabled button or a read-only field. `blocked` is a control that is hidden, outside, covered whole, inert, or without pointer input, for example behind a modal dialog. For the composer, this is about its text field. `panel` and `toolbar` are `not-interactive`. |
+
+A part can be `available` in a window that is hidden or lets the pointer through as a whole. The window list has the first fact, and no reply has the second.
+
+`WindowLayouts` in `src/main/services/airi/window-inspection/layout.ts` asks the page over the Eventa context of its window. It sends only the name of the surface. `useInspectedSurface` in `src/renderer/bridges/window-layout.ts` holds the elements that the components of the page named, and `measureRegion` in `src/renderer/utils/region-layout.ts` reads them once, without a change of the page.
+
+- Main asks a window once at a time. Another client gets `layout-busy` meanwhile.
+- After one second, the call ends with `layout-timeout`. A later answer is dropped.
+- `window-changed` means that the page navigated, reloaded, or crashed during the call, or that the main window showed another surface. A move to another page of the app counts too. Ask again.
+- `window-closed` is for a window that closed before or during the call, and `window-not-found` for an ID that no window of this run had, or the open preview of a screenshot.
+- When the session ends or the client leaves, main stops waiting.
+- Main refuses an answer with anything beyond the numbers and codes of this protocol as `internal-error`. No layout enters the window history.
 
 ### Screenshots
 

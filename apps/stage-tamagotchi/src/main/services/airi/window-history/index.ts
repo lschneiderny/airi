@@ -365,6 +365,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
     },
     /** Whether settings show in `window`, on Developers or on one of the devtools pages that open from it. */
     showsDevelopers,
+    /** The page that `window` shows, as it last reported, also while nothing is recorded. */
+    destinationOf: (window: BrowserWindow) => windows.destinationOf(window),
     /** Follows the Godot stage, whose windows AIRI does not own. */
     attachExternalStage: (stage: ExternalStageSource) => windows.attachExternalStage(stage),
   }
