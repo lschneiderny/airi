@@ -179,7 +179,10 @@ describe('planVerify', () => {
     'src/main/diagnostics/command.ts',
     'src/shared/diagnostics-command.ts',
     'src/shared/diagnostics-profile.ts',
+    'src/shared/eventa/window-inspection.ts',
+    'src/shared/utils/closed-schema.ts',
     'src/shared/window-history/recording.ts',
+    'src/shared/window-inspection/protocol.ts',
   ])('runs the diagnostic wrapper test in the app when %s, which it builds or loads outside its imports, changes or is deleted', (path) => {
     for (const deleted of [false, true])
       expect(planVerify([file(`apps/stage-tamagotchi/${path}`, deleted)], packages).testFiles).toContain('apps/stage-tamagotchi/scripts/build-diagnostics-wrapper.test.ts')
