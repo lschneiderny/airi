@@ -117,14 +117,20 @@ function followPage(window: BrowserWindow, end: (code: LayoutFailureCode) => voi
     if (isMainFrame)
       changed()
   }
+  const onNavigatedInPage = (_event: unknown, _url: string, isMainFrame: boolean): void => {
+    if (isMainFrame)
+      changed()
+  }
   webContents.on('did-start-navigation', onNavigation)
-  // A navigation that began before the pull.
+  // A navigation that began before the pull, to another document or in the same one.
   webContents.on('did-navigate', changed)
+  webContents.on('did-navigate-in-page', onNavigatedInPage)
   webContents.on('render-process-gone', changed)
   const offClosed = onWindowClosed(window, () => end('window-closed'))
   return () => {
     webContents.off('did-start-navigation', onNavigation)
     webContents.off('did-navigate', changed)
+    webContents.off('did-navigate-in-page', onNavigatedInPage)
     webContents.off('render-process-gone', changed)
     offClosed()
   }
