@@ -65,6 +65,7 @@
     "publish-update": "tsx scripts/dev-tools/publish-update.ts",
     "dev:top": "tsx scripts/dev-tools/top.ts",
     "qa:display": "tsx scripts/dev-tools/qa-display.ts",
+    "qa:mac": "tsx scripts/dev-tools/qa-mac.ts",
     "qa:kwin-probe": "tsx scripts/dev-tools/kwin-probe.ts",
     "deps:up": "taze -w -r -I && pnpm prune && pnpm dedupe",
     "knip": "knip"
