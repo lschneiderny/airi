@@ -29,7 +29,7 @@ async function resetProviders() {
 }
 
 async function deleteAll() {
-  const failure = await deleteAllDataForPage(deleteAllDataWithHost, hostData?.all)
+  const failure = await deleteAllDataForPage(deleteAllDataWithHost, hostData)
   if (failure) {
     const { error, messages } = failure
     if (error instanceof DataChangeRunningError)

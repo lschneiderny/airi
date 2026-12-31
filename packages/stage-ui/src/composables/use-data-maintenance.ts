@@ -206,16 +206,17 @@ export function useDataMaintenance() {
   }
 
   /**
-   * "Delete all data" as the user runs it: the registry, then what is left in the client databases and the
-   * records of older releases, then the host step. Each part runs even when an earlier one failed, and the first
+   * "Delete all data" as the user runs it: the end of the access from outside, the registry, then what is left in the
+   * client databases and the records of older releases, then the host step. Each part runs even when an earlier one failed, and the first
    * failure is thrown after the last one ran. While an import, its undo, a restore, or a purge writes, it rejects with a
    * `DataChangeRunningError` and deletes nothing.
    */
-  async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion['all']) {
+  async function deleteAllDataWithHost(host?: Pick<HostDataDeletion, 'endAccess' | 'all'>) {
     await withoutDataChanges(() => runEvery([
+      async () => host?.endAccess(),
       () => resetRegisteredState(context),
       wipeClientStorage,
-      async () => deleteHostData?.(),
+      async () => host?.all(),
     ]))
   }
 

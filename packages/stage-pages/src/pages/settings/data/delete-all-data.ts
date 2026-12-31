@@ -17,27 +17,30 @@ const LEFTOVER_MESSAGES: Record<HostDataLeftover, { textKey: string }> = {
 /**
  * Runs "Delete all data" and says which data that the host names is left. `null` means that everything is gone.
  *
- * `deleteAll` rejects with its first failure only, and the host step runs last, so this reads the host's failure at the
+ * `deleteAll` rejects with its first failure only, and the host's deletion runs last, so this reads its failure at the
  * step itself.
  */
 export async function deleteAllDataForPage(
-  deleteAll: (deleteHostData?: HostDataDeletion['all']) => Promise<void>,
-  deleteHostData: HostDataDeletion['all'] | undefined,
+  deleteAll: (host?: HostDataDeletion) => Promise<void>,
+  host: HostDataDeletion | undefined,
 ): Promise<DataDeletionFailure | null> {
   const hostFailures: HostDataLeftError[] = []
-  const deleteHostDataAndNote = deleteHostData && (async () => {
-    try {
-      await deleteHostData()
-    }
-    catch (error) {
-      if (error instanceof HostDataLeftError)
-        hostFailures.push(error)
-      throw error
-    }
-  })
+  const notingHost = host && {
+    ...host,
+    all: async () => {
+      try {
+        await host.all()
+      }
+      catch (error) {
+        if (error instanceof HostDataLeftError)
+          hostFailures.push(error)
+        throw error
+      }
+    },
+  }
 
   try {
-    await deleteAll(deleteHostDataAndNote)
+    await deleteAll(notingHost)
     return null
   }
   catch (error) {

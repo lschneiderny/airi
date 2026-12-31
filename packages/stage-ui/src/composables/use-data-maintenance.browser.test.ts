@@ -537,18 +537,20 @@ it('runs every later deletion when an owner reset fails, and still rejects', asy
   await expect(storage.getItemRaw('local:chat/sessions/orphan')).resolves.toBeNull()
 })
 
-it('runs the host step after a failed registry run and rejects with the registry failure', async () => {
+it('runs every part although the end of the access and the registry fail, and rejects with the first failure', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
-  vi.spyOn(useDisplayModelsStore(pinia), 'resetDisplayModels').mockRejectedValue(new Error('Model storage unavailable'))
+  const resetDisplayModels = vi.spyOn(useDisplayModelsStore(pinia), 'resetDisplayModels').mockRejectedValue(new Error('Model storage unavailable'))
   const deleteHostData = vi.fn<() => Promise<void>>(async () => {
     throw new Error('Host unavailable')
   })
 
-  await expect(maintenance.deleteAllDataWithHost(deleteHostData)).rejects.toThrow('Model storage unavailable')
+  await expect(maintenance.deleteAllDataWithHost({ endAccess: async () => {}, all: deleteHostData })).rejects.toThrow('Model storage unavailable')
+  await expect(maintenance.deleteAllDataWithHost({ endAccess: () => Promise.reject(new Error('Main did not answer')), all: deleteHostData })).rejects.toThrow('Main did not answer')
 
-  expect(deleteHostData).toHaveBeenCalledOnce()
+  expect(resetDisplayModels).toHaveBeenCalledTimes(2)
+  expect(deleteHostData).toHaveBeenCalledTimes(2)
 })
 
 // ROOT CAUSE:
@@ -815,7 +817,7 @@ describe('the client databases after all data is deleted', () => {
     failDeletionsIn(broken.database)
     const deleteHostData = vi.fn<() => Promise<void>>(async () => {})
 
-    await expect(maintenance.deleteAllDataWithHost(deleteHostData)).rejects.toThrow(broken.database)
+    await expect(maintenance.deleteAllDataWithHost({ endAccess: async () => {}, all: deleteHostData })).rejects.toThrow(broken.database)
 
     expect(deleteHostData).toHaveBeenCalledOnce()
     expect(await rowsOf(broken.database)).toContain('characters/left-out.row')
@@ -1168,7 +1170,7 @@ it('deletes nothing, on the host neither, while an import runs in another window
   const settings = mountMaintenance(namespace, 'follower-only')
   await vi.waitFor(() => expect(settings.runtime.getLeaderId()).toBe(stage.runtime.participantId))
   const migration = useChatMigrationStore(stage.pinia)
-  const deleteHostData = vi.fn<() => Promise<void>>(async () => {})
+  const host = { endAccess: vi.fn(async () => {}), all: vi.fn(async () => {}) }
   const writing = Promise.withResolvers<void>()
   const finishWrite = Promise.withResolvers<void>()
   cleanups.push(() => {
@@ -1188,19 +1190,21 @@ it('deletes nothing, on the host neither, while an import runs in another window
   }, { source: 'chatgpt' })
   await writing.promise
 
-  await expect(settings.maintenance.deleteAllDataWithHost(deleteHostData)).rejects.toBeInstanceOf(DataChangeRunningError)
+  await expect(settings.maintenance.deleteAllDataWithHost(host)).rejects.toBeInstanceOf(DataChangeRunningError)
 
   finishWrite.resolve()
   const batch = await run
-  expect(deleteHostData).not.toHaveBeenCalled()
+  expect(host.endAccess).not.toHaveBeenCalled()
+  expect(host.all).not.toHaveBeenCalled()
   expect([...cards.cards.keys()]).toEqual(expect.arrayContaining(batch.characterIds))
   expect(migration.sessionCounts[batch.id]).toBe(1)
   expect((await memoryRepo.list()).map(entry => entry.body)).toEqual(['Imported fact.'])
   expect(migration.batches.map(item => item.id)).toEqual([batch.id])
 
-  await settings.maintenance.deleteAllDataWithHost(deleteHostData)
+  await settings.maintenance.deleteAllDataWithHost(host)
 
-  expect(deleteHostData).toHaveBeenCalledOnce()
+  expect(host.endAccess).toHaveBeenCalledOnce()
+  expect(host.all).toHaveBeenCalledOnce()
   expect(await memoryRepo.list()).toEqual([])
   expect(cards.cards.size).toBe(0)
   expect(Object.keys(sessions.sessionMetas)).toEqual([])

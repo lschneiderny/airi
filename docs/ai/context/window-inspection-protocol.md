@@ -48,7 +48,7 @@ These events end a session:
 | Event | How AIRI learns of it |
 | --- | --- |
 | The user stops it, or its time is over | The controls, the timer, and the checks above |
-| "Delete all data" | The deletion of the window history begins. The access ends first, also when the deletion fails or hangs. |
+| "Delete all data" | `windowHistoryBeforeErase`, which the window sends once the deletion may start and before it deletes anything. The access ends also when the deletion then fails or hangs. `windowHistoryErase` ends a session that began meanwhile. A deletion that an import refuses ends nothing. |
 | Screen lock | On Linux, logind or the ScreenSaver service through the desktop bridge. On macOS, the event of Electron. |
 | Lock detection is lost | The Linux source stops answering or leaves the bus after it had answered |
 | Suspend | The event of Electron |

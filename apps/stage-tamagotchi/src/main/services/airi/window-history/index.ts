@@ -16,7 +16,7 @@ import { Mutex } from 'async-mutex'
 import { app, BrowserWindow } from 'electron'
 import { delay } from 'es-toolkit'
 
-import { windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
+import { windowHistoryBeforeErase, windowHistoryChanged, windowHistoryClear, windowHistoryErase, windowHistoryGet, windowHistoryMark, windowHistoryMarkers, windowHistoryPageReport, windowHistoryRetry, windowHistorySetEnabled, windowReportChooseFile, windowReportDecideFile, windowReportDiscard, windowReportPreview, windowReportRevoked, windowReportSave } from '../../../../shared/eventa'
 import { parsePageReport } from '../../../../shared/window-history/page-report'
 import { createWindowBroadcast } from '../../../libs/electron/window-broadcast'
 import { WindowMarkers } from './markers'
@@ -292,7 +292,10 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   stageMode: StageHostMode
   /** The window that shows the settings pages now, where the fullscreen mode puts them. */
   settingsShownIn: () => BrowserWindow | undefined
-  /** Ends what must not survive "Delete all data". Called first, before anything of the deletion waits. It must not throw. */
+  /**
+   * Ends what must not survive "Delete all data". Called when the deletion begins in a window, and again before the history
+   * goes. Nothing waits before it in either call. It must not throw.
+   */
   beforeErase: () => void
 }) {
   const log = useLogg('window-history').useGlobalConfig()
@@ -326,6 +329,7 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   })
   defineInvokeHandler(options.context, windowHistoryMarkers, options => service.markers(options ?? undefined))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
+  defineInvokeHandler(options.context, windowHistoryBeforeErase, () => options.beforeErase())
   defineInvokeHandler(options.context, windowHistoryErase, () => {
     options.beforeErase()
     return service.erase()

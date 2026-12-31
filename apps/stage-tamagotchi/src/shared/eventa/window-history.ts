@@ -164,6 +164,11 @@ export const windowHistoryMark = defineInvokeEventa<void>('eventa:invoke:electro
 export const windowHistoryMarkers = defineInvokeEventa<WindowMarkerList | null, void | { ifChanged: true }>('eventa:invoke:electron:window-history:markers')
 /** Tries a failed start or write again now. */
 export const windowHistoryRetry = defineInvokeEventa<void>('eventa:invoke:electron:window-history:retry')
+/**
+ * For "Delete all data", before a window deletes anything: ends a live inspection. {@link windowHistoryErase} comes last,
+ * and ends one that began meanwhile.
+ */
+export const windowHistoryBeforeErase = defineInvokeEventa<void>('eventa:invoke:electron:window-history:before-erase')
 /** For "Delete all data": stops, saves that recording is off, and deletes the history. The answer says what worked. */
 export const windowHistoryErase = defineInvokeEventa<WindowHistoryErased>('eventa:invoke:electron:window-history:erase')
 

@@ -20,7 +20,12 @@ export class HostDataLeftError extends AggregateError {
 
 /** Deletes what the host keeps outside the renderer's storage, such as files its main process wrote. */
 export interface HostDataDeletion {
-  /** The host step of "Delete all data". Rejects with a {@link HostDataLeftError} when it can name what is left. */
+  /**
+   * Ends what lets another program read the data, such as a live inspection. "Delete all data" runs it before it deletes
+   * anything, and only when it may start.
+   */
+  endAccess: () => Promise<void>
+  /** The last host step of "Delete all data". Rejects with a {@link HostDataLeftError} when it can name what is left. */
   all: () => Promise<void>
   /** The host step of "Reset provider settings": the provider keys alone. */
   providerKeys: () => Promise<void>
