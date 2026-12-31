@@ -158,7 +158,7 @@ describe('the layout of a window', () => {
     client.close()
   })
 
-  it('tells a window that has closed from one that never was, and hides the preview of a screenshot', async () => {
+  it('tells a window that has closed from one that never was, and hides the preview of a screenshot, open or closed', async () => {
     const { id, window } = openWindow('stage', 'stage')
     const preview = openWindow('capture-preview', 'other')
     const client = await connectInspection(profileDir)
@@ -166,6 +166,10 @@ describe('the layout of a window', () => {
     await expect(client.call('layout', { window: id })).resolves.toEqual({ ok: false, code: 'window-closed' })
     await expect(client.call('layout', { window: preview.id + 1 })).resolves.toEqual({ ok: false, code: 'window-not-found' })
     await expect(client.call('layout', { window: preview.id })).resolves.toEqual({ ok: false, code: 'window-not-found' })
+    preview.window.close()
+    await expect(client.call('layout', { window: preview.id })).resolves.toEqual({ ok: false, code: 'window-not-found' })
+    // Window history still knows it.
+    expect(windowIdentityOf(preview.window)).toEqual({ id: preview.id, role: 'capture-preview' })
     client.close()
   })
 

@@ -172,7 +172,7 @@ A part can be `available` in a window that is hidden or lets the pointer through
 - Main asks a window once at a time. Another client gets `layout-busy` meanwhile.
 - After one second, the call ends with `layout-timeout`. A later answer is dropped.
 - `window-changed` means that the page navigated, reloaded, or crashed during the call, or that the main or the workspace window showed another surface. A move to another page of the app counts too. Ask again.
-- `window-closed` is for a window that closed before or during the call, and `window-not-found` for an ID that no window of this run had, or the open preview of a screenshot.
+- `window-closed` is for a window that closed before or during the call, and `window-not-found` for an ID that no window of this run had, or for the review of a screenshot, open or closed.
 - When the session ends or the client leaves, main stops waiting.
 - Main refuses an answer with anything beyond the numbers and codes of this protocol as `internal-error`. No layout enters the window history.
 

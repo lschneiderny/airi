@@ -8,6 +8,8 @@ export interface WindowIdentity {
 
 const identities = new WeakMap<object, WindowIdentity>()
 const registrationListeners = new Set<(window: object) => void>()
+/** The numbers of the reviews of screenshots, also of those that closed. */
+const previewIds = new Set<number>()
 let nextId = 1
 
 /**
@@ -18,7 +20,10 @@ let nextId = 1
  * Never derive the role from a URL, a title, or an id, because those can hold private content.
  */
 export function registerWindowRole(window: object, role: Exclude<WindowRole, 'unknown'>): void {
-  identities.set(window, { id: identities.get(window)?.id ?? nextId++, role })
+  const id = identities.get(window)?.id ?? nextId++
+  identities.set(window, { id, role })
+  if (role === 'capture-preview')
+    previewIds.add(id)
   for (const listener of registrationListeners)
     listener(window)
 }
@@ -33,9 +38,12 @@ export function windowIdentityOf(window: object): WindowIdentity {
   return identity
 }
 
-/** Whether a window of this app session has or had the number `id`. */
+/**
+ * Whether a live inspection knows a window of this app session that has or had the number `id`. It never knows the
+ * review of a screenshot, open or closed. Window history records that window under its number like any other.
+ */
 export function isKnownWindowId(id: number): boolean {
-  return id < nextId
+  return id < nextId && !previewIds.has(id)
 }
 
 /** Runs `listener` after each registration, and returns the function that stops it. */

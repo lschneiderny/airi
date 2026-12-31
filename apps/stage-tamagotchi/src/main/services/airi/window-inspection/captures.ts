@@ -210,13 +210,12 @@ export class InspectionCaptures {
 
   /** The window that a request can have a picture of now, or why it can have none. */
   #targetOf(id: number): { window: BrowserWindow, role: CapturableRole } | CaptureEnd {
+    if (!isKnownWindowId(id))
+      return 'window-not-found'
     const window = BrowserWindow.getAllWindows().find(open => !open.isDestroyed() && windowIdentityOf(open).id === id)
     if (!window)
-      return isKnownWindowId(id) ? 'window-closed' : 'window-not-found'
+      return 'window-closed'
     const { role } = windowIdentityOf(window)
-    // The review of a screenshot is no subject of an inspection.
-    if (role === 'capture-preview')
-      return 'window-not-found'
     if (!isCapturableRole(role))
       return 'capture-unavailable'
     if (!this.#selected.has(window))
