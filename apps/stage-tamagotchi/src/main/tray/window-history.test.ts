@@ -160,7 +160,7 @@ it('writes the layout of a tray item to a history that the command reads', async
   vi.mocked(app.getPath).mockReturnValue(profile)
   window.webContents.isCrashed.mockReturnValue(false)
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
-  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => undefined })
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => undefined, beforeErase: () => {} })
   try {
     service.restore()
     const setEnabled = defineInvoke(context, windowHistorySetEnabled)

@@ -42,6 +42,8 @@ export interface InspectionEndpointOptions {
   socketBase: string
   expiresAtMs: number
   source: InspectionSource
+  /** Called after the endpoint closed without a `close` of its owner. */
+  onEnd: (reason: 'expired' | 'failed') => void
 }
 
 interface Peer {
@@ -74,7 +76,8 @@ export class InspectionEndpoint {
   /** Whether this session made the folder of its socket. Until then, whatever has that name belongs to someone else. */
   #ownsSocketDirectory = false
   readonly #peers = new Set<Peer>()
-  readonly #expiry: NodeJS.Timeout
+  #expiresAtMs: number
+  #expiry: NodeJS.Timeout
   #closed = false
 
   /**
@@ -87,22 +90,17 @@ export class InspectionEndpoint {
   }
 
   private constructor(private readonly options: InspectionEndpointOptions) {
+    this.#expiresAtMs = options.expiresAtMs
     this.profile = resolveProfile(options.profileDir)
     this.#socketPath = chooseSocketPath(options.socketBase, this.profile)
     retireLeftoverDiscovery(this.profile)
-    this.#discovery = prepareDiscovery(this.profile, {
-      protocol: INSPECTION_PROTOCOL,
-      session: this.session,
-      secret: this.#secret,
-      socket: this.#socketPath,
-      expiresAt: new Date(options.expiresAtMs).toISOString(),
-    })
+    this.#discovery = this.#prepare(this.#expiresAtMs)
     // `Socket.write` returns false once it holds this much, and Eventa then gives the connection up. One reply always
     // fits. A client that does not read its replies loses the connection at the third one.
     this.#server = createServer({ highWaterMark: 2 * MAX_FRAME_BYTES }, socket => this.#accept(socket))
-    this.#expiry = setTimeout(() => this.close(), options.expiresAtMs - Date.now())
+    this.#expiry = this.#expire()
     // Without this listener, a refused socket would end the app.
-    this.#server.on('error', () => this.close())
+    this.#server.on('error', () => this.#end('failed'))
     try {
       createSocketDirectory(this.#socketPath)
       this.#ownsSocketDirectory = true
@@ -118,6 +116,32 @@ export class InspectionEndpoint {
       this.close()
       throw error instanceof InspectionStartFailure ? error : new InspectionStartFailure('listen-failed')
     }
+  }
+
+  get expiresAtMs(): number {
+    return this.#expiresAtMs
+  }
+
+  /**
+   * Moves the end of the session. Clients stay connected, and the secret stays the same.
+   *
+   * @throws {InspectionStartFailure} When the discovery file cannot name the new end. The earlier end then holds.
+   */
+  renew(expiresAtMs: number): void {
+    if (this.isOver())
+      return
+    const temporary = this.#prepare(expiresAtMs)
+    try {
+      publishDiscovery(temporary)
+    }
+    catch (error) {
+      // The published file still leads clients, and a cleanup, to the socket.
+      removeDiscovery(temporary)
+      throw error
+    }
+    this.#expiresAtMs = expiresAtMs
+    clearTimeout(this.#expiry)
+    this.#expiry = this.#expire()
   }
 
   /**
@@ -139,15 +163,37 @@ export class InspectionEndpoint {
       retireDiscovery(this.#discovery)
   }
 
-  /** The timer can be late, for example after a suspend. */
-  #isOver(): boolean {
-    if (!this.#closed && Date.now() >= this.options.expiresAtMs)
-      this.close()
+  /** Ends a session whose time is over. The timer can be late, for example after a suspend. */
+  isOver(): boolean {
+    if (Date.now() >= this.#expiresAtMs)
+      this.#end('expired')
     return this.#closed
   }
 
+  #end(reason: 'expired' | 'failed'): void {
+    if (this.#closed)
+      return
+    this.close()
+    this.options.onEnd(reason)
+  }
+
+  #expire(): NodeJS.Timeout {
+    return setTimeout(() => this.#end('expired'), this.#expiresAtMs - Date.now())
+  }
+
+  /** Writes a discovery file that no client reads yet, and returns its path. */
+  #prepare(expiresAtMs: number): string {
+    return prepareDiscovery(this.profile, {
+      protocol: INSPECTION_PROTOCOL,
+      session: this.session,
+      secret: this.#secret,
+      socket: this.#socketPath,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    })
+  }
+
   #accept(socket: Socket): void {
-    if (this.#isOver() || this.#peers.size >= MAX_PEERS) {
+    if (this.isOver() || this.#peers.size >= MAX_PEERS) {
       socket.destroy()
       return
     }
@@ -190,11 +236,11 @@ export class InspectionEndpoint {
 
   /** Only now does the connection have anything to call. */
   #serve(peer: Peer): void {
-    const { source, expiresAtMs } = this.options
+    const { source } = this.options
     this.#expect(peer, IDLE_TIMEOUT_MS)
     this.#answer(peer, 'status', () => {
       const { build, os, displayBackend, stageMode } = source.app()
-      return { ok: true, session: this.session, expiresAt: new Date(expiresAtMs).toISOString(), capture: false, build, os, displayBackend, stageMode }
+      return { ok: true, session: this.session, expiresAt: new Date(this.#expiresAtMs).toISOString(), capture: false, build, os, displayBackend, stageMode }
     })
     this.#answer(peer, 'windows', ({ after }) => windowsPage(source.windows(), after))
     this.#answer(peer, 'layout', ({ window }) => source.layout(window, peer.connection.context.signal))
@@ -222,7 +268,7 @@ export class InspectionEndpoint {
         // An error of a page or the system can hold private text.
       }
       peer.calling = false
-      if (this.#isOver() || peer.refused)
+      if (this.isOver() || peer.refused)
         return null
       this.#expect(peer, IDLE_TIMEOUT_MS)
       return reply ?? { ok: false, code: 'internal-error' }
@@ -248,7 +294,7 @@ export class InspectionEndpoint {
 
   /** Whether a request came too late. Eventa hands over every request that it has read, also after the connection ended. */
   #isEnded(peer: Peer): boolean {
-    if (this.#isOver() || peer.refused || peer.socket.destroyed)
+    if (this.isOver() || peer.refused || peer.socket.destroyed)
       return true
     if (Date.now() < peer.deadlineMs)
       return false

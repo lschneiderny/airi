@@ -292,6 +292,8 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   stageMode: StageHostMode
   /** The window that shows the settings pages now, where the fullscreen mode puts them. */
   settingsShownIn: () => BrowserWindow | undefined
+  /** Ends what must not survive "Delete all data". Called first, before anything of the deletion waits. It must not throw. */
+  beforeErase: () => void
 }) {
   const log = useLogg('window-history').useGlobalConfig()
   const session = new WindowHistorySession({ stageMode: options.stageMode })
@@ -324,7 +326,10 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
   })
   defineInvokeHandler(options.context, windowHistoryMarkers, options => service.markers(options ?? undefined))
   defineInvokeHandler(options.context, windowHistoryRetry, () => service.retry())
-  defineInvokeHandler(options.context, windowHistoryErase, () => service.erase())
+  defineInvokeHandler(options.context, windowHistoryErase, () => {
+    options.beforeErase()
+    return service.erase()
+  })
   options.context.on(windowHistoryPageReport, ({ body }, emitOptions) => {
     const window = reportingWindowOf(emitOptions)
     const report = parsePageReport(body)
@@ -346,6 +351,14 @@ export function setupWindowHistory<Extensions, EmitOptions extends ElectronMainE
     shutdown: () => service.shutdown(),
     /** Marks a window problem from main, so that it works without any renderer. */
     markers: { mark: (source: WindowMarkerSource) => service.mark(source) },
+    /** What a live inspection reads of the same facts, also while nothing is recorded. */
+    inspected: {
+      app: () => session.context(),
+      windows: () => {
+        const { windows: open, displays, externalStage } = windows.snapshot()
+        return { windows: open, displays, externalStage }
+      },
+    },
     /** Follows the Godot stage, whose windows AIRI does not own. */
     attachExternalStage: (stage: ExternalStageSource) => windows.attachExternalStage(stage),
   }

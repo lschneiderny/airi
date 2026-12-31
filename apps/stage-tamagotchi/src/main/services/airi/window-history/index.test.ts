@@ -80,7 +80,7 @@ function startApp() {
       await next?.()
     },
   }
-  const service = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => undefined })
+  const service = setupWindowHistory({ context, config, stageMode: 'window', settingsShownIn: () => undefined, beforeErase: () => {} })
   service.restore()
   return {
     context,

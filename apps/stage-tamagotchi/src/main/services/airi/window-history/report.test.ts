@@ -104,7 +104,7 @@ let running: ReturnType<typeof startApp>
 
 function startApp() {
   const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
-  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => settingsShownIn as BrowserWindow | undefined })
+  const service = setupWindowHistory({ context, config: createWindowHistoryConfig(), stageMode: 'window', settingsShownIn: () => settingsShownIn as BrowserWindow | undefined, beforeErase: () => {} })
   service.restore()
   const preview = defineInvoke(context, windowReportPreview)
   const save = defineInvoke(context, windowReportSave)
