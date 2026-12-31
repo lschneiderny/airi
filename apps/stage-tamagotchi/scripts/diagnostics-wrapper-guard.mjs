@@ -6,9 +6,14 @@ import { ChildProcess } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { Socket } from 'node:net'
 
-// The wrapper must neither connect nor start a program, such as the app.
+// The wrapper must neither connect nor start a program, such as the app. Only the socket that a test names is open.
+const { connect } = Socket.prototype
 for (const [owner, name] of [[Socket.prototype, 'connect'], [ChildProcess.prototype, 'spawn']]) {
-  owner[name] = () => {
+  owner[name] = function (...args) {
+    // `createConnection` passes its options in one normalized array.
+    const [options] = args.flat()
+    if (name === 'connect' && process.env.LIVE_SOCKET && options?.path === process.env.LIVE_SOCKET)
+      return connect.apply(this, args)
     process.stderr.write(`guard: ${name}\n`)
     process.exit(99)
   }
