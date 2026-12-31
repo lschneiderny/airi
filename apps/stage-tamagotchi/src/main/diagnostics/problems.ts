@@ -50,6 +50,7 @@ export function errorText(error: CommandError): string {
     case 'invalid-output': return 'Name a new file for the image with --output.'
     case 'output-exists': return 'The --output file already exists. The command replaces no file, so name a new one.'
     case 'output-not-writable': return 'The image was not saved. Give --output a new file in a folder that exists, that you can write to, and that has enough space.'
+    case 'output-not-private': return 'The image was not saved, because the command cannot keep a file in this folder private to you. Give --output a new file in another folder, such as one in your home folder.'
     case 'marker-not-found': return 'The selected window history does not hold this marker.'
     case 'session-not-found': return 'The selected window history does not hold this session.'
     case 'internal-error': return 'The command failed unexpectedly.'
@@ -130,6 +131,7 @@ function exitCodeOf(error: CommandError): number {
     case 'capture-ended':
     case 'capture-out-of-order':
     case 'output-not-writable':
+    case 'output-not-private':
       return EXIT_CODES.unavailable
     case 'malformed-record': return EXIT_CODES.malformed
     case 'unsupported-recording-version':
