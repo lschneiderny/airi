@@ -7,7 +7,7 @@ import process from 'node:process'
 
 import { once } from 'node:events'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createConnection, createServer, Socket } from 'node:net'
+import { createConnection, createServer, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
@@ -50,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   for (const endpoint of endpoints.splice(0))
     endpoint.close()
   for (const connection of connections.splice(0))
@@ -393,6 +394,13 @@ describe('a start that would not be private', () => {
     expectNoSession()
   })
 
+  it.each([{ who: 'its group', mode: 0o770 }, { who: 'everyone', mode: 0o707 }])('refuses a profile in which $who can replace files', ({ mode }) => {
+    chmodSync(profileDir, mode)
+    expect(() => open()).toThrow('profile-not-private')
+    expect(readdirSync(profileDir)).toEqual([])
+    expectNoSession()
+  })
+
   it('uses the runtime directory on Linux and the temporary folder on macOS', () => {
     const host = { env: { XDG_RUNTIME_DIR: '/run/user/1000' }, temporaryDir: '/private/tmp-of-user' }
     expect(inspectionSocketBase({ ...host, platform: 'linux' })).toBe('/run/user/1000')
@@ -439,6 +447,14 @@ describe('discovery', () => {
     return join(directory, 's')
   }
 
+  /** The folder of a socket of this profile, which is gone again. */
+  function endedSocketDirectory(): string {
+    const endpoint = open()
+    const directory = dirname(readDiscovery().socket)
+    endpoint.close()
+    return directory
+  }
+
   const leaveDiscovery = (socket: string) => writeFileSync(discoveryPath, JSON.stringify({
     protocol: 1,
     session: '0'.repeat(32),
@@ -448,7 +464,7 @@ describe('discovery', () => {
   }), { mode: 0o600 })
 
   it('finds no session in what a crash left, and the next start removes it', async () => {
-    leaveDiscovery(await leaveSocket(join(runtimeDir, 'airi-inspect-abc123')))
+    leaveDiscovery(await leaveSocket(endedSocketDirectory()))
     const temporary = `${discoveryPath}.0123456789ab.tmp`
     writeFileSync(temporary, '', { mode: 0o600 })
     writeFileSync(join(profileDir, 'options.json'), '{}', { mode: 0o600 })
@@ -460,22 +476,72 @@ describe('discovery', () => {
     expect(readdirSync(runtimeDir)).toEqual([])
   })
 
+  it('finds the socket of a start that crashed before it published the session', async () => {
+    const listen = Server.prototype.listen
+    let atListen = { name: '', content: '', socketMode: 0o777 }
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, ...args: unknown[]) {
+      const [name = ''] = readdirSync(profileDir)
+      const content = name && readFileSync(join(profileDir, name), 'utf8')
+      Reflect.apply(listen, this, args)
+      atListen = { name, content, socketMode: lstatSync(String(args[0])).mode }
+      return this
+    })
+    open()
+    const { socket } = readDiscovery()
+    endpoints.at(-1)!.close()
+    expect(atListen.name).not.toBe('')
+    // Otherwise the cleanup would leave a socket that a crash kept from becoming private.
+    expect(atListen.socketMode & 0o077).toBe(0)
+
+    vi.restoreAllMocks()
+    await leaveSocket(dirname(socket))
+    writeFileSync(join(profileDir, atListen.name), atListen.content, { mode: 0o600 })
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(profileDir)).toEqual([])
+    expect(readdirSync(runtimeDir)).toEqual([])
+  })
+
+  it('neither asks nor removes the session of another profile whose file was copied', async () => {
+    open()
+    const copy = join(root, 'copy')
+    mkdirSync(copy, { mode: 0o700 })
+    for (const name of ['window-inspection.json', 'window-inspection.json.0123456789ab.tmp'])
+      writeFileSync(join(copy, name), readFileSync(discoveryPath), { mode: 0o600 })
+    await expect(connectInspection(copy)).rejects.toMatchObject({ code: 'unsafe-discovery' })
+
+    removeInspectionLeftovers(copy)
+    expect(readdirSync(copy)).toEqual([])
+    // The same profile under another name is no other profile.
+    symlinkSync(profileDir, join(root, 'alias'))
+    const client = await connectInspection(join(root, 'alias'))
+    await expect(client.call('status', {})).resolves.toMatchObject({ ok: true })
+    client.close()
+  })
+
   it('removes nothing that AIRI did not make', async () => {
     const foreign = await leaveSocket(join(runtimeDir, 'another-app'))
     leaveDiscovery(foreign)
     removeInspectionLeftovers(profileDir)
     expect(existsSync(foreign)).toBe(true)
 
+    const directory = endedSocketDirectory()
     const target = await leaveSocket(join(runtimeDir, 'target'))
-    symlinkSync(dirname(target), join(runtimeDir, 'airi-inspect-abc123'))
-    leaveDiscovery(join(runtimeDir, 'airi-inspect-abc123', 's'))
+    symlinkSync(dirname(target), directory)
+    leaveDiscovery(join(directory, 's'))
     removeInspectionLeftovers(profileDir)
     expect(existsSync(target)).toBe(true)
+    rmSync(directory)
 
-    const shared = join(runtimeDir, 'airi-inspect-def456')
-    leaveDiscovery(await leaveSocket(shared))
-    writeFileSync(join(shared, 'notes.txt'), 'kept')
+    const shared = await leaveSocket(directory)
+    chmodSync(shared, 0o666)
+    leaveDiscovery(shared)
     removeInspectionLeftovers(profileDir)
-    expect(readdirSync(shared)).toEqual(['notes.txt'])
+    expect(existsSync(shared)).toBe(true)
+
+    chmodSync(shared, 0o600)
+    leaveDiscovery(shared)
+    writeFileSync(join(directory, 'notes.txt'), 'kept')
+    removeInspectionLeftovers(profileDir)
+    expect(readdirSync(directory)).toEqual(['notes.txt'])
   })
 })

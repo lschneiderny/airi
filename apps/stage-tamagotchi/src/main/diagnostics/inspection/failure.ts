@@ -3,7 +3,7 @@
  *
  * - `no-session`: the user authorized none in this profile, or what a crashed AIRI left names one that is gone.
  * - `session-expired`: its time is over.
- * - `unsafe-discovery`: the discovery file or the socket is damaged, or not private to this user.
+ * - `unsafe-discovery`: the discovery file or the socket is damaged, not private to this user, or of another profile.
  * - `unsupported-protocol`: AIRI or its discovery file speaks another protocol.
  * - `unauthorized`: AIRI refused the credential, or another session answered.
  * - `connection-lost`: AIRI ended the connection, for example because the session ended or four clients are connected.

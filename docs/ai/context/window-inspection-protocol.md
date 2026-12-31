@@ -11,8 +11,9 @@ sequenceDiagram
   participant C as Client
   participant P as Profile folder
   participant A as AIRI
-  A->>A: open: private folder, socket, new secret
-  A->>P: window-inspection.json
+  A->>P: temporary file: path of the socket, new secret
+  A->>A: private folder, socket
+  A->>P: rename to window-inspection.json
   C->>P: read and check
   C->>A: authenticate (protocol, session, secret)
   A-->>C: protocol, session
@@ -35,14 +36,14 @@ These parts stay the same in every protocol, so that two releases can tell each 
 
 ## Discovery
 
-A session has one Unix socket and no network listener. AIRI makes the socket `s` in a new folder `airi-inspect-<random>`:
+A session has one Unix socket and no network listener. AIRI makes the socket `s` in a new folder `airi-inspect-<profile>-<random>`. `<profile>` is the first 16 hexadecimal digits of the SHA-256 of the profile's real path, and `<random>` is 8 random ones. The name of the folder is in no reply.
 
 | System | Where the folder is |
 | --- | --- |
 | Linux | `XDG_RUNTIME_DIR` |
 | macOS | The temporary folder of the app |
 
-The folder has mode 0700 and the socket 0600. A session does not start when the place is missing, is not a folder of the user alone, or makes the socket path longer than the system takes (107 bytes on Linux, 103 on macOS). `InspectionStartFailureCode` in `files.ts` lists the reasons.
+The folder has mode 0700 and the socket 0600. A session does not start when the place is missing, is not a folder of the user alone, or makes the socket path longer than the system takes (107 bytes on Linux, 103 on macOS). It also does not start when the profile belongs to another user, or when its mode lets the group or others write to it, because they could then replace the discovery file. `InspectionStartFailureCode` in `files.ts` lists the reasons.
 
 `window-inspection.json` in the profile has mode 0600 and appears in one step:
 
@@ -54,9 +55,9 @@ The folder has mode 0700 and the socket 0600. A session does not start when the 
 | `socket` | The absolute path of the socket. A client over SSH can have another `XDG_RUNTIME_DIR`. |
 | `expiresAt` | The end of the session in UTC |
 
-A client looks only in the profile that the user chose. It refuses a file, a folder, or a socket that is a link, belongs to someone else, or gives others access, and it deletes nothing. The secret proves that the client can read the user's private files. It does not say which program asks. Do not print it, log it, or take it as an argument.
+A client looks only in the profile that the user chose. It refuses a file, a folder, or a socket that is a link, belongs to someone else, or gives others access, and it deletes nothing. It also refuses a socket whose folder has the name of another profile, so a copied discovery file leads to no session. The secret proves that the client can read the user's private files. It does not say which program asks. Do not print it, log it, or take it as an argument.
 
-After a crash, both the file and the socket folder can stay. `removeInspectionLeftovers` removes them at the next start, once the process holds the instance lock of the profile. It touches only private files of the user with these exact names.
+AIRI writes the discovery file under a temporary name, `window-inspection.json.<random>.tmp`, before it makes the socket folder. After a crash at any point, a file in the profile therefore names the folder that can stay. `removeInspectionLeftovers` reads these files at the next start, once the process holds the instance lock of the profile, and removes them and the sockets that they name. It touches only private files of the user with these exact names, and no socket of another profile.
 
 ## Connection
 
