@@ -1,4 +1,5 @@
 import type { ElectronMainContextExtensions, ElectronMainEmitOptions } from '@moeru/eventa/adapters/electron/main'
+import type { HostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
 
 import type { InspectionReply } from '../../../../shared/window-inspection/protocol'
 import type { createWindowHistoryConfig } from '../../../configs/window-history'
@@ -10,10 +11,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createContext, defineInvoke } from '@moeru/eventa'
+import { PiniaColada } from '@pinia/colada'
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
+import { useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
+import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
 import { app, powerMonitor } from 'electron'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createSSRApp } from 'vue'
+import { createI18n } from 'vue-i18n'
+import { renderToString } from 'vue/server-renderer'
 
+import { createMainProcessDataDeletion } from '../../../../renderer/composables/main-process-data-deletion'
 import { windowHistoryErase } from '../../../../shared/eventa'
 import { AppExit } from '../../../app/exit'
 import { connectInspection } from '../../../diagnostics/inspection/client'
@@ -24,6 +33,12 @@ import { InspectionSession } from './session'
 
 vi.mock('electron', async () => (await import('../../../libs/electron/testing/electron-host')).createElectronHost())
 vi.mock('@ergosphere-it/electron/main', () => ({ activeBundle: { version: '2026.12.0', releaseId: 7 } }))
+const openContext = () => createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
+/** How a window reaches the main process of the test. */
+const ipc = vi.hoisted(() => ({}) as { context: ReturnType<typeof openContext> })
+vi.mock('@proj-airi/electron-vueuse', () => ({
+  useElectronEventaInvoke: (event: Parameters<typeof defineInvoke>[1]) => defineInvoke(ipc.context, event),
+}))
 vi.mock('../../electron/host-capabilities', () => ({
   getCurrentHostCapabilities: () => capabilitiesForHost('linux-wayland'),
   onHostCapabilitiesChange: () => () => {},
@@ -48,7 +63,8 @@ function startApp(locked: boolean | null = false) {
     },
   }
   const layout = vi.fn((_window: number, _signal: AbortSignal) => new Promise<InspectionReply<'layout'>>(() => {}))
-  const context = createContext<ElectronMainContextExtensions, ElectronMainEmitOptions>()
+  const context = openContext()
+  ipc.context = context
   // A choice that is never saved keeps every deletion of the history under way.
   const config: Pick<ReturnType<typeof createWindowHistoryConfig>, 'get' | 'getDiagnostics' | 'store'> = {
     get: () => ({ enabled: true }),
@@ -246,6 +262,33 @@ describe('the screen lock', () => {
     vi.advanceTimersByTime(15 * MINUTE)
     expect(running.session.state().ended).toBe('expired')
     expectNoAccess()
+  })
+})
+
+describe('"Delete all data" in a window', () => {
+  it('ends a read under way before the window deletes anything, while that deletion hangs', async () => {
+    const pinia = createPinia()
+    let deleteAll = (_host: HostDataDeletion): Promise<void> => Promise.reject(new Error('The window did not start'))
+    const page = createSSRApp({ setup: () => {
+      deleteAll = useDataMaintenance().deleteAllDataWithHost
+      return () => ''
+    } })
+    await renderToString(page.use(pinia).use(PiniaColada).use(createI18n({ legacy: false })))
+    const deleting = Promise.withResolvers<void>()
+    vi.spyOn(useDisplayModelsStore(pinia), 'resetDisplayModels').mockImplementation(() => {
+      deleting.resolve()
+      return new Promise(() => {})
+    })
+    running.session.start()
+    const read = await readUnderWay()
+
+    void deleteAll(createMainProcessDataDeletion())
+    await deleting.promise
+    expect(read.signal.aborted).toBe(true)
+    expect(running.session.state().ended).toBe('data-deleted')
+    expectNoAccess()
+    read.answer()
+    await expect(read.outcome).resolves.toBe('connection-lost')
   })
 })
 

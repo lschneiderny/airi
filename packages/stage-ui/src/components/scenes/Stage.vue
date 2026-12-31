@@ -951,7 +951,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
           deleteAllData: async () => {
             if (!app)
               throw new Error('The stage has no app to delete all data in')
-            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(hostData?.all)
+            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(hostData)
           },
         }))
       }

@@ -6,12 +6,12 @@ import { expect, it } from 'vitest'
 import { deleteAllDataForPage } from './delete-all-data'
 
 /** What the page says about data that a host names, for a deletion that runs every part and throws the first failure. */
-async function run(host: HostDataDeletion['all'] | undefined, rendererFailure?: Error) {
+async function run(all: HostDataDeletion['all'] | undefined, rendererFailure?: Error) {
   const failure = await deleteAllDataForPage(async (deleteHost) => {
-    const hostFailure = await deleteHost?.().catch((error: unknown) => error)
+    const hostFailure = await deleteHost?.all().catch((error: unknown) => error)
     if (rendererFailure ?? hostFailure)
       throw rendererFailure ?? hostFailure
-  }, host)
+  }, all && { endAccess: async () => {}, providerKeys: async () => {}, all })
   return failure && { error: failure.error, messages: failure.messages.map(({ textKey }) => textKey.replace('settings.pages.data.status.', '')) }
 }
 
