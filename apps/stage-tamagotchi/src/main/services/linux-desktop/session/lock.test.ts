@@ -309,23 +309,27 @@ describe('lock source on a private daemon', () => {
   })
 
   describe('while a push starts a second read during the first', () => {
+    let locked: boolean
+    beforeEach(() => {
+      locked = false
+    })
     const only = {
       logind: {
         member: 'Get',
-        serve: () => logind(system, () => false),
+        serve: () => logind(system, () => locked),
         push: (locked: boolean) => system.changed(sessionPath, `${login}.Session`, 'LockedHint', 'b', locked),
       },
       screensaver: {
         member: 'GetActive',
-        serve: () => screenSaver(),
+        serve: () => screenSaver(() => locked),
         push: (locked: boolean) => bus.service.emitSignal(saverPath, saver, 'ActiveChanged', 'b', [locked]),
       },
     }
     const lost = new Error('The answer was lost')
 
-    /** Starts `name` as the only service, and holds each answer about the lock state on its way to the source. */
-    async function startHeld(name: keyof typeof only, push = () => only[name].push(false)) {
-      const { member, serve } = only[name]
+    /** Holds each answer of `name` about the lock state on its way to the source. */
+    function hold(name: keyof typeof only) {
+      const { member } = only[name]
       const client = name === 'logind' ? system.client : bus.client
       const call = client.call.bind(client)
       const answers: PromiseWithResolvers<void>[] = []
@@ -339,16 +343,45 @@ describe('lock source on a private daemon', () => {
         }
         return answer
       })
-      const pushed = async (send = push) => {
+      /** Sends what makes the source read again, and waits until that answer is held. */
+      const pushed = async (send: () => unknown = () => only[name].push(false)) => {
         const held = once(events, 'held', { signal: AbortSignal.timeout(2000) })
         send()
         await held
       }
-      await serve()
-      let started: ReturnType<LockSource['start']> | undefined
-      await pushed(() => started = source.start())
-      await pushed()
-      return { answers, pushed, started }
+      return { answers, pushed }
+    }
+
+    /** Starts `name` as the only service, with two reads on their way. */
+    async function startHeld(name: keyof typeof only, push?: () => void) {
+      const { answers, pushed } = hold(name)
+      await only[name].serve()
+      await pushed(() => source.start())
+      await pushed(push)
+      return { answers, pushed, started: source.start() }
+    }
+
+    /** Brings logind back while ScreenSaver tells that the session is locked, with one read on its way. */
+    async function returnHeld() {
+      await screenSaver(() => true)
+      expect(await source.start()).toBe('screensaver')
+      const { answers, pushed } = hold('logind')
+      await pushed(only.logind.serve)
+      return { answers, pushed, started: source.start() }
+    }
+
+    /** Every answer still on its way is too late, and ScreenSaver goes on telling the state. */
+    async function expectScreenSaverKept(answers: PromiseWithResolvers<void>[]): Promise<void> {
+      for (const answer of answers) {
+        answer.resolve()
+        await drain()
+      }
+      only.logind.push(false)
+      await drain()
+      expect(await source.start()).toBe('screensaver')
+      expect(states).toEqual([true])
+      await flip(false)
+      expect(states).toEqual([true, false])
     }
 
     async function drain(): Promise<void> {
@@ -384,6 +417,76 @@ describe('lock source on a private daemon', () => {
       answers[1].reject(lost)
       expect(await started).toBeNull()
       expect(states).toEqual([])
+    })
+
+    it.each([
+      { service: 'logind', name: 'logind', begin: () => startHeld('logind') },
+      { service: 'screensaver', name: 'screensaver', begin: () => startHeld('screensaver') },
+      {
+        service: 'a returning logind',
+        name: 'logind',
+        begin: async () => {
+          const held = await returnHeld()
+          await held.pushed()
+          return held
+        },
+      },
+    ] as const)('waits for the newest read of $service when pushes start more after the second fails and before the first ends', async ({ name, begin }) => {
+      const { answers, pushed, started } = await begin()
+      answers[1].reject(lost)
+      await drain()
+      locked = true
+      await pushed(() => only[name].push(true))
+      answers[0].resolve()
+      await drain()
+      await pushed(() => only[name].push(true))
+      answers[2].resolve()
+      await drain()
+      answers[3].resolve()
+      expect(await started).toBe(name)
+      expect(states).toEqual([true])
+      only[name].push(false)
+      await drain()
+      expect(states).toEqual([true, false])
+      expect(transitions).toEqual([false])
+    })
+
+    it('ends a returning logind whose newest read outlasts the wait', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const { answers, pushed, started } = await returnHeld()
+        await pushed()
+        answers[0].reject(lost)
+        await drain()
+        await vi.advanceTimersByTimeAsync(400)
+        await pushed()
+        await vi.advanceTimersByTimeAsync(600)
+        expect(await started).toBe('screensaver')
+        await expectScreenSaverKept(answers)
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('bounds the reads of a returning logind while ScreenSaver goes on pushing', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const { answers, pushed, started } = await returnHeld()
+        for (const read of [0, 1]) {
+          only.screensaver.push(true)
+          await drain()
+          await vi.advanceTimersByTimeAsync(500)
+          // This answer is older than the push, so the source reads again.
+          await pushed(() => answers[read].resolve())
+        }
+        await vi.advanceTimersByTimeAsync(500)
+        expect(await started).toBe('screensaver')
+        await expectScreenSaverKept(answers)
+      }
+      finally {
+        vi.useRealTimers()
+      }
     })
 
     it('reads ScreenSaver again after a malformed push', async () => {

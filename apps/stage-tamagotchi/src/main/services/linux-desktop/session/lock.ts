@@ -18,15 +18,14 @@ class Search {
   ended = false
   /** Counts pushes and reads: a read counts only when nothing newer came since it began. */
   revision = 0
-  /** Resolves with the first read that nothing newer superseded, or with the end. */
-  readonly settled = Promise.withResolvers<void>()
+  /** The read that began last. It resolves once its answer counted, or came too late to count. */
+  newest: Promise<void> | undefined
   unsubscribe: (() => void) | undefined
 
   end(): void {
     this.ended = true
     this.unsubscribe?.()
     this.unsubscribe = undefined
-    this.settled.resolve()
   }
 }
 
@@ -138,12 +137,12 @@ export class LockSource {
       if (this.source === 'logind')
         return 'logind'
     }
+    // A logind read still on its way must not verify logind any longer.
+    search.end()
     // A probe is only for logind.
     if (search !== this.current)
       return null
 
-    // A logind read still on its way must not verify logind without its subscription.
-    search.end()
     const fallback = this.current = new Search()
     if (await this.read(() => sessionBus.getNameOwner(screenSaver)) === null || fallback.ended)
       return null
@@ -173,26 +172,37 @@ export class LockSource {
     return null
   }
 
-  /** Only the newest read decides, so a push during the first read adds at most one more bounded wait. */
+  /** Only the newest read decides. All reads that begin after the first one share one more bounded wait. */
   private async firstRead(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
     await this.refresh(read, search, source)
-    await this.read(() => search.settled.promise)
+    await this.read(async () => {
+      let awaited: Promise<void> | undefined
+      while (awaited !== search.newest) {
+        awaited = search.newest
+        await awaited
+      }
+    })
   }
 
-  private async refresh(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
+  private refresh(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
+    search.newest = this.readState(read, search, source)
+    return search.newest
+  }
+
+  private async readState(read: () => Promise<unknown>, search: Search, source: Exclude<Source, null>): Promise<void> {
     const revision = ++search.revision
     const known = this.current.revision
     const state = lockState(await this.read(read))
     if (search.ended || revision !== search.revision)
       return
     if (search !== this.current) {
-      if (state === null) {
-        search.end()
+      if (state === null)
+        return
+      // ScreenSaver told something newer than this answer. The retry is not awaited here, so that `firstRead` bounds it.
+      if (known !== this.current.revision) {
+        void this.refresh(read, search, source)
         return
       }
-      // ScreenSaver told something newer than this answer.
-      if (known !== this.current.revision)
-        return this.refresh(read, search, source)
       this.current.end()
       this.current = search
       this.probe = undefined
@@ -200,7 +210,6 @@ export class LockSource {
     const isBaseline = source !== this.source
     this.verify(state === null ? null : source)
     this.update(state, isBaseline)
-    search.settled.resolve()
   }
 
   private verify(source: Source): void {
