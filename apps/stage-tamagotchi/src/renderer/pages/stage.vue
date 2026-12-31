@@ -22,7 +22,7 @@ import { refDebounced, until, useEventListener, useRafFn } from '@vueuse/core'
 import { isEqual } from 'es-toolkit'
 import { clamp } from 'es-toolkit/math'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, onScopeDispose, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, onUnmounted, ref, shallowRef, toRef, useTemplateRef, watch } from 'vue'
 
 import ControlsIslandRoot from '../components/stage-islands/controls-island/controls-island-root.vue'
 import ControlsIsland from '../components/stage-islands/controls-island/index.vue'
@@ -37,6 +37,7 @@ import {
   electronStageStateChanged,
 } from '../../shared/eventa'
 import { isStageClickThroughUsable } from '../../shared/stage-click-through'
+import { useInspectedSurface } from '../bridges/window-layout'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { chatCoversHome } from '../composables/stage-chat-home'
@@ -353,6 +354,12 @@ useStagePlacementPublisher(() => standsInWorld.value ? placement.value : frame.p
 
 // Controls Island: anchored to the top of her rect. It and its portaled panels keep the pointer.
 const controlsIslandRef = ref<InstanceType<typeof ControlsIsland>>()
+const stageBox = useTemplateRef<HTMLElement>('stage-box')
+useInspectedSurface('stage', () => ({
+  panel: stageBox.value,
+  toolbar: controlsIslandRef.value?.element,
+  recording: controlsIslandRef.value?.microphoneButton,
+}))
 const controlsIslandInteractionActive = shallowRef(false)
 const isOutsideControls = computed(() => controlsIslandRef.value?.isOutside ?? true)
 const isOutsideControlsFor250Ms = refDebounced(isOutsideControls, 250)
@@ -588,6 +595,7 @@ useRafFn(({ timestamp }) => {
   <div relative h-full w-full overflow-hidden>
     <div
       v-if="stageWorld || frame.rect.value"
+      ref="stage-box"
       :class="['absolute']"
       :style="stageBoxStyle"
     >

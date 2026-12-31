@@ -1,3 +1,5 @@
+import type { Component } from 'vue'
+
 import en from '@proj-airi/i18n/locales/en'
 
 import { seedDeviceSetting } from '@proj-airi/stage-shared/storage'
@@ -6,11 +8,12 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-vue'
 import { page } from 'vitest/browser'
-import { computed, ref } from 'vue'
+import { computed, h, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 import ControlsIsland from './index.vue'
 
+import { measureRegion } from '../../../utils/region-layout'
 import { controlsIslandPlacementKey } from './use-controls-island-placement'
 
 import '@unocss/reset/tailwind.css'
@@ -35,10 +38,10 @@ vi.mock('@moeru/eventa', async importOriginal => ({
 }))
 
 /** `transitions` renders Vue transitions instead of stubs, so a test sees the elements that a user sees. */
-function mountControlsIsland(options: { transitions?: boolean } = {}) {
+function mountControlsIsland(options: { transitions?: boolean, component?: Component } = {}) {
   const pinia = createPinia()
   const dock = ref('bottom-right' as const)
-  const screen = render(ControlsIsland, {
+  const screen = render(options.component ?? ControlsIsland, {
     global: {
       provide: {
         [controlsIslandPlacementKey as symbol]: {
@@ -93,6 +96,14 @@ describe('controls Island microphone', () => {
     expect(device.off).toBe(true)
     expect(device.enabled).toBe(true)
     expect(askPermission).toHaveBeenCalledOnce()
+  })
+
+  it('is a region of its own for a live inspection', async () => {
+    const island = ref<InstanceType<typeof ControlsIsland>>()
+    const { screen } = mountControlsIsland({ component: () => h(ControlsIsland, { ref: island }) })
+    await expect.element(screen.getByTestId('controls-island-microphone')).toBeVisible()
+    expect(measureRegion('toolbar', island.value?.element)).toMatchObject({ state: 'measured', visibility: 'visible', interaction: 'not-interactive' })
+    expect(measureRegion('recording', island.value?.microphoneButton)).toMatchObject({ state: 'measured', stacking: 'on-top', interaction: 'available' })
   })
 
   it('turns the microphone on again and listens without a second permission request', async () => {

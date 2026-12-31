@@ -26,7 +26,7 @@ function rounded(value: number) {
   return Math.round(value * 100) / 100
 }
 
-function scaleOf(element: HTMLElement, style: CSSStyleDeclaration, rect: DOMRect) {
+export function scaleOf(element: HTMLElement, style: CSSStyleDeclaration, rect: DOMRect) {
   let width = Number.parseFloat(style.width)
   let height = Number.parseFloat(style.height)
   if (style.boxSizing !== 'border-box') {
@@ -97,7 +97,7 @@ function overflowClips(element: HTMLElement, style: CSSStyleDeclaration, rect: D
   throw new Error('Unsupported backdrop overflow corner radii')
 }
 
-function insetClip(value: string, rect: DOMRect, scale: { x: number, y: number }): BackdropClip {
+export function insetClip(value: string, rect: DOMRect, scale: { x: number, y: number }): BackdropClip {
   const match = /^inset\(([^)]+)\)$/.exec(value)
   if (!match)
     throw new Error(`Unsupported backdrop clip-path: ${value}`)

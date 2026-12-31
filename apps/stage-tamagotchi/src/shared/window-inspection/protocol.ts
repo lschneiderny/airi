@@ -111,17 +111,17 @@ const windowsReply = union([
 ])
 
 /** The parts of a page that AIRI measures. */
-const REGIONS = ['panel', 'toolbar', 'composer', 'send', 'recording'] as const
+export const LAYOUT_REGIONS = ['panel', 'toolbar', 'composer', 'send', 'recording'] as const
 
 const axes = strictObject({ x: boolean(), y: boolean() })
 
-const layoutRegion = variant('state', [
+export const layoutRegionSchema = variant('state', [
   /** The page does not have it now. */
-  strictObject({ region: picklist(REGIONS), state: literal('absent') }),
+  strictObject({ region: picklist(LAYOUT_REGIONS), state: literal('absent') }),
   /** The page has it and could not measure it. */
-  strictObject({ region: picklist(REGIONS), state: literal('unmeasured') }),
+  strictObject({ region: picklist(LAYOUT_REGIONS), state: literal('unmeasured') }),
   strictObject({
-    region: picklist(REGIONS),
+    region: picklist(LAYOUT_REGIONS),
     state: literal('measured'),
     /** CSS pixels from the top left corner of the page's viewport. */
     bounds: strictObject({ x: coordinate, y: coordinate, width: length, height: length }),
@@ -131,18 +131,21 @@ const layoutRegion = variant('state', [
     overflow: axes,
     /** Whether the user can scroll it. */
     scrollable: axes,
-    /** Whether something else of the page lies over it. */
+    /** Whether something else of the page takes the pointer over it. */
     stacking: picklist(['on-top', 'partly-covered', 'covered', 'unmeasured']),
+    /** Whether the user can use the control. `blocked` is one that is enabled and out of reach. */
     interaction: picklist(['available', 'disabled', 'blocked', 'not-interactive', 'unmeasured']),
   }),
 ])
+
+export const viewportSchema = strictObject({ width: length, height: length })
 
 const layoutReply = union([
   strictObject({
     ok: literal(true),
     window: positiveInteger,
-    viewport: strictObject({ width: length, height: length }),
-    regions: pipe(array(layoutRegion), maxLength(REGIONS.length)),
+    viewport: viewportSchema,
+    regions: pipe(array(layoutRegionSchema), maxLength(LAYOUT_REGIONS.length)),
   }),
   /**
    * - `layout-unavailable`: AIRI measures no part of this page.

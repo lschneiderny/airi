@@ -21,11 +21,13 @@ import { createPinia, disposePinia } from 'pinia'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { page, userEvent } from 'vitest/browser'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, shallowRef } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import InteractiveArea from './InteractiveArea.vue'
+
+import { measureRegion } from '../utils/region-layout'
 
 import '@unocss/reset/tailwind.css'
 import 'virtual:uno.css'
@@ -614,6 +616,22 @@ describe('interactive area synchronized state', () => {
     const hearing = screen.getByTestId('mobile-hearing-settings')
     await expect.element(hearing).toBeVisible()
     await expect.element(hearing).toHaveAttribute('href', '/settings/modules/hearing')
+  })
+
+  it('offers its composer and controls to a live inspection', async () => {
+    const area = shallowRef<InstanceType<typeof InteractiveArea>>()
+    const { screen } = await renderArea(defineComponent(() => () => h(InteractiveArea, { ref: area })))
+    const measured = () => {
+      const { composer, send, recording } = area.value!.layoutElements()
+      return [measureRegion('composer', composer), measureRegion('send', send), measureRegion('recording', recording)]
+    }
+    const reachable = { state: 'measured', visibility: 'visible', stacking: 'on-top' }
+    expect(measured()).toMatchObject([{ ...reachable, interaction: 'available' }, { state: 'measured', interaction: 'disabled' }, { state: 'measured' }])
+
+    const secret = 'canary-draft'
+    await userEvent.fill(screen.getByRole('textbox'), secret)
+    await vi.waitFor(() => expect(measured()[1]).toMatchObject({ ...reachable, interaction: 'available' }))
+    expect(JSON.stringify(measured())).not.toContain(secret)
   })
 
   it('expands the Electron input bubble around a reply preview', async () => {

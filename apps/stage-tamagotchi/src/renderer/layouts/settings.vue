@@ -3,12 +3,13 @@ import { isStageTamagotchi } from '@proj-airi/stage-shared'
 import { PageHeader } from '@proj-airi/stage-ui/components'
 import { useSettingsSearchReveal } from '@proj-airi/stage-ui/composables/use-settings-search'
 import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterView, useRoute } from 'vue-router'
 
 import WindowTitleBar from '../components/Window/TitleBar.vue'
 
+import { useInspectedSurface } from '../bridges/window-layout'
 import { fullscreenPanelKey } from '../components/fullscreen/panel'
 import { useRestoreScroll } from '../composables/use-restore-scroll'
 
@@ -16,6 +17,11 @@ const route = useRoute()
 const { t } = useI18n()
 const providersStore = useProviderStore()
 const scrollContainer = ref<HTMLElement>()
+const pageHeader = useTemplateRef<InstanceType<typeof PageHeader>>('page-header')
+// The devtools pages share this layout, and Developers is the only page of it that a live inspection measures.
+useInspectedSurface('developers', () => route.path === '/settings/system/developer'
+  ? { panel: scrollContainer.value, toolbar: pageHeader.value?.$el }
+  : null)
 useRestoreScroll(scrollContainer)
 // A search result opens its page with the setting in the query. Scroll to that row and highlight it.
 // This watcher comes after the scroll restore, so it scrolls on from the restored position.
@@ -83,6 +89,7 @@ const routeHeaderMetadata = computed(() => {
       <div ref="scrollContainer" relative h-full w-full overflow-y-auto scrollbar-none>
         <div flex="~ col" mx-auto h-full max-w-screen-xl>
           <PageHeader
+            ref="page-header"
             :title="routeHeaderMetadata?.title ?? ''"
             :subtitle="routeHeaderMetadata?.subtitle ?? ''"
             :disable-back-button="isStageTamagotchi() && route.path === '/settings'"

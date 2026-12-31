@@ -510,6 +510,12 @@ async function restoreDraft(draft: ChatDraftHandover): Promise<boolean> {
 defineExpose({
   restoreDraft,
   snapshotDraft,
+  /** The parts of the composer that a live inspection measures. The send button makes way for the stop button. */
+  layoutElements: () => ({
+    composer: messageComposer.value,
+    send: messageComposer.value?.querySelector('[data-testid="chat-send-button"]'),
+    recording: messageComposer.value?.querySelector('[data-testid="voice-input-button"]'),
+  }),
   /** The layer that holds the history, without the composer. */
   historyLayer: computed(() => viewportLayout.value?.historyLayer ?? null),
   /** The layer that holds the composer, over the end of the history. */

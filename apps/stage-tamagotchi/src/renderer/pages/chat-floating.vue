@@ -42,6 +42,7 @@ import {
   electronChatWindowSetPreferences,
   electronOpenSettings,
 } from '../../shared/eventa'
+import { useInspectedSurface } from '../bridges/window-layout'
 import { useChatDockTurn } from '../composables/use-chat-dock-turn'
 import { useChatDraftHandover } from '../composables/use-chat-draft-handover'
 import { dismissOverlays, useChatFloatingClickThrough } from '../composables/use-chat-floating-click-through'
@@ -115,6 +116,12 @@ const dockInstance = useTemplateRef<InstanceType<typeof Dock>>('dock')
 const dockElement = computed<HTMLElement | undefined>(() => dockInstance.value?.$el)
 const { height: dockHeight } = useElementSize(dockElement, undefined, { box: 'border-box' })
 const islandInstance = useTemplateRef<InstanceType<typeof Dock>>('chat-island')
+// The buttons of the chat are in the dock of the message feed, and otherwise in an island of the panel.
+useInspectedSurface('floating-chat', () => ({
+  panel: panel.value,
+  toolbar: dockElement.value ?? islandInstance.value?.$el,
+  ...interactiveArea.value?.layoutElements(),
+}))
 const conversationIsland = useTemplateRef<InstanceType<typeof Dock>>('conversation-island')
 const dockStage = useTemplateRef<HTMLElement>('dock-stage')
 const dockPill = useTemplateRef<HTMLElement>('dock-pill')
