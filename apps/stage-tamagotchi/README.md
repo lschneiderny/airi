@@ -137,7 +137,7 @@ The user can let programs of the same OS user read the current state of AIRI's w
 
 - The tray menu has **Start live inspection**. During a session, it shows the local time of the end, **Renew live inspection**, which sets the end to 15 minutes from now, and **Stop live inspection**. Above the start and the renewal, it says that all programs of the user account get this access. Main alone runs these items, so they work while the main window still loads, could not load, does not respond, has crashed, or is closed. Until the windows of the app start have loaded, the menu has only these items, **Mark window problem**, and **Quit**. A notification says what each press did, and why a start or a renewal did not work.
 - The section **Live inspection** in Settings > System > Developers has the same three actions, a countdown, and the reason why the last session ended. Every window that shows the section shows the same session. Main takes an action only from that page, in the window where settings show now.
-- During a session, the section also lists AIRI's windows under **Screenshots**, each by its kind and a number. All of them are off when a session starts. A selected window is one that a program could ask a screenshot of. This release answers no such request, so a selection has no effect outside AIRI. The selection of a window goes when the window closes, reloads, or shows another page, and all go with the session.
+- During a session, the section also lists AIRI's windows under **Screenshots**, each by its kind and a number. All of them are off when a session starts. A program can ask for a [screenshot](#screenshots-for-programs) of a selected window. The selection of a window goes when the window closes, reloads, or shows another page, and all go with the session.
 - A session does not start behind a locked screen, or when AIRI cannot keep the access private, for example because others can write to its data folder or a drive ignores file owners. The section and the notification of the tray say which one it is.
 - Some Linux desktops do not tell AIRI when the screen locks. The section and the menu then say so, and a session goes on behind a locked screen until its time is over.
 
@@ -168,6 +168,7 @@ An AIRI installed before this command existed needs a new installer once. A bund
 | `status` | The running AIRI and the end of its live inspection |
 | `windows` | The windows that the running AIRI has now, each with its ID, and the displays |
 | `layout` | The main parts of one window of the running AIRI |
+| `capture` | What it saved: a [screenshot](#screenshots-for-programs) of one window that the user approved |
 | `version` | The build of the command, the recording formats it reads, and the live inspection protocol it speaks |
 | `help` | The options and the window roles |
 
@@ -188,7 +189,7 @@ airi-diagnostics history --recording ./copied-history --session 0123456789abcdef
 - `history` and `markers` print everything that matches. The command lists the first 1,024 notices or errors of each code, and counts the rest by code in `omitted` or in a last line for that code.
 - `summary` lists the first 1,024 runs, windows, and markers of a session. The `omitted` member of the session counts the other runs and markers, and the records of windows that are not listed. The numbers of segments, records, outcomes, and lost records are always complete.
 - Every JSON document has a `selection`: the release and version of the AIRI bundle that the command came from, `fromInstaller`, the updates that AIRI would not run in `rejected`, and `uncertain` when AIRI may still be running one of them. It describes the files on disk. Only the running app knows what it runs. A `version` that could hold a branch name is `unavailable`, by the same [rules as in a recording](../../docs/ai/context/window-history-format.md#build-versions). `selection` is `null` when the wrapper refuses to start the command. The document then has `command: null`, exit code 3, and a code from `src/diagnostics-wrapper/refusal.ts` in `errors`.
-- The command opens files for reading only. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
+- The command opens files for reading only, except for the new file of an approved screenshot. It can read while AIRI writes, and it follows the segments that AIRI starts in the meantime. Its output names neither the folder nor the arguments.
 
 A notice, such as a missing segment, an interrupted segment, an incomplete last line, a segment without its baseline, or an expired segment, limits the evidence and keeps exit code 0. Errors set the exit code. With several errors, the highest code wins.
 
@@ -196,24 +197,25 @@ A notice, such as a missing segment, an interrupted segment, an incomplete last 
 | --- | --- |
 | 0 | The selected history was read, or AIRI answered |
 | 1 | Unexpected failure, or the output cannot be written |
-| 2 | Refused arguments |
-| 3 | No history, no such session or marker, an unreadable file, no answer from the running AIRI, or no verified command |
+| 2 | Refused arguments, or an `--output` file that already exists |
+| 3 | No history, no such session or marker, an unreadable file, no answer from the running AIRI, a screenshot that was not approved or not saved, or no verified command |
 | 4 | Malformed records. The valid ones are still printed. |
 | 5 | A recording format or a live inspection protocol that is not supported. The error names the found and the supported versions. |
 
 ### Live commands
 
-`status`, `windows`, and `layout` read what the running AIRI shows now. Start a live inspection in AIRI first. It works while window history is off, also over SSH: run the command on the machine of AIRI, as the same user.
+`status`, `windows`, `layout`, and `capture` ask the running AIRI what it shows now. Start a live inspection in AIRI first. It works while window history is off, also over SSH: run the command on the machine of AIRI, as the same user.
 
 ```sh
 airi-diagnostics status
 airi-diagnostics windows
 airi-diagnostics layout --window 3
+airi-diagnostics capture --window 3 --output ./settings.png
 airi-diagnostics windows --profile ./other-profile --json
 ```
 
 - `--profile` selects the AIRI to ask, by the same rules as for history. The options that select history are refused.
-- The command finds the credential in the profile, and never prints it or takes it as an argument. It cannot start, renew, or stop a live inspection, or change anything in AIRI. It loads no code from AIRI.
+- The command finds the credential in the profile, and never prints it or takes it as an argument. It cannot start, renew, or stop a live inspection, select a window, approve an image, or change anything in AIRI. It loads no code from AIRI.
 - `running` in the JSON document names the `build` that answered, its `protocol`, and the `session` with its end. That build can differ from the one in `selection`, for example after an update of the pages. A difference is no error, because only the protocol has to match. Without an answer, `running` is `null` and `errors` has the reason.
 - `windows` prints `windows`, `displays`, and `externalStage`, with the fields of a [window state in a recording](../../docs/ai/context/window-history-format.md#snapshots). It reads a long list in pages. When one page fails, it lists nothing.
 - `layout` needs `--window` with an ID that `windows` lists. An ID lasts until AIRI closes. The JSON document has `layout` with the `window`, its `viewport`, and its `regions`. The [protocol](../../docs/ai/context/window-inspection-protocol.md#layout) says which windows AIRI measures and what each value means.
@@ -227,12 +229,34 @@ airi-diagnostics windows --profile ./other-profile --json
 | `unsafe-discovery` | What leads to the session is damaged, of another profile, or open to other users, so the command does not know whom it would ask |
 | `unauthorized` | AIRI refused the credential, or another session answered |
 | `connection-lost` | AIRI ended the connection before the time was over, because the live inspection was stopped or four other programs are connected |
-| `timeout` | No answer in 3 seconds to the credential, or in 5 seconds to a request |
+| `timeout` | No answer in 3 seconds to the credential, in 5 seconds to a request, or in 90 seconds to a request for a screenshot |
 | `window-not-found`, `window-closed` | AIRI has no window with this ID, or not any more |
-| `window-changed` | The page navigated, reloaded, or crashed during the read. Run the command again. |
+| `window-changed` | The page navigated, reloaded, or crashed during the read. Run the command again. For a screenshot, the user first selects the window again. |
 | `layout-unavailable` | AIRI does not measure the page in this window, or the page has not loaded |
 | `layout-busy` | AIRI measures the window for another program |
 | `layout-timeout` | The page did not answer AIRI in one second |
+
+#### Screenshots for programs
+
+`capture` saves one screenshot of the page in one window. The user decides twice: in Settings > System > Developers, they select the window under **Screenshots**, and in the review that AIRI then opens, they approve or reject the exact image. The selection lasts until the window closes, reloads, or shows another page. Each image needs its own approval.
+
+- `--window` takes an ID that `windows` lists, and `--output` a new file. The command refuses a file or a link that already exists before it asks the user, and never replaces a file. A relative path starts at the current folder.
+- The command waits for the user, who has 60 seconds. When it ends early, for example by Ctrl+C, the review closes.
+- It writes the file only after it has the whole image, so a failed transfer leaves none. Only the user can read the file. When the write fails or Ctrl+C stops it, the command removes the part that it wrote. A command that is killed during the write cannot do that.
+- The JSON document has `capture` with the `window`, the `width` and `height` in pixels, and the size in `bytes`, or `null` without an image. No output has the path.
+- AIRI keeps no copy. The saved file belongs to the user, and neither the retention of the window history nor "Delete all data" removes it.
+- `capture` in `running` says whether that AIRI has screenshots. When it is `false`, the command does not ask for one. The other live commands still work.
+
+| Error | Meaning |
+| --- | --- |
+| `output-exists`, `output-not-writable` | `--output` is no new file, or the command could not save the image there |
+| `capture-unsupported` | The running AIRI has no screenshots for programs |
+| `capture-not-selected` | The user did not select the window, or removed it |
+| `capture-unavailable` | The window is hidden, minimized, or never captured |
+| `capture-busy` | Another request of this live inspection is not over |
+| `capture-rejected`, `capture-timeout` | The user rejected the image or closed the review, or did not answer in time |
+| `capture-too-large`, `capture-failed` | The image is over 16 MiB, or AIRI could not take or show it |
+| `capture-ended`, `capture-out-of-order` | The transfer of an approved image stopped. Settings > System > Developers also says so. |
 | `invalid-reply`, `invalid-request`, `busy`, `answer-failed` | A fault on one of the two sides |
 
 ## Foreground window sensor

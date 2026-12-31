@@ -1,5 +1,6 @@
 import process from 'node:process'
 
+import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
@@ -353,13 +354,15 @@ describe('the command of the app', () => {
         windows: () => ({ windows, displays, externalStage }),
         layout: async window => ({ ok: true, window, viewport: { width: 450, height: 600 }, regions: [{ region: 'send', state: 'absent' }] }),
       },
+      // The user approved it.
+      requestCapture: async window => ({ ok: true, window, width: 2, height: 1, bytes: 8, read: () => Buffer.from('approved') }),
       onEnd: () => {},
     })
     try {
       const { secret, socket } = JSON.parse(await readFile(join(target.profile, 'window-inspection.json'), 'utf8'))
       const env = { LIVE_SOCKET: socket }
       const running = { protocol: 1, session: endpoint.session, build, os, displayBackend, stageMode }
-      const answers = await Promise.all([['status'], ['windows'], ['layout', '--window', '1']].map(async (args) => {
+      const answers = await Promise.all([['status'], ['windows'], ['layout', '--window', '1'], ['capture', '--window', '1', '--output', join(runtime, 'shot.png')]].map(async (args) => {
         const result = await target.run({ args: [...args, '--json', '--profile', target.profile], env })
         expect(result).toMatchObject({ code: 0, stderr: '' })
         expect(result.stdout).not.toContain(secret)
@@ -369,7 +372,9 @@ describe('the command of the app', () => {
         { command: 'status', selection: { releaseId: 1000 }, source: { selection: 'option' }, running },
         { command: 'windows', running, windows, displays, externalStage },
         { command: 'layout', running, layout: { window: 1, regions: [{ region: 'send', state: 'absent' }] } },
+        { command: 'capture', running, capture: { window: 1, width: 2, height: 1, bytes: 8 } },
       ])
+      expect(await readFile(join(runtime, 'shot.png'), 'utf8')).toBe('approved')
     }
     finally {
       endpoint.close()

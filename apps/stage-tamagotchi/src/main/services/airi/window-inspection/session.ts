@@ -82,6 +82,7 @@ export class InspectionSession {
         socketBase: socketBase(),
         expiresAtMs: Date.now() + SESSION_MS,
         source,
+        requestCapture: async (window, signal) => await this.captures?.request(window, signal) ?? { ok: false, code: 'capture-not-selected' },
         onEnd: reason => this.end(reason),
       })
       this.#endpoint = endpoint

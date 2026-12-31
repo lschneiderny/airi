@@ -47,6 +47,9 @@ export function errorText(error: CommandError): string {
     case 'invalid-minutes': return 'Use --minutes with --marker, and give it a whole number from 1 to 9999.'
     case 'conflicting-ranges': return 'Use either --marker or --since and --until.'
     case 'invalid-window': return 'Name one window with --window and its ID, a whole number. The windows command lists the IDs.'
+    case 'invalid-output': return 'Name a new file for the image with --output.'
+    case 'output-exists': return 'The --output file already exists. The command replaces no file, so name a new one.'
+    case 'output-not-writable': return 'The image was not saved. Give --output a new file in a folder that exists, that you can write to, and that has enough space.'
     case 'marker-not-found': return 'The selected window history does not hold this marker.'
     case 'session-not-found': return 'The selected window history does not hold this session.'
     case 'internal-error': return 'The command failed unexpectedly.'
@@ -75,10 +78,20 @@ export function errorText(error: CommandError): string {
     case 'answer-failed': return 'AIRI could not answer.'
     case 'window-not-found': return 'AIRI has no window with this ID. The windows command lists them.'
     case 'window-closed': return 'This window is closed.'
-    case 'window-changed': return 'The page of the window changed during the read. Run the command again.'
+    case 'window-changed': return 'The page of the window changed during the read. Run the command again. For a screenshot, select the window again first.'
     case 'layout-unavailable': return 'AIRI does not measure the page that this window shows, or the page has not loaded.'
     case 'layout-busy': return 'AIRI measures this window for another program. Run the command again.'
     case 'layout-timeout': return 'The page of the window did not answer in time.'
+    case 'capture-unsupported': return 'The running AIRI has no screenshots for programs.'
+    case 'capture-not-selected': return 'The user did not select this window for screenshots, or removed it. Select it in AIRI, in Settings > System > Developers.'
+    case 'capture-unavailable': return 'The window is hidden or minimized, or it is one that AIRI never captures.'
+    case 'capture-busy': return 'AIRI still works on another screenshot of this live inspection. Run the command again later.'
+    case 'capture-rejected': return 'The user did not approve the screenshot.'
+    case 'capture-timeout': return 'The user did not answer the review of the screenshot within a minute.'
+    case 'capture-too-large': return 'The screenshot is larger than 16 MiB. Make the window smaller and run the command again.'
+    case 'capture-failed': return 'AIRI could not take the screenshot or open its review.'
+    case 'capture-ended': return 'The screenshot was approved, but AIRI stopped sending it, for example because the window changed. Nothing was saved.'
+    case 'capture-out-of-order': return 'AIRI refused to send the next part of the screenshot. Nothing was saved.'
   }
 }
 
@@ -106,6 +119,17 @@ function exitCodeOf(error: CommandError): number {
     case 'layout-unavailable':
     case 'layout-busy':
     case 'layout-timeout':
+    case 'capture-unsupported':
+    case 'capture-not-selected':
+    case 'capture-unavailable':
+    case 'capture-busy':
+    case 'capture-rejected':
+    case 'capture-timeout':
+    case 'capture-too-large':
+    case 'capture-failed':
+    case 'capture-ended':
+    case 'capture-out-of-order':
+    case 'output-not-writable':
       return EXIT_CODES.unavailable
     case 'malformed-record': return EXIT_CODES.malformed
     case 'unsupported-recording-version':

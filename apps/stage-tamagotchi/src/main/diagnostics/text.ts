@@ -1,5 +1,5 @@
 import type { WindowHistoryBodyRecord, WindowHistoryRecord } from '../../shared/window-history/recording'
-import type { LiveLayout, LiveWindows, RunningApp } from './live'
+import type { LiveCapture, LiveLayout, LiveWindows, RunningApp } from './live'
 import type { HistoryEntry } from './reader'
 import type { SessionSummary } from './summary'
 
@@ -143,6 +143,8 @@ export const runningText = (running: RunningApp): string => `${runText(running)}
 export function statusText({ session, expiresAt, protocol, capture }: RunningApp): string {
   return `session ${session} until ${expiresAt}, live inspection protocol ${protocol}, screenshots ${capture ? 'available' : 'unavailable'}\n`
 }
+
+export const captureText = ({ window, width, height, bytes }: LiveCapture): string => `saved the approved screenshot of window #${window}, ${width}x${height} pixels, ${bytes} bytes\n`
 
 export function windowsText({ windows, displays, externalStage }: LiveWindows): string {
   return [...windows.map(windowText), ...displayLines(displays), `external stage ${externalStage}`].map(line => `${line}\n`).join('')

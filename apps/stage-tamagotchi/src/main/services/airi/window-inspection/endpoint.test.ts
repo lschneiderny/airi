@@ -177,6 +177,7 @@ function open(source: Partial<InspectionSource> = {}, options: { socketBase?: st
       layout: async () => ({ ok: false, code: 'layout-unavailable' }),
       ...source,
     },
+    requestCapture: async () => ({ ok: false, code: 'capture-not-selected' }),
     onEnd: () => {},
     ...options,
   })
@@ -221,7 +222,7 @@ describe('an authorized session', () => {
       ok: true,
       session: endpoint.session,
       expiresAt,
-      capture: false,
+      capture: true,
       build: { version: '2026.12.0', releaseId: 7, commit: '03b70720d603b70720d603b70720d603b70720d6', electron: expect.any(String) },
       os: 'linux',
       displayBackend: 'linux-wayland',
@@ -497,14 +498,6 @@ describe('reads', () => {
     await expect(defineInvoke(context, inspectionCallEvent('windows'))({ after: null })).resolves.toMatchObject({ next: expect.any(Number) })
     expect(received.length).toBeGreaterThan(MAX_FRAME_BYTES / 2)
     expect(received.length).toBeLessThanOrEqual(MAX_FRAME_BYTES)
-  })
-
-  it('reserves the capture calls and says that this release has none', async () => {
-    open()
-    const client = await connectInspection(profileDir)
-    await expect(client.call('requestCapture', { window: 1 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
-    await expect(client.call('readCaptureChunk', { capture: '0'.repeat(32), offset: 0 })).resolves.toEqual({ ok: false, code: 'capture-unsupported' })
-    client.close()
   })
 
   it('allows 8 KiB of an image in one chunk, and not one byte more', () => {

@@ -22,7 +22,7 @@ import { Output, OutputFailure } from './output'
 import { errorText, EXIT_CODES, exitCodeFor, noticeText, ProblemList } from './problems'
 import { readWindowHistory } from './reader'
 import { HistorySummary } from './summary'
-import { entryText, layoutText, markerOf, markerText, runningText, sessionText, statusText, windowsText } from './text'
+import { captureText, entryText, layoutText, markerOf, markerText, runningText, sessionText, statusText, windowsText } from './text'
 
 export interface DiagnosticsCommandOptions extends CommandInvocation {
   cwd: string
@@ -150,15 +150,17 @@ async function printHistory(command: HistoryCommand, parsed: HistoryArguments, o
 }
 
 /** Asks the running app and prints its answer. When a part is missing, `problems` has the reason. */
-async function printLive(query: LiveQuery, { profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
-  const { command } = query
-  const { error, layout, running, windows } = await readLive(profileDir, query)
+async function printLive(parsed: LiveQuery, { cwd, profileDir, profileSource, selection }: DiagnosticsCommandOptions, json: boolean, stdout: Output, problems: Problems): Promise<void> {
+  const { command } = parsed
+  const query = parsed.command === 'capture' ? { ...parsed, output: resolve(cwd, parsed.output) } : parsed
+  const { capture, error, layout, running, windows } = await readLive(profileDir, query)
   if (error)
     problems.errors.add(error)
   if (json) {
     const result = {
       ...command === 'windows' && (windows ?? { windows: null, displays: null, externalStage: null }),
       ...command === 'layout' && { layout },
+      ...command === 'capture' && { capture },
     }
     const document = JSON.stringify({ command, selection, source: { kind: 'profile', selection: profileSource }, running, ...result })
     await stdout.write(`${document.slice(0, -1)},${problemMembers(problems)}}\n`)
@@ -170,6 +172,8 @@ async function printLive(query: LiveQuery, { profileDir, profileSource, selectio
     await stdout.write(windowsText(windows))
   if (layout)
     await stdout.write(layoutText(layout))
+  if (capture)
+    await stdout.write(captureText(capture))
 }
 
 async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: Output): Promise<number> {
@@ -199,7 +203,7 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
           // must not cost the user the records.
           await stderr.flush().catch(() => {})
         }
-        if (parsed.command === 'status' || parsed.command === 'windows' || parsed.command === 'layout')
+        if (parsed.command === 'status' || parsed.command === 'windows' || parsed.command === 'layout' || parsed.command === 'capture')
           await printLive(parsed, options, json, stdout, problems)
         else
           await printHistory(parsed.command, parsed, options, json, stdout, problems)
@@ -224,7 +228,8 @@ async function run(options: DiagnosticsCommandOptions, stdout: Output, stderr: O
 
 /**
  * Runs one command and returns its exit code. It never throws, never prints a path, an argument or file content that
- * the recording format does not allow, and writes to nothing but the two streams.
+ * the recording format does not allow, and writes to nothing but the two streams and the new file of an approved
+ * screenshot.
  */
 export async function runDiagnosticsCommand(options: DiagnosticsCommandOptions): Promise<number> {
   try {
