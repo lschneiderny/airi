@@ -85,10 +85,6 @@ export class McpSession extends AppSession {
     return await this.bridge.call('state', undefined, 30_000)
   }
 
-  async events(sinceSeq?: number): Promise<unknown> {
-    return await this.bridge.call('events', sinceSeq === undefined ? {} : { sinceSeq }, 30_000)
-  }
-
   /** Runs devtools "Evaluate now" in the leader window: one forced gate tick, answered with its decision or skip reason. */
   async evaluateVoice(): Promise<unknown> {
     return await this.bridge.call('voiceEvaluate', undefined, 30_000)
