@@ -937,7 +937,7 @@ pnpm -F @proj-airi/qa-tools exec vitest run --project node src/bench/matched.tes
 
 ## Agent MCP server
 
-`pnpm qa:mcp` serves the `airi-qa` MCP server over stdio. It drives one disposable app session with the same launch, seed, onboarding, import, send, screenshot, and teardown helpers as `qa:app`, and the error collector of `qa:smoke`. The repository's `.mcp.json` registers it for Claude Code. For another client, register the command `pnpm --silent qa:mcp` with the repository as its working directory; for example, `codex mcp add airi-qa -- pnpm --silent --dir <repo> qa:mcp`.
+`pnpm qa:mcp` serves the `airi-qa` MCP server over stdio. It drives one disposable app session with the same launch, seed, onboarding, import, send, screenshot, and teardown helpers as `qa:app`, and the error collector of `qa:smoke`. No client has it by default. To use it, register the command `pnpm --silent qa:mcp` with the repository as its working directory: `claude mcp add airi-qa -- pnpm --silent --dir <repo> qa:mcp` for Claude Code, or `codex mcp add airi-qa -- pnpm --silent --dir <repo> qa:mcp` for Codex. If the client reports only `Connection closed`, the installed dependencies may be out of date: run `pnpm install`, then reconnect the server.
 
 | Tool | Does |
 | --- | --- |

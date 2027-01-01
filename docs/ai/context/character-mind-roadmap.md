@@ -7,7 +7,7 @@ This page tracks the order and status of the work that moves the client to the t
 - **Strangler slices.** Each slice routes one kind of [stimulus](glossary.md#stimulus) through the [character mind](glossary.md#character-mind) and deletes the old path it replaces in the same PR. The app works after every slice. No slice keeps the old path behind a setting.
 - **Upstream first.** A slice starts after a sync. Its plan opens with what upstream has for that behavior today, and says what the slice adopts, builds beside, or changes. It names each upstream file it changes and why ([ADR decision 14](../adr/2026-11-17-character-mind-direction.md#scope-and-order)).
 - **One plan per slice.** A slice gets an `.omo/plans/<slug>.md` plan when it starts. The plan links back to its row here.
-- **One PR per slice**, against `lschneiderny/airi`, rebase-merged. Each commit passes `pnpm verify`. A slice that changes app runtime behavior also passes a rendered check with `qa:app` or the `airi-qa` MCP server for the behavior it moves.
+- **One PR per slice**, against `lschneiderny/airi`, rebase-merged. Each commit passes `pnpm verify`. A slice that changes app runtime behavior also passes a rendered check with `qa:app` for the behavior it moves.
 
 ## Steps
 
