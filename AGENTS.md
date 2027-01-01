@@ -112,13 +112,13 @@ Checks. [Testing and QA](docs/ai/context/testing.md) says what each check proves
 - Platforms: only macOS and Linux KDE Wayland are checked. Windows, sway, and X11 are planned, not checked.
 
 Use root `pnpm lint`, `pnpm typecheck`, or `pnpm test:run` (every package's whole test suite, cached by Turbo) only when a task needs the whole repository checked. Report only executed checks, their commands/results, changes, and follow-up work.
-When `pnpm run` or `pnpm exec` fails because dependencies are out of date, run `pnpm install` once explicitly. The workspace sets `verifyDepsBeforeRun: error` so installs never start silently. The same check stops `pnpm qa:mcp` before it starts, and the client reports only `Connection closed` for the `airi-qa` server; run `pnpm install`, then ask the user to reconnect the server with `/mcp`.
+When `pnpm run` or `pnpm exec` fails because dependencies are out of date, run `pnpm install` once explicitly. The workspace sets `verifyDepsBeforeRun: error` so installs never start silently.
 Root `vitest.config.ts` owns only the `dev-tools` and `root-scripts` projects: `pnpm test:root`, or `pnpm exec vitest run --project <name> <path>`. Every other test belongs to a package and runs from it. If Vitest finds no tests, inspect the package config's includes.
 When a package test reads a file outside its package, add that file to the package's `test:run` inputs in `turbo.json`. Tests gated on an environment variable never run under `pnpm test:run`; see [dev-tools README](scripts/dev-tools/README.md#environment-gated-tests).
 The `pnpm verify` typecheck covers Turbo workspace packages (`packages/*`, `apps/*`, `server/**`, `services/*`) only. Root scripts get lint and tests only. Engines use `pnpm typecheck:engines` and `pnpm build:engines`.
 The Electron build runs `electron-vite build`, not a typecheck; its typecheck runs `vue-tsc --noEmit`. Stage UI has no compilation build.
 
-To run the app as an agent, use `AIRI_DEV_QUIET=1 pnpm dev`: it writes a log file and prints only the ready URL and errors. On Linux, start every agent command that opens app windows (rendered QA runs, agent-browser on Electron, Vishot) through `pnpm qa:display run --`, so the user's desktop, focus, and cursor stay undisturbed. Use `--name <name>` for parallel sessions and stop yours with `pnpm qa:display down --name <name>`. An `airi-qa` MCP session keeps its app running until `airi_stop`; call it when done.
+To run the app as an agent, use `AIRI_DEV_QUIET=1 pnpm dev`: it writes a log file and prints only the ready URL and errors. On Linux, start every agent command that opens app windows (rendered QA runs, agent-browser on Electron, Vishot) through `pnpm qa:display run --`, so the user's desktop, focus, and cursor stay undisturbed. Use `--name <name>` for parallel sessions and stop yours with `pnpm qa:display down --name <name>`.
 
 Create and remove worktrees with `pnpm wt new <name>` and `pnpm wt rm <name>`. Stop a worktree's processes with `pnpm dev:top kill <name> --yes`, never by PID alone.
 
@@ -158,7 +158,7 @@ Read the listed file before starting. Skill paths below are under `.agents/skill
 | Live2D, VRM, MMD import/rendering in the desktop app | [use-agent-browser-for-airi](.agents/skills/use-agent-browser-for-airi/SKILL.md) |
 | Motion QA, emotion/idle checks, rendered motion runs, headless MMD body motion (`pnpm qa:motion3d`), headless Live2D rig (`pnpm qa:live2d-rig`) | [motion-qa](.agents/skills/motion-qa/SKILL.md); for `qa:motion3d`, also the [qa-tools README](packages/qa-tools/README.md) |
 | Research: motion quality scores (`lab:motion3d`), LLM evaluation (`lab:model`), character-state simulation (`lab:character`) | [lab-tools README](packages/lab-tools/README.md) |
-| Checking a change in the running app: clean start, chat turn, screenshot, errors | [qa-tools README](packages/qa-tools/README.md#clean-start-smoke): `qa:smoke`, `qa:app`, and the `airi-qa` MCP server |
+| Checking a change in the running app: clean start, chat turn, screenshot, errors | [qa-tools README](packages/qa-tools/README.md#clean-start-smoke): `qa:smoke` and `qa:app` |
 | Checking a change to the web host, in a headless browser or on the phone | [web host README](apps/stage-web-host/README.md#the-bench): `bench run` |
 | Live QA on Linux: anything that opens app windows | [`pnpm qa:display`](scripts/dev-tools/README.md#pnpm-qadisplay) |
 | Performance history, heavy features, incidents, perf regressions between commits | [qa-tools README](packages/qa-tools/README.md#perf-reports) |
