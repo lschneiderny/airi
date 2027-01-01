@@ -1,18 +1,29 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { resolveLive2DRig } from './import-rig'
+import { resolveLive2DRig, zipRig } from './import-rig'
 
-describe('resolveLive2DRig', () => {
+describe('rig import', () => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'qa-rig-'))
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('does not write a model archive if the import is cancelled while building it', async () => {
+    const controller = new AbortController()
+    const path = join(dir, 'model.zip')
+    writeFileSync(join(dir, 'model.pmx'), 'pmx')
+    const archive = zipRig(dir, path, controller.signal)
+    controller.abort(new Error('import cancelled'))
+
+    await expect(archive).rejects.toThrow('import cancelled')
+    expect(existsSync(path)).toBe(false)
   })
 
   it('fails when the variable is unset, the directory is missing, or no model3 file is within depth 2', () => {

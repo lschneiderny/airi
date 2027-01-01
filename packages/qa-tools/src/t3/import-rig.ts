@@ -55,12 +55,14 @@ function filesUnder(dir: string): string[] {
 }
 
 /** Zips the rig's model directory (relative paths, forward slashes) into `zipPath`. Rig bytes stay in the run dir and are deleted at teardown. */
-export async function zipRig(modelDir: string, zipPath: string): Promise<{ files: number, bytes: number, sha256: string }> {
+export async function zipRig(modelDir: string, zipPath: string, signal?: AbortSignal): Promise<{ files: number, bytes: number, sha256: string }> {
   const zip = new JSZip()
   const files = filesUnder(modelDir)
   for (const file of files)
     zip.file(relative(modelDir, file).split(sep).join('/'), readFileSync(file))
   const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' })
+  // Teardown may already have removed the archive while JSZip was building it.
+  signal?.throwIfAborted()
   writeFileSync(zipPath, data)
   return { files: files.length, bytes: data.length, sha256: sha256Buffer(data) }
 }
