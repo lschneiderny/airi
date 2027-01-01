@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 
-import type { AppSession } from './session'
+import type { McpSession } from './session'
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { errorMessageFrom } from '@moeru/std'
@@ -27,7 +27,7 @@ async function guarded(body: () => Promise<CallToolResult>): Promise<CallToolRes
  * The AIRI QA MCP server: a few verbs over one disposable app session, so an agent can check its own change in
  * the running app. Every tool except `airi_start` needs a running session.
  */
-export type QaSession = Pick<AppSession, 'start' | 'state' | 'send' | 'events' | 'evaluateVoice' | 'widgetReaction' | 'importModel' | 'screenshot' | 'errors' | 'evaluate' | 'stop'>
+export type QaSession = Pick<McpSession, 'start' | 'state' | 'send' | 'events' | 'evaluateVoice' | 'widgetReaction' | 'importModel' | 'screenshot' | 'errors' | 'evaluate' | 'stop'>
 
 export function createAiriQaServer(session: QaSession, version: string): McpServer {
   const server = new McpServer({ name: 'airi-qa', version })

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { isQaDisplaySessionName } from '../../../../scripts/dev-tools/qa-display-guard'
 import { listLiveProcesses } from '../env/processes'
-import { AppSession, mcpDisplayName } from './session'
+import { mcpDisplayName, McpSession } from './session'
 
 // The session starts its own `qa:display` session only on Linux outside one.
 vi.mock('node:process', async (importOriginal) => {
@@ -42,9 +42,9 @@ function displayCalls(): string[] {
   return vi.mocked(execFileSync).mock.calls.map(([, args = []]) => `${args.find(arg => arg === 'run' || arg === 'down') ?? 'other'} ${args[args.indexOf('--name') + 1]}`)
 }
 
-describe('appSession start on Linux', () => {
+describe('starting an MCP session on Linux', () => {
   it('takes no display session when the replay script cannot be read', async () => {
-    const session = new AppSession(repoRoot)
+    const session = new McpSession(repoRoot)
 
     await expect(session.start({ script: join(repoRoot, 'missing.json') })).rejects.toThrow('ENOENT')
     expect(displayCalls()).toEqual([])
@@ -53,7 +53,7 @@ describe('appSession start on Linux', () => {
 
   it('takes its display session down when the worktree already runs an Electron session', async () => {
     vi.mocked(listLiveProcesses).mockResolvedValueOnce([{ pid: 900, parentPid: 1, created: 1, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }])
-    const session = new AppSession(repoRoot)
+    const session = new McpSession(repoRoot)
 
     await expect(session.start({})).rejects.toThrow('already runs the app')
     expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])
@@ -66,7 +66,7 @@ describe('appSession start on Linux', () => {
       mkdirSync(join(runtimeDir, 'airi-qa-display', name), { recursive: true })
     process.env.XDG_RUNTIME_DIR = runtimeDir
     vi.mocked(listLiveProcesses).mockResolvedValueOnce([{ pid: 900, parentPid: 1, created: 1, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }])
-    const session = new AppSession(repoRoot)
+    const session = new McpSession(repoRoot)
 
     try {
       await expect(session.start({})).rejects.toThrow('already runs the app')
@@ -81,7 +81,7 @@ describe('appSession start on Linux', () => {
     vi.mocked(execFileSync).mockImplementationOnce(() => {
       throw new Error('probe failed')
     })
-    const session = new AppSession(repoRoot)
+    const session = new McpSession(repoRoot)
 
     await expect(session.start({})).rejects.toThrow('probe failed')
     expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])

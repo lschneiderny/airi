@@ -17,7 +17,6 @@ import { execFile, spawn } from 'node:child_process'
 import { cpSync } from 'node:fs'
 import { loadavg } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
@@ -30,6 +29,7 @@ import { listLiveProcesses } from '../env/processes'
 import { formatHostLoad, formatHostWait, logHostWait, sampleHost, waitForHostQuiet } from '../host-quiet/wait'
 import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { addExistingArtifacts } from '../session/run-evidence'
+import { runKwinHelper } from '../t3/pointer-kwin'
 import { connectAppCpu } from './app-cpu'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
 import { abortable, exitDeadline } from './interrupt'
@@ -56,8 +56,6 @@ const heavyweightPattern = '[v]itest|[t]sc --noEmit|[v]ue-tsc'
 
 // three-mmd and three-vrm internals and the draw call; every other timed stage is an AIRI pose or surface stage.
 const engineStages: ReadonlySet<string> = new Set([...MMD_ENGINE_STAGES, ...VRM_RENDERER_STAGES])
-
-const kwinPointerHelper = fileURLToPath(new URL('../../scripts/linux/kwin-pointer.py', import.meta.url))
 
 interface StageTiming { meanMs: number, p95Ms: number, maxMs: number }
 
@@ -333,21 +331,6 @@ export function kwinWindowOrigin(windows: readonly KwinWindow[], page: { width: 
   if (matches.length !== 1)
     throw new Error(`${matches.length} KWin windows have the page's ${page.width}x${page.height} client size (${windows.map(window => `${window.client.width}x${window.client.height}`).join(', ')}); the pointer circle needs exactly one`)
   return { x: matches[0].client.x, y: matches[0].client.y }
-}
-
-function runKwinHelper(command: 'query' | 'play', input: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
-  return new Promise((resolveRun, reject) => {
-    const child = execFile('python3', ['-I', kwinPointerHelper, command], { timeout: timeoutMs, signal }, (error, stdout, stderr) => {
-      if (error)
-        reject(new Error(`kwin-pointer ${command} failed: ${String(stderr).trim() || error.message}`))
-      else
-        resolveRun(String(stdout))
-    })
-    // An abort closes the pipe under a write in progress. Unhandled, that EPIPE would end the process before the teardown;
-    // the callback above reports the failure.
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(input)
-  })
 }
 
 async function queryKwinWindows(): Promise<KwinWindow[]> {

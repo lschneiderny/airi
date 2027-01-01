@@ -1,9 +1,13 @@
 import type { InferOutput } from 'valibot'
 
+import process from 'node:process'
+
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { array, boolean, finite, minValue, number, optional, parse, pipe, strictObject, string } from 'valibot'
+import { array, boolean, finite, minValue, number, object, optional, parse, pipe, strictObject, string } from 'valibot'
+
+import { assertQaScriptDisplay } from '../../../../scripts/dev-tools/qa-display-guard'
 
 /**
  * The Linux pointer backend: a Python helper that talks to the `pnpm qa:display` session's private bus. It injects
@@ -31,15 +35,39 @@ export function parseKwinProbe(stdout: string): KwinProbe {
   return parse(KwinProbeSchema, JSON.parse(stdout.trim()))
 }
 
-/** Runs the helper's probe once; `python3 -I` keeps the user's site packages, `PYTHONPATH`, and the working directory out of it. */
-export function runKwinProbe(options: { timeoutMs?: number, signal?: AbortSignal } = {}): Promise<string> {
+export function runKwinHelper(command: 'probe' | 'query' | 'play', input: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((resolveRun, reject) => {
-    const child = execFile('python3', ['-I', kwinPointerHelper, 'probe'], { timeout: options.timeoutMs ?? 20_000, signal: options.signal }, (error, stdout, stderr) => {
+    const child = execFile('python3', ['-I', kwinPointerHelper, command], { timeout: timeoutMs, signal }, (error, stdout, stderr) => {
       if (error)
-        reject(new Error(`kwin-pointer probe failed: ${stderr.trim() || error.message}`))
+        reject(new Error(`kwin-pointer ${command} failed: ${stderr.trim() || error.message}`))
       else
         resolveRun(stdout)
     })
-    child.stdin?.end('')
+    // An abort closes the pipe under a write in progress. Unhandled, that EPIPE would end the process before the teardown;
+    // the callback above reports the failure.
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
   })
+}
+
+export function runKwinProbe(options: { timeoutMs?: number, signal?: AbortSignal } = {}): Promise<string> {
+  return runKwinHelper('probe', '', options.timeoutMs ?? 20_000, options.signal)
+}
+
+/** Time from playback start, absolute display coordinates and left button phase (move, down, up or leave). */
+export type KwinPointerStep = readonly [atMs: number, x: number, y: number, phase: 0 | 1 | 2 | 3]
+
+const receiptSchema = object({ played: number(), x: number(), y: number(), maxTimingErrorMs: number() })
+
+/** Play the whole path asynchronously so the script can keep receiving screencast frames. */
+export async function playKwinPointer(steps: readonly KwinPointerStep[]) {
+  if (process.platform !== 'linux')
+    throw new Error('KWin pointer input requires a Linux QA display')
+  assertQaScriptDisplay()
+
+  const table = steps.map(step => step.map(Math.round).join(',')).join(';')
+  // Give the helper 100 ms to connect and let hover settle for 80 ms before a press.
+  const input = `${Date.now() + 100} 80\n${table}`
+  const stdout = await runKwinHelper('play', input, (steps.at(-1)?.[0] ?? 0) + 30_000)
+  return parse(receiptSchema, JSON.parse(stdout))
 }

@@ -19,6 +19,7 @@
     "./model/transcript/schema": "./src/model/transcript/schema.ts",
     "./motion/cache/closure": "./src/motion/cache/closure.ts",
     "./motion/cache/key": "./src/motion/cache/key.ts",
+    "./scripted-app": "./src/session/scripted-app.ts",
     "./stage/frame-gap": "./src/stage/frame-gap.ts",
     "./stage/gates": "./src/stage/gates.ts",
     "./t2-3d/clearance/mmd": "./src/t2-3d/clearance/mmd.ts",

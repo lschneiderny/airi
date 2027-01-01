@@ -1,59 +1,12 @@
-import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-import type { MotionQaDeleteAllDataResult, MotionQaEvent } from '@proj-airi/stage-shared/motion-scenario'
-
-import type { RunHandle } from '../evidence/run'
-import type { StageHost } from '../session/app-session'
-import type { MotionQaBridgeClient } from '../t3/bridge-client'
-import type { LaunchedApp } from '../t3/launch'
-import type { TeardownReport } from '../t3/teardown'
-
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, extname } from 'node:path'
+import { readdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 
 import { processAlive } from '../../../../scripts/dev-tools/lib/processes'
 import { qaDisplayPaths } from '../../../../scripts/dev-tools/qa-display-guard'
-import { sendMessage } from '../app/send'
-import { TurnEvents } from '../app/turn'
-import { loadScript, ReplayScript } from '../llm/script'
-import { AppSessionCore } from '../session/app-session'
-import { addExistingArtifacts } from '../session/run-evidence'
-import { scanMainLog } from '../smoke/triage'
-import { failOnExit } from '../t3/launch'
-import { captureStagePng } from '../t3/screenshot'
-
-export type ModelKind = 'live2d' | 'mmd' | 'vrm'
-export type EventKind = MotionQaEvent['kind']
-
-export interface StartOptions {
-  model?: string
-  kind?: ModelKind
-  /** A `qa:llm` replay script. Without one, each `send` must carry its own reply. */
-  script?: string
-  /** Defaults to the classic window. The desktop stage needs a `model`. */
-  stageHost?: StageHost
-}
-
-function modelKindOf(model: string, kind?: ModelKind): ModelKind {
-  const extension = extname(model).toLowerCase()
-  return kind ?? (extension === '.vrm' ? 'vrm' : ['.pmx', '.pmd'].includes(extension) ? 'mmd' : 'live2d')
-}
-
-interface Live {
-  run: RunHandle
-  /** The launched app, its stage connection, process tree and page errors; torn down on `stop`. */
-  core: AppSessionCore<CdpClient>
-  app: LaunchedApp
-  stage: CdpClient
-  bridge: MotionQaBridgeClient
-  /** The replay script the session's LLM answers from; `send` appends a turn's reply to it. */
-  script: ReplayScript
-  /** The QA display session this session started, stopped again on `stop`. */
-  display?: string
-  shots: number
-}
+import { AppSession } from '../session/scripted-app'
 
 /**
  * The QA display a server process uses on Linux when it was not itself started inside one. Each server gets its own,
@@ -69,53 +22,30 @@ function mcpDisplayPid(name: string): number | null {
   return match ? Number(match[1]) : null
 }
 
-/**
- * One live app for an agent: a fresh profile seeded with the replay LLM, onboarding completed, and the bridge
- * ready, on the classic window unless `stageHost` asks for the desktop stage. On Linux outside a QA display it stops the `mcp-<pid>` sessions of dead servers, starts this server's own, and launches the app there, so the
- * user's desktop stays undisturbed. The app runs until `stop`.
- */
-/** The answer to `AppSession.widgetReaction`: the reaction text, or `fallback` when she gave none, or no response at all. */
+/** The answer to `McpSession.widgetReaction`: the reaction text, or `fallback` when she gave none, or no response at all. */
 export type WidgetReactionResult = { text: string | null, fallback: boolean, elapsedMs: number } | { timedOut: true, elapsedMs: number }
 
-export class AppSession {
-  private live?: Live
-  private starting = false
+export class McpSession extends AppSession {
+  protected override prepareLaunch() {
+    if (process.platform !== 'linux' || process.env.AIRI_QA_DISPLAY)
+      return { tool: 'mcp' }
 
-  constructor(private readonly repoRoot: string) {}
-
-  get running(): boolean {
-    return this.live !== undefined
-  }
-
-  private require(): Live {
-    if (!this.live)
-      throw new Error('No app is running. Call airi_start first.')
-    return this.live
-  }
-
-  async start(options: StartOptions): Promise<Record<string, unknown>> {
-    if (this.live || this.starting)
-      throw new Error('An app is already running in this server. Call airi_stop first.')
-    if (options.stageHost === 'desktop' && !options.model)
-      throw new Error('stageHost desktop needs a model')
-    this.starting = true
+    this.reapDeadServerDisplays()
+    const display = mcpDisplayName(process.pid)
     try {
-      return await this.launch(options)
+      return { tool: 'mcp', baseEnv: this.displayEnv(display), releaseDisplay: () => this.displayDown(display) }
     }
-    finally {
-      this.starting = false
+    catch (error) {
+      // The display can start even when reading its environment fails.
+      try {
+        this.displayDown(display)
+      }
+      catch {}
+      throw error
     }
   }
 
-  /** The QA display this server starts on Linux outside one; none elsewhere. */
-  private ownedDisplay(): string | undefined {
-    return process.platform === 'linux' && !process.env.AIRI_QA_DISPLAY ? mcpDisplayName(process.pid) : undefined
-  }
-
-  /** The environment a client of `display` gets; `qa:display run` starts the session when needed. */
-  private displayEnv(display: string | undefined): NodeJS.ProcessEnv | undefined {
-    if (!display)
-      return undefined
+  private displayEnv(display: string): NodeJS.ProcessEnv {
     const output = execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'run', '--name', display, '--', 'node', '-p', 'JSON.stringify(process.env)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
     return JSON.parse(output.trim().split('\n').at(-1) ?? '{}') as NodeJS.ProcessEnv
   }
@@ -151,73 +81,17 @@ export class AppSession {
     }
   }
 
-  private async launch(options: StartOptions): Promise<Record<string, unknown>> {
-    // Read before the display is taken, so a script that cannot be read leaves the display alone.
-    const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
-    const display = this.ownedDisplay()
-    if (display)
-      this.reapDeadServerDisplays()
-    let core: AppSessionCore<CdpClient> | undefined
-    try {
-      // Inside the try: `qa:display run` can start the session and still fail, which leaves it this server's to stop.
-      const baseEnv = this.displayEnv(display)
-      // On Linux the process table is read only inside a QA display session, so the busy check runs after the display
-      // exists and with that session's environment.
-      core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool: 'mcp', label: 'session' }, replay: { script }, processEnv: baseEnv })
-      const { run } = core
-      const { app, stage, bridge } = await core.start({
-        stageHost: options.stageHost ?? 'window',
-        stageRenderer: options.model ? modelKindOf(options.model, options.kind) : 'mmd',
-        launch: { baseEnv },
-        collectPageErrors: true,
-        bridge: { step: 'the bridge', timeoutMs: 300_000 },
-      })
-      this.live = { run, core, app, stage, bridge, script, display, shots: 0 }
-      let imported: unknown = null
-      if (options.model)
-        imported = await this.importModel(options.model, options.kind)
-      return { runDir: run.dir, display: display ?? process.env.AIRI_QA_DISPLAY ?? null, windows: core.collector?.targets ?? [], imported, replay: { source: script.source, entries: script.entries.length } }
-    }
-    catch (error) {
-      // A partial start still owns processes and the display; release them before reporting the error.
-      if (!this.live && core) {
-        await this.teardown({ core, display }).catch(() => {})
-      }
-      else if (!this.live && display) {
-        try {
-          this.displayDown(display)
-        }
-        catch {}
-      }
-      throw error
-    }
-  }
-
-  async importModel(model: string, kind?: ModelKind): Promise<unknown> {
-    const live = this.require()
-    return await live.core.importModel(model, modelKindOf(model, kind))
-  }
-
   async state(): Promise<unknown> {
-    const live = this.require()
-    return await live.bridge.call('state', undefined, 30_000)
-  }
-
-  /** Runs "Delete all data" in the stage window, host step included; `{ ok: false, error }` names the first failure. */
-  async deleteAllData(): Promise<MotionQaDeleteAllDataResult> {
-    const live = this.require()
-    return await failOnExit(live.app, 'delete all data', live.bridge.call('deleteAllData', undefined, 60_000))
+    return await this.bridge.call('state', undefined, 30_000)
   }
 
   async events(sinceSeq?: number): Promise<unknown> {
-    const live = this.require()
-    return await live.bridge.call('events', sinceSeq === undefined ? {} : { sinceSeq }, 30_000)
+    return await this.bridge.call('events', sinceSeq === undefined ? {} : { sinceSeq }, 30_000)
   }
 
   /** Runs devtools "Evaluate now" in the leader window: one forced gate tick, answered with its decision or skip reason. */
   async evaluateVoice(): Promise<unknown> {
-    const live = this.require()
-    return await live.bridge.call('voiceEvaluate', undefined, 30_000)
+    return await this.bridge.call('voiceEvaluate', undefined, 30_000)
   }
 
   /**
@@ -227,10 +101,9 @@ export class AppSession {
    * text is empty, so an empty reaction means she declined, no mind was connected, or the deadline passed.
    */
   async widgetReaction(options: { headline: string, note?: string, timeoutMs?: number }): Promise<WidgetReactionResult> {
-    const live = this.require()
     const timeoutMs = options.timeoutMs ?? 45_000
     const payload = { headline: options.headline, fallbackResponseText: '', ...(options.note !== undefined && { note: options.note }) }
-    return await live.stage.evaluate<WidgetReactionResult>(`new Promise((resolve) => {
+    return await this.stage.evaluate<WidgetReactionResult>(`new Promise((resolve) => {
       const channel = new BroadcastChannel('airi-spark-notify-bridge')
       const requestId = 'qa-' + crypto.randomUUID()
       const fromInstanceId = 'qa-widget-' + crypto.randomUUID()
@@ -244,76 +117,5 @@ export class AppSession {
       }
       channel.postMessage({ type: 'request', requestId, fromInstanceId, payload: ${JSON.stringify(payload)} })
     })`, timeoutMs + 10_000)
-  }
-
-  /** Sends one chat message through the real chat path and waits for the expected events of this turn. */
-  async send(text: string, options: { reply?: string, expect: EventKind[], timeoutMs: number }): Promise<Record<string, unknown>> {
-    const live = this.require()
-    if (options.reply !== undefined)
-      live.script.append({ content: options.reply, toolCalls: [] })
-    else if (live.script.remaining === 0)
-      throw new Error(`No scripted reply is left in ${live.script.source}. Pass \`reply\` with the assistant reply for this turn.`)
-    const before = await live.bridge.call('events', {}, 30_000)
-    const sinceSeq = before.lastSeq
-    const startedAt = Date.now()
-    const sendPath = await failOnExit(live.app, 'send', sendMessage({ port: live.app.port, bridge: live.bridge, text, timeoutMs: options.timeoutMs }))
-    const turn = new TurnEvents(sinceSeq, [...new Set([...options.expect, 'turn' as const])])
-    await turn.wait({
-      // A fixed timeout, not the time left: with a shorter one a slow final poll would reject with a bridge timeout, where
-      // the call should return the kinds still missing.
-      poll: since => failOnExit(live.app, 'turn events', live.bridge.call('events', { sinceSeq: since }, 10_000)),
-      deadline: startedAt + options.timeoutMs,
-      pauseMs: 100,
-    })
-    return { ok: turn.missing.length === 0, sendPath, missing: turn.missing, durationMs: Date.now() - startedAt, events: turn.events }
-  }
-
-  async screenshot(): Promise<{ path: string, png: string }> {
-    const live = this.require()
-    const path = live.run.path(`stage-${String(++live.shots).padStart(3, '0')}.png`)
-    await captureStagePng(live.stage, path)
-    live.run.addArtifact(path.slice(live.run.dir.length + 1), 'screenshot')
-    return { path, png: readFileSync(path).toString('base64') }
-  }
-
-  errors(): Record<string, unknown> {
-    const live = this.require()
-    const logFile = live.run.path('app.log')
-    return {
-      windows: live.core.collector?.targets ?? [],
-      unwatchedWindows: live.core.collector?.attachErrors ?? [],
-      page: live.core.collector?.errors ?? [],
-      main: existsSync(logFile) ? scanMainLog(readFileSync(logFile, 'utf8')) : [],
-    }
-  }
-
-  /** Evaluates an expression in the stage window and returns its JSON value. */
-  async evaluate(expression: string): Promise<unknown> {
-    const live = this.require()
-    return await live.stage.evaluate(expression)
-  }
-
-  async stop(): Promise<TeardownReport | { stopped: false }> {
-    const live = this.live
-    if (!live)
-      return { stopped: false }
-    this.live = undefined
-    return await this.teardown(live)
-  }
-
-  /** Tears the app down; a replay server that did not close is not a failed stop. */
-  private async teardown(parts: Pick<Live, 'core' | 'display'>): Promise<TeardownReport> {
-    const { run } = parts.core
-    let teardown: TeardownReport
-    try {
-      teardown = await parts.core.teardown()
-    }
-    finally {
-      if (parts.display)
-        this.displayDown(parts.display)
-    }
-    addExistingArtifacts(run, ['app.log', 'requests.jsonl'])
-    run.finish({ exitCode: teardown.ok ? 0 : 1, summary: teardown.ok ? 'MCP session stopped cleanly' : 'MCP session teardown left processes or files behind' })
-    return teardown
   }
 }

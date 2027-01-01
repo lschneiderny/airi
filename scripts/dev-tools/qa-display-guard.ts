@@ -1,4 +1,4 @@
-import type { QaSession } from './qa-display-plan'
+import type { QaDisplayGuardVerdict, QaSession } from './qa-display-plan'
 
 import process from 'node:process'
 
@@ -31,7 +31,7 @@ export function procStat(pid: number): string | null {
   }
 }
 
-export function assertQaDisplaySession(command: string, allowHostSession: boolean): void {
+function checkQaDisplaySession(command: string, allowHostSession: boolean): QaDisplayGuardVerdict {
   const env = process.env
   const name = env.AIRI_QA_DISPLAY_SESSION
   const hostRuntimeDir = env.AIRI_QA_HOST_RUNTIME_DIR
@@ -49,7 +49,18 @@ export function assertQaDisplaySession(command: string, allowHostSession: boolea
       timeout: 10_000,
     }).status === 0
   }
-  const verdict = qaDisplayGuard({ command, platform: process.platform, env, allowHostSession, session, unitActive, systemBusRunning })
+  return qaDisplayGuard({ command, platform: process.platform, env, allowHostSession, session, unitActive, systemBusRunning })
+}
+
+/** A script must be able to run its cleanup when the display check fails. */
+export function assertQaScriptDisplay(): void {
+  const verdict = checkQaDisplaySession('exec tsx', false)
+  if (!verdict.ok)
+    throw new Error(verdict.message)
+}
+
+export function assertQaDisplaySession(command: string, allowHostSession: boolean): void {
+  const verdict = checkQaDisplaySession(command, allowHostSession)
   if (!verdict.ok) {
     console.error(verdict.message)
     process.exit(2)
