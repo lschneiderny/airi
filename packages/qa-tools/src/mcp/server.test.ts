@@ -5,22 +5,22 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createAiriQaServer } from './server'
-import { AppSession } from './session'
+import { McpSession } from './session'
 
 function fakeSession(overrides: Partial<QaSession> = {}): QaSession {
   const notRunning = async () => {
     throw new Error('No app is running. Call airi_start first.')
   }
   return {
-    start: vi.fn(async () => ({ runDir: '/run' })),
+    start: vi.fn(async () => ({ runDir: '/run', display: null, windows: [], imported: null, replay: { source: 'test', entries: 0 } })),
     state: notRunning,
-    send: vi.fn(async () => ({ ok: true })),
+    send: vi.fn(async () => ({ ok: true, sendPath: 'chatSend' as const, missing: [], durationMs: 0, events: [] })),
     events: notRunning,
     evaluateVoice: notRunning,
     widgetReaction: notRunning,
     importModel: notRunning,
     screenshot: async () => ({ path: '/run/stage-001.png', png: 'iVBORw0KGgo=' }),
-    errors: () => ({ page: [] }),
+    errors: () => ({ page: [], windows: [], unwatchedWindows: [], main: [] }),
     evaluate: async () => undefined,
     stop: async () => ({ stopped: false as const }),
     ...overrides,
@@ -97,7 +97,7 @@ describe('airi-qa app session', () => {
   it.each([
     [{ stageHost: 'desktop' as const }],
   ])('refuses the desktop stage without a model before it launches anything: %j', async (options) => {
-    const session = new AppSession('/repo')
+    const session = new McpSession('/repo')
     await expect(session.start(options)).rejects.toThrow('stageHost desktop needs a model')
     expect(session.running).toBe(false)
   })

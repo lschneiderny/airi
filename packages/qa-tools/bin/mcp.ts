@@ -8,13 +8,13 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { loadQaEnv } from '../src/env/load'
 import { createAiriQaServer } from '../src/mcp/server'
-import { AppSession } from '../src/mcp/session'
+import { McpSession } from '../src/mcp/session'
 
 const repoRoot = resolve(import.meta.dirname, '../../..')
 loadQaEnv(repoRoot)
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }
 
-const session = new AppSession(repoRoot)
+const session = new McpSession(repoRoot)
 const server = createAiriQaServer(session, version)
 let closing = false
 

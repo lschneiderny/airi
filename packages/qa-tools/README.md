@@ -513,6 +513,43 @@ Stdout is one JSON line: `ok`, `runDir`, `failure`, `expectHost`, the watched `w
 
 On 2026-11-09 a run on Linux in `qa:display` watched the stage, `#/inlay`, and beat-sync windows and found no errors. With a probe that threw an early exception, logged `console.error`, and rejected a promise in the renderer entry, it failed and reported all three in both app windows.
 
+## Scripted app sessions
+
+Use [`qa:smoke`](#clean-start-smoke) to check startup and [`qa:app`](#app-experience-sessions) to replay chat and check events. Use `AppSession` when the next step depends on what the app does, or when you need to drive another window, move the real pointer or record the stage.
+
+Save this example as `packages/qa-tools/.temp/check.ts` so Node can resolve the package's own export. Run it from the repository root.
+
+```ts
+import process from 'node:process'
+
+import { AppSession } from '@proj-airi/qa-tools/scripted-app'
+
+const session = new AppSession(process.cwd())
+try {
+  await session.start()
+  const turn = await session.send('Hello', { reply: 'Hi!', expect: [], timeoutMs: 60_000 })
+  console.info(turn.ok, await session.evaluate('location.hash'), session.errors())
+  console.info((await session.screenshot()).path)
+}
+finally {
+  await session.stop()
+}
+```
+
+```bash
+pnpm qa:display run --name scripted -- node --import tsx packages/qa-tools/.temp/check.ts
+pnpm qa:display down --name scripted
+```
+
+`start()` opens the classic window with a fresh profile and a local replay server. For the desktop stage, pass `{ stageHost: 'desktop', model }` with an absolute model path. Between `start()` and `stop()`, use the same package export for these operations.
+
+- `session.stage` is the stage CDP connection. Pass it to `recordStage(session.stage, dir, seconds)` to write frames and `recording.ffconcat`.
+- For other windows, use `fetchJson<DebugTarget[]>` to read `/json/list` on the loopback port `session.debugPort`. Pass the target’s `webSocketDebuggerUrl` to `CdpClient.connect` and close each connection you open.
+- `session.script.append({ content, toolCalls, match })` queues a replay entry. Omit `reply` from `send` to use it.
+- On a Linux KWin QA display, `await playKwinPointer([[0, 300, 200, 0]])` moves the real pointer. Each row holds elapsed milliseconds, absolute display x and y, and a phase (0 move, 1 press, 2 release, 3 leave).
+
+For a comparison that must import code from neither checkout, run [`pnpm --silent qa:mcp`](#agent-mcp-server) over stdio in each checkout.
+
 ## App experience sessions
 
 `qa:app` runs a disposable Electron experience session with the same replay script format as `qa:llm`. It starts `ReplayServer` in process on loopback port 0, and reuses the shared launch, CDP, model import, screenshot and ownership-checked teardown helpers in `src/t3/`.
@@ -2320,7 +2357,7 @@ To review a take, watch it at normal speed at desktop size, then step through `r
 
 ## Architecture
 
-Eight commands drive the real app through one rendered run, `AppSessionCore` in `src/session/app-session.ts`: `qa:smoke`, `qa:app`, `qa:take`, `qa:host smoke`, the `qa:mcp` session, `qa:stage handoff`, each `qa:bench` launch, and each `qa:stage measure --pairs` launch. `AppSessionCore.open` refuses to start while the worktree already runs the app (`WorktreeBusyError`, which each command maps to its own refusal; its message lists the PID and command line of each process and how to stop them: `pnpm qa:display down --name <session>` inside a QA display; elsewhere `pnpm dev:top kill <worktree> --yes`, and `pnpm dev:top kill <worktree> --orphans --yes` for a process whose parent has exited), creates the run directory and its local profile, and starts the replay LLM when the command passes a script. One `start` call then runs the same ordered steps for every command:
+Eight commands drive the real app through one rendered run, `AppSessionCore` in `src/session/app-session.ts`: `qa:smoke`, `qa:app`, `qa:take`, `qa:host smoke`, the [scripted app session](#scripted-app-sessions) behind `qa:mcp`, `qa:stage handoff`, each `qa:bench` launch, and each `qa:stage measure --pairs` launch. `AppSessionCore.open` refuses to start while the worktree already runs the app (`WorktreeBusyError`, which each command maps to its own refusal; its message lists the PID and command line of each process and how to stop them: `pnpm qa:display down --name <session>` inside a QA display; elsewhere `pnpm dev:top kill <worktree> --yes`, and `pnpm dev:top kill <worktree> --orphans --yes` for a process whose parent has exited), creates the run directory and its local profile, and starts the replay LLM when the command passes a script. One `start` call then runs the same ordered steps for every command:
 
 1. Launch `stage-tamagotchi dev` on the run's fresh profile (`launchStageTamagotchi`), write its output to the run's `app.log`, and record its root process in `run.json` (`qa:bench` launches and `measure --pairs` runs write no `run.json`). The launcher does not pass `ELECTRON_RUN_AS_NODE` on, because a shell started by an Electron app sets it and Electron would then start as plain Node.
 2. Connect to the stage window over CDP (`connectStage`) and record the process tree (`trackTree`).
