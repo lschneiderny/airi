@@ -12,6 +12,8 @@ import process from 'node:process'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
 
+import { errorMessageFrom } from '@moeru/std'
+
 import { assertQaScriptDisplay } from '../../../../scripts/dev-tools/qa-display-guard'
 import { sendMessage } from '../app/send'
 import { TurnEvents } from '../app/turn'
@@ -69,7 +71,7 @@ interface SessionLaunch {
  */
 export class AppSession {
   private live?: Live
-  private starting = false
+  private starting?: { controller: AbortController, done: Promise<unknown> }
 
   constructor(protected readonly repoRoot: string) {}
 
@@ -104,12 +106,14 @@ export class AppSession {
       throw new Error('An app is already running in this session. Call stop() first.')
     if (options.stageHost === 'desktop' && !options.model)
       throw new Error('stageHost desktop needs a model')
-    this.starting = true
+    const controller = new AbortController()
+    const done = this.launch(options, controller.signal)
+    this.starting = { controller, done }
     try {
-      return await this.launch(options)
+      return await done
     }
     finally {
-      this.starting = false
+      this.starting = undefined
     }
   }
 
@@ -118,12 +122,13 @@ export class AppSession {
     return { tool: 'script' }
   }
 
-  private async launch(options: StartOptions) {
+  private async launch(options: StartOptions, signal: AbortSignal) {
     const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'session replies')
+    signal.throwIfAborted()
     const { tool, baseEnv, releaseDisplay } = this.prepareLaunch()
     let core: AppSessionCore<CdpClient> | undefined
     try {
-      core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool, label: 'session' }, replay: { script }, processEnv: baseEnv })
+      core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool, label: 'session' }, replay: { script }, processEnv: baseEnv, signal })
       const { run } = core
       const { app, stage, bridge } = await core.start({
         stageHost: options.stageHost ?? 'window',
@@ -145,10 +150,12 @@ export class AppSession {
     catch (error) {
       try {
         if (core)
-          await this.teardown(core)
+          await this.teardown({ core, releaseDisplay }, errorMessageFrom(error) ?? 'unknown error')
+        else
+          releaseDisplay?.()
       }
-      finally {
-        releaseDisplay?.()
+      catch (cleanupError) {
+        console.warn(`App session cleanup failed: ${errorMessageFrom(cleanupError) ?? 'unknown error'}`)
       }
       throw error
     }
@@ -215,23 +222,31 @@ export class AppSession {
   }
 
   async stop(): Promise<TeardownReport | { stopped: false }> {
+    // A disconnect can interrupt model import. Wait for launch to clean up before the caller exits.
+    if (this.starting) {
+      this.starting.controller.abort()
+      await this.starting.done.catch(() => {})
+    }
     const live = this.live
     if (!live)
       return { stopped: false }
     this.live = undefined
-    try {
-      return await this.teardown(live.core)
-    }
-    finally {
-      live.releaseDisplay?.()
-    }
+    return await this.teardown(live)
   }
 
-  private async teardown(core: AppSessionCore<CdpClient>): Promise<TeardownReport> {
+  private async teardown({ core, releaseDisplay }: Pick<Live, 'core' | 'releaseDisplay'>, startError?: string): Promise<TeardownReport> {
     const { run } = core
-    const teardown = await core.teardown()
-    addExistingArtifacts(run, ['app.log', 'requests.jsonl'])
-    run.finish({ exitCode: teardown.ok ? 0 : 1, summary: teardown.ok ? 'App session stopped cleanly' : 'App session teardown left processes or files behind' })
-    return teardown
+    try {
+      const teardown = await core.teardown()
+      addExistingArtifacts(run, ['app.log', 'requests.jsonl'])
+      const summary = teardown.ok ? 'App session stopped cleanly' : 'App session teardown left processes or files behind'
+      run.finish(startError === undefined
+        ? { exitCode: teardown.ok ? 0 : 1, summary }
+        : { exitCode: 1, summary: `App session failed to start: ${startError}. ${summary}` })
+      return teardown
+    }
+    finally {
+      releaseDisplay?.()
+    }
   }
 }

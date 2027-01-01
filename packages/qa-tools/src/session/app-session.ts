@@ -398,7 +398,8 @@ export class AppSessionCore<Stage extends SessionStage> {
     if (statSync(model).isDirectory() || ['.pmx', '.pmd'].includes(extname(model).toLowerCase())) {
       input = this.run.path('model.zip')
       rmSync(input, { force: true })
-      await this.bounded(zipRig(statSync(model).isDirectory() ? model : dirname(model), input))
+      const signal = this.options.abortMode === 'after-connect' ? undefined : this.options.signal
+      await this.bounded(zipRig(statSync(model).isDirectory() ? model : dirname(model), input, signal))
     }
     return await this.whileRunning('model import', this.deps.importRig(stage, bridge, input, 600_000, kind))
   }
