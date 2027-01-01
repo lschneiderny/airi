@@ -159,6 +159,10 @@ export class AppSession {
     return await live.core.importModel(model, modelKindOf(model, kind))
   }
 
+  async events(sinceSeq?: number) {
+    return await this.bridge.call('events', sinceSeq === undefined ? {} : { sinceSeq }, 30_000)
+  }
+
   /** Runs "Delete all data" in the stage window, host step included; `{ ok: false, error }` names the first failure. */
   async deleteAllData(): Promise<MotionQaDeleteAllDataResult> {
     const live = this.require()
@@ -172,7 +176,7 @@ export class AppSession {
       live.script.append({ content: options.reply, toolCalls: [] })
     else if (live.script.remaining === 0)
       throw new Error(`No scripted reply is left in ${live.script.source}. Pass \`reply\` with the assistant reply for this turn.`)
-    const before = await live.bridge.call('events', {}, 30_000)
+    const before = await this.events()
     const sinceSeq = before.lastSeq
     const startedAt = Date.now()
     const sendPath = await failOnExit(live.app, 'send', sendMessage({ port: live.app.port, bridge: live.bridge, text, timeoutMs: options.timeoutMs }))

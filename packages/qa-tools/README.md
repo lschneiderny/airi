@@ -546,6 +546,7 @@ pnpm qa:display down --name scripted
 - `session.stage` is the stage CDP connection. Pass it to `recordStage(session.stage, dir, seconds)` to write frames and `recording.ffconcat`.
 - For other windows, use `fetchJson<DebugTarget[]>` to read `/json/list` on the loopback port `session.debugPort`. Pass the target’s `webSocketDebuggerUrl` to `CdpClient.connect` and close each connection you open.
 - `session.script.append({ content, toolCalls, match })` queues a replay entry. Omit `reply` from `send` to use it.
+- Read `lastSeq` from `await session.events()` before an action. Then `await session.events(lastSeq)` returns the events since that point.
 - On a Linux KWin QA display, `await playKwinPointer([[0, 300, 200, 0]])` moves the real pointer. Each row holds elapsed milliseconds, absolute display x and y, and a phase (0 move, 1 press, 2 release, 3 leave).
 
 For a comparison that must import code from neither checkout, run [`pnpm --silent qa:mcp`](#agent-mcp-server) over stdio in each checkout.
