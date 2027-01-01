@@ -15,7 +15,7 @@ At a sync these files keep the fork's version. Review upstream's diff of each on
 | `README.md`, `.github/CONTRIBUTING.md` | |
 | `.agents/skills/README.md` | Holds the fork's notes on upstream skills |
 | Skills `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, `xsai` | Fork rewrites |
-| Fork-only skills: `motion-qa`, `idea`, `vault-triage`, `vault-sync` | No upstream counterpart |
+| Fork-only skills: `airi-diagnostics`, `motion-qa`, `idea`, `vault-triage`, `vault-sync` | No upstream counterpart |
 | `use-agent-browser-for-airi/SKILL.md` | Upstream's text, except for the steps that write and read the app's state and for references to skills, references and hosts the fork removed. Upstream's steps still use `localStorage`, which the app no longer reads. Return to upstream's bytes when it corrects them and stops naming the removed ones |
 | `enforce-rules-for-ui-motion/references/keyframe-strips.md` | Upstream's text, except for references to skills, references and hosts the fork removed, plus a new `APP_USER_DATA_PATH` for each recording. Without it, the built app opens the user's real profile. Return to upstream's bytes when it sets one and stops naming the removed ones |
 | `enforce-rules-for-ai-tone/SKILL.md` | Upstream's text, except for references to skills, references and hosts the fork removed. Return to upstream's bytes when upstream's text stops naming them |
