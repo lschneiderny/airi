@@ -57,20 +57,21 @@ Set `AIRI_DISPLAY_MODEL_FORMAT` to `live2d`, `vrm`, or `mmd`. The scenario skips
 
 ### Check the app menu window
 
-The app menu of the Controls Island opens in a window of its own. This scenario opens and closes it in each way and checks the handoff between the windows:
+The Controls Island menu opens in its own window. The scenario completes onboarding in the capture profile before it measures the gap between the menu and the More button. It tests both the button and a right-click on the character.
+
+Run from the repository root. On Linux, use the default KWin QA display so the scenario can read both window positions on Wayland. On macOS, omit the `pnpm qa:display` commands.
 
 ```bash
-APP_IGNORE_FOCUS=1 \
-pnpm exec vishot capture \
+pnpm qa:display run --name controls-menu -- \
+  env -u ELECTRON_RUN_AS_NODE APP_IGNORE_FOCUS=1 pnpm exec vishot capture \
   ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/controls-menu-window.ts \
   --target electron \
   --app-entrypoint ./apps/stage-tamagotchi \
   --cwd . \
   --settle-ms 2500 \
   --output-dir ./.vishot/controls-menu-window
+pnpm qa:display down --name controls-menu
 ```
-
-Quit a running `dev:tamagotchi` first. The app directory shares its single-instance lock, and the capture app quits at once.
 
 Expected result:
 
@@ -79,6 +80,10 @@ Expected result:
 - `controls-menu-hearing` shows Hearing controls in the main window.
 
 With `APP_IGNORE_FOCUS=1`, the menu window never takes focus. Check by hand that a click in another app closes the menu.
+
+### Check Chat before provider setup
+
+On Linux, after building Stage Tamagotchi, run `.agents/skills/verify-airi/run` from the repository root. The [verification skill](../../.agents/skills/verify-airi/SKILL.md) runs `chat-first-run.ts` on a fresh English profile with onboarding marked complete. It captures a draft, Computer tools, the cleared composer and the All, Local and Cloud provider lists. The run leaves the images and logs in the directory it prints.
 
 ### Capture approval modes
 

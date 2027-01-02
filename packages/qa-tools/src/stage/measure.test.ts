@@ -12,10 +12,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { kwinWindowOrigin } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/kwin-windows'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSessionCore } from '../session/app-session'
-import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, kwinWindowOrigin, measureAttached, measurePairs, topCpu } from './measure'
+import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, measureAttached, measurePairs, topCpu } from './measure'
 
 let scratch: string
 let live: LiveProcess[]

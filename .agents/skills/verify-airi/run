@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/../../.."
+test -s apps/stage-tamagotchi/out/launcher/index.mjs || {
+  echo 'Run pnpm -F @proj-airi/stage-tamagotchi build first.' >&2
+  exit 1
+}
+
+command -v bwrap >/dev/null || { echo "This Linux run needs bubblewrap." >&2; exit 1; }
+mkdir -p .temp/verify-airi
+proof=$(mktemp -d "$PWD/.temp/verify-airi/run-XXXXXXXX")
+display=airi-$(basename "$proof" | tr '[:upper:]' '[:lower:]')
+echo "Evidence $proof"
+echo "Display $display"
+cleanup() {
+  result=$?
+  if pnpm --silent qa:display down --name "$display" &&
+     scopes=$(systemctl --user list-units --no-legend --plain "airi-qa-display-$display.run-*.scope") &&
+     test -z "$scopes" && rm -rf -- "$proof/profile"; then
+    echo "Cleaned up $display"
+  else
+    echo "Check $display and $proof/profile before retrying cleanup." >&2
+    result=1
+  fi
+  echo "$result" > "$proof/exit-code"
+  exit "$result"
+}
+trap cleanup EXIT
+
+mkdir "$proof/profile"
+git rev-parse HEAD > "$proof/revision"
+cp apps/stage-tamagotchi/out/bundle/renderer/assets/build-info.js "$proof/build-info.js"
+if ! grep -qF "abbreviatedSha = \"$(git rev-parse --short HEAD)\"" "$proof/build-info.js"; then
+  echo 'Renderer revision differs from HEAD. Rebuild Stage Tamagotchi.' >&2
+  exit 1
+fi
+pnpm --silent qa:display run --name "$display" --no-activation -- pnpm --silent qa:doctor 2>&1 | tee "$proof/doctor.log"
+pnpm --silent qa:display run --name "$display" --no-activation -- \
+  bwrap --unshare-net --dev-bind / / -- \
+  env -u ELECTRON_RUN_AS_NODE -u APP_REMOTE_DEBUG LANG=en_US.UTF-8 \
+  XDG_CONFIG_HOME="$proof/profile/config" XDG_DATA_HOME="$proof/profile/data" \
+  XDG_CACHE_HOME="$proof/profile/cache" XDG_STATE_HOME="$proof/profile/state" \
+  SERVER_CHANNEL_PORT=6121 APP_USER_DATA_PATH="$proof/profile" APP_IGNORE_FOCUS=1 \
+  DEBUG=pw:api,pw:browser pnpm exec vishot capture --target electron \
+  ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/chat-first-run.ts \
+  --app-entrypoint ./apps/stage-tamagotchi --cwd . --settle-ms 2500 \
+  --format png --output-dir "$proof" > "$proof/actions.log" 2>&1 || {
+    tail -20 "$proof/actions.log" >&2
+    exit 1
+  }
+grep -F 'Ready to open Chat' "$proof/actions.log"
+if ! grep -qF 'server-runtime started on ws://127.0.0.1:6121' "$proof/actions.log" ||
+   ! grep -q 'server-runtime:websocket.* connected ' "$proof/actions.log"; then
+  echo 'No evidence of a client connected to the private AIRI server.' >&2
+  exit 1
+fi
+for image in chat-{draft,approvals,cleared} providers-{all,local,cloud}; do
+  test -s "$proof/$image.png" || { echo "Missing $image.png" >&2; exit 1; }
+done

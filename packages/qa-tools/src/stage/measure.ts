@@ -20,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
+import { kwinWindowOrigin, queryKwinWindows } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/kwin-windows'
 import { CdpClient, findDebugTarget } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
 import { decideHostContended } from '@proj-airi/stage-shared/perf/usage'
 import { MMD_ENGINE_STAGES } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
@@ -316,26 +317,6 @@ export function kwinCircleTable(pointer: StagePointerCircle, seconds: number): s
     rows.push(`${n * wiggleStepMs},${x},${y},0`)
   }
   return rows.join(';')
-}
-
-interface KwinWindow { minimized: boolean, client: { x: number, y: number, width: number, height: number } }
-
-/**
- * The screen origin of the page's window among the windows KWin reports: the one shown window whose client area has
- * the page's inner size. A Wayland client cannot read its own position, so `screenX` is no answer there, and the stage
- * pages set no document title that KWin's caption would match.
- */
-export function kwinWindowOrigin(windows: readonly KwinWindow[], page: { width: number, height: number }): { x: number, y: number } {
-  const matches = windows.filter(window => !window.minimized
-    && Math.abs(window.client.width - page.width) <= 1 && Math.abs(window.client.height - page.height) <= 1)
-  if (matches.length !== 1)
-    throw new Error(`${matches.length} KWin windows have the page's ${page.width}x${page.height} client size (${windows.map(window => `${window.client.width}x${window.client.height}`).join(', ')}); the pointer circle needs exactly one`)
-  return { x: matches[0].client.x, y: matches[0].client.y }
-}
-
-async function queryKwinWindows(): Promise<KwinWindow[]> {
-  const report = JSON.parse(await runKwinHelper('query', '', 20_000)) as { windows: KwinWindow[] }
-  return report.windows
 }
 
 /**

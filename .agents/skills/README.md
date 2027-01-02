@@ -22,6 +22,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 | `stage-tamagotchi-godot-csharp` | Godot engine C# method and style. |
 | `analyze-io-traces` | Saved chat, voice, and audio trace analysis. |
 | `airi-diagnostics` | Invoke `$airi-diagnostics` to investigate a desktop window problem from a marker, saved history, an exported report or live inspection. |
+| [`verify-airi`](verify-airi/SKILL.md) | Verify floating Chat, Computer tools and provider filters in an isolated Electron session on Linux. |
 | `motion-qa` | Motion, emotion, and idle QA levels, gates, and evidence workflow. |
 
 ## Planning vault
@@ -47,7 +48,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 
 ## Upstream skill text
 
-The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `airi-diagnostics`, `motion-qa`, the fork-only references of `use-agent-browser-for-airi` and `use-vishot`, and these upstream files: `use-agent-browser-for-airi/SKILL.md`, `use-vishot/SKILL.md`, `enforce-rules-for-ai-tone/SKILL.md`, `enforce-rules-for-unocss/SKILL.md`, `stage-tamagotchi-godot-csharp/SKILL.md`, `enforce-rules-for-render-loops/SKILL.md`, and the `frame-checks.md` and `keyframe-strips.md` references of `enforce-rules-for-ui-motion`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
+The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `airi-diagnostics`, `motion-qa`, `verify-airi`, the fork-only references of `use-agent-browser-for-airi` and `use-vishot`, and these upstream files: `use-agent-browser-for-airi/SKILL.md`, `use-vishot/SKILL.md`, `enforce-rules-for-ai-tone/SKILL.md`, `enforce-rules-for-unocss/SKILL.md`, `stage-tamagotchi-godot-csharp/SKILL.md`, `enforce-rules-for-render-loops/SKILL.md`, and the `frame-checks.md` and `keyframe-strips.md` references of `enforce-rules-for-ui-motion`. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
 
 Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It can also name upstream skills that the fork merged into references or deleted:
 

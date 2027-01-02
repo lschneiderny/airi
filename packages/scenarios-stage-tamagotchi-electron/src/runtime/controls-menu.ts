@@ -1,6 +1,12 @@
 import type { ElectronApplication, Page } from 'playwright'
 
+import type { KwinWindow } from './kwin-windows'
+
+import { env, platform } from 'node:process'
+
 import { sleep } from '@moeru/std'
+
+import { kwinWindowOrigin, queryKwinWindows } from './kwin-windows'
 
 const controlsMenuRoute = '#/controls-menu'
 const controlsMenuTimeoutMs = 15_000
@@ -88,7 +94,7 @@ export async function openControlsMenuFromCharacter(electronApp: ElectronApplica
   await waitForControlsMenuWindow(electronApp, 'shown')
 }
 
-async function readScreenBoxes(electronApp: ElectronApplication, mainPage: Page, menuPage: Page) {
+async function readScreenBoxes(electronApp: ElectronApplication, mainPage: Page, menuPage: Page, kwinWindows?: readonly KwinWindow[]) {
   const button = await mainPage.getByTestId('controls-island-more').boundingBox()
   const menu = await menuPage.locator('[role="menu"]').first().boundingBox()
   const windows = await electronApp.evaluate(({ BrowserWindow }, route) => {
@@ -108,9 +114,11 @@ async function readScreenBoxes(electronApp: ElectronApplication, mainPage: Page,
   if (!button || !menu || !windows.main || !windows.menu)
     return undefined
 
+  const mainOrigin = kwinWindows ? kwinWindowOrigin(kwinWindows, windows.main) : windows.main
+  const menuOrigin = kwinWindows ? kwinWindowOrigin(kwinWindows, windows.menu) : windows.menu
   return {
-    button: { ...button, x: windows.main.x + button.x, y: windows.main.y + button.y } satisfies ScreenBox,
-    menu: { ...menu, x: windows.menu.x + menu.x, y: windows.menu.y + menu.y } satisfies ScreenBox,
+    button: { ...button, x: mainOrigin.x + button.x, y: mainOrigin.y + button.y },
+    menu: { ...menu, x: menuOrigin.x + menu.x, y: menuOrigin.y + menu.y },
   }
 }
 
@@ -121,9 +129,13 @@ async function readScreenBoxes(electronApp: ElectronApplication, mainPage: Page,
  */
 export async function expectControlsMenuBesideMoreButton(electronApp: ElectronApplication, mainPage: Page, menuPage: Page): Promise<void> {
   const deadline = Date.now() + controlsMenuTimeoutMs
+  // Native Wayland hides window origins from Electron. Read both clients once per opening, before polling the animation.
+  const kwinWindows = platform === 'linux' && env.WAYLAND_DISPLAY
+    ? (await queryKwinWindows()).filter(window => window.pid === electronApp.process().pid)
+    : undefined
   let last = 'no boxes'
   while (Date.now() < deadline) {
-    const boxes = await readScreenBoxes(electronApp, mainPage, menuPage)
+    const boxes = await readScreenBoxes(electronApp, mainPage, menuPage, kwinWindows)
     if (boxes) {
       const { button, menu } = boxes
       const gapRight = menu.x - (button.x + button.width)

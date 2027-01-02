@@ -12,6 +12,7 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./runtime/kwin-windows": "./src/runtime/kwin-windows.ts",
     "./runtime/remote-debug": "./src/runtime/remote-debug.ts"
   },
   "scripts": {
