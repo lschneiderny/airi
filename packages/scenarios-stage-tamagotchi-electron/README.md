@@ -81,6 +81,10 @@ Expected result:
 
 With `APP_IGNORE_FOCUS=1`, the menu window never takes focus. Check by hand that a click in another app closes the menu.
 
+### Check Chat before provider setup
+
+On Linux, after building Stage Tamagotchi, run `.agents/skills/verify-airi/run` from the repository root. The [verification skill](../../.agents/skills/verify-airi/SKILL.md) runs `chat-first-run.ts` on a fresh English profile with onboarding marked complete. It captures a draft, Computer tools, the cleared composer and the All, Local and Cloud provider lists. The run leaves the images and logs in the directory it prints.
+
 ### Capture approval modes
 
 Run this scenario after the Stage Tamagotchi build. It captures the approval picker. When Auto is enabled, it also captures the result of selecting Auto.
