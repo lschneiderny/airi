@@ -1,4 +1,5 @@
 import { defineStageTamagotchiScenario } from '../context'
+import { skipOnboarding } from '../runtime/onboarding'
 
 /**
  * Walks the app menu of the Island, which opens in a window of its own beside the more button.
@@ -15,8 +16,10 @@ import { defineStageTamagotchiScenario } from '../context'
  */
 export default defineStageTamagotchiScenario({
   id: 'controls-menu-window',
-  async run({ capture, controlsMenu, dialogs, stageWindows }) {
+  async run({ capture, controlsMenu, dialogs, electronApp, stageWindows }) {
     const mainWindow = await stageWindows.waitFor('main')
+    // Welcome moves the stage after the first paint, leaving an open menu at the old position.
+    await skipOnboarding(electronApp, mainWindow.page)
     const menuPage = await controlsMenu.waitForPage()
 
     await controlsMenu.openFromMoreButton(mainWindow.page, menuPage)
